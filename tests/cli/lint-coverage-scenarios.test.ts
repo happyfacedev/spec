@@ -78,8 +78,10 @@ describe('LNT-002 Lint only the named files', () => {
   });
 
   it('LNT-002/S5 Paths are relative to the working directory', async () => {
-    const { findings } = await lint(fileFilterFixture(), '--files', GLOSSARY);
-    expect(findings).toMatchObject([invariantError]);
+    for (const path of [GLOSSARY, ALP]) {
+      const { findings } = await lint(fileFilterFixture(), '--files', path);
+      expect(findings).toMatchObject([invariantError]);
+    }
   });
 
   it('LNT-002/S6 A path outside the spec and the ticket store', async () => {
