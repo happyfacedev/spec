@@ -21,7 +21,7 @@ The guard also reads Quint models and their gate manifests:
 
 ## Who owns which model file
 
-`models/**/*.invariants.ts`, `models/known-gaps.json` and `models/approvals.json` are spec-owned (`specGlobs` of
+`models/**/*.invariants.ts`, `models/known-gaps.json`, `models/approvals.json` and `models/completeness/known-unspecified.json` (the baseline of surface the spec does not name yet) are spec-owned (`specGlobs` of
 `spec/config.json`): the spec-writer states the intended behaviour there. The Quint models, the gate manifests (`models/**/*.gate.json`) and
 the rest of `models/**` are test-owned (`testGlobs`): the tester makes the model match the intended behaviour, so one stage can change the
 variant, the gate's `known` entries, runs and witnesses together. The guard below protects the gate manifests from being weakened.
@@ -34,7 +34,7 @@ Only a real **weakening** of what the models check needs an approval (an accepte
 |---|---|
 | an `inv_`/`w_` (Quint) or an intent-file invariant whose body changed, or that was removed or renamed | an invariant or witness **added** (in `.qnt` or an intent file) |
 | an intent-file witness **removed**, renamed or its body edited (a loosened witness can be reached trivially; lead decision 2026-12-16) | |
-| a known gap (`models/known-gaps.json`) or a gate `known` entry **added**, or its invariant name changed | a known entry **removed** (the finding was fixed), or its reason text reworded |
+| a known gap (`models/known-gaps.json`), a known-unspecified entry (`models/completeness/known-unspecified.json`) or a gate `known` entry **added**, or its invariant name changed | a known entry **removed** (the finding was fixed), or its reason text reworded |
 | an invariant **removed** from a gated run (or the whole run removed) | an invariant or a gated run **added** |
 | a run's `samples` or `steps` **lowered** | `samples` or `steps` **raised** |
 | a gate's `main` changed, or `"test": true` dropped | a **variant config** change (the constants of the gate's `main` module and its imports) |
