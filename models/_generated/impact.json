@@ -165,6 +165,7 @@
   "PIP-009/R3": ["models/workspace/turns.qnt"],
   "PIP-009/R4": ["models/workspace/turns.qnt"],
   "PIP-009/R5": ["models/workspace/turns.qnt"],
+  "PIP-009/R6": ["models/workspace/turns.qnt"],
   "PIP-009/S14": ["models/workspace/turns.qnt"],
   "PIP-009/S17": ["models/workspace/turns.qnt"],
   "PIP-009/S18": ["models/workspace/turns.qnt"],
@@ -175,6 +176,8 @@
   "PIP-009/S25": ["models/workspace/turns.qnt"],
   "PIP-009/S27": ["models/workspace/turns.qnt"],
   "PIP-009/S28": ["models/workspace/turns.qnt"],
+  "PIP-009/S31": ["models/workspace/turns.qnt"],
+  "PIP-009/S32": ["models/workspace/turns.qnt"],
   "PIP-014": ["models/pipeline/stage_order.admission.invariants.ts","models/pipeline/stage_order.invariants.ts"],
   "PIP-014/R6": ["models/pipeline/stage_order.admission.invariants.ts","models/pipeline/stage_order.invariants.ts"],
   "PIP-018": ["models/pipeline/stage_order.admission.invariants.ts","models/pipeline/stage_order.invariants.ts"],
@@ -257,7 +260,9 @@
   "WSP-011": ["models/workspace/concurrency.qnt"],
   "WSP-011/R1": ["models/workspace/concurrency.qnt"],
   "WSP-011/R3": ["models/workspace/concurrency.qnt"],
-  "WSP-011/R4": ["models/workspace/concurrency.qnt"]
+  "WSP-011/R4": ["models/workspace/concurrency.qnt"],
+  "WSP-011/R8": ["models/workspace/concurrency.qnt"],
+  "WSP-011/S23": ["models/workspace/concurrency.qnt"]
  },
  "models": {
   "models/pipeline/stage_order.admission.invariants.ts": {},

@@ -12,6 +12,12 @@
         "inv_noOwnRecordWhenWaiting",
         "inv_nestedDoesNotPublish"
       ]
+    },
+    {
+      "step": "stepLoad",
+      "samples": 90,
+      "steps": 50,
+      "invariants": ["inv_loadWaitUsesOwnTurn"]
     }
   ],
   "known": {
@@ -38,6 +44,18 @@
     {
       "name": "w_waiterAfterRestore",
       "step": "stepProgress",
+      "samples": 220,
+      "steps": 80
+    },
+    {
+      "name": "w_loadWaitHoldsTurn",
+      "step": "stepLoad",
+      "samples": 220,
+      "steps": 80
+    },
+    {
+      "name": "w_interruptedLoadWait",
+      "step": "stepLoad",
       "samples": 220,
       "steps": 80
     }

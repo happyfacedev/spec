@@ -289,6 +289,10 @@
       "symbol": "Term",
       "file": "src/core/model.ts"
     },
+    "format.TestLoadConfig": {
+      "symbol": null,
+      "reason": "PROP-148 specifies this config object before its implementation."
+    },
     "format.TicketsConfig": {
       "symbol": "ConfigSchema.tickets",
       "file": "src/core/schemas.ts"
