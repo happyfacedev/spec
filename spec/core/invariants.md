@@ -134,3 +134,8 @@ Status: active
 Applies to: format.Scenario.cites, format.Link
 The spec author marks copied output or other example input as literal. Even if the example contains forged references or reproduces valid unit IDs, the spec reader decides from the enclosing markup and does not let literal contents add, satisfy or change a cite or derived link. Lint may diagnose a lost format 2 link, but the old reading does not restore that link.
 
+### INV-027: Merge attribution cannot authorize a commit
+Status: active
+Applies to: install.ProjectCli
+Whoever creates a merge can supply its subject and trailers. History verification determines which merge carried an offender from Git ancestry. It treats the displayed ticket ID as a label. A forged subject cannot authorize a commit, and a displayed ID cannot substitute for the ticket or bypass evidence that history verification checks.
+

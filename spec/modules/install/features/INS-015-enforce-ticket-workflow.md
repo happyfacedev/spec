@@ -5,7 +5,7 @@ module: install
 status: active
 ---
 ## Intent
-Once spec is set up, editing governed files on the base branch, committing them, and later verifying base history all require a ticket or a recorded emergency bypass. Ticket worktrees stay confined to their own root.
+Once spec is set up, editing governed files on the base branch, committing them, and later verifying base history all require a ticket or a recorded emergency bypass. Ticket worktrees stay confined to their own root. INS-022 covers the merge attribution printed for history offenders.
 
 ## Behaviour
 ### S1: A governed edit on the base branch is refused

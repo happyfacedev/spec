@@ -39,7 +39,8 @@ And install.Installation.skipped and install.Installation.notes are empty
 ### S15: Text output
 Given an empty folder "repo" and the built bundled CLI
 When the user runs `spec init repo --name shop` through install.Init
-Then stdout has one line per written file, `wrote <path>`, starting with "wrote spec/config.json" and ending with "wrote spec/index.md"
+Then stdout has one line per written file, `wrote <path>`, with "wrote spec/config.json" first and "wrote spec/index.md" last among those lines
+And stdout includes the next step "Add every check CI runs on the base branch to checkCommands so the merge gate catches drift before CI." (R2)
 
 ### S16: JSON output
 Given an empty folder "repo" and the built bundled CLI
@@ -128,8 +129,14 @@ When the command runs `spec init` through install.Init naming the other reposito
 Then spec records the other repository's HEAD as the history baseline and installs its Git hooks (R1)
 And the invoking repository's configuration, refs and hooks are unchanged (R1)
 
+### S31: The configuration guide explains which CI checks go in the merge gate
+Given a maintainer wants the merge gate to catch failures CI would find on the base branch
+When the maintainer reads the `checkCommands` section of `docs/FORMAT.md`
+Then it advises putting every check CI runs on the base branch in format.Config.checkCommands so the merge gate catches drift before CI (R2, WSP-011/R2)
+
 ## Rules
 - R1: Git commands run for the named install target discover their repository from that checkout. They ignore Git's inherited repository, worktree, index, object-store and ref settings from the invoking checkout.
+- R2: The text next steps for `spec init <repo> --name <project>` and the configuration guide both tell maintainers to put every check CI runs on the base branch in format.Config.checkCommands. The merge gate runs those commands before moving the base (WSP-011/R2).
 
 ## Out of scope
 - Choosing a custom test command when the detected runner has no supported report format

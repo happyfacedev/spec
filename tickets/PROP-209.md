@@ -7,7 +7,7 @@ stage: null
 touches: [INS-015]
 violates: []
 depends_on: []
-changed: []
+changed: [INS-001, INS-001/R2, INS-001/S15, INS-001/S31, INS-015, INS-022, INS-022/R1, INS-022/S1, INS-022/S2, INS-022/S3, INV-027]
 questions: []
 ---
 From SPEC-SYSTEM-NOTES 47 (high impact on astro; the spec-side part is small). CI-only checks (codegen drift, analyzer infos) drifted on main for weeks because they were not in checkCommands, and spec's merge gate already runs checkCommands (WSP-011). When verify-history listed an offending commit, it did not say which ticket merge brought it to main, so finding the responsible ticket took manual git archaeology.
