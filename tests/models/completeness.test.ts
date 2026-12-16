@@ -93,7 +93,7 @@ describe('checkCodeMap', () => {
     const root = project({}, { 'demo.Greet': { symbol: 'greet', file: 'src/demo.ts' } });
     const [problem, ...rest] = checkCodeMap(root).problems;
     expect(rest).toEqual([]);
-    expect(problem).toMatch(/^demo\.Settings: live contract \(spec\/modules\/demo\/contracts\.md\) is not in models\/completeness\/code-map\.json/);
+    expect(problem).toMatch(/^demo\.Settings: live contract \(spec\/modules\/demo\/contracts\.md\) is not in traceability\/code-map\.json/);
   });
 
   it('reports a map entry for a removed contract, and for one the spec does not have', () => {
@@ -142,14 +142,42 @@ describe('exports', () => {
     expect(build(root).problems).toEqual([]);
   });
 
-  it('reports a new export no mapped symbol names and no class covers, with the class its call graph suggests', () => {
-    const root = project({ 'src/demo.ts': `${SOURCE}\nexport function helper(): void {}\nexport function fresh(): string { return greet('x'); }` });
-    classified(root, {
-      'src/demo.ts#Shape': { class: 'internal-helper', reason: 'type only' },
-      'src/demo.ts#Box': { class: 'internal-helper', reason: 'plumbing' },
-      'src/demo.ts#helper': { class: 'internal-helper', reason: 'plumbing' },
+  const known = {
+    'src/demo.ts#Shape': { class: 'internal-helper', reason: 'type only' },
+    'src/demo.ts#Box': { class: 'internal-helper', reason: 'plumbing' },
+  };
+
+  it('reports a new export that no mapped symbol names or reaches and no class covers, with the class its call graph suggests', () => {
+    const root = project({ 'src/demo.ts': `${SOURCE}\nexport function fresh(): string { return greet('x'); }` });
+    classified(root, known);
+    expect(build(root).problems).toEqual([
+      `src/demo.ts#fresh: unowned export that no mapped symbol names or reaches, with no class (suggested: internal-helper, no caller in src/); add it to ${classifiedPath}, or map the contract it implements in ${codeMapPath}`,
+    ]);
+  });
+
+  it('suggests a candidate for an export only the command dispatcher reaches, and a re-export for a new re-export', () => {
+    const root = project({
+      'src/demo.ts': `${SOURCE}\nexport function emit(): string { return 'out'; }\nexport function run(): string { return emit(); }`,
+      'src/index.ts': "export { greet as hello } from './demo';",
     });
-    expect(build(root).problems).toEqual([`src/demo.ts#fresh: unowned export with no class (suggested: internal-helper, no caller in src/); add it to ${classifiedPath}`]);
+    classified(root, { ...known, 'src/demo.ts#run': { class: 'candidate', reason: 'dispatch', owner: 'demo' } });
+    expect(build(root).problems.map((p) => /\(([^)]*)\)/.exec(p)?.[1])).toEqual(['suggested: review as candidate; only the command dispatcher reaches it', 'suggested: re-export']);
+  });
+
+  it('accepts a new export that code reachable from a mapped symbol uses, with no entry', () => {
+    const root = project({ 'src/demo.ts': SOURCE.replace('`hello ${name}`', 'prefix() + name') + '\nexport function prefix(): string { return suffix(); }\nexport const suffix = (): string => "!";' });
+    classified(root, known);
+    const report = build(root);
+    expect(report.problems).toEqual([]);
+    expect(report.unowned.filter((e) => e.derived).map((e) => e.name)).toEqual(['prefix', 'suffix']);
+  });
+
+  it('does not write or read a generated list: a stale one cannot fail the check', () => {
+    const root = project();
+    classified(root, known);
+    mkdirSync(join(root, 'models/_generated'), { recursive: true });
+    writeFileSync(join(root, 'models/_generated/unowned-exports.json'), '{"stale":true}');
+    expect(build(root).problems).toEqual([]);
   });
 
   it('reports a class whose export is gone or has become mapped', () => {

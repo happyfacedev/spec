@@ -6,7 +6,7 @@
   "enforceSince": "00e06d51",
   "testCommand": "npx vitest run -t \"{filter}\" --reporter=json --outputFile=\"{report}\"",
   "codeGlobs": ["src/**", "templates/**", "roles/**", "scripts/**", "plugin/**", ".claude-plugin/**", "docs/**", "README.md"],
-  "specGlobs": ["models/**/*.invariants.ts", "models/known-gaps.json", "models/approvals.json"],
+  "specGlobs": ["models/**/*.invariants.ts", "models/known-gaps.json", "models/approvals.json", "models/completeness/known-unspecified.json"],
   "testGlobs": ["tests/**", "fixtures/**", "models/**"],
   "protectedGlobs": [],
   "generated": {
