@@ -14,7 +14,7 @@ import { activeMergeFailures, implementerRan, isBuildStage, laneOf } from '../co
 import { parseConfig } from '../core/parse/tickets';
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
-import { type TestCase, type TestRun, coversScenario, flakyNotices, terminalLine, testRunPassed, testTimingLine } from '../core/test-report';
+import { type TestCase, type TestRun, coversScenario, flakyNotices, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { scopeGaps, ticketScope } from '../core/scope';
 import { buildIndex } from '../core/units';
 import { toPosix } from '../io/fs';
@@ -31,6 +31,7 @@ import { projectGlobs, stageGeneratedProblem } from './generated';
 import { withTicketTrailer } from '../io/ticket-git';
 import { runTestCommandWithTurn, testRunLocation, testRunTicket, withInterruptCleanup } from '../io/test-run-turn';
 import { resolveTestGate, runTestGate } from '../io/test-gate';
+import { hasLoadThreshold } from '../io/test-load';
 import { type KeptRun, type StageRunContext, dropTestRun, keepTestRun, needsFullRun, readTestRun, reusable, runContext, sameRunContext, treeKey } from '../io/test-run-store';
 import { selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { resolveProjectRoot } from '../io/root';
@@ -71,6 +72,8 @@ export interface TestRunUse {
   saysReuse?: boolean;
   /** Called just before a fresh test run starts (PIP-004/R12). */
   beforeRun?: () => void;
+  /** The built-in finish hook already has a deadline outside the test command. */
+  skipLoadWait?: boolean;
   command: 'spec check-report' | 'spec ticket advance';
   stderr?: (text: string) => void;
   notices?: string;
@@ -91,6 +94,12 @@ function sayReuse(use: TestRunUse, kept: KeptRun, proof = false): void {
   say(use, `tests: reused the ${proof ? 'proof' : 'test'} run made at ${kept.at} on this tree\n`);
   use.reusedTiming = (use.reusedTiming ?? '') + [kept.run, kept.run.rerun, kept.full, kept.full?.rerun]
     .map((run) => run === undefined ? '' : testTimingLine(run)).join('');
+}
+
+function sayStageStartLoad(use: TestRunUse | undefined, config: Config | null, run: TestRun | null): void {
+  if (!use || !run || !hasLoadThreshold(config?.testLoad)) return;
+  const line = testStartLoadLine(run);
+  if (line !== '') say(use, line);
 }
 
 interface StageRun {
@@ -185,6 +194,7 @@ async function testsFor(
     const execution = await runTestGate(root, selection?.command ?? config.testCommand, {
       command: use?.command ?? 'spec check-report',
       testTimeoutSeconds: config.testTimeout,
+      testLoad: use?.skipLoadWait ? undefined : config.testLoad,
       maxTestRuns: config.maxTestRuns ?? 1,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(root, ws.ticketGit.current),
@@ -258,6 +268,7 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
     const execution = await runTestCommandWithTurn(set.project, config.testCommand, '', {
       command: use.command,
       testTimeoutSeconds: config.testTimeout,
+      testLoad: use.skipLoadWait ? undefined : config.testLoad,
       maxTestRuns: config.maxTestRuns ?? 1,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
@@ -291,10 +302,14 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     at = kept.at;
     sayReuse(use, kept, true);
   } else run = await proofRun(ws, ticket, context.checkedTree, base, use);
-  if (run.error !== null) return [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)];
+  if (run.error !== null) {
+    sayStageStartLoad(use, ws.config, run);
+    return [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)];
+  }
   const changedTest = changedProofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
   const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, changedTest);
   if (problems.length === 0) keepTestRun(ws.projectRoot, ticket.id, now, at, run, 'proof');
+  else sayStageStartLoad(use, ws.config, run);
   return problems;
 }
 
@@ -370,6 +385,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     ...(selectedResult ? { selectedTests: selectedResult.run } : {}),
     ...(testerPolicy && tests ? { testerPassingResult: tests, testerRetryProblems } : {}),
   });
+  const testsRefused = c.found?.some(({ kind }) => kind === 'tests') === true;
   if (needsProof && c.ok) {
     const problems = await proofOf(ws, ticket, ctx, claims, build, runs?.context ?? null, keptProof, use ?? { mode: 'check', at: '', command: 'spec check-report' });
     if (problems.length > 0) c = refuseWith(c, 'proof', problems);
@@ -390,11 +406,19 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     ? runs.timeoutRetryInputsChanged || !selectionStillMatches(ws, ticket, role, runs.context)
     : runs.timeoutRetried && runs.run.error === null && (runs.timeoutRetryInputsChanged || runs.context.checkedTree !== treeKey(ws.projectRoot)));
   if (inputsChanged) {
+    if (testsRefused || c.ok) sayStageStartLoad(use, config, first);
     if (use && needsProof) dropTestRun(ws.projectRoot, ticket.id);
     if (runs.run.error !== null && (runs.full === undefined || runs.full.error !== null)) return c;
     return checkReportEvidence(pure, { ...ctx, tests: failedToRun('stage test selection inputs changed during the check; run it again') });
   }
   if (use?.reusedTiming && !c.ok && !couldNotRun(c, ws.config !== null)) say(use, use.reusedTiming);
+  if (testsRefused) {
+    const selected = selectedResult?.run;
+    if (selected && (selected.error !== null || (role === 'implementer' && !testRunPassed(selected)))) {
+      sayStageStartLoad(use, config, selected);
+    }
+    sayStageStartLoad(use, config, first);
+  }
   if (runs && use) keepTestRun(ws.projectRoot, ticket.id, runs.context, runs.at, runs.run, 'whole', runs.full);
   const flakyTests = [...(selectedResult?.cleared ?? []), ...(fullResult?.cleared ?? [])].map((test) => test.name);
   return flakyTests.length === 0 ? c : { ...c, flakyTests };
@@ -548,6 +572,7 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
   const execution = await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, filter, {
     command: 'spec test',
     testTimeoutSeconds: ws.config.testTimeout,
+    testLoad: ws.config.testLoad,
     maxTestRuns: ws.config.maxTestRuns ?? 1,
     ticket: testRunTicket(ws.ticketGit.current),
     location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
@@ -563,6 +588,7 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
     ? json({
         exitCode: run.exitCode, tests: run.tests, error: run.error,
         elapsedSeconds: run.elapsedSeconds, limitSeconds: run.limitSeconds,
+        startLoad: run.startLoad, endLoad: run.endLoad, loadWaitSeconds: run.loadWaitSeconds,
         ...(run.fileDurations === undefined ? {} : { fileDurations: run.fileDurations }),
       }, code)
     : run.error !== null
@@ -686,7 +712,8 @@ export async function cmdAdvance(ws: Workspace, args: Args, stdin: string, now: 
   if (lockFile !== null && lock !== null && !lock.ok) return fail(`another ticket advance of ${id} (pid ${String(lock.holder ?? '?')}) holds ${lockFile}; nothing was recorded, the stage is still running`);
   try {
     const fresh = await reloadWorkspace(ws);
-    const use: TestRunUse = { mode: 'advance', at: now(), saysReuse: true, command: 'spec ticket advance', ...(write ? { stderr: write } : {}) };
+    const use: TestRunUse = { mode: 'advance', at: now(), saysReuse: true, command: 'spec ticket advance',
+      skipLoadWait: expected !== undefined, ...(write ? { stderr: write } : {}) };
     const out = await advanceStage(fresh, args, stdin, now, use, reportRoot, redirected, expected);
     // PIP-008/R12: a reused run is said first on stderr; stdout does not change.
     const notices = use.stderr ? '' : use.notices ?? '';

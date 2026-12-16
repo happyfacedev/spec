@@ -479,6 +479,13 @@ const testTimeout = z.number({ error: 'expected a whole number of seconds from 6
     error: 'expected a whole number of seconds from 60 to 7200',
   });
 
+const TestLoadConfigSchema = z.strictObject({
+  max1m: z.number().nonnegative().optional(),
+  max5m: z.number().nonnegative().optional(),
+  maxWaitSeconds: z.number().nonnegative().optional(),
+});
+export type TestLoadConfig = z.infer<typeof TestLoadConfigSchema>;
+
 export const ConfigSchema = z.strictObject({
   /** The spec format the files are written in; lint (L001) compares it with FORMAT_VERSION. */
   formatVersion: z.number().int().positive().optional(),
@@ -533,6 +540,7 @@ export const ConfigSchema = z.strictObject({
   /** Seconds per invocation; defaults to 600. Merge uses its base config and falls back to testTimeout. */
   testTimeout: testTimeout.optional(),
   mergeTestTimeout: testTimeout.optional(),
+  testLoad: TestLoadConfigSchema.optional(),
   stageTestCommand: z.string().refine((s) => stageCommandSlots(s) !== null, { error: 'must have {report}; use only {report}, {base} and {files} as whole unquoted shell words' }).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
   /** Strings run for testers and implementers; explicit all-stage checks apply to every role. */
