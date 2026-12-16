@@ -1,0 +1,1 @@
+{"at":"2026-12-16T22:10:32.303Z","role":"implementer","result":"done","summary":"Isolate fixture CLI compile caches per run and detach the cache before teardown removes the run directory.","verdict":null,"assumed":[],"duration_s":5698,"model":"gpt-6.2-sol","kind":"stage"}

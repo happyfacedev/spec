@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { removeFolder } from './tmp';
@@ -67,7 +67,8 @@ export default function setup(): () => void {
   const previousCache = process.env.NODE_COMPILE_CACHE;
   const previousDisable = process.env.NODE_DISABLE_COMPILE_CACHE;
   // Each copied CLI has a unique path. Keep its cache entries in the home this run cleans up.
-  process.env.NODE_COMPILE_CACHE = join(home, 'node-compile-cache');
+  const cache = join(home, 'node-compile-cache');
+  process.env.NODE_COMPILE_CACHE = cache;
   delete process.env.NODE_DISABLE_COMPILE_CACHE;
   return () => {
     delete process.env['SPEC_TMP_HOME'];
@@ -81,6 +82,8 @@ export default function setup(): () => void {
     if (existsSync(manifest)) {
       for (const dir of new Set(readFileSync(manifest, 'utf8').split('\n'))) if (dir) removeFolder(dir);
     }
+    // Move the cache out of the way so late worker flushes can't race recursive removal.
+    if (existsSync(cache)) renameSync(cache, `${cache}.cleanup`);
     rmSync(home, { recursive: true, force: true });
   };
 }
