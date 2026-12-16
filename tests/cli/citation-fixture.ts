@@ -56,8 +56,8 @@ export function citationProject(files: Record<string, string> = {}) {
       expect(out.stdout).toContain('wrote _generated/graph.json');
       return JSON.parse(readFileSync(join(root, '_generated/graph.json'), 'utf8')) as Graph;
     },
-    async show(id: string): Promise<string> {
-      const out = await cli('show', id);
+    async show(id: string, ...args: string[]): Promise<string> {
+      const out = await cli('show', id, ...args);
       expect(out.code, out.stderr).toBe(0);
       return out.stdout;
     },
