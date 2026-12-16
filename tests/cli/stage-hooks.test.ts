@@ -5,14 +5,17 @@
 // (PRV-001/S1 fails), noreport (exit 0 and no report, so the check could not run) and slow (passes after
 // two seconds). The script counts its runs and notes when two of them overlap.
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { realPath } from '../../src/io/fs';
+import * as locks from '../../src/io/lock';
+import { loadReport, loadReportRefusals } from '../../src/io/report-store';
 import { FIXTURE_SPEC, REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
 import { VERSION_OK, cli, fakeClaude } from './model-lists-helpers';
+import { testGitEnv } from '../git-environment';
 
 type Fx = ReturnType<typeof gitFixture>;
 type Mode = 'pass' | 'fail' | 'noreport' | 'slow';
@@ -108,7 +111,14 @@ const handback = (fx: Fx, message?: string) => ({
   ...SESSION, transcript_path: join(fx.repo, '.git/session.jsonl'), cwd: fx.repo, hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback',
   tool_input: message === undefined ? {} : { message }, tool_use_id: 'toolu_handback', agent_id: 'agent-1', agent_type: 'general-purpose',
 });
-const stop = (fx: Fx, fields: { last_assistant_message?: string; agent_transcript_path?: string }) => ({
+interface StopFields {
+  last_assistant_message?: string;
+  agent_transcript_path?: string;
+  agent_id?: string;
+  stop_hook_active?: boolean;
+  cwd?: string;
+}
+const stop = (fx: Fx, fields: StopFields) => ({
   ...SESSION, transcript_path: join(fx.repo, '.git/session.jsonl'), cwd: fx.repo, hook_event_name: 'SubagentStop', stop_hook_active: false, agent_id: 'agent-1', agent_type: 'general-purpose', ...fields,
 });
 const hook = (fx: Fx, event: string, payload: unknown): Promise<Out> => fx.spec(JSON.stringify(payload), 'hook', 'claude-code', event);
@@ -173,30 +183,70 @@ const stageRecord = (fx: Fx, id: string) => join(fx.repo, '.git/spec/stages', `$
 const implementerReport = (id: string, summary = 'Kept the implementation unchanged') => report(`role: implementer\nticket: ${id}\nresult: done\nsummary: ${summary}`);
 const VALID = implementerReport('TASK-101');
 
-/** A subagent transcript (JSONL) whose last assistant text is `last`. */
-function transcriptFile(dir: string, last: string): string {
-  const path = join(dir, 'agent-transcript.jsonl');
+const taskPathOf = (entry: Entry): string => join(dirname(entry.worktree), `${entry.ticket}-${entry.role}-task.md`);
+const taskPrompt = (path: string): string => `Read the delegated task at \`${path}\`.`;
+const markDir = (fx: Fx): string => join(fx.repo, '.git/spec/subagent-stop');
+const askMark = (fx: Fx, id: string): string => join(markDir(fx), `${id}.asked`);
+
+/** A Claude Code subagent transcript whose first user message is the delegated prompt. */
+function transcriptFile(dir: string, name: string, prompt: string, last?: string, malformed?: { role: string; content: unknown }): string {
+  const path = join(dir, `${name}.jsonl`);
   const line = (role: string, content: unknown) => JSON.stringify({ type: role, message: { role, content } });
   writeFileSync(path, [
-    line('user', 'spec:TASK-101'),
-    line('assistant', [{ type: 'text', text: 'Starting on TASK-101.' }]),
-    line('assistant', [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls' } }]),
-    line('user', [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'src' }]),
-    line('assistant', [{ type: 'text', text: last }]),
+    ...(malformed ? [JSON.stringify({ type: 'user', message: malformed })] : []),
+    line('user', prompt),
+    ...(last === undefined ? [] : [
+      line('assistant', [{ type: 'text', text: 'Starting on the task.' }]),
+      line('assistant', [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls' } }]),
+      line('user', [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'src' }]),
+      line('assistant', [{ type: 'text', text: last }]),
+    ]),
   ].join('\n') + '\n');
   return path;
+}
+
+function expectMissingReportAsk(out: Out): void {
+  const { decision, reason } = answer(out);
+  expect(decision).toBe('block');
+  expect(reason).toMatch(/\b(?:end|finish|include|put|provide|return|supply|send|give|respond|add)\b[^.!?\n]*\breport block\b/i);
+  expect(reason).toMatch(/\bfinal (?:assistant )?(?:message|response|reply)\b/i);
+  expect(reason).toMatch(/\breport file\b/i);
+  expect(reason).toMatch(/\b(?:does not|doesn't|will not|won't|cannot|can't|is not enough to)\s+(?:by itself\s+)?record (?:the|this) stage/i);
+}
+
+function expectUnrecorded(fx: Fx, ticket: string, refusals: number): void {
+  expect(wtTicket(fx, ticket), ticket).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+  expect(stageCommits(fx, ticket), ticket).toEqual([]);
+  expect(loadReportRefusals(worktreeOf(fx, ticket), ticket, 'implementer'), ticket).toBe(refusals);
+}
+
+async function expectRunningDenial(fx: Fx, entry: Entry): Promise<void> {
+  const d = decided(await hook(fx, 'before-agent', agentCall(fx, request(entry.ticket))));
+  expect(d.decision).toBe('deny');
+  expect(d.reason).toContain(RUNNING);
+  expect(d.reason).toMatch(/if[^.]*subagent has finished[^.]*not recorded/i);
+  expect(d.reason).toMatch(/write[^.]*final message/i);
+  expect(entry.advance.startsWith(`.spec/bin/spec ticket advance ${entry.ticket} --report-file `)).toBe(true);
+  expect(isAbsolute(reportPathOf(entry))).toBe(true);
+  expect(dirname(reportPathOf(entry))).toBe(dirname(entry.worktree));
+  expect(d.reason).toContain(entry.advance);
+  expect(d.reason).toContain(`.spec/bin/spec next ${entry.ticket} --restart`);
 }
 
 const TSX = join(REPO, 'node_modules/tsx/dist/cli.mjs');
 const MAIN = join(REPO, 'src/cli/main.ts');
 /** The CLI from source in its own process, so two of them run at the same time. */
 function spawnCli(fx: Fx, stdin: string, ...argv: string[]): Promise<Out> {
+  return spawnCliAt(fx.repo, stdin, ...argv);
+}
+
+function spawnCliAt(cwd: string, stdin: string, ...argv: string[]): Promise<Out> {
   const env = { ...process.env };
   delete env.SPEC_ROOT;
   delete env.CLAUDE_PROJECT_DIR;
   delete env.SPEC_CLI_DELEGATED;
   delete env.SPEC_PLUGIN_VERSION;
-  const child = trackChild(spawn(process.execPath, [TSX, MAIN, ...argv, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, env, stdio: ['pipe', 'pipe', 'pipe'] }));
+  const child = trackChild(spawn(process.execPath, [TSX, MAIN, ...argv, '--root', join(cwd, 'spec')], { cwd, env: testGitEnv(env), stdio: ['pipe', 'pipe', 'pipe'] }));
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
@@ -375,16 +425,45 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     }
   }, 240_000);
 
+  it('INS-020/S6 Requests that arrive together start each stage once (slow winner)', async () => {
+    const { fx } = project('ins020-s6-slow-winner', { only: ['TASK-101'] });
+    const id = 'TASK-101';
+    const lockPath = join(realPath(fx.repo), '.git/spec/start', id + '.lock');
+    const lock = locks.tryLock(lockPath);
+    expect(lock.ok).toBe(true);
+    if (!lock.ok) return;
+
+    const wait = locks.waitForLock;
+    // Keep an unexpected wait fast, but still detect any attempt to await the held lock.
+    const waits = vi.spyOn(locks, 'waitForLock').mockImplementation((path, ms) => wait(path, path === lockPath ? 0 : ms));
+    const before = fx.ticket(id);
+    try {
+      expect(before).toMatchObject({ status: 'open', stage: null });
+      const losing = decided(await hook(fx, 'before-agent', agentCall(fx, request(id))));
+      expect(losing.decision).toBe('deny');
+      expect.soft(losing.reason).toContain(RUNNING);
+      expect.soft(waits.mock.calls.filter(([path]) => path === lockPath)).toEqual([]);
+      expect(locks.lockHeld(lockPath)).toBe(true);
+      expect(fx.ticket(id)).toEqual(before);
+      expect(worktreeCount(fx, id)).toBe(0);
+      expect(existsSync(stageRecord(fx, id))).toBe(false);
+    } finally {
+      waits.mockRestore();
+      lock.release();
+    }
+  }, 60_000);
+
   it('INS-020/S7 A stage\'s report is recorded when its subagent stops', async () => {
-    const ways: [string, (e: Project) => { last_assistant_message?: string; agent_transcript_path?: string }][] = [
-      ['message', () => ({ last_assistant_message: VALID })],
-      ['missing', (e) => ({ agent_transcript_path: transcriptFile(e.scratch, VALID) })],
-      ['empty', (e) => ({ last_assistant_message: '', agent_transcript_path: transcriptFile(e.scratch, VALID) })],
-    ];
-    for (const [way, fields] of ways) {
+    for (const way of ['message', 'missing', 'empty']) {
       const e = project(`ins020-s7-${way}`);
-      await startStage(e.fx, 'TASK-101');
-      const out = await hook(e.fx, 'subagent-stop', stop(e.fx, fields(e)));
+      const entry = await startStage(e.fx, 'TASK-101');
+      const fields = way === 'message'
+        ? { last_assistant_message: VALID }
+        : {
+          agent_transcript_path: transcriptFile(e.scratch, way, taskPrompt(taskPathOf(entry)), VALID),
+          last_assistant_message: way === 'empty' ? '' : undefined,
+        };
+      const out = await hook(e.fx, 'subagent-stop', stop(e.fx, fields));
       expect(out, way).toEqual(SILENT);
       const worktree = worktreeOf(e.fx, 'TASK-101');
       expect(e.fx.git('-C', worktree, 'branch', '--show-current').stdout.trim(), way).toBe('ticket/TASK-101');
@@ -409,6 +488,8 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     const second = answer(await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: VALID })));
     expect(second.decision).toBe('block');
     expect(second.reason).toContain('report refused (attempt 2 of 3)');
+    // PIP-018/R9: no message is kept before the third refusal; the third blocks the ticket (PIP-018/S4).
+    expect(loadReport(worktreeOf(e.fx, 'TASK-101'), 'TASK-101')).toBeNull();
     const third = answer(await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: VALID })));
     expect(third.decision).toBeUndefined();
     expect(third.systemMessage).toContain('TASK-101 is blocked');
@@ -431,25 +512,44 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     expect(refused.reason).toContain('report refused (attempt 1 of 3)');
   }, 180_000);
 
-  it('INS-020/S10 A message that is no running stage\'s report is left alone', async () => {
+  it('INS-020/S10 A stop with no matching report or verifiable stage is left alone', async () => {
     const e = project('ins020-s10');
-    await startStage(e.fx, 'TASK-101');
-    const messages: [string, { last_assistant_message?: string; agent_transcript_path?: string }][] = [
-      ['no report block', { last_assistant_message: 'All done, the tests pass.' }],
-      ['another ticket', { last_assistant_message: implementerReport('TASK-103') }],
-      ['another role', { last_assistant_message: report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Looks right\nverdict: approve') }],
-      ['nothing readable', { agent_transcript_path: join(e.scratch, 'no-such-transcript.jsonl') }],
+    const entry = await startStage(e.fx, 'TASK-101');
+    const path = taskPathOf(entry);
+    const prompt = taskPrompt(path);
+    const tied = transcriptFile(e.scratch, 'tied', prompt);
+    const claim = `I was TASK-101's implementer. ${prompt} The work is done.`;
+    const messages: [string, StopFields][] = [
+      ['unreadable', { last_assistant_message: claim, agent_transcript_path: join(e.scratch, 'no-such-transcript.jsonl') }],
+      ['wrong role in first record', { last_assistant_message: claim, agent_transcript_path: transcriptFile(e.scratch, 'wrong-role', prompt, undefined, { role: 'assistant', content: prompt }) }],
+      ['non-string first content', { last_assistant_message: claim, agent_transcript_path: transcriptFile(e.scratch, 'array-content', prompt, undefined, { role: 'user', content: [{ type: 'text', text: prompt }] }) }],
+      ['no exact task path', { last_assistant_message: claim, agent_transcript_path: transcriptFile(e.scratch, 'not-exact', taskPrompt(`${path}.bak`)) }],
+      ['relative task path', { last_assistant_message: claim, agent_transcript_path: transcriptFile(e.scratch, 'relative', taskPrompt(basename(path))) }],
+      ['missing agent ID', { last_assistant_message: claim, agent_transcript_path: tied, agent_id: undefined }],
+      ['report for another ticket', { last_assistant_message: implementerReport('TASK-103'), agent_transcript_path: tied }],
+      ['report for another role', {
+        last_assistant_message: report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Looks right\nverdict: approve'),
+        agent_transcript_path: tied,
+      }],
     ];
     for (const [what, fields] of messages) {
       expect(await hook(e.fx, 'subagent-stop', stop(e.fx, fields)), what).toEqual(SILENT);
+      expectUnrecorded(e.fx, 'TASK-101', 0);
     }
-    expect(wtTicket(e.fx, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+    expect(existsSync(askMark(e.fx, 'agent-1'))).toBe(false);
+
+    // The prompt text alone ties a forged first message to the stage, but cannot authorize a report.
+    const agent_id = 'unrelated-agent';
+    expect(existsSync(askMark(e.fx, agent_id))).toBe(false);
+    const forged = transcriptFile(e.scratch, 'forged', `Explore the repository. ${prompt}`);
+    const payload = stop(e.fx, { agent_id, last_assistant_message: 'Exploration finished.', agent_transcript_path: forged });
+    expectMissingReportAsk(await hook(e.fx, 'subagent-stop', payload));
+    expect(existsSync(askMark(e.fx, agent_id))).toBe(true);
+    expect(await hook(e.fx, 'subagent-stop', payload)).toEqual(SILENT);
+    expectUnrecorded(e.fx, 'TASK-101', 0);
     expect(e.fx.ticket('TASK-103')).toMatchObject({ status: 'open', stage: null, history: [] });
     expect(worktreeCount(e.fx, 'TASK-103')).toBe(0);
-    // Nothing was counted: the next refusal is the first.
-    e.mode('fail');
-    const refused = answer(await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: VALID })));
-    expect(refused.reason).toContain('report refused (attempt 1 of 3)');
+    expect(e.runs(), 'no stage or report check ran').toBe(0);
   }, 180_000);
 
   it('INS-020/S11 A stage recorded once is not recorded again', async () => {
@@ -530,21 +630,31 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
   }, 240_000);
 
   it('INS-020/S17 A handed-back report is recorded before the handback runs', async () => {
-    const e = project('ins020-s17');
-    await startStage(e.fx, 'TASK-101');
+    const e = project('ins020-s17', { only: ['TASK-101'] });
+    const entry = await startStage(e.fx, 'TASK-101');
+    const agent_transcript_path = transcriptFile(e.scratch, 'handed-back', taskPrompt(taskPathOf(entry)));
     const d = decided(await hook(e.fx, 'before-handback', handback(e.fx, VALID)));
     expect(d.decision).toBe('allow');
     const worktree = worktreeOf(e.fx, 'TASK-101');
     expect(e.fx.git('-C', worktree, 'branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
     expect(stageCommits(e.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
     expect(wtTicket(e.fx, 'TASK-101')).toMatchObject({ status: 'open', stage: null });
-    // The stop that follows records nothing more, whatever the final message holds.
-    expect(await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: 'Handed back my report.' }))).toEqual(SILENT);
-    const again = await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: VALID }));
+    const next = await e.fx.spec('', 'next', '--summary', '--format', 'json');
+    expect(next.code, next.stderr).toBe(0);
+    expect(JSON.parse(next.stdout)).toContainEqual(expect.objectContaining({ ticket: 'TASK-101', role: 'reviewer' }));
+    // Even a tied transcript does not send the subagent back once its stage was recorded.
+    const runs = e.runs();
+    const history = wtTicket(e.fx, 'TASK-101')?.history;
+    expect(await hook(e.fx, 'subagent-stop', stop(e.fx, { agent_transcript_path, last_assistant_message: 'Handed back my report.' }))).toEqual(SILENT);
+    expect(existsSync(askMark(e.fx, 'agent-1'))).toBe(false);
+    const again = await hook(e.fx, 'subagent-stop', stop(e.fx, { agent_transcript_path, last_assistant_message: VALID }));
     expect(again.code).toBe(0);
     expect(again.stdout === '' ? undefined : answer(again).decision).toBeUndefined();
     expect(recorded(e.fx, 'TASK-101')).toBe(1);
+    expect(wtTicket(e.fx, 'TASK-101')?.history).toHaveLength(1);
+    expect(wtTicket(e.fx, 'TASK-101')?.history).toEqual(history);
     expect(stageCommits(e.fx, 'TASK-101')).toHaveLength(1);
+    expect(e.runs()).toBe(runs);
   }, 180_000);
 
   it('INS-020/S18 A refused handback is denied with the problems', async () => {
@@ -631,32 +741,129 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     expect(recorded(e.fx, 'TASK-101')).toBe(1);
     expect(e.runs(), 'the report was not checked again').toBe(runs);
 
-    // Claude Code gives up on denied handbacks: the stop hook applies to the final message.
-    const giveUp = project('ins020-s21-stop');
-    await startStage(giveUp.fx, 'TASK-101');
-    giveUp.mode('noreport');
-    for (let i = 0; i < 3; i++) expect(decided(await hook(giveUp.fx, 'before-handback', handback(giveUp.fx, VALID))).decision).toBe('deny');
-    expect(await hook(giveUp.fx, 'subagent-stop', stop(giveUp.fx, { last_assistant_message: 'I could not hand back my report.' }))).toEqual(SILENT);
-    expect(wtTicket(giveUp.fx, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
-    giveUp.mode('pass');
-    expect(await hook(giveUp.fx, 'subagent-stop', stop(giveUp.fx, { last_assistant_message: VALID }))).toEqual(SILENT);
-    expect(stageCommits(giveUp.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+    expect(loadReportRefusals(worktreeOf(e.fx, 'TASK-101'), 'TASK-101', 'implementer')).toBe(0);
+    // Once Claude Code gives up on denied handbacks, the stop hook handles either kind of final message.
+    for (const withReport of [true, false]) {
+      const giveUp = project(`ins020-s21-stop-${withReport}`);
+      const entry = await startStage(giveUp.fx, 'TASK-101');
+      const agent_transcript_path = transcriptFile(giveUp.scratch, 'after-handback', taskPrompt(taskPathOf(entry)));
+      giveUp.mode('noreport');
+      for (let i = 0; i < 3; i++) expect(decided(await hook(giveUp.fx, 'before-handback', handback(giveUp.fx, VALID))).decision).toBe('deny');
+      giveUp.mode('pass');
+      const payload = stop(giveUp.fx, { agent_transcript_path, last_assistant_message: withReport ? VALID : 'I could not hand back my report.' });
+      const stopped = await hook(giveUp.fx, 'subagent-stop', payload);
+      if (withReport) {
+        expect(stopped).toEqual(SILENT);
+        expect(stageCommits(giveUp.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+      } else {
+        expectMissingReportAsk(stopped);
+        expect(existsSync(askMark(giveUp.fx, payload.agent_id))).toBe(true);
+        expect(await hook(giveUp.fx, 'subagent-stop', payload)).toEqual(SILENT);
+        expectUnrecorded(giveUp.fx, 'TASK-101', 0);
+        await expectRunningDenial(giveUp.fx, entry);
+      }
+    }
   }, 240_000);
 
-  it('INS-020/S22 A stage whose report hook failed is named on the next request', async () => {
+  it('INS-020/S22 A stage left unrecorded is named on the next request', async () => {
     const e = project('ins020-s22');
     const entry = await startStage(e.fx, 'TASK-101');
-    const before = wtTicket(e.fx, 'TASK-101');
-    const d = decided(await hook(e.fx, 'before-agent', agentCall(e.fx, request('TASK-101'))));
-    expect(d.decision).toBe('deny');
-    expect(d.reason).toContain(RUNNING);
-    expect(d.reason).toMatch(/not recorded/i);
-    expect(entry.advance.startsWith('.spec/bin/spec ticket advance TASK-101 --report-file '), entry.advance).toBe(true);
-    expect(d.reason).toContain(entry.advance);
-    expect(d.reason).toContain('.spec/bin/spec next TASK-101 --restart');
-    expect(wtTicket(e.fx, 'TASK-101')).toEqual(before);
+    const agent_transcript_path = transcriptFile(e.scratch, 'unrecorded', taskPrompt(taskPathOf(entry)));
+    const payload = stop(e.fx, { agent_transcript_path, last_assistant_message: 'Work complete.' });
+    const first = await hook(e.fx, 'subagent-stop', payload);
+    expect(await hook(e.fx, 'subagent-stop', payload)).toEqual(SILENT);
+    expectUnrecorded(e.fx, 'TASK-101', 0);
+
+    const before = readFileSync(stageRecord(e.fx, 'TASK-101'), 'utf8');
+    await expectRunningDenial(e.fx, entry);
+    expectUnrecorded(e.fx, 'TASK-101', 0);
+    expect(readFileSync(stageRecord(e.fx, 'TASK-101'), 'utf8')).toBe(before);
     expect(worktreeCount(e.fx, 'TASK-101')).toBe(1);
+    expectMissingReportAsk(first);
   }, 120_000);
+
+  it('INS-020/S28 A known stage subagent is asked once for its missing report', async () => {
+    const e = project('ins020-s28', { only: ['TASK-101', 'TASK-103'] });
+    const first = await startStage(e.fx, 'TASK-101');
+    const other = await startStage(e.fx, 'TASK-103');
+    writeFileSync(reportPathOf(first), implementerReport(first.ticket, 'Saved report, not the final message'));
+    writeFileSync(reportPathOf(other), implementerReport(other.ticket));
+
+    const missing = (entry: Entry, agent_id: string) => ({
+      agent_id,
+      agent_transcript_path: transcriptFile(e.scratch, agent_id, taskPrompt(taskPathOf(entry))),
+    });
+    const a = missing(first, 'stop-a');
+    const b = missing(other, 'stop-b');
+    expect(existsSync(askMark(e.fx, a.agent_id))).toBe(false);
+    expect(existsSync(askMark(e.fx, b.agent_id))).toBe(false);
+
+    // The other stage already has a refusal; missing reports neither use nor reset the budget.
+    e.mode('fail');
+    const refused = decided(await hook(e.fx, 'before-handback', handback(e.fx, implementerReport(other.ticket))));
+    expect(refused.decision).toBe('deny');
+    expect(refused.reason).toContain('report refused (attempt 1 of 3)');
+    expectUnrecorded(e.fx, other.ticket, 1);
+    e.mode('pass');
+    const runs = e.runs();
+
+    // Race separate hook processes from the main checkout and the ticket worktree.
+    // The transcript has no final assistant text and neither payload supplies one.
+    const race = await Promise.all([e.fx.repo, first.worktree].map((cwd) =>
+      spawnCliAt(cwd, JSON.stringify(stop(e.fx, { ...a, cwd })), 'hook', 'claude-code', 'subagent-stop')));
+    expect(race.filter((out) => out.stdout !== ''), 'only one hook asks for the missing report').toHaveLength(1);
+    for (const out of race) {
+      if (out.stdout === '') expect(out).toEqual(SILENT);
+      else expectMissingReportAsk(out);
+    }
+    expect(existsSync(askMark(e.fx, a.agent_id))).toBe(true);
+    expectUnrecorded(e.fx, first.ticket, 0);
+
+    const otherStop = stop(e.fx, { ...b, cwd: other.worktree, stop_hook_active: true, last_assistant_message: 'Work complete.' });
+    expectMissingReportAsk(await spawnCliAt(other.worktree, JSON.stringify(otherStop), 'hook', 'claude-code', 'subagent-stop'));
+    expect(existsSync(askMark(e.fx, b.agent_id))).toBe(true);
+    expectUnrecorded(e.fx, other.ticket, 1);
+
+    // A repeat from the main checkout uses the same mark even with stop_hook_active false.
+    expect(await hook(e.fx, 'subagent-stop', stop(e.fx, { ...b, last_assistant_message: 'Still no report.' }))).toEqual(SILENT);
+    expectUnrecorded(e.fx, other.ticket, 1);
+    await expectRunningDenial(e.fx, other);
+
+    // Occupy the mark directory with a regular file, so an unmarked ID's file can't be opened or created.
+    const marks = markDir(e.fx);
+    const savedMarks = `${marks}-saved`;
+    renameSync(marks, savedMarks);
+    try {
+      writeFileSync(marks, 'not a directory');
+      expect(await hook(e.fx, 'subagent-stop', stop(e.fx, missing(other, 'stop-c')))).toEqual(SILENT);
+      expectUnrecorded(e.fx, other.ticket, 1);
+      await expectRunningDenial(e.fx, other);
+    } finally {
+      rmSync(marks);
+      renameSync(savedMarks, marks);
+    }
+    expect(e.runs(), 'the saved reports were never checked').toBe(runs);
+
+    // The retry mark only affects missing reports. A report in the final message gets normal intake.
+    const final = stop(e.fx, { ...a, last_assistant_message: VALID });
+    e.mode('noreport');
+    const unchecked = answer(await hook(e.fx, 'subagent-stop', final));
+    expect(unchecked.decision).toBe('block');
+    expect(unchecked.reason).toMatch(/^the check could not run: /);
+    expectUnrecorded(e.fx, first.ticket, 0);
+    e.mode('fail');
+    const bad = answer(await hook(e.fx, 'subagent-stop', final));
+    expect(bad.decision).toBe('block');
+    expect(bad.reason).toContain('report refused (attempt 1 of 3)');
+    expect(bad.reason).toContain(FAILING);
+    expectUnrecorded(e.fx, first.ticket, 1);
+    e.mode('pass');
+    expect(await hook(e.fx, 'subagent-stop', final)).toEqual(SILENT);
+    expect(stageCommits(e.fx, first.ticket)).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+    expect(wtTicket(e.fx, first.ticket)).toMatchObject({
+      status: 'open', stage: null, history: [{ role: 'implementer', result: 'done' }],
+    });
+  }, 240_000);
 
   it('INS-020/S23 A subagent that receives a bare stage request changes nothing', async () => {
     const e = project('ins020-s23');

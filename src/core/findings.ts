@@ -38,6 +38,8 @@ export const RULES = {
   L035: 'id-reuse',
   L036: 'legacy-generated-globs',
   L037: 'unreadable-entry',
+  L038: 'moved-unit',
+  L039: 'inline-ticket-history',
 } as const;
 
 export type RuleId = keyof typeof RULES;

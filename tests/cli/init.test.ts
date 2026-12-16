@@ -7,6 +7,7 @@ import { run } from '../../src/cli/run';
 import { expandRole, parseRoleFile } from '../../src/core/roles';
 import { ASSETS } from '../../src/generated/assets';
 import { buildForTests, REPO, tempDir } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 let dir = '';
 const made: string[] = [];
@@ -54,7 +55,7 @@ describe('spec init', () => {
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('/spec:feature');
     expect(JSON.parse(readFileSync(join(dir, 'spec/config.json'), 'utf8'))).toMatchObject({ name: 'shop' });
     expect(existsSync(join(dir, '.claude/agents'))).toBe(false);
-    const lint = spawnSync(join(dir, CLI, 'spec'), ['lint', '--ci'], { cwd: dir, encoding: 'utf8' });
+    const lint = spawnSync(join(dir, CLI, 'spec'), ['lint', '--ci'], { env: testGitEnv(), cwd: dir, encoding: 'utf8' });
     expect(lint.status, lint.stdout + lint.stderr).toBe(0);
   });
 

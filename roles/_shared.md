@@ -7,7 +7,10 @@ Rules for every role:
 - Change files only with your edit tools, never through the shell: no output redirection, heredoc, tee, sed -i or perl -pi into a file. Shell writes skip spec's checks and leave no diff in the session.
 - Question rule: if the answer could change behaviour, or there is no safe default, stop and report a blocker that cites the IDs involved: the exact contract or member that lacks what the work needs (for example `conversation.Message.meta`), and the scenarios or features it affects. Otherwise apply the most reversible default, carry on, and report it under `assumed`.
 - When you are blocked, leave your changes where they are: `spec ticket advance` keeps them for the next run of your stage. Never revert or stash them yourself.
-- Before you finish, save your final report to the report file the Working folder block names (the one file outside the worktree you may write), then run `spec check-report {role} <ticket ID>` with that file as its standard input until it prints "report ok", fixing what it reports and saving again each time (run it in the background or with a long timeout if the shell limits how long a command may run), and then end your final message with the report block.
+- Name only skills and tools the repository ships; never read the operator's home (including `~/.claude`, `~/.codex` and `~/.astro`) or plugins outside the repository.
+- Save your final report to the report file the Working folder block names (the one file outside the worktree you may write), then run `spec check-report {role} <ticket ID>` with that file as its standard input.
+- Tester, implementer and reviewer: run the check at most once and fix reported problems without rerunning; recording checks the report again, including through the stop hook.
+- Only the spec-writer and spec review may repeat the check until it prints "report ok".
 - End your final message with exactly one report block, in this form:
 
 ```report
@@ -20,5 +23,5 @@ changed: []           # {changed}
 assumed: []           # { question: <ID>#Q<n>, value: <default> } or { new: "<question>", value: <default> }
 blockers: []          # blocked only: {blockers}
 verdict: null         # reviewer and spec-review only: approve | changes
-findings: []          # reviewer and spec-review only: { cites: [<IDs>], text: "<finding>" }
+findings: []          # reviewer and spec-review only: { cites: [<IDs>], text: "<finding>", class: C1 }
 ```

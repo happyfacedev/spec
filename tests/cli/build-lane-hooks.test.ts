@@ -66,7 +66,8 @@ describe('INS-020/S24 A build stage goes through the same hooks', () => {
     const updated = jsonOf(allowed)?.hookSpecificOutput?.updatedInput ?? {};
     expect(updated).toMatchObject({ description: 'PROP-215 implementer', model: 'sonnet' });
     expect(String(updated['prompt'])).toContain('Type proposal, build lane: ');
-    expect(String(updated['prompt'])).toMatch(/^mutations: \[\]/m);
+    // PIP-017/S22, R19: mutations: follows changed:, with one example for each scenario that still needs one.
+    expect(String(updated['prompt'])).toMatch(/^changed:.*\nmutations:.*\n {2}- \{ scenario: PRV-001\/S4, wrong: /m);
   }, 300_000);
 
   it('INS-020/S24 a valid done report is recorded with its proof run, and the reviewer is next', async () => {

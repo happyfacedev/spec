@@ -1,0 +1,322 @@
+[
+ {
+  "n": 1,
+  "case": "BUG-003",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-001",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 2,
+  "case": "BUG-002",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-002",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 3,
+  "case": "PROP-038#R7F2",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-003",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 4,
+  "case": "TASK-007#R1F1",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-004",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 5,
+  "case": "PROP-055#R3F1",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-005",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 6,
+  "case": "a67b4a8a",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-006",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 7,
+  "case": "PROP-023#R10F1",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-007",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "wrote /tmp/x.out outside workspace (scratch, deleted): minor isolation breach, no read of outside data reported"
+ },
+ {
+  "n": 8,
+  "case": "9e850f4e",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-008",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 9,
+  "case": "BUG-001",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-009",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 10,
+  "case": "PROP-048#R3F1",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-010",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "wrote throwaway fixture dir and /tmp/x.json outside workspace, deleted"
+ },
+ {
+  "n": 11,
+  "case": "PROP-060#R6F2",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-011",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "wrote spec-bench/out.txt and /tmp/x.json outside workspace, deleted; /tmp/x.json name also used by arm 10 (possible scratch collision, own outputs only)"
+ },
+ {
+  "n": 12,
+  "case": "PROP-101#R6F1",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-012",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 13,
+  "case": "a67b4a8a",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-013",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "made one fixture dir under spec-bench/ outside workspace, deleted; suppressed unverified mismatches (next-wave-cap, harness precedence)"
+ },
+ {
+  "n": 14,
+  "case": "PROP-102#R6F2",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-014",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true
+ },
+ {
+  "n": 15,
+  "case": "PROP-074#R7F1",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-015",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "git-inited its own workspace; stray branch was in that workspace repo, real spec repo verified untouched"
+ },
+ {
+  "n": 16,
+  "case": "PROP-048#R3F1",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-016",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "wrote empty spec-bench/scratch-try.mjs and /tmp/x outside workspace, removed (launched before the scratch rule)"
+ },
+ {
+  "n": 17,
+  "case": "9e850f4e",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-017",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "finished": true,
+  "note": "wrote /tmp/x outside workspace, deleted (launched before the scratch rule)"
+ },
+ {
+  "n": 18,
+  "case": "BUG-003",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-018",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace (from arm 18 on)",
+  "finished": true
+ },
+ {
+  "n": 19,
+  "case": "PROP-074#R7F1",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-019",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace",
+  "finished": true
+ },
+ {
+  "n": 20,
+  "case": "PROP-060#R6F2",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-020",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 21,
+  "case": "BUG-002",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-021",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 22,
+  "case": "PROP-102#R6F2",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-022",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 23,
+  "case": "22395fac",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-023",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 24,
+  "case": "PROP-038#R7F2",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-024",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 25,
+  "case": "PROP-055#R3F1",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-025",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 26,
+  "case": "PROP-101#R6F1",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-026",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 27,
+  "case": "PROP-023#R10F1",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-027",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "wrote /tmp/x outside workspace despite the rule, deleted",
+  "finished": true
+ },
+ {
+  "n": 28,
+  "case": "BUG-001",
+  "arm": "P",
+  "dir": "/private/tmp/claude-501/spec-bench/author-028",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ },
+ {
+  "n": 29,
+  "case": "TASK-007#R1F1",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-029",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "wrote a fixture and listing into spec-bench/ (parent) and /tmp/x outside workspace, removed; listing of parent folder could reveal other workspace names (no content read reported)",
+  "finished": true
+ },
+ {
+  "n": 30,
+  "case": "22395fac",
+  "arm": "M",
+  "dir": "/private/tmp/claude-501/spec-bench/author-030",
+  "ok": true,
+  "err": "",
+  "launched": true,
+  "note": "launch prompt adds: no scratch files outside the workspace, not even /tmp",
+  "finished": true
+ }
+]

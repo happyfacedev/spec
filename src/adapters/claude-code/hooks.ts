@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { Finding } from '../../core/findings';
 import { PATTERNS } from '../../core/ids';
+import { hasReportBlock } from '../../core/report';
 
 export const HOOK_EVENTS = ['session-start', 'before-edit', 'after-edit', 'before-agent', 'before-handback', 'subagent-start', 'subagent-stop'] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
@@ -170,13 +171,16 @@ export interface StageOps {
   record(message: string): Promise<Recorded>;
   /** A subagent transcript's text, or null when it cannot be read. */
   readTranscript(path: string): string | null;
+  /** Whether this first user message ties the run to a live stage and this hook created its one-shot mark. */
+  markMissingReport(agentId: string, firstUserMessage: string): boolean;
   /** The one line of context every subagent gets (INS-020/R20). */
   subagentContext(): string;
 }
 
 const AgentCall = z.object({ tool_name: z.string(), tool_input: z.record(z.string(), z.unknown()) }).loose();
 const HandbackCall = z.object({ tool_name: z.literal('SubagentHandback'), tool_input: z.object({ message: z.unknown().optional() }).loose() }).loose();
-const SubagentStop = z.object({ last_assistant_message: z.unknown().optional(), agent_transcript_path: z.unknown().optional() }).loose();
+const SubagentStop = z.object({ last_assistant_message: z.unknown().optional(), agent_transcript_path: z.unknown().optional(), agent_id: z.unknown().optional() }).loose();
+const UserMessage = z.object({ role: z.literal('user'), content: z.string() });
 
 /**
  * The ticket an Agent or Task call asks for: its prompt, trimmed, is exactly `spec:` and a ticket ID (INS-020/R1).
@@ -228,6 +232,23 @@ export function lastAssistantText(jsonl: string): string | null {
     if (text.trim() !== '') last = text;
   }
   return last;
+}
+
+/** A malformed record before the tie, including a malformed first user record, is not evidence to ask. */
+function firstUserMessage(jsonl: string): string | null {
+  for (const line of jsonl.split('\n')) {
+    if (line.trim() === '') continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    if (value === null || typeof value !== 'object' || !('type' in value) || value.type !== 'user') continue;
+    const message = UserMessage.safeParse('message' in value ? value.message : undefined);
+    return message.success ? message.data.content : null;
+  }
+  return null;
 }
 
 const allow = (extra: Record<string, unknown> = {}, systemMessage?: string): HookResult =>
@@ -293,12 +314,24 @@ async function beforeHandback(input: unknown, ops: StageOps): Promise<HookResult
 async function subagentStop(input: unknown, ops: StageOps): Promise<HookResult> {
   const p = SubagentStop.safeParse(input);
   if (!p.success) return nothing;
-  let message = typeof p.data.last_assistant_message === 'string' ? p.data.last_assistant_message : '';
-  if (message.trim() === '' && typeof p.data.agent_transcript_path === 'string') {
-    const jsonl = ops.readTranscript(p.data.agent_transcript_path);
+  const { agent_id: agentId, agent_transcript_path: path, last_assistant_message: final } = p.data;
+  let transcript: string | null | undefined;
+  const readTranscript = () => {
+    if (transcript === undefined) transcript = typeof path === 'string' ? ops.readTranscript(path) : null;
+    return transcript;
+  };
+  let message = typeof final === 'string' ? final : '';
+  if (message.trim() === '') {
+    const jsonl = readTranscript();
     message = jsonl === null ? '' : lastAssistantText(jsonl) ?? '';
   }
-  if (message.trim() === '') return nothing;
+  if (!hasReportBlock(message)) {
+    if (typeof agentId !== 'string' || agentId === '' || /[^A-Za-z0-9_-]/.test(agentId) || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(agentId)) return nothing;
+    const jsonl = readTranscript();
+    const first = jsonl === null ? null : firstUserMessage(jsonl);
+    if (first === null || !ops.markMissingReport(agentId, first)) return nothing;
+    return out({ decision: 'block', reason: 'End with your report block in the final message. Saving the report file alone does not record the stage.' });
+  }
   const r = await recordSafely(message, ops);
   switch (r.kind) {
     case 'none':

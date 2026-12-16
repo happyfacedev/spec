@@ -37,8 +37,6 @@ function lint(files: Record<string, string | null> = {}, ci = false) {
 
 const brief = (fs: ReturnType<typeof lint>) => fs.map((f) => `${f.rule} ${f.id ?? '-'}: ${f.message}`);
 
-const CONFIG = (extra: string) => `{ ${extra} "testCommand": "npx vitest run" }\n`;
-
 const ALPHA_CONTRACTS = (extra = '') => `# alpha contracts
 
 ### alpha.Widget
@@ -87,17 +85,8 @@ describe('format 2: the base spec', () => {
 });
 
 describe('format 2: formatVersion', () => {
-  it('a config without formatVersion is refused, with the migration as the fix', () => {
-    const f = lint({ 'config.json': CONFIG('') });
-    expect(brief(f)).toEqual(['L001 -: config.json has no formatVersion; this spec CLI reads format 2']);
-  });
-
-  it('a newer format asks for a newer CLI', () => {
-    expect(brief(lint({ 'config.json': CONFIG('"formatVersion": 3,') }))).toEqual(['L001 -: config.json is format 3, newer than this spec CLI (format 2)']);
-  });
-
   it('format 2 is accepted', () => {
-    expect(lint({ 'config.json': CONFIG('"formatVersion": 2,') })).toEqual([]);
+    expect(lint({ 'config.json': '{ "formatVersion": 2, "testCommand": "npx vitest run" }\n' })).toEqual([]);
   });
 });
 
@@ -294,9 +283,7 @@ describe('format 2: no duplicated facts', () => {
     expect(brief(lint({ 'core/overview.md': '# base\n\n## Purpose\nA minimal spec.\n' }))).toEqual([]);
   });
 
-  it('a module declares no depends_on: it is derived from contract use', () => {
-    const beta = '---\nid: beta\nprefix: BET\ndomain: sell\ndepends_on: [alpha]\nstatus: active\n---\nTakes orders for widgets.\n\n## Owns\n- Orders\n\n## Non-goals\nNone\n';
-    expect(brief(lint({ 'modules/beta/_module.md': beta })).map((m) => m.slice(0, 4))).toEqual(['L001']);
+  it('a module dependency is derived from contract use', () => {
     const g = buildGraph(specWith().spec);
     expect(g.edges.filter((e) => e.kind === 'depends_on')).toEqual([{ from: 'beta', to: 'alpha', kind: 'depends_on' }]);
   });

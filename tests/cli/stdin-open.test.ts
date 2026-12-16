@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { REPO, gitFixture, tempDir, trackChild } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const TSX = join(REPO, 'node_modules/tsx/dist/cli.mjs');
 const MAIN = join(REPO, 'src/cli/main.ts');
@@ -21,7 +22,7 @@ async function runWithOpenStdin(fx: ReturnType<typeof gitFixture>, ...argv: stri
   const child = trackChild(
     spawn(process.execPath, [TSX, MAIN, ...argv, '--root', join(fx.repo, 'spec')], {
       cwd: fx.repo,
-      env,
+      env: testGitEnv(env),
       stdio: ['pipe', 'pipe', 'pipe'],
     }),
   );

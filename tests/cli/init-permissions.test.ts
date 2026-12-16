@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { REPO, tempDir } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const repos: string[] = [];
 afterAll(() => {
@@ -21,11 +22,11 @@ function gitProject(prefix: string, manifest: string, settings: unknown, folder 
     : '[project]\nname = "example"\n');
   mkdirSync(join(repo, '.claude'), { recursive: true });
   writeFileSync(join(repo, '.claude/settings.json'), JSON.stringify(settings, null, 2) + '\n');
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
-  execFileSync('git', ['add', '-A'], { cwd: repo });
-  execFileSync('git', ['commit', '-q', '-m', 'baseline'], { cwd: repo });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { env: testGitEnv(), cwd: repo });
+  execFileSync('git', ['config', 'user.name', 'Test'], { env: testGitEnv(), cwd: repo });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { env: testGitEnv(), cwd: repo });
+  execFileSync('git', ['add', '-A'], { env: testGitEnv(), cwd: repo });
+  execFileSync('git', ['commit', '-q', '-m', 'baseline'], { env: testGitEnv(), cwd: repo });
   return repo;
 }
 
@@ -105,7 +106,7 @@ describe('INS-003 worktree and stack permissions', () => {
     expect(initialized.code, initialized.stderr).toBe(0);
     expect(readFileSync(join(repo, '.claude/settings.json'), 'utf8')).toBe(before);
     expect(readSettings(repo).permissions.additionalDirectories).toEqual(['../shop.worktrees']);
-    const status = execFileSync('git', ['status', '--porcelain', '--', '.claude/settings.json'], { cwd: repo, encoding: 'utf8' });
+    const status = execFileSync('git', ['status', '--porcelain', '--', '.claude/settings.json'], { env: testGitEnv(), cwd: repo, encoding: 'utf8' });
     expect(status).toBe('');
     expect(readLocal(repo).permissions.additionalDirectories).toEqual(['../shop-2.worktrees']);
   });

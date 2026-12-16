@@ -2,6 +2,7 @@
 //   npx tsx evals/record/record-hooks.ts [--model claude-haiku-5-5] [--keep]
 // Runs in a throwaway copy of chat-mini. Bash is limited to the bundled CLI and read-only git, and
 // edits use acceptEdits, so the session can change nothing outside the copy.
+import { gitEnvironment } from '../../src/io/git-environment';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const OUT = join(REPO, 'evals/record/out', new Date().toISOString().replace(/[:.
 const SPEC = '.claude/skills/chat-spec/scripts/spec';
 
 // stdin is closed at once: headless Claude Code otherwise waits for piped input.
-const sh = (cwd: string, cmd: string, args: string[], timeout = 120_000) => spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout, input: '', maxBuffer: 256 * 1024 * 1024 });
+const sh = (cwd: string, cmd: string, args: string[], timeout = 120_000) => spawnSync(cmd, args, { cwd, env: gitEnvironment('target'), encoding: 'utf8', timeout, input: '', maxBuffer: 256 * 1024 * 1024 });
 
 // 1. A throwaway project with the skill installed and the bundle copied in.
 sh(REPO, process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts']);

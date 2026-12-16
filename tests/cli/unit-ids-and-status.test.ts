@@ -67,9 +67,15 @@ describe('FMT-003: Recognise a unit by the shape of its ID', () => {
   });
 
   it('FMT-003/S2 Scenarios and rules are numbered inside their feature', async () => {
-    const p = project();
+    const p = project((q) => {
+      q.edit(ALP, (t) => t.replace('## Rules', '### S2: Retired scenario\nGiven an old widget\nWhen it moves\nThen it remains addressable\n\n## Rules')
+        .replace('- R1:', '- R2: Retired rule\n- R1:'));
+      q.edit(ALP, (t) => t.replace('status: active', 'status: active\nretired: [S2, R2]\nmoved: {S2: BET-001/S1, R2: BET-001/R1}'));
+    });
     expect((await show(p, 'ALP-001/S1')).type).toBe('scenario');
     expect((await show(p, 'ALP-001/R1')).type).toBe('rule');
+    expect((await show(p, 'ALP-001/S2'))).toMatchObject({ type: 'scenario', status: 'removed' });
+    expect((await show(p, 'ALP-001/R2'))).toMatchObject({ type: 'rule', status: 'removed' });
   });
 
   it('FMT-003/S3 Contracts and members', async () => {
@@ -185,5 +191,46 @@ describe('FMT-004: Give every unit a status and keep removed IDs', () => {
     await p.cli('build');
     const graph = JSON.parse(p.read('_generated/graph.json')) as { edges: { from: string; to: string; kind: string }[] };
     expect(graph.edges).toContainEqual({ from: 'INV-002', to: 'INV-003', kind: 'superseded_by' });
+  });
+});
+
+describe('FMT-010: Record decisions', () => {
+  const adr = 'decisions/ADR-001-widgets-have-sizes.md';
+
+  it('FMT-010/S1 An accepted decision is active', async () => {
+    const out = await project().cli('show', 'ADR-001', '--format', 'json');
+    expect(out.code, out.stderr).toBe(0);
+    expect(JSON.parse(out.stdout)).toMatchObject({ type: 'decision', status: 'active' });
+  });
+
+  it('FMT-010/S2 A superseded decision is removed', async () => {
+    const p = project((q) => {
+      q.edit(adr, (source) => source.replace('status: accepted', 'status: superseded'));
+    });
+    const out = await p.cli('show', 'ADR-001', '--format', 'json');
+    expect(out.code, out.stderr).toBe(0);
+    expect(JSON.parse(out.stdout)).toMatchObject({ status: 'removed' });
+  });
+
+  it('FMT-010/S3 Supersedes takes one ID or a list', async () => {
+    const p = project((q) => {
+      const decision = (id: string, supersedes: string) => q.read(adr)
+        .replace('id: ADR-001', `id: ${id}`)
+        .replace('supersedes: []', `supersedes: ${supersedes}`);
+      q.write('decisions/ADR-002-second.md', decision('ADR-002', 'ADR-001'));
+      q.write('decisions/ADR-003-third.md', decision('ADR-003', '[ADR-001, ADR-002]'));
+    });
+    const out = await p.cli('build');
+    expect(out.code, out.stderr).toBe(0);
+    const graph = JSON.parse(p.read('_generated/graph.json')) as { edges: { from: string; to: string; kind: string }[] };
+    expect(graph.edges).toContainEqual({ from: 'ADR-002', to: 'ADR-001', kind: 'supersedes' });
+    expect(graph.edges).toContainEqual({ from: 'ADR-003', to: 'ADR-001', kind: 'supersedes' });
+    expect(graph.edges).toContainEqual({ from: 'ADR-003', to: 'ADR-002', kind: 'supersedes' });
+  });
+
+  it('FMT-010/S4 A feature links the decisions behind it', async () => {
+    const out = await project().cli('show', 'ADR-001');
+    expect(out.code, out.stderr).toBe(0);
+    expect(out.stdout).toMatch(/^Used by:\n(?:- [^\n]+\n)*- ALP-001 decisions — Make a widget$/m);
   });
 });

@@ -49,7 +49,7 @@ Given the base spec with "formatVersion": 3 in "config.json"
 When the developer runs lint.Lint
 Then cli.CommandResult.stdout is these three lines (R2):
 | line |
-| "config.json:1 error L001: config.json is format 3, newer than this spec CLI (format 2)" |
+| "config.json:1 error L001: config.json is format 4, newer than this spec CLI (format 3)" |
 | "  fix: update the spec CLI" |
 | "1 error, 0 warnings" |
 And cli.CommandResult.exitCode is 1 (R1)
@@ -101,6 +101,16 @@ Then lint.Report.findings is one "L001" error on line 10 with message "unknown f
 Given the base spec where "core/overview.md" also holds a "## Modules" list naming "alpha" and "gamma"
 When the developer runs lint.Lint
 Then cli.CommandResult.stdout is "lint clean" and a newline, and no finding has rule "L015" (R4)
+
+### S11: An active decision's citations count as references
+Given the spec of FMT-008/S18
+When the developer runs lint.Lint with "--format json"
+Then lint.Report.findings has no "L012" warning for either "beta.Refunded" or "INV-099" (FMT-008/R8)
+
+### S12: A superseded decision's citations do not count as references
+Given the spec of FMT-008/S18 with "status: superseded" on "ADR-099", so the decision is removed
+When the developer runs lint.Lint with "--format json"
+Then lint.Report.findings has an "L012" warning for each of "beta.Refunded" and "INV-099" that nothing references it (FMT-008/R8)
 
 ## Rules
 - R1: spec lint exits 1 when any finding is an error, and 0 when there are none, whatever the warnings

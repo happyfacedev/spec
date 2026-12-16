@@ -8,6 +8,7 @@ import type { Finding } from '../../src/core/findings';
 import type { Ticket } from '../../src/core/model';
 import { APPROVAL_GAP_WORDS, type StageContext, approvalGap, checkReport, extractReport } from '../../src/core/report';
 import { ROLES, type Report } from '../../src/core/schemas';
+import { unmarkedChanges } from '../../src/core/stubs';
 import type { TestRun } from '../../src/core/test-report';
 import { loadFixture, ticketOf } from '../helpers';
 
@@ -28,6 +29,7 @@ const Case = z.strictObject({
   stubs_left: z.array(z.string()).default([]),
   message: z.string(),
   expect: z.array(z.string()),
+  allows_extra_problems: z.boolean().default(false),
 });
 const corpus = z.array(Case).parse(parse(readFileSync(join(import.meta.dirname, 'report-corpus.yaml'), 'utf8')));
 
@@ -74,10 +76,14 @@ describe('check-report corpus', () => {
         stubsLeft: c.stubs_left,
       };
       const r = checkReport(c.message, ctx);
-      expect(r.problems.length, r.problems.join('\n')).toBe(c.expect.length);
-      c.expect.forEach((want, i) => {
-        expect(r.problems[i]).toContain(want);
-      });
+      if (c.allows_extra_problems) {
+        expect(r.problems).toEqual(expect.arrayContaining(c.expect.map((want) => expect.stringContaining(want) as unknown)));
+      } else {
+        expect(r.problems.length, r.problems.join('\n')).toBe(c.expect.length);
+        c.expect.forEach((want, i) => {
+          expect(r.problems[i]).toContain(want);
+        });
+      }
       expect(r.ok).toBe(c.expect.length === 0);
     });
   }
@@ -140,7 +146,92 @@ describe('PIP-004/S18 the approval tripwire', () => {
     }
   });
 
+  it('PIP-004/S18 (R5) the words match whole words: "does nothing" and "dismissing" are not gaps', () => {
+    expect(approvalGap(approval('the retry does nothing wrong; dismissing the idea', ['TODOs and missingness stay out']))).toBeNull();
+    for (const [text, word] of [['Nothing is missing.', 'missing'], ['it (does not) hold', 'does not'], ['it doesn\'t hold', "doesn't"], ['Not implemented', 'not implemented'], ['a TODO: x', 'TODO'], ['todo', 'TODO']] as const) {
+      expect(approvalGap(approval(text))).toBe(word);
+    }
+    expect(approvalGap(approval('x', ['it does nothing', 'but it does not']))).toBe('does not');
+  });
+
+  it('PIP-004/S29 (R5) a Follow-up finding is exempt after leading whitespace, and only at the start', () => {
+    expect(approvalGap(approval('Clean', ['  Follow-up: the retry path is missing']))).toBeNull();
+    expect(approvalGap(approval('Clean', ['\n\tFollow-up: TODO']))).toBeNull();
+    expect(approvalGap(approval('Clean', ['Note: Follow-up: the retry path is missing']))).toBe('missing');
+    expect(approvalGap(approval('Clean', ['follow-up: the retry path is missing']))).toBe('missing');
+  });
+
   it('PIP-004/S18 an approval that names no gap passes', () => {
     expect(approvalGap(approval('Every checklist item holds; behaviour unchanged'))).toBeNull();
+  });
+});
+
+describe('PIP-006/S13 blank lines are not changes', () => {
+  const at = (removed: string[], added: string[]) => unmarkedChanges([{ path: 'src/a.ts', hunks: [{ removed, added }] }]);
+
+  it('PIP-006/S13 (R6) a hunk of only blank lines needs no SPEC-STUB line', () => {
+    expect(at([], ['', '  '])).toEqual([]);
+    expect(at([], [])).toEqual([]);
+  });
+
+  it('PIP-006/S13 (R6) a hunk that removes a line, or adds anything else, still needs one', () => {
+    expect(at(['x'], [''])).toEqual([{ path: 'src/a.ts', line: '(removed) x' }]);
+    expect(at([], ['', 'int f() => 1;'])).toEqual([{ path: 'src/a.ts', line: 'int f() => 1;' }]);
+    expect(at([], ['', '// SPEC-STUB'])).toEqual([]);
+  });
+});
+
+describe('PIP-004/S10 a glossary term as a cited ID', () => {
+  const check = (cite: string, terms: string[]) => {
+    const t = inStage('TASK-102', 'implementer');
+    const ctx: StageContext = {
+      spec: { ...fx.spec, terms: [...fx.spec.terms, ...fx.spec.terms.slice(0, 1).flatMap((base) => terms.map((term) => ({ ...base, term })))] },
+      index: fx.index, ticket: t, role: 'implementer', changedPaths: [], specPrefix: 'spec', ticketsPrefix: 'tickets', codeGlobs: ['src/**'], testGlobs: ['tests/**'],
+      protectedGlobs: [], lint: [], tests: null, newScenarios: [], removed: [], unretired: [], specChanged: [], codeChanges: [], stubsLeft: [],
+    };
+    const message = `\`\`\`report\nrole: implementer\nticket: TASK-102\nresult: blocked\nsummary: x\nblockers: [{ text: t, cites: [${JSON.stringify(cite)}] }]\n\`\`\``;
+    return checkReport(message, ctx).problems;
+  };
+
+  it('PIP-004/S10 (R3) a term spelled as an ID is a unit to cite, and any other term is not an ID', () => {
+    expect(check('tombstone', [])).toEqual(['a blocker cites tombstone, which does not exist']);
+    expect(check('tombstone', ['tombstone'])).toEqual([]);
+    expect(check('Rate limit', ['Rate limit'])).toEqual(['report blockers.0: not a valid ID']);
+    expect(check('Message', ['Message'])).toEqual(['report blockers.0: not a valid ID']);
+  });
+});
+
+describe('PIP-005/S16 a spec root or tickets folder at the project root', () => {
+  const check = (id: string, role: 'spec-writer' | 'reviewer', paths: string[], specGlobs: string[]) => {
+    const t = inStage(id, role);
+    const ctx: StageContext = {
+      spec: fx.spec, index: fx.index, ticket: t, role, changedPaths: paths, specPrefix: '', specGlobs, ticketsPrefix: '', codeGlobs: ['src/**'], testGlobs: ['tests/**'],
+      protectedGlobs: [], lint: [], tests: null, newScenarios: [], removed: [], unretired: [], specChanged: [], codeChanges: [], stubsLeft: [],
+    };
+    const verdict = role === 'reviewer' ? '\nverdict: approve' : '';
+    return checkReport(`\`\`\`report\nrole: ${role}\nticket: ${id}\nresult: done\nsummary: x${verdict}\n\`\`\``, ctx).problems.filter((p) => p.includes('revert'));
+  };
+
+  it('PIP-005/S16 (R6) no path is a spec file or a ticket file unless specGlobs names it', () => {
+    expect(check('PROP-201', 'spec-writer', ['modules/x.md', 'tickets/PROP-201.md'], [])).toEqual(['the spec-writer changes spec files only; revert modules/x.md, tickets/PROP-201.md']);
+    expect(check('PROP-201', 'reviewer', ['tickets/PROP-201.md'], [])).toEqual(['the reviewer edits no files; revert tickets/PROP-201.md']);
+    expect(check('PROP-201', 'spec-writer', ['modules/x.md', 'tickets/PROP-201.md'], ['modules/**', 'tickets/**'])).toEqual([]);
+  });
+});
+
+describe('PIP-005/S17 the implementer and files that are neither code, tests nor spec', () => {
+  const check = (protectedGlobs: string[], specGlobs: string[]) => {
+    const ctx: StageContext = {
+      spec: fx.spec, index: fx.index, ticket: inStage('TASK-101', 'implementer'), role: 'implementer', changedPaths: ['src/a.ts', 'docs/readme.md', 'Makefile'], specPrefix: 'spec', specGlobs,
+      ticketsPrefix: 'tickets', codeGlobs: ['src/**'], testGlobs: ['tests/**'], protectedGlobs, lint: [], tests: { exitCode: 0, tests: [], error: null }, newScenarios: [],
+      removed: [], unretired: [], specChanged: [], codeChanges: [], stubsLeft: [],
+    };
+    return checkReport('```report\nrole: implementer\nticket: TASK-101\nresult: done\nsummary: x\n```', ctx).problems.filter((p) => /docs\/readme|Makefile|src\/a\.ts/.test(p));
+  };
+
+  it('PIP-005/S17 (R7) a path outside code, tests and spec passes, unless it is protected or a spec glob', () => {
+    expect(check([], [])).toEqual([]);
+    expect(check(['docs/readme.md'], [])).toEqual(['protected files may not change: revert docs/readme.md']);
+    expect(check([], ['docs/readme.md'])).toEqual(['the implementer never changes spec files; revert docs/readme.md']);
   });
 });

@@ -1,7 +1,7 @@
 // What a ticket's branch changed in the spec: units added, changed or removed between two versions,
 // compared by ID and text. Test-first stages and briefs read it, so no role has to copy the list.
-import { classifyId, sortIds } from './ids';
-import type { Unit } from './model';
+import { classifyId, idOccurrences, parseContractRef, sortIds } from './ids';
+import type { Scenario, Unit } from './model';
 import { type UnitIndex, statusOf } from './units';
 
 export interface SpecDelta {
@@ -62,6 +62,38 @@ export function specDelta(base: string, before: UnitIndex, after: UnitIndex): Sp
     for (const r of old.retired) if (!now.retired.some((x) => x.id === r.id)) unretired.push(`${old.id}/${r.id}`);
   }
   return { base, added: sortIds(added), changed: sortIds(changed), removed: sortIds(removed), reworded: sortIds(reworded), unretired: sortIds(unretired) };
+}
+
+/** PIP-014/R7: a hint, not a claim that the steps have the same meaning. */
+export function wordingCandidates(delta: SpecDelta, before: UnitIndex, after: UnitIndex): string[] {
+  const values = (scenario: Scenario): string => {
+    const text = scenario.steps.map((step) => `${step.text}\n${step.attachment}`).join('\n');
+    const quotes = /"(?:\\.|[^"\\])*"|(?<!\p{L})'(?:\\.|[^'\\])*'|“[^”]*”|‘[^’]*’|`[^`]*`/gu;
+    const tokens = [...text.matchAll(quotes)];
+    const unquoted = text.replace(quotes, (quote) => ' '.repeat(quote.length));
+    tokens.push(...idOccurrences(unquoted));
+    const withoutIds = [...idOccurrences(unquoted)].reverse().reduce((s, id) =>
+      s.slice(0, id.index) + ' '.repeat(id[0].length) + s.slice(id.index + id[0].length), unquoted);
+    tokens.push(...withoutIds.matchAll(/(?<![\w.])[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?(?!\w)/gi));
+    return JSON.stringify(tokens.sort((a, b) => a.index - b.index).map((token) => token[0]));
+  };
+  return delta.changed.filter((id) => {
+    const old = before.byId.get(id);
+    const now = after.byId.get(id);
+    return old?.type === 'scenario' && now?.type === 'scenario' && values(old) === values(now);
+  });
+}
+
+/** Contracts whose delta entry describes member edits, not edits to their own text. */
+export function memberOnlyContracts(d: SpecDelta, before: UnitIndex, after: UnitIndex): ReadonlySet<string> {
+  const parents = new Set([...d.added, ...d.changed, ...d.removed]
+    .filter((id) => classifyId(id) === 'field').map((id) => parseContractRef(id).entity));
+  return new Set(d.changed.filter((id) => {
+    if (!parents.has(id)) return false;
+    const old = before.byId.get(id);
+    const now = after.byId.get(id);
+    return old?.type === 'contract' && now?.type === 'contract' && norm(old.headText) === norm(now.headText);
+  }));
 }
 
 /** Removed scenarios: their tests go too, or they would test behaviour the spec no longer has. */

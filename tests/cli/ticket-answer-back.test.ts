@@ -1,4 +1,4 @@
-// spec ticket answer --back (TKT-006/S15..S20) and the stage a reopened ticket starts (PIP-001/S11),
+// spec ticket answer --back (TKT-006/S15..S22) and the stage a reopened ticket starts (PIP-001/S11),
 // through the CLI against a throwaway git copy of chat-mini.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,14 +22,14 @@ interface TicketSetup {
   type: string;
   status: string;
   stage?: string;
-  history: [role: string, result: string][];
+  history: [role: string, result: string, extra?: { lane?: string; verdict?: string }][];
   question?: boolean;
   answer?: string;
 }
 
 /** Writes the ticket file the way the CLI keeps it: frontmatter then a one-line body. */
 function put(o: TicketSetup): string {
-  const history = o.history.length === 0 ? 'history: []' : `history:\n${o.history.map(([role, result]) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: null, assumed: [] }`).join('\n')}`;
+  const history = o.history.length === 0 ? 'history: []' : `history:\n${o.history.map(([role, result, extra]) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: ${extra?.verdict ?? 'null'}, assumed: []${extra?.lane ? `, lane: ${extra.lane}` : ''} }`).join('\n')}`;
   const questions =
     o.question === false
       ? 'questions: []'
@@ -128,6 +128,42 @@ describe('spec ticket answer --back', () => {
     expect(out.code).toBe(1);
     expect(live('PROP-206').questions[0]?.answer).toBeNull();
     expect(raw('PROP-206')).toBe(before);
+  });
+});
+
+describe('spec ticket answer --back implementer waits for a finished tester', () => {
+  const widened: TicketSetup = {
+    id: 'PROP-206',
+    type: 'proposal',
+    status: 'blocked',
+    history: [
+      ['spec-writer', 'done', { lane: 'docs' }],
+      ['spec-review', 'done', { verdict: 'approve' }],
+      ['reviewer', 'done', { verdict: 'changes' }],
+      ['implementer', 'done'],
+      ['reviewer', 'blocked', { lane: 'full' }],
+    ],
+  };
+
+  it('TKT-006/S22 The implementer cannot be gone back to before the tester has finished', async () => {
+    const before = put(widened);
+    const out = await spec('ticket', 'answer', 'PROP-206', 'Q1', 'x', '--back', 'implementer');
+    expect(out.stderr).toBe('PROP-206 runs a tester stage and none has finished: tests come first, so go back to tester, not implementer\n');
+    expect(out.code).toBe(1);
+    expect(raw('PROP-206')).toBe(before);
+    expect(live('PROP-206').questions[0]?.answer).toBeNull();
+    expect(live('PROP-206').status).toBe('blocked');
+    // The tester itself may still be gone back to once it has run, and the implementer after it.
+    put({ ...widened, history: [...widened.history.slice(0, 4), ['tester', 'done'], ['implementer', 'done'], ['reviewer', 'blocked']] });
+    const accepted = await spec('ticket', 'answer', 'PROP-206', 'Q1', 'x', '--back', 'implementer');
+    expect(accepted.stdout).toBe('PROP-206#Q1 answered. PROP-206 is ready again.\nnext: implementer\n');
+    expect(accepted.code).toBe(0);
+    expect(live('PROP-206').history.at(-1)).toMatchObject({ role: 'implementer', result: 'reopened' });
+    // A task has no tester stage.
+    put({ id: 'TASK-101', type: 'task', status: 'blocked', history: [['implementer', 'done'], ['reviewer', 'blocked']] });
+    const task = await spec('ticket', 'answer', 'TASK-101', 'Q1', 'x', '--back', 'implementer');
+    expect(task.code, task.stderr).toBe(0);
+    expect(live('TASK-101').history.at(-1)).toMatchObject({ role: 'implementer', result: 'reopened' });
   });
 });
 

@@ -27,6 +27,8 @@ import {
   type Fx,
 } from './build-lane-fixture';
 import { report } from '../helpers';
+import { loadReportRefusals } from '../../src/io/report-store';
+import { withRunLimit } from './early-run-fixture';
 
 afterAll(cleanupAll);
 
@@ -127,6 +129,12 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect((await c.check()).problems).toEqual([
       'no test of SET-001/S4 passes on the code before the build, but the spec-writer listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass',
     ]);
+
+    // One passing result is not proof if another test of the claimed scenario fails.
+    c.setProof({ failing: [{ id: 'PRV-001/S4' }], extra: ['SET-001/S4'] });
+    expect((await c.check()).problems).toEqual([
+      `the test "${S4_SET} on a second provider" fails on the code before the build, but the spec-writer listed SET-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites SET-001/S4`,
+    ]);
   }, 240_000);
 
   it('PIP-024/S7 The whole tree is checked first, as the tester\'s and the implementer\'s', async () => {
@@ -183,7 +191,8 @@ describe('PIP-024 a build stage is held to test first', () => {
       resetRuns(c);
       const out = await c.check(row.report);
       expect(out.problems, row.name).toEqual([row.problem]);
-      expect(c.runCount(), `${row.name}: only the whole-tree run was made`).toBe(1);
+      const expectedRuns = row.name === 'a failing test on the whole tree' ? 2 : 1;
+      expect(c.runCount(), `${row.name}: only whole-tree checks ran, including any needed rerun`).toBe(expectedRuns);
       expect(out.stderr, row.name).not.toContain(PROOF);
       row.undo();
     }
@@ -227,19 +236,24 @@ describe('PIP-024 a build stage is held to test first', () => {
       expect(readFileSync(ticketFile, 'utf8')).toBe(before.ticket);
       expect(history(c)).toHaveLength(before.history);
     };
-    // The proof run writes no report.
-    c.flag('proof-noreport', true);
-    const out = await c.advanceText();
-    expect(out.code).toBe(3);
-    expect(lines(out.stderr, NOT_RUN)).toHaveLength(1);
-    unchanged();
-    // A report with no results from check-report is the one problem, and exit 1.
-    const checked = await c.fx.spec(c.implementer(), 'check-report', 'implementer', c.id, '--format', 'json');
-    expect(checked.code).toBe(1);
-    const problems = safeJson<{ problems: string[] }>(checked.stdout)?.problems ?? [];
-    expect(problems).toHaveLength(1);
-    expect(problems[0]?.startsWith('the test command gave no results: on the code before the build: ')).toBe(true);
-    c.flag('proof-noreport', false);
+    c.flag('proof-timeout', true);
+    const reportFile = join(c.scratch, 'final.md');
+    writeFileSync(reportFile, c.implementer());
+    const reason = 'the test command timed out after 2s';
+    await withRunLimit('2000', async () => {
+      const out = await c.fx.spec('', 'ticket', 'advance', c.id, '--report-file', reportFile);
+      expect(out.code, out.stderr).toBe(3);
+      expect(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + reason]);
+      unchanged();
+      expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
+      expect(c.runCount()).toBe(3); // Full stage run, proof run, proof timeout retry.
+      const checked = await c.check();
+      expect(checked.code).toBe(1);
+      expect(checked.problems).toEqual(['the test command gave no results: on the code before the build: ' + reason]);
+      expect(c.runCount()).toBe(6);
+      expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
+    });
+    c.flag('proof-timeout', false);
     // worktreeSetup failing in the proof tree is the same.
     c.flag('setup-fail', true);
     const setup = await c.advanceText();
@@ -247,10 +261,19 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect(lines(setup.stderr, `${NOT_RUN}worktreeSetup failed: `)).toHaveLength(1);
     expect(setup.stderr).toContain('setup boom');
     unchanged();
+    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
+    const setupCheck = await c.check();
+    expect(setupCheck.code).toBe(1);
+    expect(setupCheck.problems).toEqual(['the test command gave no results: on the code before the build: worktreeSetup failed: setup boom']);
+    unchanged();
+    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
     c.flag('setup-fail', false);
     // A report with lane full, or a blocked one, needs no run: the stage can leave the lane though the proof run would give nothing.
     c.flag('proof-noreport', true);
     resetRuns(c);
+    const blocked = await c.check(c.implementer({ result: 'blocked', mutations: null, blockers: '[{text: "Proof cannot run", cites: [PRV-001/S4]}]' }));
+    expect(blocked.code, blocked.stderr).toBe(0);
+    expect(c.runCount()).toBe(0);
     const left = await c.advance(c.implementer({ lane: 'full', mutations: null }));
     expect(left.code, left.stderr).toBe(0);
     expect(c.runCount()).toBe(0);

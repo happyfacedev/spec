@@ -4,6 +4,8 @@ title: Make spec's own pipeline run hands-off, by hand, with a scripted end-to-e
 status: accepted
 ---
 ## Decision
+Historical note: X139 retired `spec dispatch`, `spec orchestrate` and the compiled agents described by this workflow.
+
 A second bootstrap change, made by hand on the base branch by the procedure of ADR-001. It closes the gaps that still needed a person in almost every one of the first 16 tickets, and adds a scripted end-to-end test that runs tickets through every stage with no model, so a pipeline regression fails `npm test`:
 
 - `spec ticket advance` keeps a blocked stage's work: it stashes the stage's uncommitted changes as "<ID> <role>: blocked", outside the tickets folder and what setup made, and names the stash; no role stashes or reverts anything itself, and `check-report` no longer refuses a blocked stage that leaves changes (PIP-008, PIP-004, LNT-003).
@@ -19,6 +21,7 @@ A second bootstrap change, made by hand on the base branch by the procedure of A
 `tests/e2e/` holds the scripted pipeline: `fake-roles.mjs` plays the overseer and every role from a JSON script, through the same hooks and commands a real run uses, and `pipeline-scripted.test.ts` runs seven cases through `spec orchestrate` in copies of chat-mini, each ending merged.
 
 ## Consequences
+- The merge rollback described above is historical. WSP-006 and WSP-011 supersede it: a refused candidate never moves the base branch.
 - The spec shows why these features changed with no ticket in their history.
 - No spec-writer, tester or reviewer stage checked this change; the person's review, the project's own checks and the scripted pipeline stand in for them.
 - Tickets that started before the change do not have it until they are restarted; once they are, every later stage syncs with the base, so roles, agents, config and the bundle a stage runs with are the base's.

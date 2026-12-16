@@ -1,4 +1,6 @@
+import { registerTicketAttributes } from '../io/ticket-attributes';
 // spec init <repo> --name <project>: installs the project spec, pinned CLI and Claude settings.
+import { gitEnvironment } from '../io/git-environment';
 import { copyFileSync, chmodSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -422,7 +424,7 @@ function updateRoles(repo: string, yes: boolean, format: Args['format']): Out {
 
 function installedVersion(repo: string, launcher: string): string | null {
   if (!existsSync(launcher)) return null;
-  const result = spawnSync(process.execPath, [launcher, '--version'], { cwd: repo, encoding: 'utf8', timeout: 10_000 });
+  const result = spawnSync(process.execPath, [launcher, '--version'], { cwd: repo, env: gitEnvironment('target'), encoding: 'utf8', timeout: 10_000 });
   if (result.error || result.status !== 0) return null;
   return /^spec (\S+)$/.exec(result.stdout.trim())?.[1] ?? null;
 }
@@ -694,6 +696,7 @@ export function cmdUpgrade(args: Args, cwd: string, scriptPath: string | undefin
 
   const migration = migrateLegacyInstall(repo, source.dir);
   const plan: Plan = { written: [], skipped: [], notes: [] };
+  if (registerTicketAttributes(repo)) plan.written.push('.gitattributes');
   writePersonalSettings(repo, plan, false);
   mergeSettings(repo, plan);
   ensureGuidance(repo, plan);
@@ -731,8 +734,6 @@ export function cmdUpgrade(args: Args, cwd: string, scriptPath: string | undefin
 export async function cmdInit(args: Args, cwd: string, scriptPath: string | undefined): Promise<Out> {
   const target = args.positionals[0];
   if (args.updateRoles) {
-    if (args.acceptEdits) return usageError('--accept-edits is only valid when installing spec', USAGE);
-    if (args.stack !== null) return usageError('--stack is only valid when installing spec', USAGE);
     if (!target) return usageError('usage: spec init <repo> --update-roles [--yes]', USAGE);
     const repo = resolve(cwd, target);
     const cfg = join(repo, 'spec', 'config.json');
@@ -780,6 +781,8 @@ export async function cmdInit(args: Args, cwd: string, scriptPath: string | unde
     configText = JSON.stringify(config, null, 2) + '\n';
   }
   put(repo, `${specDir}/config.json`, configText, plan);
+  if (registerTicketAttributes(repo)) plan.written.push('.gitattributes');
+  else plan.skipped.push('.gitattributes');
   // The graph is built on demand; only index.md is committed (DECISIONS X92).
   put(repo, `${specDir}/.gitignore`, '_generated/\nconfig.local.json\n', plan);
   for (const f of ['overview', 'conventions', 'glossary', 'invariants']) put(repo, `${specDir}/core/${f}.md`, fill(asset(`templates/core/${f}.md`)), plan);

@@ -1,45 +1,40 @@
-// spec merge: merge one done ticket when the merged result still passes tests and lint.
-import { existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
-import { matchesGlob } from '../core/glob';
+// Merge a done ticket only after its off-branch candidate passes the full gate.
+import { join, relative, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
-import { lintSpec } from '../core/lint';
-import { countErrors, unreadableEntryFindings } from '../core/findings';
-import { toPosix } from '../io/fs';
-import { changedPaths, currentBranch, dirtyPaths, git, ignoresCase, isRepo } from '../io/git';
-import { lockPath, waitForLock } from '../io/lock';
-import { ticketBranch, ticketGitState } from '../io/ticket-git';
-import { clearSetupFailed } from '../io/ticket-state';
-import { runTestCommandWithTurn, testRunLocation, testRunTicket } from '../io/test-run-turn';
+import { parseConfig } from '../core/parse/tickets';
+import { pipelineOf } from '../core/pipeline';
+import { TICKET_EVENTS_FORMAT, type HistoryEntry } from '../core/schemas';
+import { archiveTickets } from './ticket-storage';
+import { flakyNotices, singleLineDiagnostic, testRunPassed, type TestRun } from '../core/test-report';
+import { realPath, toPosix } from '../io/fs';
+import { changedPaths, currentBranch, ignoresCase } from '../io/git';
+import { lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
+import { branchMoved, rebasingWorktree, ticketBranch, ticketGitState, worktreeBranches } from '../io/ticket-git';
+import { clearSetupMarkers } from '../io/ticket-state';
+import { failedEntryDiagnostics, resolveTestGate, runTestGate } from '../io/test-gate';
+import { testRunLocation, withInterruptCleanup, type PlainShell } from '../io/test-run-turn';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
-import { type Args, USAGE } from './args';
-import { conflictedPaths, isGenerated, mergedWorkspace, projectGlobs, rebuildGenerated, specGenerated } from './generated';
-import { type Out, json, ok, usageError } from './output';
-import { SETUP_LOCK_WAIT_MS, busyMessage } from './worktree';
+import { type Args, parseArgs, USAGE } from './args';
+import { cmdLint } from './commands';
 import { commitWithToken } from './enforcement';
+import { cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
+import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
+import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError } from './merge-publish';
+import { type Out, json, ok, usageError } from './output';
+import { mergeOrderFor } from './overlap';
+import { SETUP_LOCK_WAIT_MS, busyMessage } from './worktree';
+import { specFolder } from './committed-spec';
+import { inProgressOperation } from '../io/git-operation';
+import type { Ticket } from '../core/model';
+import { prepareRenumber, type RenumberPlan } from './sync-renumber';
+import { syncWithBase } from './tickets';
 
-export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string };
+export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' };
 
-/** How long a merge waits for another merge in this repository to finish. */
-const MERGE_LOCK_WAIT_MS = 30 * 60 * 1000;
+type Write = (text: string) => void;
 
-/**
- * Merges one done ticket into the base branch, which must be checked out and clean here. One merge
- * at a time per repository (WSP-006/R7): a second waits for the first, then sees its result.
- */
-export async function mergeTicket(ws: Workspace, id: string, write?: (text: string) => void): Promise<MergeResult> {
-  const root = ws.projectRoot;
-  if (!isRepo(root)) return { ok: false, ticket: id, error: `${root} is not a git repository` };
-  const path = lockPath(root, 'merge.lock');
-  if (path === null) return { ok: false, ticket: id, error: `${root} is not a git repository` };
-  const lock = await waitForLock(path, MERGE_LOCK_WAIT_MS);
-  if (!lock.ok) return { ok: false, ticket: id, error: `another merge (pid ${String(lock.holder ?? '?')}) holds ${path}; try again once it ends` };
-  try {
-    // Read again under the lock: a merge that held it may have moved the base branch.
-    return await mergeLocked(await reloadWorkspace(ws), id, write);
-  } finally {
-    lock.release();
-  }
+function refusal(ticket: string, error: string): Extract<MergeResult, { ok: false }> {
+  return { ok: false, ticket, error };
 }
 
 /**
@@ -47,7 +42,7 @@ export async function mergeTicket(ws: Workspace, id: string, write?: (text: stri
  * merge lock held (WSP-006/R8, WSP-007/R1). `removed` is the tree's path when it was removed; `busy`
  * is the lock holder's message when the lock stayed held.
  */
-async function removeMergedWorktree(root: string, id: string, base: string): Promise<{ removed?: string; busy?: string; kept?: string }> {
+async function removeMergedWorktree(root: string, id: string, base: string, onRemoved: (path: string) => void): Promise<{ removed?: string; busy?: string; kept?: string }> {
   const lockFile = lockPath(root, `worktree-${id}.lock`);
   const ticketLock = lockFile === null ? null : await waitForLock(lockFile, SETUP_LOCK_WAIT_MS);
   if (ticketLock !== null && !ticketLock.ok) return { busy: busyMessage(id, ticketLock.holder) };
@@ -56,12 +51,14 @@ async function removeMergedWorktree(root: string, id: string, base: string): Pro
     const tree = ticketGitState(root, null, base).worktrees.get(id);
     if (tree === undefined) {
       // A removal that died after git took the tree away leaves its marker; the .txt record stays.
-      clearSetupFailed(root, id);
+      clearSetupMarkers(root, id);
       return {};
     }
-    const removal = git(root, ['worktree', 'remove', tree]);
+    const resolved = realPath(tree);
+    const removal = mergeGit(root, ['worktree', 'remove', tree]);
     if (removal.code === 0) {
-      clearSetupFailed(root, id);
+      clearSetupMarkers(root, id);
+      onRemoved(resolved);
       return { removed: tree };
     }
     // Git kept the tree (and so its setup state): say why (WSP-006/R8).
@@ -73,229 +70,332 @@ async function removeMergedWorktree(root: string, id: string, base: string): Pro
   }
 }
 
-/** `p` and every folder above it, as git writes them. */
-function withFolders(p: string): string[] {
-  const parts = p.split('/');
-  return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+function testFailure(branch: string, run: TestRun, diagnostic?: ReturnType<typeof resolveTestGate>) {
+  const flaky = ' (flaky: failed, then passed on the rerun)';
+  const named = run.endedEarly ? [] : [...run.tests.filter((t) => t.status === 'failed'), ...(run.newFailures ?? [])].filter((t) => t.name.trim());
+  const files = run.endedEarly ? [] : failedEntryDiagnostics(run);
+  const failures = [...named.map((test) => test.name), ...files].map(singleLineDiagnostic);
+  const shown = failures.slice(0, 3).map((failure, i) => failure + (named[i] && diagnostic?.cleared.has(named[i]) ? flaky : ''));
+  const detail = run.endedEarly ? singleLineDiagnostic(`the merge test run ended early: ${run.error}`)
+    : shown.length > 0 ? shown.join('; ')
+      : singleLineDiagnostic(run.error ?? `exit ${run.exitCode}`) + (diagnostic && testRunPassed(run.rerun ?? null) ? flaky : '');
+  return { error: `after merging ${branch} tests fail (${detail}); ${branch} stays unmerged`, failures };
 }
 
-/**
- * The untracked files that sit where a file the branch adds goes, or in a folder that file would
- * replace, or at a path the branch needs as a folder (WSP-007/R4). Paths compare through `fold`.
- */
-function collidingWithAdded(untracked: readonly string[], added: readonly string[], fold: (p: string) => string): string[] {
-  if (added.length === 0) return [];
-  const files = new Set(added.map(fold));
-  const folders = new Set(added.flatMap((p) => withFolders(fold(p)).slice(0, -1)));
-  return untracked.filter((u) => {
-    const parts = withFolders(fold(u));
-    return folders.has(parts[parts.length - 1] ?? '') || parts.some((x) => files.has(x));
+async function mergeTicket(
+  ws: Workspace, id: string, timeout: string | undefined, write: Write, onRemoved: (path: string) => void, notices: string[],
+): Promise<MergeResult> {
+  const root = ws.projectRoot;
+  const path = lockPath(root, 'merge.lock');
+  if (path === null) return refusal(id, `${root} is not a git repository`);
+  const lock = await acquireMergeLock(path, id, timeout, write);
+  if (typeof lock === 'string') return refusal(id, lock);
+  const progress = mergeProgress(lock, id, write);
+  let removeCandidate = () => {};
+  const finish = () => {
+    try {
+      removeCandidate();
+    } finally {
+      lock.release();
+    }
+  };
+  return withInterruptCleanup(finish, async (shell, interrupted) => {
+    try {
+      progress.step('preparing');
+      cleanAbandonedCandidates(root);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const current = await reloadWorkspace(ws);
+        const flakes: string[] = [];
+        const result = await mergeAttempt(current, id, {
+          progress, shell, interrupted, write, onRemoved, onInterrupt: finish, flakes,
+          track(candidate) {
+            removeCandidate = () => {
+              progress.step('cleanup');
+              candidate.remove();
+              removeCandidate = () => {};
+            };
+          },
+          cleanup: () => { removeCandidate(); },
+        });
+        if (result !== 'moved') {
+          notices.push(flakyNotices(flakes));
+          return result;
+        }
+        progress.step('preparing');
+      }
+      return refusal(id, `${(await reloadWorkspace(ws)).config?.baseBranch ?? 'main'} moved while testing; run spec merge ${id} again`);
+    } finally {
+      finish();
+    }
   });
 }
 
-/**
- * The untracked files at a generated path the merge or afterMerge rebuilds, or in a folder at such
- * a path (WSP-007/R4): the spec root's index.md, the pinned `.spec/bin/` CLI, and every path the
- * project's `generated` globs (or an old `generatedGlobs`) match.
- */
-function collidingWithGenerated(ws: Workspace, untracked: readonly string[], fold: (p: string) => string): string[] {
-  const specRel = toPosix(relative(ws.projectRoot, ws.specRoot));
-  const index = fold(specRel === '' ? 'index.md' : `${specRel}/index.md`);
-  const bin = fold('.spec/bin/');
-  const globs = projectGlobs(ws).map(fold);
-  const hit = (p: string) => p === index || p.startsWith(bin) || globs.some((g) => matchesGlob(p, g));
-  return untracked.filter((u) => withFolders(fold(u)).some(hit));
+interface AttemptLifecycle {
+  progress: MergeProgress;
+  flakes: string[];
+  shell: PlainShell;
+  interrupted: () => Promise<boolean>;
+  write: Write;
+  onRemoved: (path: string) => void;
+  onInterrupt: () => void;
+  track: (candidate: Candidate) => void;
+  cleanup: () => void;
 }
 
-/** What git says it would overwrite when it refuses to merge over untracked files, else none. */
-function overwrittenByMerge(out: { stdout: string; stderr: string }): string[] {
-  const lines = `${out.stderr}\n${out.stdout}`.split('\n');
-  const at = lines.findIndex((l) => l.includes('untracked working tree files would be overwritten by merge'));
-  if (at < 0) return [];
-  const names: string[] = [];
-  for (const l of lines.slice(at + 1)) {
-    if (!l.startsWith('\t')) break;
-    names.push(l.trim());
-  }
-  return names;
-}
-
-/** `<base> has uncommitted changes: <the first five of paths, sorted>` (workspace.BaseBranchDirty). */
-const dirtyMessage = (base: string, paths: readonly string[]): string => `${base} has uncommitted changes: ${[...paths].sort().slice(0, 5).join(', ')}`;
-
-async function mergeLocked(ws: Workspace, id: string, write?: (text: string) => void): Promise<MergeResult> {
-  const no = (error: string): MergeResult => ({ ok: false, ticket: id, error });
+async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): Promise<MergeResult | 'moved'> {
+  const no = (error: string) => refusal(id, error);
   const root = ws.projectRoot;
   const base = ws.config?.baseBranch ?? 'main';
-  // WSP-007/R3: INV-002 needs a test run on the merged result; without a command nothing merges.
+  const baseRef = `refs/heads/${base}`;
   if (!ws.config) return no('config.json has no testCommand to run on the merged result');
-  const testCommand = ws.config.testCommand;
-  if (currentBranch(root) !== base) return no(`merging happens on ${base}; this tree has ${currentBranch(root) ?? 'no branch'} checked out`);
+  const preflight = branchIssue(root, base) ?? indexLockIssue(root);
+  if (preflight !== null) return no(preflight);
+
+  const before = gitTip(root, baseRef);
+  if (!before) return no(publishError(`could not read ${baseRef}`));
+  const configPath = toPosix(relative(root, join(ws.specRoot, 'config.json')));
+  const configBlob = mergeGit(root, ['show', `${before}:./${configPath}`]);
+  const config = configBlob.code === 0 ? parseConfig('config.json', configBlob.stdout).config : null;
+  if (!config) return no('config.json has no testCommand to run on the merged result');
+
+  const checkout = pathsInCheckout(root);
   const branch = ticketBranch(id);
-  const branchExists = git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).code === 0;
-  // WSP-007/R4: tracked changes always refuse; an untracked file only where the merge would write one.
-  const fold = ignoresCase(root) ? (p: string) => p.toLowerCase() : (p: string) => p;
-  const dirty = dirtyPaths(root);
-  const added = branchExists ? git(root, ['diff', '-z', '--name-only', '--diff-filter=A', '--no-renames', `HEAD...${branch}`]).stdout.split('\0').filter((p) => p !== '') : [];
-  const blocking = [...new Set([...collidingWithAdded(dirty.untracked, added, fold), ...collidingWithGenerated(ws, dirty.untracked, fold)])];
-  if (dirty.tracked.length + blocking.length > 0) return no(dirtyMessage(base, [...dirty.tracked, ...blocking]));
-  // Untracked files from before the merge stay out of every commit it makes (WSP-007/S24).
-  const untrackedBefore = new Set(dirty.untracked);
-  const t = ws.tickets.tickets.find((x) => x.id === id);
-  if (!t) return no(`unknown ticket ${id}`);
-  if (t.data.status !== 'done') return no(`${id} is ${t.data.status.replace('_', ' ')}, not done`);
-  if (!branchExists) return no(`${branch} does not exist`);
-  // Read from the repository's own branches: ws.ticketGit is empty when tickets live outside it (WSP-007/S18).
-  if (ticketGitState(root, null, base).mergedIntoBase.has(id)) {
-    const left = await removeMergedWorktree(root, id, base);
+  let tip = gitTip(root, `refs/heads/${branch}`);
+  try {
+    const { tracked, untracked } = checkout.read();
+    const fork = tip === null ? null : mergeGit(root, ['merge-base', before, tip]);
+    const added = fork?.code === 0 ? addedPaths(root, `${fork.stdout.trim()}..${tip}`) : [];
+    const blocking = [...tracked, ...checkout.added(untracked, added), ...checkout.generated(ws, untracked)];
+    if (blocking.length > 0) return no(dirtyMessage(base, blocking));
+  } catch (error) {
+    return no(publishError(mergeLine(String(error))));
+  }
+
+  let ticket = ws.tickets.tickets.find((t) => t.id === id);
+  if (!ticket) return no(`unknown ticket ${id}`);
+  if (ticket.data.status !== 'done') return no(`${id} is ${ticket.data.status.replace('_', ' ')}, not done`);
+  if (!tip) return no(`${branch} does not exist`);
+  if (mergeGit(root, ['merge-base', '--is-ancestor', tip, before]).code === 0) {
+    life.progress.step('cleanup');
+    const left = await removeMergedWorktree(root, id, base, life.onRemoved);
     const tail = left.removed !== undefined ? `; removed its worktree ${left.removed}` : left.busy !== undefined ? `; its worktree was not removed: ${left.busy}` : '';
     return no(`${branch} is already merged into ${base}${tail}`);
   }
+  const order = mergeOrderFor(ws, ticket);
+  if ('error' in order) return no(order.error);
+  const earlier = order.after[0];
+  if (earlier !== undefined) return no(`merge ${earlier} first`);
+  if (await life.interrupted()) return no('merge interrupted');
 
-  const before = git(root, ['rev-parse', 'HEAD']).stdout.trim();
-  // The commit this merge made, once it made one. Undo moves the base branch back only while it
-  // still stands where this merge left it (WSP-006/R7): a commit anyone else made on top stays.
-  let made: string | null = null;
-  const undo = (why: string) => {
-    const headNow = git(root, ['rev-parse', 'HEAD']).stdout.trim();
-    // Left as it is, the base branch holds the merge: the branch is no longer "unmerged".
-    const left = why.replace(`; ${branch} stays unmerged`, '');
-    if (headNow !== (made ?? before)) {
-      git(root, ['merge', '--abort']);
-      return no(`${left}; ${base} moved to ${headNow.slice(0, 7)} during the merge, so spec left it as it is: undo the merge of ${branch} by hand`);
-    }
-    git(root, ['merge', '--abort']);
-    // --keep, never --hard: a change someone made in this checkout while the tests ran survives,
-    // and git refuses rather than overwrite one in a file the merge changed (WSP-006/R1).
-    if (git(root, ['reset', '-q', '--keep', before]).code !== 0) {
-      const touched = new Set(git(root, ['diff', '--name-only', '--no-renames', before, 'HEAD']).stdout.split('\n').filter((p) => p !== ''));
-      const dirty = changedPaths(root);
-      const files = dirty.filter((p) => touched.has(p));
-      return no(`${left}; spec could not move ${base} back to ${before.slice(0, 7)} without overwriting uncommitted changes in ${(files.length > 0 ? files : dirty).join(', ')}, so it left ${base} as it is: undo the merge of ${branch} by hand`);
-    }
-    return no(why);
-  };
-  let rebuilt = false;
-  // LC_ALL=C: git's refusal to merge over untracked files is read below, in its own words.
-  const m = git(root, ['merge', '--no-ff', '--no-commit', '-q', branch], { LC_ALL: 'C' });
-  let conflicted: string[] = [];
-  // The workspace with the merged config: the incoming side's `generated` counts (WSP-009/R1).
-  let eff = ws;
-  if (m.code !== 0) {
-    // WSP-007/S26: a file made where the branch adds one; git changed nothing and names the paths.
-    const overwritten = overwrittenByMerge(m);
-    if (overwritten.length > 0) return undo(dirtyMessage(base, overwritten));
-    // Generated files are rebuilt, never merged by hand; any other conflict needs a person.
-    conflicted = conflictedPaths(root);
-    eff = await mergedWorkspace(ws, root);
-    const other = conflicted.filter((p) => !isGenerated(eff, p));
-    if (conflicted.length === 0 || other.length > 0) return undo(`merging ${branch} conflicts in ${other.join(', ') || 'the tree'}; a person must merge it`);
-    rebuilt = true;
+  const renumber = prepareRenumber(ws, id, tip, before);
+  if (renumber && 'error' in renumber) return no(renumber.error);
+  const candidate = createCandidate(ws, id, before, life.write);
+  if ('error' in candidate) return no(candidate.error);
+  life.track(candidate);
+  let rebuiltOnSync = false;
+  if (renumber) {
+    const synced = await syncMergeBranch(ws, candidate, ticket, branch, base, before, tip, renumber);
+    if ('error' in synced) return no(synced.error);
+    tip = synced.tip;
+    ticket = synced.ticket;
+    rebuiltOnSync = synced.rebuilt;
   }
-  // WSP-007/S27: a file made at a generated path since the first check is never rebuilt over.
-  const generatedHits = (w: Workspace): string | null => {
-    const hits = collidingWithGenerated(w, dirtyPaths(root).untracked, fold);
-    return hits.length > 0 ? dirtyMessage(base, hits) : null;
-  };
-  const beforeRebuild = generatedHits(m.code === 0 ? await mergedWorkspace(ws, root) : eff);
-  if (beforeRebuild !== null) return undo(beforeRebuild);
-  // WSP-006/R4: generated index files are rebuilt from the merged source, never merged as text.
-  // The bundled CLI is the project's afterMerge's to rebuild.
-  const gen = await rebuildGenerated(eff, root, conflicted);
-  if (!gen.ok) return undo(gen.error);
-  // One path at a time: git refuses the whole add over a path that is missing or ignored.
-  for (const p of specGenerated(ws)) if (existsSync(join(root, p))) git(root, ['add', '-A', '--', p]);
-  if (commitWithToken(ws, { kind: 'merge', ticket: id }, ['commit', '-q', '-m', `Merge ${branch}: ${t.data.title}\n\nSpec-Ticket: ${id}`]).code !== 0) return undo('git could not commit the merge');
-  made = git(root, ['rev-parse', 'HEAD']).stdout.trim();
-  // The merged result must hold: lint clean, every test green.
-  const merged = await loadWorkspace(ws.specRoot, null, root);
-  const lint = lintSpec(merged.spec, { tickets: merged.tickets, budgets: merged.config?.budgets ?? {} });
-  if (countErrors([...lint, ...unreadableEntryFindings(merged.unreadable)]) > 0) return undo(`after merging ${branch} the spec has lint errors; ${branch} stays unmerged`);
-  {
-    const turn = {
-      command: 'spec merge' as const,
-      maxTestRuns: merged.config?.maxTestRuns ?? 1,
-      ticket: testRunTicket(merged.ticketGit.current),
-      location: testRunLocation(root, merged.ticketGit.current),
-      ...(write ? { stderr: write } : {}),
+  const prepared = await prepareCandidate(ws, candidate, { config, ticket, branch, before, tip }, life.shell, (merged) => {
+    try {
+      const paths = pathsInCheckout(root, candidate.path);
+      const { untracked } = paths.read();
+      const generated = [...paths.generated(ws, untracked), ...paths.generated(merged, untracked)];
+      return generated.length === 0 ? null : dirtyMessage(base, generated);
+    } catch (error) {
+      return publishError(mergeLine(String(error)));
+    }
+  });
+  if ('error' in prepared) return no(prepared.error);
+  const { commit, workspace: merged, rebuilt } = prepared;
+  if (await life.interrupted()) return no('merge interrupted');
+
+  life.progress.step('lint');
+  if (cmdLint(merged, parseArgs(['lint']), candidate.root).code !== 0) return no(`after merging ${branch} the spec has lint errors; ${branch} stays unmerged`);
+  for (const check of config.checkCommands ?? []) {
+    const command = typeof check === 'string' ? check : check.command;
+    const env = typeof check === 'string' ? process.env : { ...process.env, SPEC_CHECK_BASE: before };
+    life.progress.step('check', command);
+    const issue = shellIssue(await life.shell(candidate.root, command, env, 10 * 60_000));
+    if (issue !== null) return no(`check failed: ${mergeLine(command)} (${issue}); ${branch} stays unmerged`);
+    const restored = restoreCandidate(candidate, commit);
+    if (restored !== null) return no(publishError(restored));
+  }
+
+  const enabled = config.flakyRerun !== false;
+  const retryPreparation: { error: string | null } = { error: null };
+  const { run: first } = await runTestGate(candidate.root, config.testCommand, {
+    command: 'spec merge',
+    testTimeoutSeconds: config.mergeTestTimeout ?? config.testTimeout,
+    maxTestRuns: merged.config?.maxTestRuns ?? 1,
+    ticket: null,
+    location: testRunLocation(checkout.top, null),
+    repositoryRoot: root,
+    stderr: life.write,
+    beforeStart: () => { life.progress.step('tests'); },
+    beforeRetry: () => {
+      retryPreparation.error = restoreCandidate(candidate, commit);
+      if (retryPreparation.error !== null) return false;
+      life.progress.step('tests');
+      return true;
+    },
+    onEnd: (signal) => { if (signal !== null) life.onInterrupt(); },
+  }, enabled ? 'enabled' : 'diagnostic');
+  const restored = retryPreparation.error ?? restoreCandidate(candidate, commit);
+  if (restored !== null) return no(publishError(restored));
+  const result = resolveTestGate(first);
+  const checked = enabled ? result.run : first;
+  if (enabled) life.flakes.push(...[...result.cleared].map((test) => test.name));
+  if (!testRunPassed(checked)) {
+    if (await life.interrupted()) return no('merge interrupted');
+    const { error, failures } = testFailure(branch, checked, enabled ? undefined : result);
+    life.cleanup();
+    if (await life.interrupted() || failures.length === 0) return no(error);
+    if (gitTip(root, `refs/heads/${branch}`) !== tip) return no(error + '; could not reopen: the ticket branch changed during the merge');
+    const laneSkipsImplementer = !pipelineOf(ticket.data.type, ticket.data.lane, ticket.data.history).includes('implementer');
+    const reopened: HistoryEntry = {
+      at: new Date().toISOString(),
+      role: 'implementer', result: 'reopened', summary: 'reopened after full merge tests failed',
+      verdict: null, assumed: [], mergeFailures: failures,
+      ...(laneSkipsImplementer ? { lane: 'full' } : {}),
     };
-    const execute = async () => (await runTestCommandWithTurn(root, testCommand, '', turn)).run;
-    let run = await execute();
-    const failedOf = (r: typeof run) => r.tests.filter((x) => x.status === 'failed');
-    if (run.error !== null || run.exitCode !== 0 || failedOf(run).length > 0) {
-      // WSP-006/R5: once more, so a test that passes the second time is named flaky; refused all the same.
-      const first = run;
-      run = await execute();
-      const passedAgain = (name: string) => run.tests.some((x) => x.name === name && x.status === 'passed');
-      const flaky = ' (flaky: failed, then passed on the rerun)';
-      const names = failedOf(first).slice(0, 3).map((x) => `${x.name}${passedAgain(x.name) ? flaky : ''}`);
-      const rerunPassed = run.error === null && run.exitCode === 0 && failedOf(run).length === 0;
-      const detail = names.join('; ') || first.error || `exit ${String(first.exitCode)}${rerunPassed ? flaky : ''}`;
-      return undo(`after merging ${branch} tests fail (${detail}); ${branch} stays unmerged`);
+    try {
+      const updated = await ws.store.update(id, {
+        status: 'open', stage: null, history: [...ticket.data.history, reopened],
+      }, id + ': reopen after full merge tests failed', { text: ticket.text, events: ticket.events, branch, tip });
+      if (!updated.ok) return no(error + '; could not reopen: ' + singleLineDiagnostic(updated.error));
+    } catch (err) {
+      return no(error + '; could not reopen: ' + singleLineDiagnostic(err instanceof Error ? err.message : String(err)));
     }
+    return { ...no(error), next: 'implementer' };
   }
-  // WSP-007/S27: checked before the worktree goes, so a refusal still undoes the merge completely.
-  if (ws.config.afterMerge !== undefined) {
-    const beforeAfterMerge = generatedHits(merged);
-    if (beforeAfterMerge !== null) return undo(beforeAfterMerge);
+
+  if (await life.interrupted()) return no('merge interrupted');
+  life.progress.step('publishing');
+  try {
+    const published = publishCandidate(ws, merged, candidate.path, id, base, before, commit, life.write);
+    if ('error' in published) return no(published.error);
+    if (published.kind === 'moved') return 'moved';
+  } catch (error) {
+    return no(publishError(mergeLine(String(error))));
+  } finally {
+    life.cleanup();
   }
-  // Its worktree is no longer needed; git keeps it if anything there is uncommitted. WSP-006/R8: the
-  // ticket's lock is taken only while the merge lock is held, and released first, so an add or a
-  // remove (which never take the merge lock) cannot deadlock with this.
-  const left = await removeMergedWorktree(root, id, base);
-  const worktreeBusy = left.busy;
-  const worktreeKept = left.kept;
-  // WSP-006/R6: afterMerge runs once; the ticket stays merged whether it succeeds or fails.
+
+  const { busy: worktreeBusy, kept: worktreeKept } = await removeMergedWorktree(root, id, base, life.onRemoved);
   let afterMergeError: string | undefined;
-  if (ws.config.afterMerge !== undefined) {
-    const { spawnSync } = process.getBuiltinModule('node:child_process');
-    const r = spawnSync('/bin/sh', ['-c', ws.config.afterMerge], { cwd: root, encoding: 'utf8', timeout: 10 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
-    if (r.error || r.status !== 0) {
-      const lines = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() !== '');
-      afterMergeError = `afterMerge failed: ${lines.slice(-3).join(' | ') || r.error?.message || `exit ${String(r.status)}`}`;
-    }
-    // WSP-007/S24: what afterMerge changed, never an untracked file that was there before the merge.
-    const now = dirtyPaths(root);
-    const changes = [...now.tracked, ...now.untracked.filter((p) => !untrackedBefore.has(p))];
-    if (changes.length > 0) {
-      git(root, ['--literal-pathspecs', 'add', '-A', '--', ...changes]);
-      const committed = commitWithToken(await loadWorkspace(ws.specRoot, null, root), { kind: 'afterMerge', ticket: id }, ['commit', '-q', '-m', `${id}: after merge\n\nSpec-Ticket: ${id}`]);
-      if (committed.code !== 0) {
-        const detail = (committed.stderr.trim() || committed.stdout.trim()).split('\n').slice(0, 2).join(' ');
-        afterMergeError = afterMergeError ?? `afterMerge commit failed: ${detail || 'git could not commit the changes'}`;
+  const command = merged.config?.afterMerge;
+  if (command !== undefined) {
+    life.progress.step('afterMerge');
+    const untrackedBefore = new Set(checkout.read().untracked);
+    const issue = shellIssue(await life.shell(root, command, process.env, 10 * 60_000));
+    if (issue !== null) afterMergeError = `afterMerge failed: ${issue}`;
+    if (!(await life.interrupted())) {
+      const { tracked, untracked } = checkout.read();
+      const changes = [...tracked, ...untracked.filter((p) => !untrackedBefore.has(p))];
+      if (changes.length > 0) {
+        mergeGit(checkout.top, ['--literal-pathspecs', 'add', '-A', '--', ...changes]);
+        const committed = commitWithToken(await loadWorkspace(ws.specRoot, null, root), { kind: 'afterMerge', ticket: id },
+          ['commit', '-q', '-m', `${id}: after merge\n\nSpec-Ticket: ${id}`]);
+        if (committed.code !== 0) {
+          const detail = (committed.stderr.trim() || committed.stdout.trim()).split('\n').slice(0, 2).join(' ');
+          afterMergeError = afterMergeError ?? `afterMerge commit failed: ${detail || 'git could not commit the changes'}`;
+        }
       }
     }
   }
+  const store = merged.config?.tickets;
+  if (store?.adapter === 'files' && (store.archiveOnMerge ?? (merged.config?.formatVersion ?? 0) >= TICKET_EVENTS_FORMAT) && !await life.interrupted()) {
+    // Reload git state after publication so the branch is now eligible for archival.
+    const current = await reloadWorkspace(ws);
+    const archive = archiveTickets(current, new Date().toISOString(), null, true);
+    if ('error' in archive) {
+      const error = `archive failed: ${archive.error}`;
+      afterMergeError = afterMergeError === undefined ? error : `${afterMergeError}; ${error}`;
+    }
+  }
   return {
-    ok: true,
-    ticket: id,
-    commit: git(root, ['rev-parse', '--short', 'HEAD']).stdout.trim(),
-    rebuilt,
-    ...(worktreeBusy !== undefined ? { worktreeBusy } : {}),
-    ...(worktreeKept !== undefined ? { worktreeKept } : {}),
-    ...(afterMergeError !== undefined ? { afterMergeError } : {}),
+    ok: true, ticket: id, commit: mergeGit(root, ['rev-parse', '--short', baseRef]).stdout.trim(), rebuilt: rebuilt || rebuiltOnSync,
+    ...(worktreeBusy === undefined ? {} : { worktreeBusy }),
+    ...(worktreeKept === undefined ? {} : { worktreeKept }),
+    ...(afterMergeError === undefined ? {} : { afterMergeError }),
   };
 }
 
-export async function cmdMerge(ws: Workspace, args: Args, write?: (text: string) => void): Promise<Out> {
+async function syncMergeBranch(
+  ws: Workspace, candidate: Candidate, ticket: Ticket, branch: string, base: string, baseTip: string, before: string, plan: RenumberPlan,
+): Promise<{ error: string } | { tip: string; ticket: Ticket; rebuilt: boolean }> {
+  const root = ws.projectRoot;
+  const ref = `refs/heads/${branch}`;
+  const start = startLockPath(root, ticket.id);
+  if (start === null) return { error: `could not lock ${branch} for sync` };
+  const lock = tryLock(start);
+  if (!lock.ok) return { error: `another start of ${ticket.id} (pid ${lock.holder ?? '?'}) holds ${start}; try again once it ends` };
+  try {
+    const checkout = worktreeBranches(root, true).get(branch);
+    const project = checkout === undefined ? candidate.root : realPath(join(checkout, ws.ticketGit.prefix || mergeGit(root, ['rev-parse', '--show-prefix']).stdout.slice(0, -1)));
+    if (checkout === undefined) {
+      if (rebasingWorktree(root, branch) !== undefined) return { error: `finish the manual sync of ${branch} before merging` };
+      const moved = mergeGit(candidate.path, ['checkout', '-q', '--detach', before]);
+      if (moved.code !== 0) return { error: `could not prepare the sync of ${branch}: ${moved.stderr.trim()}` };
+    } else if (currentBranch(project) !== branch || inProgressOperation(project, branch) !== null) {
+      return { error: `finish the manual sync of ${branch} before merging` };
+    }
+    const spec = resolve(project, specFolder(ws));
+    const local = await loadWorkspace(spec, ws.ticketsInRepo ? join(project, ws.ticketsRel) : null, project, project);
+    const synced = await syncWithBase(local, ticket.id, branch, base, 'merge', { baseTip, before, plan });
+    if (!synced.ok) return { error: synced.error };
+    if (!synced.synced) return { error: branchMoved(branch) };
+    if (checkout === undefined) {
+      const restore = mergeGit(candidate.path, ['checkout', '-q', '--detach', baseTip]);
+      if (restore.code !== 0) return { error: `could not restore the merge checkout: ${restore.stderr.trim()}` };
+      if (worktreeBranches(root, true).has(branch) || mergeGit(root, ['update-ref', ref, synced.tip, before]).code !== 0) {
+        return { error: branchMoved(branch) };
+      }
+    }
+    const fresh = await ws.store.list();
+    const recorded = fresh.tickets.find((item) => item.id === ticket.id);
+    return recorded ? { tip: synced.tip, ticket: recorded, rebuilt: synced.rebuilt } : { error: `cannot read ${ticket.id} after syncing` };
+  } finally {
+    lock.release();
+  }
+}
+
+export function cmdMergeStatus(projectRoot: string): Out {
+  const root = realPath(projectRoot);
+  const path = lockPath(root, 'merge.lock');
+  return path === null ? ok(`${root} is not a git repository\n`, 1) : ok(`${mergeStatus(path)}\n`);
+}
+
+export async function cmdMerge(ws: Workspace, args: Args, callerCwd: string, env: NodeJS.ProcessEnv, write?: Write): Promise<Out> {
   const ids = args.positionals;
+  const root = realPath(ws.projectRoot);
   if (ids.length === 0) return usageError('usage: spec merge <TICKET>...', USAGE);
-  // WSP-007/R2: every argument is checked before anything merges.
   for (const id of ids) if (!PATTERNS.ticket.test(id)) return usageError(`Unknown ${id}.`, USAGE);
   const results: MergeResult[] = [];
+  const flaky: string[] = [];
   let notices = '';
   const emit = (text: string) => {
     if (write) write(text);
     else notices += text;
   };
-  let current = ws;
+
+  const caller = realPath(callerCwd);
+  const fold = ignoresCase(root) ? (path: string) => path.toLowerCase() : (path: string) => path;
+  const removed: string[] = [];
+  const onRemoved = (path: string) => { removed.push(path); };
+  const selected = { ...ws, projectRoot: root, specRoot: realPath(ws.specRoot), ticketsDir: realPath(ws.ticketsDir) };
   for (const id of ids) {
-    results.push(await mergeTicket(current, id, emit));
-    current = await loadWorkspace(ws.specRoot, null, ws.projectRoot);
+    results.push(await mergeTicket(selected, id, env.SPEC_MERGE_LOCK_TIMEOUT_MS ?? process.env.SPEC_MERGE_LOCK_TIMEOUT_MS, emit, onRemoved, flaky));
   }
+  if (removed.some((path) => inside(fold(caller), fold(path)))) emit(`your working directory ${caller} was removed; cd ${root}\n`);
   const code = results.every((r) => r.ok && r.afterMergeError === undefined) ? 0 : 1;
   const out = args.format === 'json'
     ? json(results, code)
-    : ok(`${results.map((r) => (r.ok ? `${r.ticket}: merged (${r.commit}${r.rebuilt ? ', generated files rebuilt' : ''})${r.worktreeBusy !== undefined ? `, but its worktree was not removed: ${r.worktreeBusy}` : ''}${r.worktreeKept !== undefined ? `, but its worktree was kept: ${r.worktreeKept}` : ''}${r.afterMergeError !== undefined ? `, but ${r.afterMergeError}` : ''}` : `${r.ticket}: not merged, ${r.error}`)).join('\n')}\n`, code);
-  return notices === '' ? out : { ...out, stderr: `${notices}${out.stderr}` };
+    : ok(`${results.map((r) => (r.ok ? `${r.ticket}: merged (${r.commit}${r.rebuilt ? ', generated files rebuilt' : ''})${r.worktreeBusy !== undefined ? `, but its worktree was not removed: ${r.worktreeBusy}` : ''}${r.worktreeKept !== undefined ? `, but its worktree was kept: ${r.worktreeKept}` : ''}${r.afterMergeError !== undefined ? `, but ${r.afterMergeError}` : ''}` : `${r.ticket}: not merged, ${r.error}${r.next ? `; next: ${r.next}` : ''}`)).join('\n')}\n`, code);
+  return { ...out, stderr: `${notices}${out.stderr}${flaky.join('')}` };
 }

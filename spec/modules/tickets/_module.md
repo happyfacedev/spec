@@ -8,7 +8,7 @@ Tickets, where they live, and whether each may start: the unit of work that chan
 
 ## Owns
 - The ticket format: proposal, bug and task; questions; history
-- Ticket stores: `files` (one Markdown file per ticket) and `command` (any tracker, through the list/put protocol)
+- Ticket stores: `files` (Markdown definitions and stage event logs) and `command` (any tracker, through the list/put protocol)
 - `spec ticket new`, `spec ticket answer`, `spec ticket combine`, `spec ticket close`
 - `spec gate`, `spec queue`, `spec plan`
 

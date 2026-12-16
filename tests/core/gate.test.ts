@@ -47,12 +47,12 @@ describe('gate conditions, one at a time', () => {
     expect(gate(t).blockers.map((b) => [b.kind, b.id])).toEqual([['schema', 'TASK-900#Q1']]);
   });
 
-  it('2. every ID in touches and violates resolves, with a suggestion', () => {
+  it('TKT-008/S1 An ID that does not exist, with a suggestion', () => {
     const t = syntheticTicket('id: TASK-901\ntype: task\ntitle: x\nstatus: open\ntouches: [PRV-009]');
     expect(gate(t).blockers).toEqual([{ kind: 'unresolved', id: 'PRV-009', text: 'PRV-009 does not exist; did you mean PRV-001?' }]);
   });
 
-  it('2. ... and is not removed (a deprecated unit is still served, so work on it may start)', () => {
+  it('TKT-008/S4 A removed unit points to its replacement', () => {
     const ui = 'ui/UI-001-fallback-notice.md';
     const t = syntheticTicket('id: TASK-902\ntype: task\ntitle: x\nstatus: open\ntouches: [UI-001]');
     const removed = fixtureWith({ [ui]: fixtureFile(ui).replace('status: active', 'status: removed\nsuperseded_by: UI-002') });
@@ -80,9 +80,63 @@ describe('gate conditions, one at a time', () => {
     expect(gate(ticketOf(tickets, 'BUG-301'), s.spec, s.index).ready).toBe(true);
   });
 
-  it('4. a scope gap blocks, with its fix', () => {
+  it('TKT-008/S12 A scope gap', () => {
     const t = syntheticTicket('id: PROP-903\ntype: proposal\ntitle: x\nstatus: open\ntouches: [settings.ApiKey]');
     expect(gate(t).blockers).toEqual([{ kind: 'scope_gap', id: 'SET-002', text: 'SET-002 writes settings.ApiKey: add it to touches' }]);
+  });
+
+  it('TKT-008/S2 An ID that does not exist, with nothing close', () => {
+    const t = syntheticTicket('id: TASK-931\ntype: task\ntitle: x\nstatus: open\ntouches: [zzz.Nothing]');
+    expect(gate(t).blockers).toEqual([{ kind: 'unresolved', id: 'zzz.Nothing', text: 'zzz.Nothing does not exist' }]);
+  });
+
+  it('TKT-008/S5 A removed unit with no replacement', () => {
+    const path = 'modules/providers/features/PRV-003-track-token-usage.md';
+    const removed = fixtureWith({ [path]: fixtureFile(path).replace('status: active', 'status: removed') });
+    const t = syntheticTicket('id: TASK-932\ntype: task\ntitle: x\nstatus: open\ntouches: [PRV-003]');
+    expect(gate(t, removed.spec, removed.index).blockers).toEqual([{ kind: 'removed', id: 'PRV-003', text: 'PRV-003 is removed' }]);
+  });
+
+  it('TKT-008/S6 A deprecated unit may be worked on', () => {
+    const ui = 'ui/UI-001-fallback-notice.md';
+    const deprecated = fixtureWith({ [ui]: fixtureFile(ui).replace('status: active', 'status: deprecated') });
+    const t = syntheticTicket('id: TASK-902\ntype: task\ntitle: x\nstatus: open\ntouches: [UI-001]');
+    expect(gate(t, deprecated.spec, deprecated.index).blockers).toEqual([]);
+  });
+
+  it('TKT-008/S7 A unit in a removed module', () => {
+    const path = 'modules/providers/_module.md';
+    const removed = fixtureWith({ [path]: fixtureFile(path).replace('status: active', 'status: removed') });
+    const t = syntheticTicket('id: TASK-933\ntype: task\ntitle: x\nstatus: open\ntouches: [PRV-001, PRV-001/S1]');
+    expect(gate(t, removed.spec, removed.index).blockers).toEqual([
+      { kind: 'removed', id: 'providers', text: 'PRV-001 is in module providers, which is removed' },
+    ]);
+  });
+
+  it('TKT-008/S9 A draft member names its contract', () => {
+    const path = 'modules/conversation/contracts.md';
+    const drafted = fixtureWith({ [path]: fixtureFile(path).replace('### conversation.Message\nKind: entity · Status: active', '### conversation.Message\nKind: entity · Status: active · Draft: src/conversation/message.ts:15') });
+    const t = syntheticTicket('id: TASK-935\ntype: task\ntitle: x\nstatus: open\ntouches: [conversation.Message.usage]');
+    expect(gate(t, drafted.spec, drafted.index).blockers).toContainEqual(expect.objectContaining({ kind: 'draft', id: 'conversation.Message' }));
+  });
+
+  it('TKT-008/S11 A draft reached through a type', () => {
+    const path = 'modules/providers/contracts.md';
+    const drafted = fixtureWith({ [path]: fixtureFile(path).replace('### providers.ProviderId\nKind: type · Status: active', '### providers.ProviderId\nKind: type · Status: active · Draft: src/providers/provider-id.ts:1') });
+    const t = syntheticTicket('id: TASK-937\ntype: task\ntitle: x\nstatus: open\ntouches: [PRV-002]');
+    expect(gate(t, drafted.spec, drafted.index).blockers).toContainEqual(expect.objectContaining({ kind: 'draft', id: 'providers.ProviderId' }));
+  });
+
+  it('TKT-008/S13 A member and its whole contract match', () => {
+    const t = syntheticTicket('id: PROP-938\ntype: proposal\ntitle: x\nstatus: open\ntouches: [settings.ApiKey.secret]');
+    expect(gate(t).blockers).toContainEqual({ kind: 'scope_gap', id: 'SET-002', text: 'SET-002 writes settings.ApiKey: add it to touches' });
+  });
+
+  it('TKT-008/S14 A removed feature leaves no gap', () => {
+    const path = 'modules/settings/features/SET-002-manage-api-keys.md';
+    const removed = fixtureWith({ [path]: fixtureFile(path).replace('status: active', 'status: removed') });
+    const t = syntheticTicket('id: PROP-903\ntype: proposal\ntitle: x\nstatus: open\ntouches: [settings.ApiKey]');
+    expect(gate(t, removed.spec, removed.index).blockers.some((b) => b.kind === 'scope_gap')).toBe(false);
   });
 
   it('a ticket file that does not parse is refused on its schema errors', () => {

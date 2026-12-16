@@ -22,20 +22,22 @@ const SCRIPT = [
   'dir=$1; out=$2',
   'echo x >> "$dir/count"',
   '[ -f "$dir/noreport" ] && exit 0',
+  'if [ -f "$dir/early" ]; then printf "%s" \'{"testResults":[{"assertionResults":[{"title":"PRV-001/S1 Streams tokens","status":"passed"}]}]}\' > "$out"; exit 143; fi',
   'if grep -q BROKEN src/app.ts || [ -f "$dir/fail" ]; then',
   '  echo \'{"testResults":[{"assertionResults":[{"title":"PRV-001/S1 Streams tokens","status":"failed"}]}]}\' > "$out"',
   '  exit 1',
   'fi',
   'echo \'{"testResults":[{"assertionResults":[{"title":"PRV-001/S1 Streams tokens","status":"passed"}]}]}\' > "$out"',
+  '[ -f "$dir/exit-nonzero" ] && exit 1',
   'exit 0',
   '',
 ].join('\n');
 
-const REUSED = 'tests: reused the test run made at 2026-10-27T12:00:00.000Z on this tree';
+const REUSED = 'tests: reused the test run made at 2026-10-31T09:00:00.000Z on this tree';
 const msg = (role: string) => report(`role: ${role}\nticket: TASK-101\nresult: done\nsummary: Moved it`);
 
 const cli = (proj: string) => (stdin: string, ...argv: string[]) =>
-  run({ argv: [...argv, '--root', join(proj, 'spec')], env: {}, cwd: proj, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => '2026-10-27T12:00:00.000Z' });
+  run({ argv: [...argv, '--root', join(proj, 'spec')], env: {}, cwd: proj, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => '2026-10-31T09:00:00.000Z' });
 
 interface Case {
   scratch: string;
@@ -52,7 +54,7 @@ interface Case {
 }
 
 /** TASK-101 in its implementer stage (in both projects of the 'two' layout), in a repo whose test command and check command count their runs. */
-async function stage(prefix: string, layout: 'plain' | 'two' = 'plain'): Promise<Case> {
+async function stage(prefix: string, layout: 'plain' | 'two' = 'plain', checkCache?: 'strict'): Promise<Case> {
   const scratch = tempDir(`${prefix}-`);
   scratches.push(scratch);
   const script = join(scratch, 'runner.sh');
@@ -74,6 +76,7 @@ async function stage(prefix: string, layout: 'plain' | 'two' = 'plain'): Promise
         const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
         cfg.testCommand = `sh '${script}' '${scratch}' "{report}"`;
         cfg.checkCommands = [`echo x >> '${join(scratch, 'checks')}'`];
+        if (checkCache) cfg.checkCache = checkCache;
         writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
       }
     },
@@ -116,12 +119,15 @@ describe('PIP-008 advance and the test run a check kept', () => {
     await c.checkReport();
     expect(c.runs()).toBe(1);
     expect(existsSync(c.kept), 'check-report keeps its run in spec/test-runs/TASK-101.json in the common git directory').toBe(true);
+    expect(JSON.parse(readFileSync(c.kept, 'utf8'))).toMatchObject({
+      finished: true, run: { elapsedSeconds: expect.any(Number) as number, limitSeconds: 600 },
+    });
 
     const out = await c.advance();
     expect(c.runs(), 'advance ran the test command again').toBe(1);
     expect(out.stderr.split('\n')[0]).toBe(REUSED);
     expect(out.code).toBe(0);
-    expect(c.checks(), 'each check command still runs, in check-report and in advance').toBe(2);
+    expect(c.checks(), 'the successful check command is also reused (PIP-037/S2)').toBe(1);
 
     // stdout is what it would be had the tests run.
     const plain = await stage('spec-reuse-plain');
@@ -130,7 +136,18 @@ describe('PIP-008 advance and the test run a check kept', () => {
     expect(out.stdout).toBe(base.stdout);
   }, 180_000);
 
-  const differences: { name: string; role?: string; before?: (c: Case) => void; change: (c: Case) => void }[] = [
+  it.each([undefined, 'strict'] as const)('PIP-008/S25 and S26 Advance after a ticket-only edit (%s)', async (checkCache) => {
+    const c = await stage('spec-reuse-ticket-edit', 'plain', checkCache);
+    await c.checkReport();
+    expect(c.runs()).toBe(1);
+    appendFileSync(join(c.proj, 'tickets/TASK-101.md'), '\nMore context for the ticket.\n');
+    const advanced = await c.advance();
+    expect(advanced.code, advanced.stderr).toBe(0);
+    expect(c.runs()).toBe(checkCache === 'strict' ? 2 : 1);
+    expect(c.checks()).toBe(checkCache === 'strict' ? 2 : 1);
+  }, 180_000);
+
+  const differences: { name: string; before?: (c: Case) => void; change: (c: Case) => void }[] = [
     {
       name: 'a tracked file changed',
       change: (c) => {
@@ -181,9 +198,27 @@ describe('PIP-008 advance and the test run a check kept', () => {
         const cfg = JSON.parse(readFileSync(config, 'utf8')) as { testCommand: string };
         cfg.testCommand += ' # changed';
         writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+        expect(c.fx.git('commit', '-qm', 'change the test command', '--', 'spec/config.json').code).toBe(0);
       },
     },
-    { name: 'the kept run is for another role', role: 'tester', change: () => undefined },
+    {
+      name: 'the effective rerun policy changed',
+      change: (c) => {
+        const path = join(c.proj, 'spec/config.json');
+        const cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+        cfg.flakyRerun = false;
+        writeFileSync(path, JSON.stringify(cfg) + '\n');
+        expect(c.fx.git('commit', '-qm', 'change the retry policy', '--', 'spec/config.json').code).toBe(0);
+      },
+    },
+    {
+      name: 'the kept run is for another role',
+      change: (c) => {
+        const kept = JSON.parse(readFileSync(c.kept, 'utf8')) as { context: { role: string } };
+        kept.context.role = 'tester';
+        writeFileSync(c.kept, JSON.stringify(kept));
+      },
+    },
     {
       name: 'the kept file cannot be read',
       change: (c) => {
@@ -196,7 +231,7 @@ describe('PIP-008 advance and the test run a check kept', () => {
     for (const d of differences) {
       const c = await stage('spec-reuse-diff');
       d.before?.(c);
-      await c.checkReport(d.role);
+      await c.checkReport();
       expect(c.runs(), `${d.name}: check-report ran the tests`).toBe(1);
       expect(existsSync(c.kept), `${d.name}: check-report keeps its run`).toBe(true);
       d.change(c);
@@ -214,22 +249,28 @@ describe('PIP-008 advance and the test run a check kept', () => {
     expect(existsSync(c.kept), 'check-report keeps its passing run').toBe(true);
     appendFileSync(join(c.proj, 'src/app.ts'), '\n// BROKEN\n');
     const out = await c.advance();
-    expect(c.runs(), 'advance ran no tests on a changed file').toBe(2);
+    expect(c.runs(), 'one kept check, then a fresh run and its rerun on the changed tree').toBe(3);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain('tests fail (exit 1): PRV-001/S1 Streams tokens');
     expect(out.stderr).not.toMatch(/^tests: reused/m);
   }, 180_000);
 
   it('PIP-008/S26 A later check that gives no results leaves nothing to reuse', async () => {
-    const c = await stage('spec-reuse-noresults');
-    await c.checkReport();
-    expect(c.runs()).toBe(1);
-    expect(existsSync(c.kept)).toBe(true);
-    c.flag('noreport', true);
-    await c.checkReport();
-    expect(c.runs()).toBe(2);
-    c.flag('noreport', false);
-    const out = await c.advance();
-    expect(c.runs(), 'advance reused the earlier pass').toBe(3);
-    expect(out.stderr).not.toMatch(/^tests: reused/m);
+    for (const noResults of ['noreport', 'early']) {
+      const c = await stage('spec-reuse-' + noResults);
+      await c.checkReport();
+      expect(c.runs()).toBe(1);
+      expect(existsSync(c.kept)).toBe(true);
+      c.flag(noResults, true);
+      await c.checkReport();
+      expect(c.runs()).toBe(2);
+      expect(existsSync(c.kept), noResults).toBe(false);
+      c.flag(noResults, false);
+      const out = await c.advance();
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+      expect(c.runs(), 'advance reused the earlier pass').toBe(3);
+      expect(out.stderr).not.toMatch(/^tests: reused/m);
+    }
   }, 180_000);
 
   it('PIP-008/S26 A later check that fails leaves nothing to reuse', async () => {
@@ -238,10 +279,10 @@ describe('PIP-008 advance and the test run a check kept', () => {
     expect(c.runs()).toBe(1);
     c.flag('fail', true);
     await c.checkReport();
-    expect(c.runs(), 'the later check ran the tests').toBe(2);
+    expect(c.runs(), 'the later check ran the tests and the rerun').toBe(3);
     c.flag('fail', false);
     const out = await c.advance();
-    expect(c.runs(), 'advance reused the earlier pass').toBe(3);
+    expect(c.runs(), 'advance reused the earlier pass').toBe(4);
     expect(out.stderr).not.toMatch(/^tests: reused/m);
   }, 180_000);
 
@@ -255,15 +296,15 @@ describe('PIP-008 advance and the test run a check kept', () => {
     expect(out.stderr).not.toMatch(/^tests: reused/m);
   }, 180_000);
 
-  it('PIP-008/S26 A failed implementer run is not reused', async () => {
+  it.each([['fail', 2], ['exit-nonzero', 1]] as const)('PIP-008/S26 A failed implementer run is not reused (%s)', async (flag, count) => {
     const c = await stage('spec-reuse-failed');
-    c.flag('fail', true);
+    c.flag(flag, true);
     await c.checkReport();
-    expect(c.runs()).toBe(1);
+    expect(c.runs()).toBe(count);
     expect(existsSync(c.kept), 'check-report keeps its failed run').toBe(true);
-    c.flag('fail', false);
+    c.flag(flag, false);
     const out = await c.advance();
-    expect(c.runs(), 'advance reused a failed run').toBe(2);
+    expect(c.runs(), 'advance reused a failed run').toBe(count + 1);
     expect(out.stderr).not.toMatch(/^tests: reused/m);
   }, 180_000);
 });

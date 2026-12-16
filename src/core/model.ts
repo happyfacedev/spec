@@ -60,6 +60,7 @@ export interface Step extends Loc {
   readonly text: string;
   /** A table or fenced block written under the step: data it states. Empty when none. */
   readonly attachment: string;
+  readonly cites: readonly Ref[];
 }
 
 export interface Scenario extends Loc {
@@ -68,6 +69,7 @@ export interface Scenario extends Loc {
   readonly n: number;
   readonly title: string;
   readonly feature: string;
+  readonly supersededBy?: Ref;
   readonly steps: readonly Step[];
   /** Contract, screen, invariant and rule IDs written in the steps, in order of first appearance. */
   readonly cites: readonly Ref[];
@@ -79,6 +81,7 @@ export interface FeatureRule extends Loc {
   readonly id: string;
   readonly n: number;
   readonly feature: string;
+  readonly supersededBy?: Ref;
   readonly text: string;
   readonly cites: readonly Ref[];
 }
@@ -100,11 +103,15 @@ export interface Feature extends Loc {
   readonly derived?: readonly string[];
   /** Retired scenario and rule numbers (`S3`, `R2`), each with its line. */
   readonly retired: readonly Ref[];
+  /** Replacement ID and source line for each moved local number. */
+  readonly moved: ReadonlyMap<string, Ref>;
   readonly questions: readonly OwnedQuestion[];
   readonly intent: string;
   readonly scenarios: readonly Scenario[];
   readonly rules: readonly FeatureRule[];
   readonly text: string;
+  /** Source outside the numbered scenarios and rules. */
+  readonly unnumberedText: string;
   /** Feature body (no frontmatter), used for glossary detection. */
   readonly body: string;
   readonly behaviourText: string;
@@ -175,6 +182,8 @@ export interface Decision extends Loc {
   readonly supersedes: readonly Ref[];
   readonly supersededBy: Ref | null;
   readonly questions: readonly OwnedQuestion[];
+  /** Units listed on the `Explains:` line in Context. */
+  readonly explains: readonly Ref[];
   readonly decisionText: string;
   readonly consequencesText: string;
   readonly text: string;
@@ -243,11 +252,14 @@ export interface Ticket extends Loc {
   readonly questions: readonly OwnedQuestion[];
   readonly body: string;
   readonly text: string;
+  readonly events?: string;
   readonly lineOf: (path: readonly PropertyKey[]) => number;
 }
 
 export interface TicketSet {
   readonly tickets: readonly Ticket[];
+  /** A schema-invalid first-stage time must not make an otherwise readable conflict disappear. */
+  readonly unreadableTiming?: readonly Ticket[];
   readonly findings: readonly Finding[];
 }
 

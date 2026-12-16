@@ -1,20 +1,26 @@
 // spec brief through the CLI: the reviewer's diff from real git, and exit 0 whatever happens.
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { SpawnSyncReturns } from 'node:child_process';
+import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { run } from '../../src/cli/run';
-import { git } from '../../src/io/git';
 import { FIXTURE, gitFixture, tempDir } from '../helpers';
+import { cli, diffGroup, gitText, patches } from './reviewer-diff-helpers';
 
 let repo = '';
-const g = (...args: string[]) => git(repo, ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args]);
-const brief = (...argv: string[]) => run({ argv: ['brief', ...argv, '--root', join(repo, 'spec')], env: {}, cwd: repo, scriptPath: undefined });
+const g = (...args: string[]) => gitText(repo, ...args);
+const brief = (...argv: string[]) => cli(repo, ['brief', ...argv]);
+const copyFixture = (dir: string) => {
+  cpSync(FIXTURE, dir, { recursive: true, filter: (src) => !src.includes('/node_modules') });
+};
 
 beforeAll(() => {
-  repo = tempDir('spec-brief-');
-  cpSync(FIXTURE, repo, { recursive: true, filter: (src) => !src.includes('/node_modules') });
+  repo = realpathSync(tempDir('spec-brief-'));
+  copyFixture(repo);
   g('init', '-q', '-b', 'main');
+  g('config', 'user.name', 'test');
+  g('config', 'user.email', 'test@example.com');
   g('add', '-A');
   g('commit', '-q', '-m', 'fixture');
   g('checkout', '-q', '-b', 'ticket/TASK-101');
@@ -28,12 +34,37 @@ afterAll(() => {
 });
 
 describe('spec brief (CLI)', () => {
-  it('the reviewer brief carries the diff against the base, limited to code and test globs', async () => {
+  it('PIP-016/S1 The diff against the base, on code and test files', async () => {
     const out = await brief('reviewer', 'TASK-101');
     expect(out.code).toBe(0);
-    expect(out.stdout).toContain('`git diff main...HEAD` on src/**, tests/**');
-    expect(out.stdout).toContain('+export const select = 1;');
+    const diff = diffGroup(out.stdout);
+    expect(diff.startsWith('`git diff main...HEAD` on src/**, tests/**')).toBe(true);
+    expect(patches(diff).split('\n')).toContain('+export const select = 1;');
     expect(out.stdout).not.toContain('NOTES.md');
+  });
+
+  it('PIP-016/S2 Another base', async () => {
+    g('branch', 'release', 'main');
+    const out = await brief('reviewer', 'TASK-101', '--base', 'release');
+    expect(out.code).toBe(0);
+    expect(diffGroup(out.stdout).startsWith('`git diff release...HEAD` on src/**, tests/**')).toBe(true);
+  });
+
+  it('PIP-016/S5 Not a repository', async () => {
+    const outside = realpathSync(tempDir('spec-brief-no-git-'));
+    copyFixture(outside);
+    const out = await cli(outside, ['brief', 'reviewer', 'TASK-101']);
+    expect(out.code).toBe(0);
+    expect(diffGroup(out.stdout)).toMatch(/: unavailable \(not a git repository\)$/);
+  });
+
+  it('PIP-016/S6 Only the reviewer gets a diff', async () => {
+    for (const role of ['implementer', 'tester', 'spec-writer']) {
+      const out = await brief(role, 'TASK-101');
+      expect(out.code, role).toBe(0);
+      expect(out.stdout, role).toContain(`# Brief · ${role} · TASK-101`);
+      expect(out.stdout, role).not.toMatch(/^## Diff$/m);
+    }
   });
 
   it('INS-016/S7/S3 reviewer diff preserves a governed source renamed out of its globs', async () => {
@@ -45,10 +76,28 @@ describe('spec brief (CLI)', () => {
     expect(out.stdout).toContain('-// SET-001 Enable providers.');
   });
 
-  it('a bad base is reported in the brief, not as a failure', async () => {
-    const out = await brief('reviewer', 'TASK-101', '--base', 'no-such-branch');
-    expect(out.code).toBe(0);
-    expect(out.stdout).toMatch(/## Diff\n.*unavailable \(/);
+  it('PIP-016/S3 A base that does not exist', async () => {
+    const base = 'no-such-branch';
+    const spawn = vi.spyOn(process.getBuiltinModule('node:child_process'), 'spawnSync');
+    try {
+      const out = await brief('reviewer', 'TASK-101', '--base', base);
+      expect(out.code).toBe(0);
+      const failures = spawn.mock.calls.flatMap(([command, argv], i) => {
+        if (command !== 'git' || !Array.isArray(argv) || !argv.includes('rev-parse') ||
+          !(argv.includes(base) || argv.includes(`${base}^{commit}`))) return [];
+        const result = spawn.mock.results[i];
+        if (result?.type !== 'return') return [];
+        const returned = result.value as SpawnSyncReturns<string | Buffer>;
+        const error = returned.stderr.toString().trim().split('\n')[0];
+        return returned.status !== 0 && error ? [error] : [];
+      });
+      const prefix = '`git diff no-such-branch...HEAD` on src/**, tests/**: unavailable';
+      const [firstError = ''] = failures;
+      expect(firstError, 'git rev-parse reported an error for the requested base').not.toBe('');
+      expect(diffGroup(out.stdout)).toBe(`${prefix} (${firstError})`);
+    } finally {
+      spawn.mockRestore();
+    }
   });
 
   it('exits 0 with a hint when there is no spec root or the options are wrong', async () => {

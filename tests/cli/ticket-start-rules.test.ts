@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture } from '../helpers';
+import { PROP, SECOND, commit, invoke, next, noStage, replace, ticket, ticketPath, wait } from './next-waits-fixture';
+import { CONTRACT, history, overlapRepo } from './overlap-fixture';
+import { TICKET_USAGE } from './ticket-usage-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -173,7 +176,7 @@ describe('PIP-002 start a stage on the ticket branch', () => {
   it('PIP-002/S11 Wrong number of arguments', async () => {
     const f = fresh();
     const out = await f.spec('', 'ticket', 'start', 'TASK-101');
-    expect(out.stderr.startsWith('usage: spec ticket new < ticket.json | spec ticket start <TICKET> <role> | spec ticket advance <TICKET> [--report-file <path>|--report -] | spec ticket answer <TICKET> <Q> <answer>')).toBe(true);
+    expect(out.stderr.split('\n')[0]).toBe(TICKET_USAGE);
     expect(out.code).toBe(2);
   });
 
@@ -206,17 +209,23 @@ describe('PIP-002 start a stage on the ticket branch', () => {
   });
 
   it('PIP-002/S15 A conflicting ticket is running elsewhere', async () => {
-    const f = fresh();
-    mkdirSync(`${realpathSync(f.repo)}.worktrees`, { recursive: true });
-    await f.spec('', 'worktree', 'add', 'BUG-301');
-    const dir = join(`${realpathSync(f.repo)}.worktrees`, 'BUG-301');
-    const started = await run({ argv: ['ticket', 'start', 'BUG-301', 'tester', '--root', join(dir, 'spec')], env: {}, cwd: dir, scriptPath: undefined, stdin: () => Promise.resolve('') });
-    expect(started.code, started.stderr).toBe(0);
-    const out = await f.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
+    const { fx, younger } = overlapRepo('start-rules-overlap', {
+      first: {
+        status: 'in_progress', stage: 'tester', history: history(PROP, 'spec-writer', 'spec-review'),
+        touches: ['PRV-001'], changed: [CONTRACT],
+      },
+      second: { touches: [CONTRACT] },
+    });
+    const out = await invoke(younger, ['ticket', 'start', SECOND, 'spec-writer']);
     expect(out.code).toBe(1);
-    expect(out.stderr.startsWith('PROP-201 must wait for BUG-301, which is running: ')).toBe(true);
-    expect(out.stderr.trimEnd().endsWith('Start PROP-201 once BUG-301 is done and merged.')).toBe(true);
-  });
+    expect(out.stderr).toMatch(/^PROP-202 must wait for PROP-201, which is running: /);
+    expect(out.stderr.trimEnd().endsWith('Start PROP-202 once PROP-201 is done and merged.')).toBe(true);
+
+    const result = wait(await next(fx.repo, SECOND), SECOND, 'overlap');
+    expect(result.reason?.tickets).toEqual([PROP]);
+    expect(result.blockers?.map((b) => b.text)).toContain(out.stderr.trimEnd());
+    noStage(younger, SECOND);
+  }, 120_000);
 
   /** A history entry with its measured duration, so the stage's own start is known: `at` minus `seconds`. */
   const timed = (role: string, at: string, seconds: number, verdict = 'null') =>
@@ -231,29 +240,35 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     mkdirSync(`${realpathSync(f.repo)}.worktrees`, { recursive: true });
     expect((await f.spec('', 'worktree', 'add', id)).code).toBe(0);
   };
-  /** TASK-101 (works on PRV-001) has a recorded implementer stage, started 2026-10-28T07:59:00Z, and no stage running. */
-  const taskDone = prepare('TASK-101', [timed('implementer', '2026-10-28T08:00:00.000Z', 60)]);
-
-  it('PIP-002/S32 A running ticket is never held back by a ticket that started after it', async () => {
-    const f = fresh(taskDone);
-    await addTree(f, 'PROP-201');
-    // PROP-201 touches PRV-001 and providers.ProviderId, which TASK-101's feature uses: they conflict.
-    const prop = await inTree(f, 'PROP-201', '2026-10-28T09:00:00.000Z', 'ticket', 'start', 'PROP-201', 'spec-writer');
-    expect(prop.code, prop.stderr).toBe(0);
-    const out = await run({ argv: ['ticket', 'start', 'TASK-101', 'reviewer', '--format', 'json', '--root', join(f.repo, 'spec')], env: {}, cwd: f.repo, scriptPath: undefined, stdin: () => Promise.resolve(''), now: () => '2026-10-28T10:00:00.000Z' });
-    expect(out.code, out.stderr).toBe(0);
-    expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-101', stage: 'reviewer' });
-
-    // Once the spec-writer stage of PROP-201 is recorded, while TASK-101 runs its reviewer stage, PROP-201 is the one that waits.
-    const g = fresh((dir) => {
-      taskDone(dir);
-      prepare('PROP-201', [timed('spec-writer', '2026-10-28T09:30:00.000Z', 1800)])(dir);
-      const p = join(dir, 'tickets/TASK-101.md');
-      writeFileSync(p, readFileSync(p, 'utf8').replace(/^status: .*$/m, 'status: in_progress').replace(/^stage: .*$/m, 'stage: reviewer'));
+  it('PIP-002/S32 A review starts, but a conflicting file-changing stage still waits', async () => {
+    const task = 'TASK-101';
+    const f = fresh(prepare(task, [timed('implementer', '2026-10-28T08:00:00.000Z', 60)], (text) =>
+      text.replace('touches: [PRV-001, PRV-002]', 'touches: [providers.ProviderId, PRV-001, PRV-002]')));
+    await addTree(f, task);
+    await addTree(f, PROP);
+    expect(ticket(wt(f, task), task)).toMatchObject({
+      status: 'open', stage: null,
+      history: [expect.objectContaining({ role: 'implementer', at: '2026-10-28T08:00:00.000Z', duration_s: 60 })],
     });
-    const refused = await g.spec('', 'ticket', 'start', 'PROP-201', 'spec-review');
+    const propTree = wt(f, PROP);
+
+    const prop = await inTree(f, PROP, '2026-10-28T09:00:00.000Z', 'ticket', 'start', PROP, 'spec-writer');
+    expect(prop.code, prop.stderr).toBe(0);
+    const out = await inTree(f, task, '2026-10-28T10:00:00.000Z', 'ticket', 'start', task, 'reviewer', '--format', 'json');
+    expect(out.code, out.stderr).toBe(0);
+    expect(JSON.parse(out.stdout)).toMatchObject({ ticket: task, stage: 'reviewer' });
+
+    prepare(PROP, [
+      timed('spec-writer', '2026-10-28T09:30:00.000Z', 1800),
+      timed('spec-review', '2026-10-28T10:10:00.000Z', 60, 'approve'),
+    ], (text) => text.replace('status: in_progress', 'status: open').replace('stage: spec-writer', 'stage: null')
+      .replace('changed: []', 'changed: [providers.ProviderId]'))(propTree);
+    commit(propTree, 'Record the spec change and approval', ticketPath(PROP));
+    const refused = await inTree(f, PROP, '2026-10-28T10:11:00.000Z', 'ticket', 'start', PROP, 'tester');
     expect(refused.code).toBe(1);
-    expect(refused.stderr.startsWith('PROP-201 must wait for TASK-101, which is running: ')).toBe(true);
+    expect(refused.stderr).toMatch(/^PROP-201 must wait for TASK-101, which is running: /);
+    noStage(propTree, PROP);
+    expect(ticket(wt(f, task), task)).toMatchObject({ status: 'in_progress', stage: 'reviewer' });
   }, 120_000);
 
   it("PIP-002/S33 Before its spec stage, a ticket's footprint is what it touches", async () => {
@@ -274,13 +289,27 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     expect(next.stdout).not.toContain('PROP-205 must wait for TASK-102');
     expect(next.code, next.stderr).toBe(0);
 
-    // Two proposals that touch SET-001 still never run together.
-    const h = fresh();
-    await addTree(h, 'PROP-202');
-    expect((await inTree(h, 'PROP-202', '2026-10-28T08:00:00.000Z', 'ticket', 'start', 'PROP-202', 'spec-writer')).code).toBe(0);
-    const refused = await h.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
-    expect(refused.code).toBe(1);
-    expect(refused.stderr.startsWith('PROP-201 must wait for PROP-202, which is running: both add to SET-001, so their new scenario and rule numbers would collide')).toBe(true);
+    for (const command of ['start', 'next']) {
+      const h = fresh((dir) => {
+        replace(dir, ticketPath(PROP), /^touches: .*$/m, 'touches: [SET-001]');
+      });
+      for (const id of [PROP, SECOND]) {
+        await addTree(h, id);
+        expect(ticket(wt(h, id), id)).toMatchObject({ touches: ['SET-001'], history: [] });
+      }
+      const first = await inTree(h, SECOND, '2026-10-28T08:00:00.000Z', 'ticket', 'start', SECOND, 'spec-writer');
+      expect(first.code, first.stderr).toBe(0);
+      const older = ticket(wt(h, SECOND), SECOND);
+      const started = command === 'start'
+        ? await inTree(h, PROP, '2026-10-28T08:01:00.000Z', 'ticket', 'start', PROP, 'spec-writer', '--format', 'json')
+        : await h.spec('', 'next', PROP, '--format', 'json');
+      expect(started.code, started.stderr || started.stdout).toBe(0);
+      expect(JSON.parse(started.stdout)).toMatchObject(command === 'start'
+        ? { ticket: PROP, stage: 'spec-writer' }
+        : { ticket: PROP, action: 'delegate', role: 'spec-writer', worktree: wt(h, PROP) });
+      expect(ticket(wt(h, PROP), PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
+      expect(ticket(wt(h, SECOND), SECOND)).toEqual(older);
+    }
   }, 180_000);
 
   it('PIP-002/S16 Uncommitted work outside the tickets folder', async () => {

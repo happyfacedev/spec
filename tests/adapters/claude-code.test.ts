@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { git } from '../../src/io/git';
 import { buildForTests, FIXTURE, REPO, tempDir } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const CASES = join(import.meta.dirname, 'claude-code');
 const Case = z.strictObject({
@@ -68,13 +69,13 @@ describe('claude-code hooks (layer 2)', () => {
         }
         const bounces = tempDir('spec-bounce-');
         temps.push(bounces);
-        let r = spawnSync('.claude/skills/chat-spec/scripts/spec', ['hook', 'claude-code', event], { cwd: repo, input: '', encoding: 'utf8' });
+        let r = spawnSync('.claude/skills/chat-spec/scripts/spec', ['hook', 'claude-code', event], { env: testGitEnv(), cwd: repo, input: '', encoding: 'utf8' });
         for (let i = 0; i < c.runs; i++) {
           r = spawnSync('.claude/skills/chat-spec/scripts/spec', ['hook', 'claude-code', event], {
             cwd: repo,
             input: sub(JSON.stringify(c.stdin)),
             encoding: 'utf8',
-            env: { ...process.env, CLAUDE_PROJECT_DIR: repo, TMPDIR: bounces },
+            env: testGitEnv({ ...process.env, CLAUDE_PROJECT_DIR: repo, TMPDIR: bounces }),
           });
         }
         expect(r.status, r.stderr).toBe(c.expect.exitCode);

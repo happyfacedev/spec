@@ -1,37 +1,49 @@
 // `spec next`: start a stage for the main session and prepare a task its harness can delegate.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { deltaScenarios } from '../core/delta';
 import { isBuildStage, nextStage } from '../core/pipeline';
+import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
-import { FINDING_CLASS_LABELS, STAGE_ROLES, type Effort, type Role, type StageRole } from '../core/schemas';
+import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type Effort, type Role, type StageRole } from '../core/schemas';
 import { ASSETS } from '../generated/assets';
-import { buildIndex } from '../core/units';
 import { expandRole, parseRoleFile, projectCliPath } from '../core/roles';
-import { buildPlan } from '../core/plan';
 import { type EffortGate, effortGate } from '../io/claude-version';
-import { realPath } from '../io/fs';
-import { git } from '../io/git';
-import { ticketBranch } from '../io/ticket-git';
+import type { GateBlocker } from '../core/gate';
+import type { Ticket } from '../core/model';
+import type { ShownNext } from '../core/show';
+import { realPath, replaceFileSync } from '../io/fs';
+import { currentBranch, git } from '../io/git';
+import { rebasingWorktree, ticketBranch, worktreeBranches } from '../io/ticket-git';
+import { loadStageStartRecord, rememberedModel, setupUnfinished } from '../io/ticket-state';
+import { busyCommand, lockOwner, startLockPath } from '../io/lock';
 import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
 import { briefFor } from './brief';
+import { ticketSpecEdits } from './spec-delta';
 import { type Out, json, ok, usageError } from './output';
-import { depsOf, gateFor, restartTicketStage, startTicket } from './tickets';
-import { addWorktree, worktreeProjectPath } from './worktree';
+import { mergeGitState, mergeOrderFor } from './overlap';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, overlapSpec, planFor, restartTicketStage, stageOverlap, startLockTimeout, startTicket } from './tickets';
+import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
+import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
 export type NextAction = 'delegate' | 'merge' | 'waiting' | 'done' | 'error';
-export interface NextEntry {
+export interface DelegateEntry {
+  readonly role: StageRole;
+  readonly worktree: string;
+  readonly branch: string;
+  readonly model: string | null;
+  readonly effort: Effort | null;
+  readonly skipped: readonly SkippedModel[];
+  readonly missingModels: readonly StageRole[];
+  readonly advance: string;
+  readonly task: string;
+}
+
+export interface NextEntry extends Partial<DelegateEntry> {
   readonly ticket: string;
   readonly action: NextAction;
-  readonly role?: StageRole;
-  readonly worktree?: string;
-  readonly branch?: string;
-  readonly model?: string | null;
-  readonly effort?: Effort | null;
-  readonly skipped?: readonly SkippedModel[];
-  readonly missingModels?: readonly StageRole[];
-  readonly advance?: string;
-  readonly task?: string;
+  readonly reason?: NextReason;
   readonly questions?: readonly { id: string; text: string }[];
   readonly blockers?: readonly { kind?: string; id?: string; text: string }[];
 }
@@ -41,6 +53,7 @@ interface NextSummary {
   readonly role?: StageRole;
   readonly worktree?: string;
   readonly model: string | null;
+  readonly reason?: NextReason;
 }
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
@@ -61,15 +74,15 @@ export function detectHarness(explicit: string | null, env: Readonly<Record<stri
 
 const selectionFor = (models: Workspace, harness: string | null, role: StageRole): ModelSelection => selectModel(models.delegation, models.unavailableModels, harness, role);
 
-/** Why a role cannot start while every supported model of its list is marked unavailable; null when it can (CLI-007/R18). */
-function markedBlockers(models: Workspace, harness: string | null, role: StageRole): { text: string }[] | null {
-  const selection = selectionFor(models, harness, role);
+/** Only the supported model names marked unavailable are included in the typed reason. */
+function markedWait(ticket: string, models: Workspace, role: StageRole, selection: ModelSelection): NextEntry | null {
   if (!allMarkedUnavailable(selection)) return null;
-  return selection.skipped.map(({ model, reason }) => ({
+  const blockers = selection.skipped.map(({ model, reason }) => ({
     text: reason === 'marked unavailable'
       ? `${role} model ${model} is marked unavailable on this machine; unmark it with \`${projectCli(models)} config set unavailableModels.${model} false --local\``
       : `${role} model ${model} is ${reason}`,
   }));
+  return waitEntry(ticket, { kind: 'models-unavailable', models: selection.skipped.filter((s) => s.reason === 'marked unavailable').map((s) => s.model) }, blockers);
 }
 
 /** The one sentence the review prompts ask for a class with (PIP-017/S13). */
@@ -96,17 +109,40 @@ function rolePrompt(ws: Workspace, role: StageRole): string | null {
   return body;
 }
 
-function reportForm(prompt: string, role: StageRole, ticket: string, build: boolean): string {
+function reportForm(prompt: string, role: StageRole, ticket: string, current: Ticket | undefined, newScenarios: readonly string[]): string {
   const form = /\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/.exec(prompt)?.[0];
   let result = form
     ? form.replace(/^role:.*$/m, `role: ${role}`).replace(/^ticket:.*$/m, `ticket: ${ticket}`)
     : ['```report', `role: ${role}`, `ticket: ${ticket}`, 'result: done', 'summary: "<one line, at most 120 characters>"', 'changed: []', 'assumed: []', 'blockers: []', 'verdict: null', 'findings: []', '```'].join('\n');
-  if (role === 'spec-writer') {
+  if (role === 'spec-writer' || role === 'tester') {
     if (!/^documents:/m.test(result)) result = result.replace(/^(changed:.*)$/m, '$1\ndocuments: []');
-    if (!/^checklist:/m.test(result)) result = result.replace(/^(documents:.*)$/m, '$1\nchecklist: []');
   }
-  // PIP-017/R18: a build stage names mutations, as a tester does.
-  if (build && !/^mutations:/m.test(result)) result = result.replace(/^(changed:.*)$/m, '$1\nmutations: []');
+  if (role === 'spec-writer') {
+    if (!/^checklist:/m.test(result)) result = result.replace(/^(documents:.*)$/m, '$1\nchecklist: []');
+    const checklist = ['checklist:            # Replace every example outcome and reason with your assessment.',
+      ...CASE_ITEMS.map((item) => `  - { item: ${item}, outcome: na, ids: [], reason: "<why this case does not apply>" }`)].join('\n');
+    result = result.replace(/^checklist:[ \t]*\[\].*$/m, checklist);
+  }
+  if (role === 'tester' || (current !== undefined && isBuildStage(current.data, role))) {
+    if (!/^mutations:/m.test(result)) result = result.replace(/^(changed:.*)$/m, '$1\nmutations: []');
+    if (current !== undefined) {
+      const ids = requiredMutations(current, newScenarios);
+      if (ids.length > 0) {
+        const mutations = ['mutations:            # Replace each example with a wrong implementation its test catches.',
+          ...ids.map((id) => `  - { scenario: ${id}, wrong: "<a plausible wrong implementation>" }`)].join('\n');
+        result = result.replace(/^mutations:[ \t]*\[\].*$/m, mutations);
+      }
+    }
+  }
+  if (role === 'reviewer' || role === 'spec-review') {
+    const verdict = 'verdict: approve      # approve | changes';
+    const marks = role === 'reviewer' ? ', tests: true and/or spec: true where eligible' : '';
+    const findings = `findings: []          # { cites: [<IDs>], text: "<finding>", class: C1 } (C1–C9 or other${marks})`;
+    if (!/^verdict:/m.test(result)) result = result.replace(/\n```$/, '\n' + verdict + '\n```');
+    else result = result.replace(/^verdict:[ \t]*(?:null)?[ \t]*(?:#.*)?$/m, verdict);
+    if (!/^findings:/m.test(result)) result = result.replace(/\n```$/, '\n' + findings + '\n```');
+    else result = result.replace(/^findings:[ \t]*\[\].*$/m, findings);
+  }
   return result;
 }
 
@@ -134,41 +170,55 @@ const shellQuote = (text: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(te
 /** The absolute spec root inside the ticket's worktree, which the task's CLI takes as `--root` (PIP-017/R2). */
 const worktreeSpecRoot = (ws: Workspace, worktree: string): string => resolve(worktree, relative(ws.projectRoot, ws.specRoot));
 
-/**
- * The report file for one ticket and role: directly inside the ticket worktree parent, outside every worktree,
- * so a session in acceptEdits mode may write it (PIP-017/R4). The worktree is the project folder inside the
- * ticket's checkout; the checkout is as many levels up as the project's path inside the repository has.
- */
-function reportFilePath(ws: Workspace, worktree: string, ticket: string, role: StageRole): string {
-  const prefix = ws.ticketGit.repoTop === null ? git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.trim() : ws.ticketGit.prefix;
+/** The checkout is as many levels above the worktree project as the project is below the repo root. */
+function worktreeCheckout(ws: Workspace, worktree: string): string {
+  const prefix = ws.ticketGit.repoTop === null ? git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1) : ws.ticketGit.prefix;
   const depth = prefix.split('/').filter((part) => part !== '').length;
   let top = resolve(worktree);
   for (let level = 0; level < depth; level++) top = dirname(top);
-  return join(dirname(top), `${ticket}-${role}-report.md`);
+  return top;
 }
 
-function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned = false): string | null {
+/** Both handoff files live beside the checkout, not inside it (PIP-017/R1, R4). */
+export const taskFilePath = (checkout: string, ticket: string, role: StageRole): string =>
+  join(dirname(checkout), `${ticket}-${role}-task.md`);
+const reportFilePath = (ws: Workspace, worktree: string, ticket: string, role: StageRole): string =>
+  join(dirname(worktreeCheckout(ws, worktree)), `${ticket}-${role}-report.md`);
+
+function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null): string | null {
   const prompt = rolePrompt(ws, role);
   if (prompt === null) return null;
-  const data = ws.tickets.tickets.find((t) => t.id === ticket)?.data;
-  const report = reportForm(prompt, role, ticket, data !== undefined && isBuildStage(data, role));
-  const roleText = prompt
+  const current = ws.tickets.tickets.find((t) => t.id === ticket);
+  const data = current?.data;
+  const edits = data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role)) ? ticketSpecEdits(ws) : undefined;
+  const report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
+  let roleText = prompt
     .replace(/\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/, '')
     .replace(/^- If your first message has no brief, .+$/gm, '- Your brief is below; do not run brief again.')
     .replace(/`[^`]*ticket advance[^`]*`/g, 'the stage-advance command')
     .replace(/(check-report \S+ )<ticket ID>/g, `$1${ticket}`)
     .replace('End your final message with exactly one report block, in this form:', 'End your final message with exactly one report block, as shown under Report block below.');
+  if (role === 'reviewer' && data !== undefined && data.type !== 'proposal') {
+    // Remove the built-in proposal directions from the installed prompt before adding the bug/task rule.
+    roleText = roleText
+      .replace(' Observable behaviour the diff adds that no scenario or rule states (a new lock, message, exit code, file or option) is a finding marked `spec: true`, even when the behaviour is right: the spec must say it before it merges.', '')
+      .replace('; a `spec: true` finding in the same review wins.', '.');
+    roleText += `\n\nDo not set \`spec: true\` on a bug or task: ${SPEC_FINDING_FOLLOW_UP}.`;
+  } else if (role === 'reviewer') {
+    roleText = roleText.replace('is a finding marked `spec: true`, even when', 'is a finding marked `spec: true` with verdict `changes`, even when');
+  }
   const cli = projectCli(ws);
   const rooted = `${cli} --root ${shellQuote(worktreeSpecRoot(ws, worktree))}`;
-  const brief = briefFor(ws, role, ticket);
+  const brief = briefFor(ws, role, ticket, null, '', edits);
   return [
     local === null ? roleText : `${roleText.trimEnd()}\n\n${local}`,
     [
       '## Working folder',
       `- Absolute worktree: ${worktree}`,
       ...(planned ? [`- This worktree is planned; \`${cli} next --start\` creates it before delegation.`] : []),
+      ...(taskFile === null ? [] : [`- Task file: \`${taskFile}\``]),
       '- Work only inside it, and give your file tools absolute paths there.',
-      `- Report file: ${reportFilePath(ws, worktree, ticket, role)} is the one file outside the worktree you may write: save your final report there. The main session records the stage from it; you never do.`,
+      `- Report file: ${reportFilePath(ws, worktree, ticket, role)} is the one file outside the worktree you may write: save your final report there. Saving it does not record the stage. When the Claude Code stage hooks drive the stage, they record from the handback or final message; otherwise the main session relays the final message.`,
       '- Each shell command starts in the project root and a cd does not carry over to the next one, so never run cd, alone or joined to another command.',
       `- CLI: ${rooted} (it is relative to the project root and acts on the worktree; give every \`${cli}\` command in this task that \`--root\` option, so \`${cli} test\` means \`${rooted} test\`.`,
       `- Run the tests only through the CLI's \`test\` (\`${rooted} test\`), which runs the project's test command in the worktree. Never commit: recording the stage commits it.`,
@@ -180,17 +230,26 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   ].join('\n\n');
 }
 
-/** `gate` is null for a summary, which shows no effort, so `claude` is not run for it (CLI-007/R19). */
-function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree: string, harness: string | null, models: Workspace, gate: EffortGate | null, planned = false): NextEntry | Out {
+function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null): string | Out {
   const local = localRoleText(ws, role);
   if (local !== null && typeof local === 'object') return fail(local.error);
-  const task = taskFor(ws, role, ticket, worktree, local, planned);
-  if (task === null) return fail(`no valid spec/roles/${role}.md prompt`);
-  const cli = projectCli(ws);
+  return taskFor(ws, role, ticket, worktree, local, planned, taskFile) ?? fail(`no valid spec/roles/${role}.md prompt`);
+}
+
+/** `gate` is null for a summary, which shows no effort, so `claude` is not run for it (CLI-007/R19). */
+function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree: string, harness: string | null, models: Workspace, gate: EffortGate | null, planned = false): DelegateEntry | Out {
+  const taskFile = !planned && harness === 'claude-code' ? taskFilePath(worktreeCheckout(ws, worktree), ticket, role) : null;
+  const task = delegateTask(ws, ticket, role, worktree, planned, taskFile);
+  if (typeof task !== 'string') return task;
+  if (taskFile !== null) {
+    try {
+      replaceFileSync(taskFile, task, 0o600);
+    } catch (error) {
+      return fail(`cannot save delegated task at ${taskFile}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   const selection = selectionFor(models, harness, role);
   return {
-    ticket,
-    action: 'delegate',
     role,
     worktree,
     branch: ticketBranch(ticket),
@@ -198,7 +257,7 @@ function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree:
     effort: gate?.send(selection.effort) ?? null,
     skipped: selection.skipped,
     missingModels: missingDelegationModels(models.delegation, harness),
-    advance: `${cli} ticket advance ${ticket} --report-file ${shellQuote(reportFilePath(ws, worktree, ticket, role))}`,
+    advance: advanceCommandFor(ws, ticket, role, worktree),
     task,
   };
 }
@@ -213,11 +272,11 @@ async function primaryWorkspace(ws: Workspace): Promise<Workspace> {
   let primaryTop = ws.ticketGit.primaryWorktree;
   let prefix = ws.ticketGit.prefix;
   if (primaryTop === null) {
-    const listed = git(ws.projectRoot, ['worktree', 'list', '--porcelain']);
+    const listed = git(ws.projectRoot, ['worktree', 'list', '--porcelain', '-z']);
     if (listed.code !== 0) return ws;
-    primaryTop = listed.stdout.split(/\n\n/).map((block) => /^worktree (.+)$/m.exec(block)?.[1]).find((path) => path !== undefined) ?? null;
+    primaryTop = listed.stdout.split('\0').find((line) => line.startsWith('worktree '))?.slice('worktree '.length) ?? null;
     if (primaryTop === null) return ws;
-    prefix = git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.trim();
+    prefix = git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1);
   }
   const project = resolve(primaryTop, prefix);
   if (realPath(project) === realPath(ws.projectRoot)) return ws;
@@ -225,54 +284,142 @@ async function primaryWorkspace(ws: Workspace): Promise<Workspace> {
   return existsSync(spec) ? loadWorkspace(spec, null, project) : ws;
 }
 
-async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, restart = false, warnings: string[] = []): Promise<NextEntry | Out> {
-  let project: string;
-  if (ws.ticketGit.current === ticket) project = ws.projectRoot;
-  else {
-    const existing = ws.ticketGit.worktrees.get(ticket);
-    if (existing !== undefined) project = worktreeProjectPath(ws, ticket);
-    else {
+/** Locate the checkout a stage would use, without creating it. */
+function stageCheckout(ws: Workspace, ticket: string): { project: string | null } | { error: string } {
+  if (ws.ticketGit.current === ticket) return { project: ws.projectRoot };
+  const repo = repoOf(ws);
+  if (!repo) return { error: `${realPath(ws.projectRoot)} is not a git repository` };
+  const existing = ws.ticketGit.worktrees.get(ticket) ?? rebasingWorktree(ws.projectRoot, ticketBranch(ticket));
+  return { project: existing === undefined ? null : join(existing, repo.prefix) };
+}
+
+function syncWait(target: Workspace, models: Workspace, ticket: string, sync: SyncConflict, text: string, restart: boolean): NextEntry {
+  const reason = syncReason(sync, ticket, projectCli(models), realPath(target.specRoot), realPath(target.projectRoot), restart);
+  return waitEntry(ticket, reason, [{ text }]);
+}
+
+async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number): Promise<NextEntry | Out> {
+  try {
+    const checkout = stageCheckout(ws, ticket);
+    if ('error' in checkout) return fail(checkout.error);
+    let { project } = checkout;
+    // A checkout whose setup failed or never finished (a kill during the add) is set up again before a stage starts in it (WSP-001/R7).
+    const tree = ws.ticketGit.current === ticket ? undefined : ws.ticketGit.worktrees.get(ticket);
+    if (project === null || (tree !== undefined && setupUnfinished(ws.projectRoot, ticket, tree))) {
       const added = addWorktree(ws, ticket);
       if (!added.ok) return fail(added.error);
       project = added.project;
     }
+    project = realPath(project);
+    const target = await workspaceAt(ws, project);
+    const options = {
+      model: selectionFor(models, harness, role).model,
+      committedGate: mode !== 'wave',
+      prepare: (fresh: Workspace, branch: string) => {
+        const entry = delegateEntry(fresh, ticket, role, project, harness, models, gate);
+        return 'code' in entry ? { error: entry.stderr.trim() } : { entry: { ...entry, branch } };
+      },
+    };
+    const started = mode === 'restart' ? await restartTicketStage(target, ticket, role, now, timeout, options) : await startTicket(target, ticket, role, now, timeout, options);
+    if (!started.ok) {
+      if (started.sync !== undefined) return syncWait(target, models, ticket, started.sync, started.error, mode === 'restart');
+      if (started.reason?.kind === 'running') {
+        // The holder decides: a remove or a close that took the lock after it was read is busy, not running (CLI-009/S22).
+        const path = started.ticketLockBusy ? startLockPath(target.projectRoot, ticket) : null;
+        const owner = path === null ? null : lockOwner(path);
+        const busy = busyCommand(owner, target.tickets.tickets.find((t) => t.id === ticket)?.data.status ?? 'open');
+        if (path !== null && owner !== null && busy !== null) return busyEntry(ticket, path, busy, owner.pid);
+        return await runningEntry(target, ticket, started.runningTicket, started.error, mode === 'hook' && started.ticketLockBusy ? role : undefined);
+      }
+      if (started.gate !== undefined && started.gate.length > 0) {
+        return gateWait(ticket, started.gate, started.reason);
+      }
+      return started.reason === undefined ? fail(started.error) : waitEntry(ticket, started.reason, [{ text: started.error }]);
+    }
+    if (started.warning !== undefined) warnings.push(started.warning);
+    return { ...started.entry, ticket, action: 'delegate' };
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
   }
-  const target = await workspaceAt(ws, project);
-  const { model } = selectionFor(models, harness, role);
-  const started = restart ? await restartTicketStage(target, ticket, now, models.spec, model) : await startTicket(target, ticket, role, now, model);
-  if (!started.ok) return fail(started.error);
-  // The start succeeded but said something (WSP-009/R6): the caller puts it on stderr.
-  if (started.warning !== undefined) warnings.push(started.warning);
-  const fresh = await loadWorkspace(target.specRoot, null, project);
-  const entry = delegateEntry(fresh, ticket, role, project, harness, models, gate);
-  if ('code' in entry) return entry;
-  return { ...entry, branch: started.branch };
 }
 
-function waiting(ticket: string, gateBlockers: readonly { kind: string; id: string; text: string }[], fallback?: string): NextEntry {
-  const questions = gateBlockers.filter((b) => b.kind === 'question').map(({ id, text }) => ({ id: id.split('#').at(-1) ?? id, text }));
-  const blockers = gateBlockers.length > 0 ? gateBlockers : fallback ? [{ text: fallback }] : [];
-  return { ticket, action: 'waiting', ...(questions.length > 0 ? { questions } : {}), ...(blockers.length > 0 ? { blockers } : {}) };
+/** The ticket's start lock is held by a remove, a close or an advance that has recorded the stage: nothing is running or starting (CLI-009/S22). */
+function busyEntry(id: string, path: string, command: string, pid: number | null): NextEntry {
+  return waitEntry(id, { kind: 'busy', tickets: [id] }, [{ text: `${id} is busy: ${command} (pid ${pid ?? '?'}) holds ${path}; try again once it ends` }]);
 }
 
-function terminal(ws: Workspace, ticket: string): NextEntry {
-  return ws.ticketGit.mergedIntoBase.has(ticket) ? { ticket, action: 'done' } : { ticket, action: 'merge' };
+function waitEntry(ticket: string, reason: NextReason, blockers: NonNullable<NextEntry['blockers']> = []): NextEntry {
+  return { ticket, action: 'waiting', reason, ...(blockers.length === 0 ? {} : { blockers }) };
+}
+
+function gateWait(ticket: string, blockers: readonly GateBlocker[], reason = gateReason(blockers)): NextEntry {
+  const questions = blockers.filter((b) => b.kind === 'question').map(({ id, text }) => ({ id: id.split('#').at(-1) ?? id, text }));
+  return { ...waitEntry(ticket, reason, blockers), ...(questions.length === 0 ? {} : { questions }) };
+}
+
+/** An informational view of the live stage, without reselecting a model or creating a worktree. */
+async function runningEntry(ws: Workspace, id: string, ticket?: Ticket, diagnostic?: string, startingRole?: StageRole, preview = false): Promise<NextEntry> {
+  const stage = ticket?.data.status === 'in_progress' ? ticket.data.stage : null;
+  const role = stage ?? startingRole;
+  const text = diagnostic ?? (role === undefined ? `${id} is already starting; do not delegate it again` : `${id} already has its ${role} stage running; do not delegate it again`);
+  const wait = { ...waitEntry(id, { kind: 'running', tickets: [id] }, [{ text }]), effort: null };
+  if (ticket === undefined || stage === null || !STAGE_ROLES.includes(stage)) {
+    // A hook can name a starting role without claiming it has live recovery details.
+    return startingRole === undefined ? wait : { ...wait, role: startingRole };
+  }
+
+  if (preview) return { ...wait, role: stage };
+  const model = rememberedModel(ticket, stage, loadStageStartRecord(ws.projectRoot, id, stage)) ?? null;
+  const running = { ...wait, role: stage, model };
+  try {
+    const expected = ticketBranch(id);
+    const checkout = ws.ticketGit.worktrees.get(id) ?? (ws.ticketGit.repoTop === null ? worktreeBranches(ws.projectRoot).get(expected) : undefined);
+    if (checkout === undefined) return running;
+    const worktree = realPath(worktreeProjectPath(ws, id, new Map([[id, checkout]])));
+    const branch = currentBranch(worktree);
+    if (branch !== expected) return running;
+    const target = await workspaceAt(ws, worktree);
+    const live = { ...target, spec: committedGateSpec(target, id) };
+    const advance = advanceCommandFor(live, id, stage, worktree);
+    const task = delegateTask(live, id, stage, worktree);
+    return { ...running, worktree, branch, advance, ...(typeof task === 'string' ? { task } : {}) };
+  } catch {
+    // A missing checkout or unreadable spec never turns a running stage into permission to start.
+    return running;
+  }
+}
+
+function terminal(ws: Workspace, ticket: Ticket): OneNext {
+  const id = ticket.id;
+  const state = mergeGitState(ws);
+  if (state.mergedIntoBase.has(id)) return { entry: { ticket: id, action: 'done' }, code: 0 };
+  const order = mergeOrderFor(ws, ticket, state);
+  if ('error' in order) return { failure: order.error, code: 1 };
+  const earlier = order.after[0];
+  if (earlier !== undefined) {
+    return { entry: waitEntry(id, { kind: 'overlap', tickets: [earlier] }, [{ text: `merge ${earlier} first` }]), code: 1 };
+  }
+  return { entry: { ticket: id, action: 'merge' }, code: 0 };
 }
 
 function renderEntry(entry: NextEntry, planned = false): string {
-  if (entry.action === 'delegate') {
-    const model = entry.model ?? `(not set — choose one for ${entry.role})`;
-    const location = planned ? `${entry.worktree} (planned; created only with --start)` : entry.worktree;
-    return `ticket: ${entry.ticket}  role: ${entry.role}  worktree: ${location}  model: ${model}${entry.effort ? `  effort: ${entry.effort}` : ''}\nadvance: \`${entry.advance}\`\n\n${entry.task}\n`;
-  }
+  if (entry.action === 'delegate') return renderHandoff(entry, planned);
   if (entry.action === 'merge') return `${entry.ticket}: merge\nnext: spec merge ${entry.ticket}\n`;
   if (entry.action === 'done') return `${entry.ticket}: merged\n`;
   if (entry.action === 'error') return `${entry.ticket}: error\n${(entry.blockers ?? []).map((b) => `- ${b.text}`).join('\n')}\n`;
   const details = [
+    ...(entry.reason === undefined ? [] : describeWait(entry.reason, entry.blockers?.[0]?.text)),
     ...(entry.questions ?? []).map((q) => `- question ${q.id}: ${q.text}`),
     ...(entry.blockers ?? []).map((b) => `- ${b.kind ? `${b.kind} ` : ''}${b.id ? `${b.id}: ` : ''}${b.text}`),
   ];
-  return `${entry.ticket}: waiting${details.length > 0 ? `\n${details.join('\n')}` : ''}\n`;
+  const current = entry.reason?.kind === 'running' && entry.task !== undefined ? `\nCurrent task (for information only; do not delegate it):\n${renderHandoff(entry)}` : '';
+  return `${entry.ticket}: waiting${details.length > 0 ? `\n${details.join('\n')}` : ''}\n${current}`;
+}
+
+function renderHandoff(entry: NextEntry, planned = false): string {
+  const model = entry.model ?? (entry.action === 'waiting' ? '(none recorded)' : `(not set — choose one for ${entry.role})`);
+  const location = planned ? `${entry.worktree} (planned; created only with --start)` : entry.worktree;
+  return `ticket: ${entry.ticket}  role: ${entry.role}  worktree: ${location}  model: ${model}${entry.effort ? `  effort: ${entry.effort}` : ''}\nadvance: \`${entry.advance}\`\n\n${entry.task}\n`;
 }
 
 function summarizeEntry(entry: NextEntry): NextSummary {
@@ -282,6 +429,7 @@ function summarizeEntry(entry: NextEntry): NextSummary {
     ...(entry.role ? { role: entry.role } : {}),
     ...(entry.worktree ? { worktree: entry.worktree } : {}),
     model: entry.model ?? null,
+    ...(entry.reason === undefined ? {} : { reason: entry.reason }),
   };
 }
 
@@ -292,7 +440,7 @@ function renderSummary(entry: NextEntry): string {
     `role: ${entry.role ?? '—'}`,
     `worktree: ${entry.worktree ?? '—'}`,
     `model: ${entry.model ?? '—'}`,
-  ].join('  ') + '\n';
+  ].join('  ') + '\n' + (entry.reason === undefined ? '' : describeWait(entry.reason, entry.blockers?.[0]?.text).join('\n') + '\n');
 }
 
 function asOut(entries: readonly NextEntry[], args: Args, singular: boolean, code = 0, planned = false, summary = false): Out {
@@ -305,82 +453,128 @@ function asOut(entries: readonly NextEntry[], args: Args, singular: boolean, cod
 /** One ticket's next result; `failure` is what nextFailure reports, `unmodelled` a role a stage request refuses before it starts. */
 export type OneNext = { entry: NextEntry; code: number } | { failure: string; code: number } | { unmodelled: StageRole };
 
-/** `spec next <ID>` without --restart: the ticket's stage starts, unless `requireModel` and its role has no model (INS-020/R4). */
-async function nextOne(ws: Workspace, id: string, harness: string | null, models: Workspace, now: () => string, warnings: string[], gate: EffortGate, requireModel = false): Promise<OneNext> {
-  const ticket = ws.tickets.tickets.find((t) => t.id === id);
-  if (!ticket) return { failure: `Unknown ${id}.`, code: 2 };
-  if (ticket.data.status === 'done') return { entry: terminal(ws, id), code: 0 };
-  if (ticket.data.status === 'in_progress') {
-    return { entry: waiting(id, [], `already has its ${ticket.data.stage ?? 'current'} stage running; do not delegate it again`), code: 1 };
+type NextMode = 'named' | 'restart' | 'hook' | 'preview';
+type NextDecision = OneNext | { role: StageRole; models: Workspace };
+
+/** Decide from the live ticket and committed gate without admitting or preparing a stage. */
+async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null, mode: NextMode): Promise<NextDecision> {
+  const { id } = ticket;
+  const restart = mode === 'restart';
+  const preview = mode === 'preview';
+  try {
+    const { data } = ticket;
+    if (!restart && data.status !== 'done') {
+      const path = startLockPath(ws.projectRoot, id);
+      const owner = path === null ? null : lockOwner(path);
+      const busy = busyCommand(owner, data.status);
+      if (path !== null && owner !== null && busy !== null) return { entry: busyEntry(id, path, busy, owner.pid), code: 1 };
+      if (path !== null && owner !== null) {
+        const next = mode === 'hook' && (data.status === 'open' || data.status === 'blocked')
+          ? nextStage(data.type, data.history, data.questions, data.lane)
+          : undefined;
+        const startingRole = next !== undefined && 'stage' in next ? next.stage : undefined;
+        return { entry: await runningEntry(ws, id, ticket, busyTicketStart(id, path, owner.pid), startingRole, preview), code: 1 };
+      }
+    }
+    if (restart) {
+      if (data.status !== 'in_progress' || data.stage === null) return { failure: '--restart requires a ticket with an in-progress stage', code: 1 };
+      if (!STAGE_ROLES.includes(data.stage)) return { failure: `the running stage ${data.stage} cannot be restarted`, code: 1 };
+    } else {
+      if (data.status === 'done') return terminal(ws, ticket);
+      if (data.status === 'in_progress') return { entry: await runningEntry(ws, id, ticket, undefined, undefined, preview), code: 1 };
+    }
+    const spec = committedGateSpec(ws, id);
+    const gated = gateFor(ws, id, spec, ticket);
+    if (!gated?.gate.ready) return { entry: gateWait(id, gated?.gate.blockers ?? []), code: 1 };
+    const next = nextStage(data.type, data.history, data.questions, data.lane);
+    if ('blocked' in next) return { entry: waitEntry(id, { kind: 'question' }, [{ text: next.blocked }]), code: 1 };
+    if (!restart && 'done' in next) return terminal(ws, ticket);
+    const role = restart ? data.stage : 'stage' in next ? next.stage : null;
+    if (role === null || !STAGE_ROLES.includes(role)) return { failure: `the stage ${role ?? '(none)'} cannot be delegated`, code: 1 };
+    const models = await primaryWorkspace(ws);
+    const selection = selectionFor(models, harness, role);
+    const marked = markedWait(id, models, role, selection);
+    if (marked !== null) return { entry: preview ? { ...marked, role } : marked, code: 1 };
+    if (mode === 'hook' && selection.model === null) return { unmodelled: role };
+    if (preview) {
+      const checkout = stageCheckout(ws, id);
+      if ('error' in checkout) return { failure: checkout.error, code: 1 };
+      const target = checkout.project === null ? { ...ws, spec } : await workspaceAt(ws, realPath(checkout.project));
+      if (checkout.project !== null) {
+        const stopped = manualSync(target, id);
+        if (stopped !== null) {
+          return stopped.sync === undefined ? { failure: stopped.error, code: 1 }
+            : { entry: { ...syncWait(target, models, id, stopped.sync, stopped.error, false), role }, code: 1 };
+        }
+      }
+      const overlap = stageOverlap({ ...target, spec: overlapSpec(target, ticketBranch(id), ws.config?.baseBranch ?? 'main') }, ticket, role);
+      if (overlap !== null) {
+        return overlap.reason === undefined ? { failure: overlap.error, code: 1 }
+          : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };
+      }
+    }
+    return { role, models };
+  } catch (err) {
+    return { failure: err instanceof Error ? err.message : String(err), code: 1 };
   }
-  const gated = gateFor(ws, id);
-  if (!gated || !gated.gate.ready) return { entry: waiting(id, gated?.gate.blockers ?? [], gated ? undefined : `unknown ticket ${id}`), code: 1 };
-  const next = nextStage(ticket.data.type, ticket.data.history, ticket.data.questions, ticket.data.lane);
-  if ('done' in next) return { entry: terminal(ws, id), code: 0 };
-  if ('blocked' in next) return { entry: waiting(id, [], next.blocked), code: 1 };
-  if (!STAGE_ROLES.includes(next.stage)) return { entry: waiting(id, [], `the next stage ${next.stage} cannot be delegated`), code: 1 };
-  const marked = markedBlockers(models, harness, next.stage);
-  if (marked !== null) return { entry: { ticket: id, action: 'waiting', blockers: marked }, code: 1 };
-  if (requireModel && selectionFor(models, harness, next.stage).model === null) return { unmodelled: next.stage };
-  const entry = await startEntry(ws, id, next.stage, harness, models, now, gate, false, warnings);
-  return 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: 0 };
 }
 
-/**
- * `spec next <ID> --harness claude-code` for a stage request (INS-020/R1): the same result, except that a role with
- * no valid model is returned before its stage starts (R4). What the start said goes in `warnings`.
- */
-export async function nextForStageRequest(ws: Workspace, id: string, now: () => string, warnings: string[], gate: EffortGate): Promise<OneNext> {
-  return nextOne(ws, id, 'claude-code', await primaryWorkspace(ws), now, warnings, gate, true);
+async function nextOne(ws: Workspace, id: string, harness: string | null, now: () => string, warnings: string[], gate: EffortGate, mode: Exclude<NextMode, 'preview'>, timeout: number): Promise<OneNext> {
+  const ticket = ws.tickets.tickets.find((t) => t.id === id);
+  if (!ticket) return { failure: `Unknown ${id}.`, code: 2 };
+  const decision = await decideNext(ws, ticket, harness, mode);
+  if (!('models' in decision)) return decision;
+  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout);
+  return 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: entry.action === 'waiting' ? 1 : 0 };
+}
+
+export async function previewNext(ws: Workspace, ticket: Ticket, env: Readonly<Record<string, string | undefined>>): Promise<ShownNext> {
+  const decision = await decideNext(ws, ticket, detectHarness(null, env), 'preview');
+  if ('models' in decision) return { action: 'delegate', role: decision.role };
+  if ('failure' in decision) return { action: 'error', blockers: [decision.failure] };
+  if ('unmodelled' in decision) return { action: 'error', role: decision.unmodelled };
+  const { action, role, reason, blockers } = decision.entry;
+  return {
+    action,
+    ...(role === undefined ? {} : { role }),
+    ...(reason === undefined ? {} : { reason: { kind: reason.kind, ...('tickets' in reason && reason.tickets !== undefined ? { tickets: reason.tickets } : {}) } }),
+    ...(blockers === undefined ? {} : { blockers: blockers.map(({ text }) => text) }),
+  };
+}
+
+export async function nextForStageRequest(ws: Workspace, id: string, now: () => string, warnings: string[], gate: EffortGate, startTimeout: string | undefined): Promise<OneNext> {
+  return nextOne(ws, id, 'claude-code', now, warnings, gate, 'hook', startLockTimeout(startTimeout));
 }
 
 /** The `advance` command `spec next` names for a ticket's stage: the report path for that ticket and role (cli.Next.advance). */
-export function advanceCommandFor(ws: Workspace, ticket: string, role: StageRole): string {
-  const worktree = ws.ticketGit.current === ticket ? ws.projectRoot : worktreeProjectPath(ws, ticket);
+function advanceCommandFor(ws: Workspace, ticket: string, role: StageRole, worktree: string): string {
   return `${projectCli(ws)} ticket advance ${ticket} --report-file ${shellQuote(reportFilePath(ws, worktree, ticket, role))}`;
 }
 
 /** One ticket starts immediately; no ID returns the plan's safe first wave, optionally starting it. */
 export async function cmdNext(ws: Workspace, args: Args, env: Readonly<Record<string, string | undefined>>, now: () => string): Promise<Out> {
-  if (args.report !== null || args.reportFile !== null) return nextFailure(args, 'spec next does not accept report options');
   if (args.restart && (args.positionals.length !== 1 || args.start)) return nextFailure(args, 'usage: spec next <TICKET> --restart');
   if (args.positionals.length > 1 || (args.start && args.positionals.length > 0)) return nextFailure(args, 'usage: spec next [<TICKET>] [--start] [--harness <name>]');
   if (args.harness !== null && args.harness.trim() === '') return nextFailure(args, '--harness needs a non-empty name');
   if (args.summary && (args.positionals.length > 0 || args.start)) return nextFailure(args, '--summary is only for listing the current safe wave');
   const harness = detectHarness(args.harness, env);
+  const timeout = startLockTimeout(env.SPEC_START_LOCK_TIMEOUT_MS);
   const warnings: string[] = [];
   const gate = effortGate(env);
   const said = (out: Out): Out => {
     const notice = gate.notice();
     return withWarnings(out, notice === null ? warnings : [...warnings, notice]);
   };
-  const models = await primaryWorkspace(ws);
   const id = args.positionals[0];
   if (id !== undefined) {
-    const ticket = ws.tickets.tickets.find((t) => t.id === id);
-    if (!ticket) return nextFailure(args, `Unknown ${id}.`, id);
-    if (args.restart) {
-      const existing = ws.ticketGit.worktrees.get(id);
-      const target = existing !== undefined && ws.ticketGit.current !== id ? await workspaceAt(ws, worktreeProjectPath(ws, id)) : ws;
-      const active = target.tickets.tickets.find((t) => t.id === id);
-      if (!active || active.data.status !== 'in_progress' || active.data.stage === null) return nextFailure(args, '--restart requires a ticket with an in-progress stage', id, 1);
-      if (!STAGE_ROLES.includes(active.data.stage)) return nextFailure(args, `the running stage ${active.data.stage} cannot be restarted`, id, 1);
-      const marked = markedBlockers(models, harness, active.data.stage);
-      if (marked !== null) {
-        return args.format === 'json'
-          ? json({ ticket: id, action: 'error', blockers: marked }, 1)
-          : fail(marked.map((b) => b.text).join('\n'));
-      }
-      const entry = await startEntry(ws, id, active.data.stage, harness, models, now, gate, true, warnings);
-      return 'code' in entry ? nextFailure(args, entry.stderr.trim(), id, entry.code) : said(asOut([entry], args, true));
-    }
-    const one = await nextOne(ws, id, harness, models, now, warnings, gate);
+    const one = await nextOne(ws, id, harness, now, warnings, gate, args.restart ? 'restart' : 'named', timeout);
     if ('failure' in one) return nextFailure(args, one.failure, id, one.code);
     if ('unmodelled' in one) return nextFailure(args, `no ${harness ?? '(none)'} model for ${one.unmodelled}`, id, 1);
     return said(asOut([one.entry], args, true, one.code));
   }
+  const models = await primaryWorkspace(ws);
 
-  const plan = buildPlan(ws.spec, buildIndex(ws.spec), ws.tickets, depsOf(ws));
+  const plan = planFor(ws);
   const cap = ws.config?.maxParallel ?? null;
   const nowPlan = cap === null ? plan.now : plan.now.slice(0, cap);
   const candidates = nowPlan.filter((item) => item.stage !== null);
@@ -390,26 +584,27 @@ export async function cmdNext(ws: Workspace, args: Args, env: Readonly<Record<st
   for (const candidate of candidates) {
     const stage = candidate.stage as Role;
     if (!STAGE_ROLES.includes(stage)) continue;
-    const marked = markedBlockers(models, harness, stage);
-    if (marked !== null) {
-      entries.push({ ticket: candidate.id, action: 'waiting', blockers: marked });
-      code = 1;
-    } else if (args.start) {
-      const result = await startEntry(startWorkspace, candidate.id, stage, harness, models, now, gate, false, warnings);
-      if ('code' in result) {
-        entries.push({ ticket: candidate.id, action: 'waiting', blockers: [{ text: result.stderr.trim() }] });
-        code = 1;
-      } else entries.push(result);
+    const marked = markedWait(candidate.id, models, stage, selectionFor(models, harness, stage));
+    let entry: NextEntry;
+    if (marked !== null) entry = marked;
+    else if (args.start) {
+      const result = await startEntry(startWorkspace, candidate.id, stage, harness, models, now, gate, warnings, 'wave', timeout);
+      entry = 'code' in result ? waitEntry(candidate.id, { kind: 'question' }, [{ text: result.stderr.trim() }]) : result;
       startWorkspace = await loadWorkspace(startWorkspace.specRoot, null, startWorkspace.projectRoot);
     } else {
-      const project = ws.ticketGit.current === candidate.id ? ws.projectRoot : worktreeProjectPath(ws, candidate.id);
-      const existing = ws.ticketGit.worktrees.has(candidate.id) ? await workspaceAt(ws, project) : ws;
-      const result = delegateEntry(existing, candidate.id, stage, project, harness, models, args.summary ? null : gate, true);
-      if ('code' in result) {
-        entries.push({ ticket: candidate.id, action: 'waiting', blockers: [{ text: result.stderr.trim() }] });
-        code = 1;
-      } else entries.push(result);
+      try {
+        const project = ws.ticketGit.current === candidate.id ? ws.projectRoot : worktreeProjectPath(ws, candidate.id);
+        const existing = ws.ticketGit.worktrees.has(candidate.id) ? await workspaceAt(ws, project) : ws;
+        const result = delegateEntry(existing, candidate.id, stage, project, harness, models, args.summary ? null : gate, true);
+        entry = 'code' in result
+          ? waitEntry(candidate.id, { kind: 'question' }, [{ text: result.stderr.trim() }])
+          : { ...result, ticket: candidate.id, action: 'delegate' };
+      } catch (err) {
+        entry = waitEntry(candidate.id, { kind: 'question' }, [{ text: err instanceof Error ? err.message : String(err) }]);
+      }
     }
+    entries.push(entry);
+    if (entry.action === 'waiting') code = 1;
   }
   return said(asOut(entries, args, false, code, !args.start, args.summary));
 }

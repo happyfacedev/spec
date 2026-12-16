@@ -40,7 +40,7 @@ And "$ARGUMENTS" given as pipeline.Brief.query also counts as empty
 Given the scenario "PRV-002/S3" exists
 When `spec brief PRV-002/S3` runs through pipeline.Brief
 Then the first line is "# PRV-002/S3 · spec@3f8f2372", then the unit as `spec show` prints it, then "For a role's brief: spec brief <spec-writer|spec-review|tester|implementer|reviewer> <ticket or unit ID>"
-And a ticket ID alone, such as "TASK-101", shows that ticket the same way
+And a ticket ID alone, such as "TASK-101", shows the ticket file as stored between the brief heading and the role hint, for both a bare call and the brief skill
 
 ### S6: Free text searches the spec
 Given pipeline.Brief.query is "fallback provider also rate-limits" and the first argument is "fallback", no role

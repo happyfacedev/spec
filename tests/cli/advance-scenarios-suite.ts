@@ -166,9 +166,9 @@ describe('spec ticket advance, spec-writer', () => {
     const f = fresh('adv-s8');
     expect((await f.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
     f.apply('reference/PROP-201.spec-writer.patch');
-    const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [providers.ProviderConfig]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201');
+    const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [PRV-001]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201');
     expect(out.code, out.stderr).toBe(0);
-    expect(f.ticket('PROP-201')?.changed).toEqual(expect.arrayContaining(['providers.ProviderConfig', 'PRV-001/S4', 'SET-001/S4']));
+    expect(f.ticket('PROP-201')?.changed).toEqual(expect.arrayContaining(['PRV-001', 'PRV-001/S4', 'SET-001/S4']));
   }, 60_000);
 
   it('PIP-008/S18 The generated files are rebuilt before the commit', async () => {
@@ -192,7 +192,12 @@ describe('spec ticket advance, refusals and sources', () => {
     const head = f.git('rev-parse', 'HEAD').stdout;
     const out = await f.spec(implReport('TASK-101', 'x'), 'ticket', 'advance', 'TASK-101');
     expect(out.code).toBe(1);
-    expect(out.stderr.startsWith('report rejected:\n- ')).toBe(true);
+    // PIP-034/R3: run timing is separate from the rejection heading and problems.
+    // PIP-037/R1: the protected-file problem is about the stage's work, so the tests ran and their failure is listed with it.
+    const timing = /^ran \d+(?:\.\d{0,2}[1-9])?s of a 600s limit$/;
+    const lines = out.stderr.split('\n');
+    expect(lines.filter((line) => timing.test(line))).toHaveLength(1);
+    expect(lines.filter((line) => !timing.test(line)).join('\n')).toMatch(/^report rejected:\n- protected files may not change: revert tests\/SET-002\.test\.ts\n(?:- [^\n]+\n)+/);
     expect(out.stderr).toContain('TASK-101 is blocked; nothing was committed.');
     expect(f.git('rev-parse', 'HEAD').stdout).toBe(head);
     // The stage's change is kept in a stash, not left in the tree (PIP-008/R4).

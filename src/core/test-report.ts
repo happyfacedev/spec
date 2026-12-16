@@ -7,9 +7,29 @@ export type TestStatus = 'passed' | 'failed' | 'skipped';
 
 export type TestFailureKind = 'assertion' | 'error';
 
+export interface TestIdentity {
+  readonly kind: 'file' | 'suite';
+  readonly name: string;
+  /** A reported file resolved at the end of its run; null if outside the project or unresolvable. */
+  readonly path?: string | null;
+}
+
+export interface ReportEntry {
+  readonly identity?: TestIdentity;
+  readonly failed: boolean;
+  readonly independent?: true;
+  readonly messages?: readonly string[];
+}
+
+const identityOf = (kind: TestIdentity['kind'], name: string | undefined): TestIdentity | undefined =>
+  name?.trim() ? { kind, name } : undefined;
+
 export interface TestCase {
   readonly name: string;
   readonly status: TestStatus;
+  readonly identity?: TestIdentity;
+  readonly fullName?: string;
+  readonly ancestorTitles?: readonly string[];
   /** Failed tests only, when the report tells a failed check from an error raised. */
   readonly failureKind?: TestFailureKind;
   /** Failed tests only: the first non-blank line of the failure's message, when the report gives one. */
@@ -25,16 +45,72 @@ const failureFields = (kind: TestFailureKind | undefined, message: string | unde
 };
 
 export interface TestRun {
-  /** Exit code of the test command; null when it could not run. */
+  /** Exit code of the test command; null when it could not run or was killed without one. */
   readonly exitCode: number | null;
   readonly tests: readonly TestCase[];
-  /** Why there are no results: the command failed to start, timed out, or wrote no report. */
+  /** Why there are no results, including when the run ended early. */
   readonly error: string | null;
-  /** Files or suites the report marks failed with a message of their own (a load error, a throwing hook). */
+  /** Recorded for actual invocations; older kept runs and checks that never started have no timing. */
+  readonly elapsedSeconds?: number;
+  readonly limitSeconds?: number;
+  readonly fileDurations?: Readonly<Record<string, number>>;
+  /** No usable result because the command or report ended early. */
+  readonly endedEarly?: true;
+  /** Failed files or suites with a diagnostic, including summaries of failed assertions. */
   readonly failedFiles?: readonly FailedFile[];
+  /** A file or suite failed independently of any failed assertion, with or without a diagnostic. */
+  readonly suiteExecutionFailed?: true;
   /** The last non-blank lines of the test command's output, stderr then stdout, trimmed. */
   readonly outputTail?: readonly string[];
+  readonly entries?: readonly ReportEntry[];
+  readonly rerun?: TestRun;
+  readonly retryTargets?: readonly number[];
+  /** New failures on a rerun are diagnostics, not part of the original test inventory. */
+  readonly newFailures?: readonly TestCase[];
 }
+
+/** Whether a usable report and its command both say the run passed. */
+export function testRunPassed(run: TestRun | null): boolean {
+  return run !== null && run.error === null && run.exitCode === 0
+    && !run.tests.some((t) => t.status === 'failed') && !run.newFailures?.length
+    && !run.suiteExecutionFailed && !run.entries?.some((entry) => entry.failed) && (run.failedFiles?.length ?? 0) === 0;
+}
+
+const lineBreakEscape: Readonly<Record<string, string>> = { '\r': '\\r', '\n': '\\n', '\u2028': '\\u2028', '\u2029': '\\u2029' };
+export const singleLineDiagnostic = (text: string): string => text.replace(/[\r\n\u2028\u2029]/g, (c) => lineBreakEscape[c] ?? c);
+
+export const terminalLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) =>
+  c === '\n' ? '\\n' : c === '\r' ? '\\r' : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
+
+const validSeconds = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const displaySeconds = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 3 });
+
+export function testTimingLine({ elapsedSeconds, limitSeconds }: TestRun): string {
+  return validSeconds(elapsedSeconds) && validSeconds(limitSeconds)
+    ? `ran ${displaySeconds.format(elapsedSeconds)}s of a ${displaySeconds.format(limitSeconds)}s limit\n`
+    : '';
+}
+
+export function slowFileNotices({ fileDurations, limitSeconds }: TestRun): string {
+  if (fileDurations === undefined || !validSeconds(limitSeconds)) return '';
+  return Object.entries(fileDurations)
+    .filter(([, seconds]) => seconds > limitSeconds / 2)
+    .map(([file, seconds]) => `${terminalLine(file)} took ${displaySeconds.format(seconds)}s, more than half of the ${displaySeconds.format(limitSeconds)}s test limit; split it\n`)
+    .join('');
+}
+
+function recordFileDuration(files: Map<string, number>, path: string | undefined, seconds: number): void {
+  if (path && validSeconds(seconds) && seconds > (files.get(path) ?? -1)) files.set(path, seconds);
+}
+
+function fileTiming(files: Map<string, number>): Pick<TestRun, 'fileDurations'> {
+  return files.size === 0 ? {} : { fileDurations: Object.fromEntries(files) };
+}
+
+export const flakyNotices = (names: readonly string[]): string =>
+  names.map((name) => `flaky: ${terminalLine(name)} failed, then passed on the rerun\n`).join('');
+
+export const failedFileDiagnostic = (file: FailedFile): string => file.name + ': ' + file.message;
 
 export interface FailedFile {
   /** The file's name as the report gives it. */
@@ -44,14 +120,20 @@ export interface FailedFile {
 }
 
 const JestJson = z.object({
+  wasInterrupted: z.unknown().optional(),
+  runExecError: z.unknown().optional(),
   testResults: z.array(
     z.object({
       name: z.string().optional(),
       status: z.string().optional(),
       message: z.string().optional(),
+      startTime: z.unknown().optional(),
+      endTime: z.unknown().optional(),
       assertionResults: z.array(
         z.object({
           title: z.string(),
+          fullName: z.string().optional(),
+          ancestorTitles: z.array(z.string()).optional(),
           status: z.string(),
           failureDetails: z.array(z.unknown()).optional(),
           failureMessages: z.array(z.unknown()).optional(),
@@ -63,57 +145,92 @@ const JestJson = z.object({
 
 const statusOf = (s: string): TestStatus => (s === 'passed' ? 'passed' : s === 'failed' ? 'failed' : 'skipped');
 
-const decode = (s: string) =>
-  s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-
-function parseJUnit(xml: string): TestCase[] {
-  const out: TestCase[] = [];
-  const re = /<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g;
-  for (const m of xml.matchAll(re)) {
-    const name = /\bname="([^"]*)"/.exec(m[1] ?? '')?.[1];
-    if (name === undefined) continue;
-    const body = m[3] ?? '';
-    const fail = /<(failure|error)\b([^>]*?)(\/>|>([\s\S]*?)<\/\1>)/.exec(body);
-    const status: TestStatus = fail ? 'failed' : /<skipped\b/.test(body) ? 'skipped' : 'passed';
-    if (!fail) {
-      out.push({ name: decode(name), status });
-      continue;
-    }
-    const attr = /\bmessage="([^"]*)"/.exec(fail[2] ?? '')?.[1];
-    const text = fail[4] === undefined ? undefined : decode(fail[4]);
-    out.push({ name: decode(name), status, ...failureFields(fail[1] === 'error' ? 'error' : 'assertion', firstLine(attr) === undefined ? text : decode(attr ?? '')) });
-  }
-  return out;
+interface ParsedResults extends Pick<TestRun, 'fileDurations'> {
+  tests: TestCase[];
+  failedFiles?: FailedFile[];
+  entries?: ReportEntry[];
+  suiteExecutionFailed?: true;
 }
+
+type ParsedReport = ParsedResults | { error: string; endedEarly?: true };
+
+const earlyEnd = (error: string): ParsedReport => ({ error, endedEarly: true });
+
+const entities: Readonly<Record<string, string>> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+const decode = (s: string) => s.replace(/&(quot|apos|lt|gt|amp|#x[\da-fA-F]+|#\d+);/g, (ref, entity: string) => {
+  if (entity.startsWith('#')) {
+    const point = entity.startsWith('#x') ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+    return point <= 0x10ffff ? String.fromCodePoint(point) : ref;
+  }
+  return entities[entity] ?? ref;
+});
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
  * The Dart test runner's JSON protocol, one event per line: `dart test --reporter json`, and
- * `flutter test --machine`. A test file that does not compile shows as a failed test named
- * "loading <file>", with no test of its own: exactly what a test against missing code gives.
+ * `flutter test --machine`. Flutter can print package output before the first event.
  */
-function parseDartEvents(lines: readonly string[]): TestCase[] {
-  const names = new Map<number, string>();
-  const out: TestCase[] = [];
+function parseDartEvents(text: string): ParsedReport | null {
+  const names = new Map<number, { name: string; suite: number | undefined }>();
+  const suites = new Map<number, string>();
+  const starts = new Map<number, number>();
+  const spans = new Map<number, { start: number; end: number }>();
+  const testSuites: (number | undefined)[] = [];
+  const tests: TestCase[] = [];
   const messages = new Map<number, string>();
-  for (const line of lines) {
-    let e: { type?: string; test?: { id?: number; name?: string }; testID?: number; result?: string; skipped?: boolean; hidden?: boolean; error?: string };
+  let last: Record<string, unknown> | null = null;
+  for (const line of text.split('\n')) {
+    if (!line.trimStart().startsWith('{')) continue;
+    let e: unknown;
     try {
-      e = JSON.parse(line) as typeof e;
+      e = JSON.parse(line);
     } catch {
       continue;
     }
-    if (e.type === 'testStart' && typeof e.test?.id === 'number') names.set(e.test.id, e.test.name ?? '');
+    if (!record(e)) continue;
+    if (last === null && !('protocolVersion' in e) && e.type !== 'start' && e.type !== 'testStart' && e.type !== 'suite') continue;
+    last = e;
+    if (e.type === 'suite' && record(e.suite) && typeof e.suite.id === 'number' && typeof e.suite.path === 'string') {
+      suites.set(e.suite.id, e.suite.path);
+    }
+    if (e.type === 'testStart' && record(e.test) && typeof e.test.id === 'number') {
+      names.set(e.test.id, { name: typeof e.test.name === 'string' ? e.test.name : '', suite: typeof e.test.suiteID === 'number' ? e.test.suiteID : undefined });
+      if (validSeconds(e.time)) starts.set(e.test.id, e.time);
+      else starts.delete(e.test.id);
+    }
     if (e.type === 'error' && typeof e.testID === 'number' && typeof e.error === 'string' && !messages.has(e.testID)) messages.set(e.testID, e.error);
     if (e.type === 'testDone' && typeof e.testID === 'number') {
-      const name = names.get(e.testID) ?? '';
+      const started = names.get(e.testID);
+      const start = starts.get(e.testID);
+      starts.delete(e.testID);
+      if (started?.suite !== undefined && start !== undefined && validSeconds(e.time) && e.time >= start) {
+        const previous = spans.get(started.suite);
+        spans.set(started.suite, {
+          start: Math.min(start, previous?.start ?? start),
+          end: Math.max(e.time, previous?.end ?? e.time),
+        });
+      }
+      const name = started?.name ?? '';
       const failed = e.result === 'failure' || e.result === 'error';
-      // Hidden tests are the runner's own (loading a file); only a failed one is news.
+      // Only a failed runner-internal test (such as loading a file) is listed.
       if (e.hidden === true && !failed) continue;
-      if (failed) out.push({ name, status: 'failed', ...failureFields(e.result === 'error' ? 'error' : 'assertion', messages.get(e.testID)) });
-      else out.push({ name, status: e.skipped === true ? 'skipped' : 'passed' });
+      testSuites.push(started?.suite);
+      if (failed) tests.push({ name, status: 'failed', ...failureFields(e.result === 'error' ? 'error' : 'assertion', messages.get(e.testID)) });
+      else tests.push({ name, status: e.skipped === true ? 'skipped' : 'passed' });
     }
   }
-  return out;
+  if (last === null) return null;
+  if (last.type !== 'done') return earlyEnd('the Dart or Flutter report has no final "done" event');
+  if (last.success === null) return earlyEnd('the Dart test runner closed before all tests completed');
+  const durations = new Map<string, number>();
+  for (const [suite, { start, end }] of spans) recordFileDuration(durations, suites.get(suite), (end - start) / 1000);
+  return { ...fileTiming(durations), tests: tests.map((test, i) => {
+    const suite = testSuites[i];
+    const identity = suite === undefined ? undefined : identityOf('file', suites.get(suite));
+    return identity ? { ...test, identity } : test;
+  }) };
 }
 
 /** The index after the end of a markup construct that starts at `i` and ends with `close`, or -1. */
@@ -158,26 +275,87 @@ function skipSpace(xml: string, i: number): number {
   return j;
 }
 
-/**
- * PIP-010/R3: whether XML text is exactly one complete JUnit document: an optional prolog (declaration,
- * comments, instructions, doctype), one root element "testsuites" or "testsuite" with every element
- * inside it closed, and after it only whitespace, comments and instructions.
- */
-function isCompleteJUnit(xml: string): boolean {
+interface XmlTag {
+  name: string;
+  attrs: string;
+  contentStart: number;
+  result?: Omit<TestCase, 'name'>;
+  suiteFailed?: true;
+  suiteMessages?: string[];
+}
+
+function attribute(tag: XmlTag, key: 'name' | 'message' | 'file' | 'time'): string | undefined {
+  for (const m of tag.attrs.matchAll(/\s+([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    if (m[1] === key) return decode(m[2] ?? m[3] ?? '');
+  }
+  return undefined;
+}
+
+function xmlFailureMessage(xml: string, tag: XmlTag, end: number): string | undefined {
+  return firstLine(attribute(tag, 'message')) ?? firstLine(
+    xml.slice(tag.contentStart, end).replace(/<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<[^>]*>|[^<]+/g,
+      (part, cdata: string | undefined) => cdata ?? (part.startsWith('<') ? '' : decode(part))),
+  );
+}
+
+/** Reads only one complete JUnit document; a known root that never closes is an early end. */
+function parseJUnit(xml: string): ParsedReport {
+  const invalid = { error: 'the XML test report is not a complete JUnit report' };
+  const cutoff = () => earlyEnd('the JUnit report ended before its root element closed');
   let i = skipSpace(xml, 0);
   for (;;) {
     const next = skipMisc(xml, i, true);
     if (next < 0) break;
     i = skipSpace(xml, next);
   }
-  const rootName = /^<(testsuites|testsuite)(?=[\s/>])/.exec(xml.slice(i, i + 12))?.[1];
-  if (rootName === undefined) return false;
-  const stack: string[] = [];
+  if (!/^<testsuites?(?=[\s/>]|$)/.test(xml.slice(i, i + 12))) return invalid;
+  const stack: XmlTag[] = [];
+  const tests: TestCase[] = [];
+  const failedFiles: FailedFile[] = [];
+  const entries: ReportEntry[] = [];
+  const durations = new Map<string, number>();
+  let suiteExecutionFailed: true | undefined;
+  const closeTag = (tag: XmlTag, end: number) => {
+    const parent = stack.at(-1);
+    if (tag.name === 'testcase') {
+      const name = attribute(tag, 'name');
+      const suite = stack.findLast((entry) => entry.name === 'testsuite');
+      const identity = identityOf('suite', suite && attribute(suite, 'name'));
+      if (name !== undefined) tests.push({ name, ...(tag.result ?? { status: 'passed' }), ...(identity ? { identity } : {}) });
+    } else if (tag.name === 'error' || tag.name === 'failure') {
+      if (parent?.name === 'testcase' && parent.result?.status !== 'failed') {
+        parent.result = { status: 'failed', ...failureFields(tag.name === 'error' ? 'error' : 'assertion', xmlFailureMessage(xml, tag, end)) };
+      } else if (parent?.name === 'testsuite') {
+        suiteExecutionFailed = true;
+        parent.suiteFailed = true;
+        const name = attribute(parent, 'name');
+        const message = xmlFailureMessage(xml, tag, end);
+        if (message !== undefined) {
+          (parent.suiteMessages ??= []).push(message);
+          if (name !== undefined) failedFiles.push({ name, message });
+        }
+      }
+    } else if (tag.name === 'testsuite') {
+      const time = attribute(tag, 'time')?.trim();
+      if (time && /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(time)) {
+        recordFileDuration(durations, attribute(tag, 'file'), Number(time));
+      }
+      const identity = identityOf('suite', attribute(tag, 'name'));
+      entries.push({
+        ...(identity ? { identity } : {}),
+        failed: tag.suiteFailed === true,
+        ...(tag.suiteFailed ? { independent: true } : {}),
+        ...(tag.suiteMessages ? { messages: tag.suiteMessages } : {}),
+      });
+    } else if (tag.name === 'skipped' && parent?.name === 'testcase' && parent.result === undefined) {
+      parent.result = { status: 'skipped' };
+    }
+  };
+
   while (i < xml.length) {
     if (xml[i] !== '<') {
-      const next = xml.indexOf('<', i);
-      if (next < 0) return false;
-      i = next;
+      i = xml.indexOf('<', i);
+      if (i < 0) return cutoff();
       continue;
     }
     if (xml.startsWith('<![CDATA[', i)) {
@@ -185,14 +363,18 @@ function isCompleteJUnit(xml: string): boolean {
     } else if (xml.startsWith('<!--', i) || xml.startsWith('<?', i)) {
       i = skipMisc(xml, i, false);
     } else if (xml.startsWith('</', i)) {
-      const close = /^<\/([^\s>/]+)\s*>/.exec(xml.slice(i, i + 256));
-      if (!close || close[1] !== stack.pop()) return false;
-      i += close[0].length;
+      const end = xml.indexOf('>', i + 2);
+      if (end < 0) return cutoff();
+      const tag = stack.pop();
+      if (tag === undefined || xml.slice(i + 2, end).trimEnd() !== tag.name) return invalid;
+      closeTag(tag, i);
+      i = end + 1;
     } else {
       const name = /^<([^\s>/!?]+)/.exec(xml.slice(i, i + 256))?.[1];
-      if (name === undefined) return false;
+      if (name === undefined) return ['<![CDATA[', '<!--', '<?'].some((prefix) => prefix.startsWith(xml.slice(i))) ? cutoff() : invalid;
       // The tag ends at the first ">" outside a quoted attribute value.
-      let j = i + 1 + name.length;
+      const attrsStart = i + 1 + name.length;
+      let j = attrsStart;
       let quote = '';
       while (j < xml.length && (quote !== '' || xml[j] !== '>')) {
         const c = xml[j] ?? '';
@@ -200,53 +382,84 @@ function isCompleteJUnit(xml: string): boolean {
         else if (c === quote) quote = '';
         j++;
       }
-      if (j >= xml.length) return false;
-      if (xml[j - 1] !== '/') stack.push(name);
+      if (j >= xml.length) return cutoff();
+      const selfClosing = xml[j - 1] === '/';
+      const tag = { name, attrs: xml.slice(attrsStart, selfClosing ? j - 1 : j), contentStart: j + 1 };
+      if (selfClosing) closeTag(tag, j + 1);
+      else stack.push(tag);
       i = j + 1;
     }
-    if (i < 0) return false;
+    if (i < 0) return cutoff();
     if (stack.length === 0) {
       // The root has closed: only whitespace, comments and instructions may follow.
       i = skipSpace(xml, i);
       while (i < xml.length) {
         const next = skipMisc(xml, i, false);
-        if (next < 0) return false;
+        if (next < 0) return invalid;
         i = skipSpace(xml, next);
       }
-      return true;
+      return { tests, ...fileTiming(durations), ...(entries.length ? { entries } : {}), ...(failedFiles.length > 0 ? { failedFiles } : {}), ...(suiteExecutionFailed ? { suiteExecutionFailed } : {}) };
     }
   }
-  return false;
+  return cutoff();
 }
 
 /** Reads a report file's text in whichever supported format it is. */
-export function parseTestReport(text: string): { tests: TestCase[]; failedFiles?: FailedFile[] } | { error: string } {
+export function parseTestReport(text: string): ParsedReport {
   const t = text.trimStart();
-  if (t.startsWith('<')) return isCompleteJUnit(t) ? { tests: parseJUnit(t) } : { error: 'the XML test report is not a complete JUnit report' };
-  const lines = t.split('\n').filter((l) => l.trim() !== '');
-  // flutter test may print pub's progress to stdout ahead of the first event.
-  const first = lines.findIndex((l) => /^\{.*("protocolVersion"|"type":\s*"(start|testStart|suite)")/.test(l.trim()));
-  if (first >= 0 && lines.length - first > 1) return { tests: parseDartEvents(lines.slice(first)) };
+  if (t.startsWith('<')) return parseJUnit(t);
+  // Parse complete JSON first so a test name or nested property cannot be mistaken for a Dart event.
   let raw: unknown;
   try {
     raw = JSON.parse(t);
   } catch {
-    return { error: 'the test report is neither JSON nor JUnit XML' };
+    return parseDartEvents(t) ?? (t.startsWith('{') || t.startsWith('[')
+      ? earlyEnd('the report is cut off or is not valid JSON')
+      : { error: 'the test report is neither JSON nor JUnit XML' });
   }
   const r = JestJson.safeParse(raw);
-  if (!r.success) return { error: 'the JSON test report is not in the vitest/jest or Dart format' };
+  if (!r.success) return parseDartEvents(t) ?? { error: 'the JSON test report is not in the vitest/jest or Dart format' };
+  if (r.data.wasInterrupted === true) return earlyEnd('Jest marked the test run interrupted (wasInterrupted)');
+  if (record(r.data.runExecError)) {
+    const message = typeof r.data.runExecError.message === 'string' ? firstLine(r.data.runExecError.message) : undefined;
+    return earlyEnd(`the test report contains a run execution error (runExecError)${message === undefined ? '' : ': ' + message}`);
+  }
   const failedFiles = r.data.testResults.flatMap((f): FailedFile[] => {
     const message = f.status === 'failed' ? firstLine(f.message) : undefined;
     return message === undefined || f.name === undefined ? [] : [{ name: f.name, message }];
   });
+  const entries = r.data.testResults.map((file): ReportEntry => {
+    const identity = identityOf('file', file.name);
+    const failed = file.status === 'failed';
+    const message = failed ? firstLine(file.message) : undefined;
+    return {
+      ...(identity ? { identity } : {}),
+      failed,
+      ...(failed && !file.assertionResults.some((a) => a.status === 'failed') ? { independent: true } : {}),
+      ...(message === undefined ? {} : { messages: [message] }),
+    };
+  });
+  const durations = new Map<string, number>();
+  for (const { name, startTime, endTime } of r.data.testResults) {
+    if (validSeconds(startTime) && validSeconds(endTime)) recordFileDuration(durations, name, (endTime - startTime) / 1000);
+  }
   return {
+    ...fileTiming(durations),
     ...(failedFiles.length > 0 ? { failedFiles } : {}),
-    tests: r.data.testResults.flatMap((f) =>
-      f.assertionResults.map((a): TestCase => {
+    ...(entries.length ? { entries } : {}),
+    ...(entries.some((entry) => entry.independent) ? { suiteExecutionFailed: true } : {}),
+    tests: r.data.testResults.flatMap((f) => {
+      const identity = identityOf('file', f.name);
+      return f.assertionResults.map((a): TestCase => {
         const status = statusOf(a.status);
-        return status === 'failed' ? { name: a.title, status, ...jestFailure(a.failureDetails, a.failureMessages) } : { name: a.title, status };
-      }),
-    ),
+        return {
+          name: a.title, status, ...(identity ? { identity } : {}),
+          ...(a.fullName ? { fullName: a.fullName } : {}),
+          ...(a.ancestorTitles ? { ancestorTitles: a.ancestorTitles } : {}),
+          ...(status === 'failed' ? jestFailure(a.failureDetails, a.failureMessages) : {}),
+        };
+      });
+    }),
   };
 }
 
@@ -255,7 +468,7 @@ function jestFailure(details: readonly unknown[] | undefined, messages: readonly
   const message = typeof messages?.[0] === 'string' ? messages[0] : undefined;
   const d = details?.[0];
   const named = typeof d === 'object' && d !== null && 'name' in d && typeof d.name === 'string' && d.name !== '' ? d.name : undefined;
-  const typeName = named ?? (message === undefined ? undefined : /^\s*([A-Za-z_$][\w$.]*)\s*:/.exec(message)?.[1]);
+  const typeName = named ?? (message === undefined ? undefined : /^\s*([A-Za-z_$][\w$.]*)(?:\s*\[[^\]\n]*\])?\s*:/.exec(message)?.[1]);
   const kind: TestFailureKind | undefined = typeName === undefined ? undefined : /Assertion|Expected/.test(typeName) ? 'assertion' : 'error';
   return failureFields(kind, message);
 }
@@ -269,9 +482,9 @@ function jestFailure(details: readonly unknown[] | undefined, messages: readonly
  */
 /** The scenario a test's name says it covers, in any of the styles coversScenario accepts; else null. */
 export function scenarioOfTest(testName: string): string | null {
-  const direct = /^([A-Z]{2,4}-\d{3,4}\/S\d+)(?=\s|$)/.exec(testName);
+  const direct = /^([A-Z]{2,4}-\d{3,4}\/S\d+)(?: |$)/.exec(testName);
   if (direct?.[1]) return direct[1];
-  const grouped = /^([A-Z]{2,4}-\d{3,4}) (S\d+)(?=\s|$)/.exec(testName);
+  const grouped = /^([A-Z]{2,4}-\d{3,4}) (S\d+)(?: |$)/.exec(testName);
   if (grouped?.[1] && grouped[2]) return `${grouped[1]}/${grouped[2]}`;
   const ident = /^([A-Z]{2,4})_(\d{3,4})_S(\d+)(?![0-9])/.exec(testName.replace(/^(test_?|Test_?)/, ''));
   if (ident?.[1] && ident[2] && ident[3]) return `${ident[1]}-${ident[2]}/S${ident[3]}`;

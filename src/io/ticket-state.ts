@@ -3,13 +3,33 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import type { Ticket } from '../core/model';
+import type { Role } from '../core/schemas';
 import { isRecordedModel } from '../core/transcript';
+import { realPath } from './fs';
 import { commonDir, git } from './git';
 
 const stateDir = (cwd: string, kind: 'setup' | 'stages'): string | null => {
   const common = commonDir(cwd);
   return common === null ? null : join(common, 'spec', kind);
 };
+
+const setupPathLines = (file: string): string[] =>
+  existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line !== '') : [];
+
+const gitPathEscapes: Readonly<Record<string, string>> = {
+  a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v',
+};
+
+function decodeSetupPath(line: string): string {
+  if (!line.startsWith('"') || !line.endsWith('"')) return line;
+  return line.slice(1, -1).replace(/(?:\\[0-7]{3})+|\\(.)/g, (escaped: string, char?: string): string => {
+    if (char !== undefined) return gitPathEscapes[char] ?? char;
+    // Older Git listings escape each byte of a UTF-8 sequence as a separate octal value.
+    const bytes = escaped.slice(1).split('\\').map((octal) => parseInt(octal, 8));
+    return Buffer.from(bytes).toString('utf8');
+  });
+}
 
 /**
  * Records every untracked path in the worktree at `top` (untracked symlinks included), relative to
@@ -18,13 +38,18 @@ const stateDir = (cwd: string, kind: 'setup' | 'stages'): string | null => {
 export function saveSetupPaths(top: string, ticket: string): void {
   const dir = stateDir(top, 'setup');
   if (dir === null) return;
-  const r = git(top, ['ls-files', '--others', '--exclude-standard']);
+  // Keep Unicode literal. Git still escapes special characters such as newlines within the line.
+  const r = git(top, ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard']);
   mkdirSync(dir, { recursive: true });
-  // A record that is already there is kept and extended, never shrunk.
-  const kept = loadSetupPaths(top, ticket);
-  const now = r.code === 0 ? r.stdout.split('\n').filter((p) => p !== '') : [];
-  const all = [...new Set([...kept, ...now])];
-  writeFileSync(join(dir, `${ticket}.txt`), all.length === 0 ? '' : `${all.join('\n')}\n`);
+  const file = join(dir, `${ticket}.txt`);
+  // Keep old paths, using the current spelling when Git lists a path again.
+  const paths = new Map(setupPathLines(file).map((line) => [decodeSetupPath(line), line]));
+  if (r.code === 0) {
+    for (const line of r.stdout.split('\n')) {
+      if (line !== '') paths.set(decodeSetupPath(line), line);
+    }
+  }
+  writeFileSync(file, paths.size === 0 ? '' : `${[...paths.values()].join('\n')}\n`);
 }
 
 const failedFile = (cwd: string, ticket: string): string | null => {
@@ -65,6 +90,52 @@ export const setupFailed = (cwd: string, ticket: string, path: string): boolean 
   }
 };
 
+const pendingFile = (cwd: string, ticket: string): string | null => {
+  const dir = stateDir(cwd, 'setup');
+  return dir === null ? null : join(dir, `${ticket}.pending`);
+};
+
+/**
+ * Records that a worktree add for the ticket is under way at `path`, before git makes the checkout
+ * and until its setup outcome is recorded (WSP-001/R7): a process that dies in between leaves the
+ * marker, so the next add or stage start runs worktreeSetup again. The file is written whole or not at all.
+ */
+export function markSetupPending(cwd: string, ticket: string, path: string): void {
+  const file = pendingFile(cwd, ticket);
+  if (file === null) return;
+  mkdirSync(join(file, '..'), { recursive: true });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${resolve(path)}\n`);
+  renameSync(temporary, file);
+}
+
+/** True when an add made or reused the checkout at `path` and never recorded its setup outcome. */
+export const setupPending = (cwd: string, ticket: string, path: string): boolean => {
+  const file = pendingFile(cwd, ticket);
+  if (file === null || !existsSync(file)) return false;
+  try {
+    // The path was written before the checkout existed, so both sides are resolved now.
+    return realPath(readFileSync(file, 'utf8').trim()) === realPath(path);
+  } catch {
+    return false;
+  }
+};
+
+/** True when worktreeSetup has to run again in the checkout at `path`: its last setup failed or never finished. */
+export const setupUnfinished = (cwd: string, ticket: string, path: string): boolean => setupFailed(cwd, ticket, path) || setupPending(cwd, ticket, path);
+
+/** Removes the pending-setup marker. */
+export function clearSetupPending(cwd: string, ticket: string): void {
+  const file = pendingFile(cwd, ticket);
+  if (file !== null) rmSync(file, { force: true });
+}
+
+/** Both setup markers of a ticket whose worktree is gone: the failure marker and the pending marker. */
+export function clearSetupMarkers(cwd: string, ticket: string): void {
+  clearSetupFailed(cwd, ticket);
+  clearSetupPending(cwd, ticket);
+}
+
 /** Forgets what a removed or replaced checkout left: its failure marker and its setup record. */
 export function clearSetupState(cwd: string, ticket: string, record: boolean): void {
   clearSetupFailed(cwd, ticket);
@@ -81,8 +152,7 @@ export function clearSetupFailed(cwd: string, ticket: string): void {
 /** The paths saveSetupPaths recorded for the ticket; empty when none were. */
 export function loadSetupPaths(cwd: string, ticket: string): string[] {
   const dir = stateDir(cwd, 'setup');
-  const file = dir === null ? null : join(dir, `${ticket}.txt`);
-  return file !== null && existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((p) => p !== '') : [];
+  return dir === null ? [] : setupPathLines(join(dir, `${ticket}.txt`)).map(decodeSetupPath);
 }
 
 /** A ticket's current stage start, shared by every worktree of the repository. */
@@ -93,7 +163,7 @@ export interface StageStartRecord {
   readonly entries?: unknown;
 }
 
-/** Remembers when the ticket's stage was started, for stage duration in ticket history. */
+/** Remembers the stage start and any bounded model selected for it (PIP-025/R2). */
 export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number): void {
   const dir = stateDir(cwd, 'stages');
   if (dir === null) return;
@@ -101,6 +171,17 @@ export function saveStageStart(cwd: string, ticket: string, stage: string, start
   const remembered = isRecordedModel(model) && entries !== undefined && Number.isInteger(entries) && entries >= 0 ? { model, entries } : {};
   const record = { stage, started, ...remembered };
   writeFileSync(join(dir, `${ticket}.json`), `${JSON.stringify(record)}\n`);
+}
+
+/** Withdraws the start record while the caller still holds the ticket's start lock. */
+export function clearStageStart(cwd: string, ticket: string): void {
+  const dir = stateDir(cwd, 'stages');
+  if (dir !== null) rmSync(join(dir, `${ticket}.json`), { force: true });
+}
+
+/** The bounded model for this role and live history position, not one from an earlier start. */
+export function rememberedModel(ticket: Ticket, role: Role, start: StageStartRecord | null): string | undefined {
+  return start?.stage === role && start.entries === ticket.data.history.length && isRecordedModel(start.model) ? start.model : undefined;
 }
 
 /** The current stage start record for this ticket, or null when none was recorded. */

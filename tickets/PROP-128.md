@@ -23,7 +23,6 @@ questions:
     cites: [TKT-007]
     answer: null
     raised_by: null
-history: []
 ---
 Scale review of 2026-11-22. A ticket's cost grows with how many features it crosses, not with the size of the spec. PROP-125 touched 19 units and changed 46; its tester brief was 15,768 tokens against a 4,000 budget after every cut ("Nothing required was dropped"), and the delegated task file was 77,000 characters. The budget cuts (PIP-013) can only drop optional detail, so a wide ticket reaches every stage over budget, and nobody is told before the first stage starts.
 

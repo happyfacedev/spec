@@ -557,7 +557,7 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
     }
   }, 60_000);
 
-  it('uses HEAD ancestry for a detached checkout with a remote-tracking base', () => {
+  it('pins the detached-at-ticket-tip carve-out with a remote-tracking base', () => {
     const fx = fresh();
     const branch = fx.git('checkout', '-q', '-b', 'ticket/TASK-101');
     expect(branch.code, branch.stderr).toBe(0);

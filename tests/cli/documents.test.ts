@@ -1,131 +1,155 @@
-// PROP-048: a spec-writer lists, under `documents:`, the scenarios it added that the current build
-// already satisfies; the tester's stage then needs their tests to pass (PIP-006/R10) and no failing
-// test for them (R3). PROP-201 added PRV-001/S4 and SET-001/S4 (reference/PROP-201.spec-writer.patch).
-// Each fixture's test command copies a report this file writes (as in failure-kind.test.ts).
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseSpec } from '../../src/core/parse/spec';
-import { loadDir } from '../../src/io/fs';
-import { gitFixture, report, validSpecWriterChecklist, validTesterMutations, tempDir } from '../helpers';
+import { expect, it } from 'vitest';
+import { loadReportRefusals } from '../../src/io/report-store';
+import { gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { check, commit, config, entry, failed, gitOk, names, passed, quote, selectionFixture, start } from './stage-selection-fixture';
+import { documentationStage, insertScenario, PRV, PRV_TITLE, readCheck, redRequired, SET, SET_TITLE, TICKET } from './documents-fixture';
 
-const S4 = 'PRV-001/S4 Streams from gemini';
-const SET4 = 'SET-001/S4 Enable gemini';
-const NOT_ADDED = 'which this branch did not add; list only new scenarios whose behaviour the current build already has';
-const RED = (ids: string) => `every test of the new or changed scenarios (${ids}) passes on the current code; tests come before the code, so at least one must fail until the implementer's change`;
+const TIMEOUT = 120_000;
 
-interface Result {
-  title: string;
-  status: 'passed' | 'failed';
-  failureMessages?: string[];
-}
-
-const scratches: string[] = [];
-const cleanups: (() => void)[] = [];
-afterAll(() => {
-  for (const c of cleanups) c();
-  for (const s of scratches) rmSync(s, { recursive: true, force: true });
-});
-
-/** A PROP-201 repo whose spec-writer stage (documents: `documented`, or no key when null) is recorded, then the tester started. */
-async function proposal(prefix: string, documented: string | null) {
-  const scratch = tempDir(`${prefix}-`);
-  scratches.push(scratch);
-  const reportFile = join(scratch, 'report');
-  const fx = gitFixture(prefix, {
-    setup: (dir) => {
-      const config = join(dir, 'spec/config.json');
-      const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = `cp '${reportFile}' "{report}"`;
-      writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
-    },
+async function writerStage() {
+  const calls = join(tempDir('documents-writer-'), 'calls');
+  const fx = gitFixture('documents-writer', {
+    setup(dir) { config(dir, (cfg) => { cfg.testCommand = `printf x >> ${quote(calls)}`; }); },
   });
-  cleanups.push(fx.cleanup);
-  const docs = documented === null ? '' : `\ndocuments: [${documented}]`;
-  expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
+  const start = await fx.spec('', 'ticket', 'start', TICKET, 'spec-writer');
+  expect(start.code, start.stderr).toBe(0);
   fx.apply('reference/PROP-201.spec-writer.patch');
-  return {
-    fx,
-    docs,
-    async finishSpecWriter() {
-      // Not asserted here: a spec-writer report with documents is refused until the feature exists,
-      // and that must show in each test's own result, not as a skipped test.
-      await fx.spec(report(`role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [providers.ProviderConfig]${docs}\n${validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')}`), 'ticket', 'advance', 'PROP-201', '--format', 'json');
-      // The spec review approves before the tester starts (PIP-001/S1); also not asserted here.
-      await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-review');
-      await fx.spec(report('role: spec-review\nticket: PROP-201\nresult: done\nsummary: The delta covers its cases\nverdict: approve'), 'ticket', 'advance', 'PROP-201', '--format', 'json');
-      await fx.spec('', 'ticket', 'start', 'PROP-201', 'tester');
-      const spec = parseSpec(loadDir(join(fx.repo, 'spec')));
-      const everyTest = spec.features.filter((f) => f.id === 'PRV-001' || f.id === 'SET-001').flatMap((f) => f.scenarios.map((s) => `${s.id} ${s.title}`));
-      return everyTest;
-    },
-    /** check-report of a tester whose run has these tests (all passing except `failing`), minus `missing`. */
-    async tester(everyTest: string[], failing: Result[], missing: string[] = [], extra = '') {
-      const rows = [
-        ...everyTest.filter((t) => !missing.includes(t) && !failing.some((f) => f.title === t)).map((title) => ({ title, status: 'passed' })),
-        ...failing,
-      ];
-      writeFileSync(reportFile, JSON.stringify({ testResults: [{ assertionResults: rows }] }));
-      const msg = report(`role: tester\nticket: PROP-201\nresult: done\nsummary: Tests for PRV-001/S4 and SET-001/S4\n${validTesterMutations('PRV-001/S4', 'SET-001/S4')}${extra}`);
-      const out = await fx.spec(msg, 'check-report', 'tester', 'PROP-201', '--format', 'json');
-      return JSON.parse(out.stdout) as { ok: boolean; problems: string[] };
-    },
-  };
+  const message = (documents: string[]) => report(`role: spec-writer\nticket: ${TICKET}\nresult: done\nsummary: Added gemini\nchanged: [PRV-001]\ndocuments: ${JSON.stringify(documents)}\n${validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')}`);
+  return { fx, message, ranTests: () => existsSync(calls) };
 }
 
-describe('PIP-006 documented scenarios', () => {
-  let both: Awaited<ReturnType<typeof proposal>>;
-  let bothTests: string[] = [];
-  beforeAll(async () => {
-    both = await proposal('spec-documents-both', 'PRV-001/S4, SET-001/S4');
-    bothTests = await both.finishSpecWriter();
-  }, 120_000);
+function expectIneligible(problems: string[]) {
+  expect(problems).toHaveLength(2);
+  for (const id of ['PRV-001/S2', 'PRV-001/S9']) {
+    const problem = problems.find((item) => item.includes(id));
+    expect(problem ?? '', id).toMatch(/(?:did not|neither).*add.*chang/i);
+  }
+}
 
-  it('PIP-006/S27 A proposal whose new scenarios only document today\'s behaviour passes its tester stage', async () => {
-    expect(await both.tester(bothTests, [])).toMatchObject({ ok: true, problems: [] });
-  }, 60_000);
+it('PIP-006/S27 A proposal that only documents today\'s behaviour passes its tester stage', async () => {
+  const stage = await documentationStage({ writer: [PRV, SET] });
+  const out = await stage.check();
+  expect.soft(readCheck(out), out.stderr).toMatchObject({ ok: true, problems: [] });
+  expect.soft(out.code).toBe(0);
+  expect(stage.calls().map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+}, TIMEOUT);
 
-  it('PIP-006/S29 A documented scenario still needs a passing test', async () => {
-    const failing: Result = { title: S4, status: 'failed', failureMessages: ['AssertionError: expected 1 to be 2'] };
-    const out = await both.tester(bothTests, [failing], [SET4]);
-    expect(out.problems).toEqual([
-      'no test covers SET-001/S4; name it "SET-001/S4 <scenario title>"',
-      `the test "${S4}" fails, but the spec-writer listed PRV-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites PRV-001/S4`,
-    ]);
-  }, 60_000);
-});
+it('PIP-006/S28 An undocumented changed scenario still starts red', async () => {
+  const stage = await documentationStage({
+    writer: [SET],
+    history: [entry('tester', { documents: [PRV] }), entry('tester', { result: 'reopened' })],
+  });
+  const green = await stage.check();
+  expect(green.code).toBe(1);
+  expect(readCheck(green).problems).toEqual([redRequired(PRV)]);
+  stage.results('stage', stage.rowsWithFailure(PRV_TITLE));
+  stage.results('proof', stage.rowsWithFailure(PRV_TITLE));
+  const red = await stage.check();
+  expect.soft(readCheck(red), red.stderr).toMatchObject({ ok: true, problems: [] });
+  expect.soft(red.code).toBe(0);
+  expect(stage.calls().filter(({ tree }) => tree === 'proof').length).toBeGreaterThan(0);
+}, TIMEOUT);
 
-describe('PIP-006 one documented, one not', () => {
-  let one: Awaited<ReturnType<typeof proposal>>;
-  let oneTests: string[] = [];
-  beforeAll(async () => {
-    one = await proposal('spec-documents-one', 'PRV-001/S4');
-    oneTests = await one.finishSpecWriter();
-  }, 120_000);
+it('PIP-006/S29 Before the implementer, a documented scenario still needs a passing test', async () => {
+  const stage = await documentationStage({ writer: [PRV, SET], flakyRerun: true });
+  stage.results('stage', stage.rowsWithFailure(PRV_TITLE).filter(({ title }) => title !== SET_TITLE));
+  const out = await stage.check();
+  expect(readCheck(out).problems).toEqual([
+    'no test covers SET-001/S4; name it "SET-001/S4 <scenario title>"',
+    `the test "${PRV_TITLE}" fails, but the spec-writer listed ${PRV} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${PRV}`,
+  ]);
+  expect(stage.calls().filter(({ tree }) => tree === 'stage')).toHaveLength(2);
+}, TIMEOUT);
 
-  it('PIP-006/S28 An undocumented new scenario in the same proposal still starts red', async () => {
-    expect((await one.tester(oneTests, [])).problems).toEqual([RED('SET-001/S4')]);
-    const failing: Result = { title: SET4, status: 'failed', failureMessages: ['AssertionError: expected 1 to be 2'] };
-    expect(await one.tester(oneTests, [failing])).toMatchObject({ ok: true, problems: [] });
-  }, 60_000);
-});
+it('PIP-006/S30 A spec-writer may list only added or changed scenarios', async () => {
+  const { fx, message, ranTests } = await writerStage();
+  const file = join(fx.repo, 'spec/modules/providers/features/PRV-001-stream-a-reply.md');
+  const before = readFileSync(file, 'utf8');
+  expect(before).toContain('content is "Hello"');
+  writeFileSync(file, before.replace('content is "Hello"', 'content is "Hello!"'));
+  const check = (ids: string[]) => fx.spec(message(ids), 'check-report', 'spec-writer', TICKET, '--format', 'json');
+  const eligible = [PRV, 'PRV-001/S1'];
+  const accepted = await check(eligible);
+  expect.soft(accepted.code).toBe(0);
+  expect.soft(readCheck(accepted), accepted.stderr).toMatchObject({ ok: true, problems: [], report: { documents: eligible } });
+  const refused = await check([...eligible, 'PRV-001/S2', 'PRV-001/S9']);
+  expect(refused.code).toBe(1);
+  expectIneligible(readCheck(refused).problems);
+  expect(ranTests()).toBe(false);
+}, TIMEOUT);
 
-describe('PIP-006 who may list documents', () => {
-  let none: Awaited<ReturnType<typeof proposal>>;
-  beforeAll(async () => {
-    none = await proposal('spec-documents-none', null);
-  }, 120_000);
+it('PIP-006/S31 Ineligible reports cannot list documents', async () => {
+  const reviewer = await documentationStage({ addedOnly: true, role: 'reviewer', history: [entry('tester'), entry('implementer')] });
+  const reportForReviewer = (docs: string) => report(`role: reviewer\nticket: ${TICKET}\nresult: done\nsummary: Approved\nverdict: approve${docs}`);
+  const review = (docs: string) => reviewer.fx.spec(reportForReviewer(docs), 'check-report', 'reviewer', TICKET, '--format', 'json');
+  expect(readCheck(await review('')).ok).toBe(true);
+  expect.soft(readCheck(await review(`\ndocuments: [${PRV}]`)).problems).toEqual([
+    expect.stringMatching(/documents.*(?:role|reviewer|writer|tester)|reviewer.*documents/i),
+  ]);
 
-  it('PIP-006/S30 A spec-writer may list only scenarios it added', async () => {
-    const msg = report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [providers.ProviderConfig]\ndocuments: [PRV-001/S4, PRV-001/S1, PRV-001/S9]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1'));
-    const out = JSON.parse((await none.fx.spec(msg, 'check-report', 'spec-writer', 'PROP-201', '--format', 'json')).stdout) as { problems: string[] };
-    expect(out.problems).toEqual([`documents lists PRV-001/S1, ${NOT_ADDED}`, `documents lists PRV-001/S9, ${NOT_ADDED}`]);
-  }, 60_000);
+  for (const buildHistory of [false, true]) {
+    const history = buildHistory ? [entry('implementer', { result: 'blocked', lane: 'full' })]
+      : [entry('tester'), entry('implementer')];
+    const later = await documentationStage({ addedOnly: true, seedRunning: true, buildHistory, history });
+    later.results('stage', later.rowsWithFailure(PRV_TITLE));
+    expect(readCheck(await later.check()).ok).toBe(true);
+    const out = await later.check([SET]);
+    expect.soft(out.code).toBe(1);
+    expect.soft(readCheck(out).problems).toEqual([expect.stringMatching(/documents.*implementer|implementer.*documents/i)]);
+  }
 
-  it('PIP-006/S31 Only the spec-writer lists documents', async () => {
-    const tests = await none.finishSpecWriter();
-    const out = await none.tester(tests, [], [], '\ndocuments: [PRV-001/S4]');
-    expect(out.problems).toContain('only the spec-writer lists documents; leave it out of the tester\'s report');
-    expect(out.problems).toContain(RED('PRV-001/S4, SET-001/S4'));
-  }, 60_000);
-});
+  const bug = selectionFixture({ select: false });
+  gitOk(bug.fx, 'switch', '-qc', 'ticket/BUG-301');
+  insertScenario(bug.fx.repo, 'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md',
+    '### S5: Keeps the first chunk\nGiven the active provider streamed a chunk\nWhen the fallback rate-limits\nThen the reply keeps the first chunk\n\n');
+  commit(bug.fx, 'Add a scenario to exercise the report eligibility rule');
+  await start(bug, 'tester', 'BUG-301');
+  bug.results('full', names(bug.fx.repo, ['PRV-002']).map((name) => name.startsWith('PRV-002/S3 ') ? failed(name) : passed(name)), { code: 1 });
+  const bugCheck = (docs: string) => check(bug, 'tester', 'BUG-301', report(`role: tester\nticket: BUG-301\nresult: done\nsummary: Reproduced the bug\n${validTesterMutations('PRV-002/S3')}${docs}`));
+  expect(readCheck(await bugCheck('')).ok).toBe(true);
+  const bugOut = await bugCheck('\ndocuments: [PRV-002/S5]');
+  expect.soft(bugOut.code).toBe(1);
+  expect.soft(readCheck(bugOut).problems).toEqual([expect.stringMatching(/documents.*(?:bug|proposal)|(?:bug|proposal).*documents/i)]);
+
+  const eligible = await documentationStage({ addedOnly: true });
+  eligible.results('stage', eligible.rowsWithFailure(PRV_TITLE));
+  expectIneligible(readCheck(await eligible.check(['PRV-001/S2', 'PRV-001/S9'])).problems);
+}, TIMEOUT);
+
+it('PIP-008/S24 Documented scenarios are kept in the record of the stage that declared them', async () => {
+  const writer = await writerStage();
+  const recorded = await writer.fx.spec(writer.message([SET]), 'ticket', 'advance', TICKET, '--format', 'json');
+  expect(recorded.code, recorded.stderr).toBe(0);
+  expect(writer.fx.ticket(TICKET)?.history.at(-1)).toMatchObject({ role: 'spec-writer', documents: [SET] });
+  expect(writer.fx.ticket(TICKET)?.changed).toEqual(expect.arrayContaining([PRV, SET]));
+
+  const tester = await documentationStage({ writer: [SET] });
+  const before = tester.fx.ticket(TICKET)?.history ?? [];
+  const accepted = await tester.advance([PRV]);
+  expect.soft(accepted.code, accepted.stderr).toBe(0);
+  expect.soft(tester.fx.ticket(TICKET)?.history.slice(0, -1)).toEqual(before);
+  expect.soft(tester.fx.ticket(TICKET)?.history.at(-1)).toMatchObject({ role: 'tester', documents: [PRV] });
+
+  const unknown = await documentationStage();
+  unknown.results('proof', unknown.rowsWithFailure(PRV_TITLE));
+  const history = unknown.fx.ticket(TICKET)?.history;
+  const refused = await unknown.advance([PRV, SET]);
+  expect.soft(refused.code).toBe(1);
+  expect.soft(JSON.parse(refused.stdout)).toMatchObject({ attempt: 1, problems: [expect.stringMatching(/PRV-001\/S4.*fail|fail.*PRV-001\/S4/i)] });
+  expect.soft(loadReportRefusals(unknown.fx.repo, TICKET, 'tester')).toBe(1);
+  expect.soft(unknown.fx.ticket(TICKET)?.history).toEqual(history);
+
+  const noDocs = await documentationStage();
+  noDocs.results('stage', noDocs.rowsWithFailure(PRV_TITLE));
+  const done = await noDocs.advance();
+  expect(done.code, done.stderr).toBe(0);
+  expect(noDocs.fx.ticket(TICKET)?.history.at(-1)).toMatchObject({ role: 'tester', result: 'done' });
+  expect(noDocs.fx.ticket(TICKET)?.history.at(-1)).not.toHaveProperty('documents');
+  const blockedStage = await documentationStage();
+  const blocked = await blockedStage.fx.spec(report(`role: tester\nticket: ${TICKET}\nresult: blocked\nsummary: Needs a decision\nblockers: [{text: "An expected value is unclear", cites: [${PRV}]}]`), 'ticket', 'advance', TICKET, '--format', 'json');
+  expect(blocked.code, blocked.stderr).toBe(0);
+  expect(blockedStage.fx.ticket(TICKET)?.history.at(-1)).toMatchObject({ role: 'tester', result: 'blocked' });
+  expect(blockedStage.fx.ticket(TICKET)?.history.at(-1)).not.toHaveProperty('documents');
+}, TIMEOUT);

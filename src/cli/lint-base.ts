@@ -3,54 +3,68 @@
 import { relative } from 'node:path';
 import type { Finding } from '../core/findings';
 import { compareIds } from '../core/ids';
-import { baseFindings, nextFreeIds, numberCollisions, topLevelCollisions } from '../core/lint/base';
+import { baseFindings, nextFreeIds, screenCollisions } from '../core/lint/base';
 import { parseSpec } from '../core/parse/spec';
 import { type UnitIndex, buildIndex } from '../core/units';
 import { toPosix } from '../io/fs';
-import { branchExists, filesAt, isRepo, mergeBase, resolveCommit } from '../io/git';
+import { branchExists, currentBranch, filesAt, isRepo, mergeBase, resolveCommit } from '../io/git';
 import type { Workspace } from '../io/workspace';
+import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 
-/**
- * PIP-007/R10, R11: the problems for each scenario, rule, invariant, decision, feature or screen this
- * tree's branch added that the branch of another ticket in flight (a recorded spec-writer stage, not
- * merged into the base) also added with different text, each side against its own merge base with the
- * base branch.
- */
-export function takenNumberProblems(ws: Workspace, ticket: string): string[] {
+function allocationRefs(ws: Workspace, ownBranch: string | null) {
   const cwd = ws.projectRoot;
   const base = ws.config?.baseBranch ?? 'main';
-  if (!isRepo(cwd) || !branchExists(cwd, base)) return [];
+  if (!isRepo(cwd) || !branchExists(cwd, base)) return null;
   const tip = resolveCommit(cwd, base);
-  if (tip === null) return [];
-  const myFork = mergeBase(cwd, tip, 'HEAD');
+  if (tip === null) return null;
   const dir = toPosix(relative(cwd, ws.specRoot));
   const indexAt = (commit: string | null): UnitIndex => buildIndex(parseSpec((commit === null ? null : filesAt(cwd, commit, dir)) ?? []));
-  const mine = buildIndex(ws.spec);
-  const mineAtFork = indexAt(myFork);
-  const out: string[] = [];
   const others = ws.tickets.tickets
-    .filter((t) => t.id !== ticket && ws.ticketGit.branches.has(t.id) && !ws.ticketGit.mergedIntoBase.has(t.id) && t.data.history.some((h) => h.role === 'spec-writer'))
-    .sort((a, b) => compareIds(a.id, b.id));
-  // PIP-007/R11: each refused top-level ID names the lowest-numbered ticket that took it.
-  const topLevel = new Map<string, string>();
+    .filter((t) => `ticket/${t.id}` !== ownBranch && ws.ticketGit.branches.has(t.id) && !ws.ticketGit.mergedIntoBase.has(t.id) && t.data.history.some((h) => h.role === 'spec-writer'))
+    .sort((a, b) => compareIds(a.id, b.id))
+    .flatMap((t) => {
+      const branch = `ticket/${t.id}`;
+      const commit = resolveCommit(cwd, branch);
+      return commit === null ? [] : [{ branch, commit, id: t.id }];
+    });
+  return { tip, indexAt, others };
+}
+
+/** Allocation inputs for manually splitting a feature. */
+export function featureAllocationIndexes(ws: Workspace): UnitIndex[] {
+  const refs = allocationRefs(ws, currentBranch(ws.projectRoot));
+  return refs ? [refs.indexAt(refs.tip), ...refs.others.map((other) => refs.indexAt(other.commit))] : [];
+}
+
+/** PIP-007/R10–R11: only screen allocations can refuse an otherwise valid spec-writer report. */
+export function takenNumberProblems(ws: Workspace, ticket: string): string[] {
+  const cwd = ws.projectRoot;
+  const refs = allocationRefs(ws, `ticket/${ticket}`);
+  if (!refs) return [];
+  const { tip, indexAt, others } = refs;
+  const folder = specFolder(ws);
+  const forksOf = (commit: string) => {
+    const forks = commonAncestors(cwd, tip, commit).map((fork) => committedSpec(cwd, folder, fork)?.index);
+    return forks.length > 0 && forks.every((fork) => fork !== undefined) ? forks : null;
+  };
+  const mine = buildIndex(ws.spec);
+  const mineAtFork = forksOf('HEAD');
+  if (mineAtFork === null) return [];
+  const screens = new Map<string, string>();
   const compared: UnitIndex[] = [indexAt(tip), mine];
-  for (const other of others) {
-    const branch = `ticket/${other.id}`;
-    const theirTip = resolveCommit(cwd, branch);
-    if (theirTip === null) continue;
-    const theirs = indexAt(theirTip);
+  for (const { id, commit } of others) {
+    const theirs = committedSpec(cwd, folder, commit)?.index;
+    if (!theirs) continue;
     compared.push(theirs);
-    const theirFork = indexAt(mergeBase(cwd, tip, theirTip));
-    const taken = numberCollisions(mineAtFork, mine, theirFork, theirs);
-    for (const t of taken) out.push(`${t.id} is also new on ${branch}, whose spec stage is recorded; take numbers after those ${other.id} added to ${t.feature}, or wait for ${other.id} to merge`);
-    for (const id of topLevelCollisions(mineAtFork, mine, theirFork, theirs)) if (!topLevel.has(id)) topLevel.set(id, other.id);
+    const theirFork = forksOf(commit);
+    if (!theirFork) continue;
+    for (const screen of screenCollisions(mineAtFork, mine, theirFork, theirs)) {
+      if (!screens.has(screen)) screens.set(screen, id);
+    }
   }
-  const next = nextFreeIds([...topLevel.keys()], compared);
-  for (const id of [...topLevel.keys()].sort(compareIds)) {
-    const ticketId = topLevel.get(id);
-    out.push(`${id} is also new on ticket/${ticketId}, whose spec stage is recorded; take ${next.get(id)}, or wait for ${ticketId} to merge`);
-  }
-  return out;
+  const next = nextFreeIds([...screens.keys()], compared);
+  return [...screens.keys()].sort(compareIds).map((id) =>
+    `${id} is also new on ticket/${screens.get(id)}, whose spec stage is recorded; take ${next.get(id)}, or wait for ${screens.get(id)} to merge`);
 }
 
 export type BaseComparison = { readonly findings: readonly Finding[] } | { readonly refused: string };

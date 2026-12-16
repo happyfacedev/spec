@@ -1,11 +1,13 @@
 // PROP-131: the ordered model lists in the config (FMT-015/S12 to S14), what `config set` and `detect` do with them
 // (CLI-008/S39) and the session-start line that shows the choices (INS-008/S7). Everything runs through cli.Run,
 // with a fake `claude` first on the PATH.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadWorkspace } from '../../src/io/workspace';
-import { LINT_BASE, gitFixture, tempDir } from '../helpers';
+import { LINT_BASE, gitFixture } from '../helpers';
+import { configFiles, holdConfigLock, SHARED, ticketCheckout } from './config-set-helpers';
+import { earlyConfigSet } from './config-set-probe';
 import {
   VERSION_OK,
   cli,
@@ -189,12 +191,14 @@ describe('CLI-008 config set and detect with model lists', () => {
 
   it('CLI-008/S39 Config set saves a model list and detect reports the choices', async () => {
     const claude = fakeClaude(VERSION_OK);
-    const cwd = tempDir('prop131-s39-');
+    const fx = gitFixture('prop154-s39', {
+      fixture: LINT_BASE,
+      setup: (repo) => { writeFileSync(join(repo, SHARED), CONFIG); },
+    });
+    const cwd = ticketCheckout(fx);
     const spec = join(cwd, 'spec');
-    mkdirSync(spec);
-    const configPath = join(spec, 'config.json');
+    const configPath = join(cwd, SHARED);
     const localPath = join(spec, 'config.local.json');
-    writeFileSync(configPath, CONFIG);
     const set = (argv: string[]) => runIn(cwd, { claude, env: { CLAUDECODE: '1' } }, ['config', 'set', ...argv, '--root', spec, '--format', 'json']);
     const detect = async () => {
       const out = await runIn(cwd, { claude, env: { CLAUDECODE: '1' } }, ['detect', '--format', 'json']);
@@ -214,21 +218,34 @@ describe('CLI-008 config set and detect with model lists', () => {
       entry('reviewer', 'opus', null),
     ]);
 
-    // A list naming "opus-4", an unknown effort, an empty list or a list under astro is refused and changes no file, with --force too.
-    const before = readFileSync(configPath, 'utf8');
+    // Invalid Claude Code lists are refused even with --force.
+    const before = configFiles(cwd);
     const refused: [string, string][] = [
       ['delegation.claude-code.tester', JSON.stringify([{ model: 'opus-4' }])],
       ['delegation.claude-code.tester', JSON.stringify([{ model: 'sonnet', effort: 'highest' }])],
       ['delegation.claude-code.tester', '[]'],
-      ['delegation.astro.tester', JSON.stringify([{ model: 'builder' }])],
     ];
     for (const [key, value] of refused) {
       for (const force of [[], ['--force']]) {
         const out = await set([key, value, ...force]);
         expect(out.code, `${key} ${value} ${force.join(' ')}`).toBe(2);
-        expect(readFileSync(configPath, 'utf8')).toBe(before);
-        expect(existsSync(localPath)).toBe(false);
+        expect(configFiles(cwd)).toEqual(before);
       }
+    }
+
+    const lock = holdConfigLock(fx.repo);
+    try {
+      for (const flags of [[], ['--force']]) {
+        const out = await earlyConfigSet(cwd, fx.repo, 'delegation.astro.tester', '[{"model":"builder"}]', ...flags);
+        expect(out.code, out.stderr).toBe(2);
+        expect(out.stderr.startsWith('config.json delegation.astro.tester: a list of models is accepted only under claude-code')).toBe(true);
+        expect.soft(out.lockAttempt, 'Astro lists are rejected before taking the lock').toBeUndefined();
+        expect.soft(out.targetRead).toBe(false);
+        expect(configFiles(cwd)).toEqual(before);
+        expect(readFileSync(lock.path, 'utf8')).toBe(lock.bytes);
+      }
+    } finally {
+      rmSync(lock.path);
     }
 
     // A mark is saved in the local config only, and makes detect skip the model.
@@ -236,7 +253,7 @@ describe('CLI-008 config set and detect with model lists', () => {
     expect(marked.code, marked.stderr).toBe(0);
     expect(JSON.parse(marked.stdout)).toMatchObject({ path: 'spec/config.local.json', key: 'unavailableModels.sonnet', value: true, local: true });
     expect(JSON.parse(readFileSync(localPath, 'utf8'))).toMatchObject({ unavailableModels: { sonnet: true } });
-    expect(readFileSync(configPath, 'utf8')).toBe(before);
+    expect(readFileSync(configPath, 'utf8')).toBe(before[0]);
     expect(readFileSync(join(spec, '.gitignore'), 'utf8').split('\n')).toContain('config.local.json');
     const models = await detect();
     expect(models).toEqual([
@@ -249,15 +266,15 @@ describe('CLI-008 config set and detect with model lists', () => {
     const unmarked = await set(['unavailableModels.sonnet', 'false', '--local']);
     expect(unmarked.code, unmarked.stderr).toBe(0);
     expect(JSON.parse(unmarked.stdout)).toMatchObject({ value: false });
+    expect(JSON.parse(readFileSync(localPath, 'utf8'))).toMatchObject({ unavailableModels: { sonnet: false } });
     expect((await detect())[2]).toEqual(entry('tester', 'sonnet', 'high'));
 
     // Without --local, with "opus-4", or with a value other than true or false, it is refused and changes no file.
-    const localBefore = readFileSync(localPath, 'utf8');
+    const unmarkedFiles = configFiles(cwd);
     for (const argv of [['unavailableModels.sonnet', 'true'], ['unavailableModels.opus-4', 'true', '--local'], ['unavailableModels.sonnet', 'maybe', '--local']]) {
       const out = await set(argv);
       expect(out.code, argv.join(' ')).toBe(2);
-      expect(readFileSync(configPath, 'utf8')).toBe(before);
-      expect(readFileSync(localPath, 'utf8')).toBe(localBefore);
+      expect(configFiles(cwd)).toEqual(unmarkedFiles);
     }
   }, 120_000);
 });

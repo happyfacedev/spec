@@ -18,6 +18,7 @@ Then it exits 0
 And install.Installation.written is, in this order:
 | path |
 | spec/config.json |
+| .gitattributes |
 | spec/.gitignore |
 | spec/core/overview.md |
 | spec/core/conventions.md |
@@ -54,7 +55,7 @@ And `spec/.gitignore` is the one line "_generated/"
 ### S18: The config starts with the project's name and a vitest setup
 Given an empty folder "repo"
 When the user runs `spec init repo --name shop` through install.Init
-Then `spec/config.json` holds format.Config.formatVersion 2, format.Config.name "shop", format.Config.tickets `{ "adapter": "files", "dir": "tickets" }`, format.Config.baseBranch "main", format.Config.codeGlobs ["src/**"], format.Config.testGlobs ["tests/**"], format.Config.protectedGlobs [] and format.Config.budgets {}
+Then `spec/config.json` holds format.Config.formatVersion 3, format.Config.name "shop", format.Config.tickets `{ "adapter": "files", "dir": "tickets" }`, format.Config.baseBranch "main", format.Config.codeGlobs ["src/**"], format.Config.testGlobs ["tests/**"], format.Config.protectedGlobs [] and format.Config.budgets {}
 And its format.Config.testCommand is `npx vitest run -t "{filter}" --reporter=json --outputFile="{report}"`
 And `spec/config.json` has no `dispatchCommand`
 
@@ -120,8 +121,15 @@ When the user runs `spec init repo --update-roles` or `spec init repo --update-r
 Then the changed role list contains only spec-writer, spec-review, implementer, tester and reviewer
 And applying updates leaves the existing overseer prompt unchanged and does not create one when absent
 
+### S30: Init uses the named checkout under Git-driven commands
+Given a linked Git worktree invokes a command with its Git directory in `GIT_DIR`
+And another initialized repository has a different HEAD
+When the command runs `spec init` through install.Init naming the other repository
+Then spec records the other repository's HEAD as the history baseline and installs its Git hooks (R1)
+And the invoking repository's configuration, refs and hooks are unchanged (R1)
+
 ## Rules
-None
+- R1: Git commands run for the named install target discover their repository from that checkout. They ignore Git's inherited repository, worktree, index, object-store and ref settings from the invoking checkout.
 
 ## Out of scope
 - Choosing a custom test command when the detected runner has no supported report format

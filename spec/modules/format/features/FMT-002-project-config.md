@@ -19,22 +19,23 @@ And format.Config.generated is not set, and no file of the project is generated 
 And format.Config.enforce is { edits: true, commits: true, history: true }
 And format.Config.budgets is empty
 
-### S11: Format 2 is read
-Given format.Config.formatVersion is 2 and format.Config.testCommand is set
+### S11: Format 3 is current and format 2 remains readable
+Given format.Config.formatVersion is 3 and format.Config.testCommand is set
 When `spec lint` runs on an otherwise clean spec
 Then it prints "lint clean" (R3)
+But with format.Config.formatVersion 2 the CLI still reads the project and lint reports no format error (R3)
 
 ### S12: The project root defaults to the spec root's parent
 Given the spec root is "repo/spec" and config.json has no format.Config.projectRoot
-And the ticket "TASK-001" is in "repo/tickets/TASK-001.md"
-When `spec show "TASK-001"` runs
-Then the first output line is "tickets/TASK-001.md:1" (R4)
+And the ticket "TASK-001" in "repo/tickets/TASK-001.md" is missing its required title
+When `spec lint` runs
+Then stdout has an L020 finding for the missing title at "tickets/TASK-001.md:1", relative to "repo" (R4)
 
 ### S13: A configured project root
 Given the spec root is "repo/spec" and format.Config.projectRoot is "../app"
-And the ticket "TASK-001" is in "repo/app/tickets/TASK-001.md"
-When `spec show "TASK-001"` runs
-Then the first output line is "tickets/TASK-001.md:1" (R4)
+And the ticket "TASK-001" in "repo/app/tickets/TASK-001.md" is missing its required title
+When `spec lint` runs
+Then stdout has an L020 finding for the missing title at "tickets/TASK-001.md:1", relative to "repo/app" (R4)
 
 ### S14: maxParallel is optional and a whole number of 1 or more
 Given config.json is `{ "formatVersion": 2, "testCommand": "npm test" }`
@@ -89,14 +90,56 @@ Then it reports a warning "L028" for `dispatchCommand` at "config.json" with mes
 And it reports a warning "L028" for `models` at "config.json" with message "models is ignored since X139; the session drives stages with spec next"
 And the command exits 0 (R10)
 
+### S23: Stage test selection is opt-in
+Given config.json has format.Config.testCommand "run-all -t ''{filter}'' --outputFile=''{report}''" and no format.Config.stageTestCommand
+When the CLI reads the config
+Then format.Config.stageTestCommand is unset and stage checks use the full command alone, accepting its quoted placeholders (R13)
+And with "stageTestCommand" set to "run-related --report {report} --base {base} -- {files}", the CLI accepts both commands (R13)
+But when the stage command uses "--outputFile={report}", "--base={base}", "prefix{files}", "''{files}''" or the unknown "{file}", lint reports an error naming "stageTestCommand" and a stage check runs neither command (R13)
+And the same error and refusal hold for a non-string, a blank value, or a stage command with no "{report}" (R13)
+And an older pinned CLI that does not know "stageTestCommand" refuses the config as it does any unknown key (R13)
+
+### S24: Flaky reruns are enabled unless disabled
+Given a format 2 config without format.Config.flakyRerun, including a config written by an older CLI
+When the CLI reads the config
+Then the flaky rerun policy for stage and merge test checks is enabled by default, remains enabled with true and is disabled with false (R14)
+But a string, number or null makes the config invalid: spec lint reports an error naming the key, and a test run is refused before a command runs or a turn is taken, as for an invalid format.Config.maxTestRuns (R14, PIP-009/R5)
+And an older pinned CLI that does not know the key refuses the config as it does any unknown key (R14)
+
+### S25: Test limits are optional and bounded
+Given an otherwise clean format 2 config written without either timeout key
+When `spec lint` runs
+Then it prints "lint clean" and exits 0; format.Config.testTimeout defaults to 600 seconds and format.Config.mergeTestTimeout inherits it (R15)
+And with either key set to 60 or 7200 as a JSON number, lint still prints "lint clean" and exits 0 (R15)
+But with either key set to 59 or 7201, lint reports error "L001" in "config.json" with the message "config.json <key>: expected a whole number of seconds from 60 to 7200" and exits 1 (R15)
+And the same error and exit code hold for 60.5, "60" as a JSON string, false or null (R15)
+And a pinned CLI that predates the keys reports them as unknown, just as for format.Config.stageTestCommand in S23 (R15)
+
+### S26: Set a test limit in the shared config
+Given a project where shared config writes are allowed
+When `spec config set testTimeout 1200` or `spec config set mergeTestTimeout 1800` runs through cli.ConfigSet
+Then the selected member of format.Config is written as a JSON number in spec/config.json, stdout is "set <key> in spec/config.json" and the exit code is 0 (R15, CLI-008/R4)
+But `spec config set <key> 7201` prints "config.json <key>: expected a whole number of seconds from 60 to 7200" as the error before the usage text, exits 2 and changes no file (R15, CLI-008/R4)
+
+### S27: Stage cache scope defaults to excluding tickets
+Given config.json omits format.Config.checkCache
+When the CLI reads it
+Then stage checks use the "tickets-excluded" policy (R16, PIP-008/R12)
+And the CLI accepts either "tickets-excluded" or "strict" as an explicit value (R16)
+But any other value produces an L001 error naming "checkCache" (R16)
+
 ## Rules
+- R16: checkCache is optional and accepts only "tickets-excluded" and "strict". Omission uses "tickets-excluded" as in PIP-008/R12. Set the key only after each pinned CLI recognises it.
+- R15: `testTimeout` and `mergeTestTimeout` are optional whole numbers of seconds from 60 through 7200 inclusive, with the defaults in format.Config. Both are shared config keys and can be set through CLI-008/R4. An invalid value fails schema validation, not a fallback to the default. Set either key only once each checkout's pinned CLI recognises it.
+- R14: flakyRerun, when present, is a boolean. Any other value makes the config fail schema validation, so test runs are refused under PIP-009/R5. Set it only after every checkout's pinned CLI recognises it.
+- R13: stageTestCommand, when set, is a non-blank shell command with a {report} placeholder. It may also use {base} and {files}. Each placeholder is one whole unquoted shell word. Embedded or quoted placeholders, and any other braced identifier used as a placeholder (such as {file}, distinct from shell parameter expansion), are lint errors. An invalid key is not an opt-out. The required testCommand (R1) keeps its existing {report} and {filter} substitutions, including quoted or embedded uses (PIP-009/R2). An older pinned CLI refuses an unknown config key; set stageTestCommand only after every checkout's pinned CLI recognises it.
 - R8: generated, when set, holds at least one glob in format.GeneratedConfig.globs, each a non-empty project-relative POSIX glob without an absolute path, a backslash, or a `.` or `..` path segment, and may hold a non-empty shell command in format.GeneratedConfig.command; without the command a conflict in a generated file takes one side and nothing is rebuilt (WSP-009/R1)
 - R9: generatedGlobs remains accepted for old config files, its globs of the R8 form; it is read as more format.GeneratedConfig.globs without a command, so a conflict only in its paths takes one side and runs no command, even when format.Config.generated sets one. Lint reports one L036 warning while it is set, telling the user to move its globs into generated.globs
 - R12: Every path that format.GeneratedConfig.globs or `generatedGlobs` matches is generated, with or without a command, wherever spec tells generated paths from others: merge and sync conflicts (WSP-006/R2, WSP-009/R1) and history enforcement, which accepts an afterMerge commit only when it changes generated paths alone (INS-015/S26, INS-016/R5)
 - R11: enforce may contain edits, commits and history booleans (each defaulting to true) and optional bypass: person; enforceSince, when set, is a non-empty git ref
 - R7: afterMerge, when set, is a string: a shell command
 - R1: testCommand is the only required key; the rest default as the config contract states.
-- R3: This CLI reads format 2.
+- R3: This CLI writes format 3 and continues to read format 2. Lint accepts either config version.
 - R4: Paths in config.json are relative to the project root: projectRoot resolved against the spec root; else, for a spec root at .claude/skills/<name>/, the folder holding .claude; else the spec root's parent.
 - R5: maxParallel, when set, is a whole number of 1 or more
 - R10: dispatchCommand and models remain accepted as legacy config keys, are ignored since X139, and produce an L028 warning that the session drives stages with spec next

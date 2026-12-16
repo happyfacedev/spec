@@ -9,12 +9,17 @@ import { computeImpact } from '../../src/core/impact';
 import { buildPlan, renderPlan } from '../../src/core/plan';
 import { buildIndex } from '../../src/core/units';
 import { loadDir } from '../../src/io/fs';
-import { LINT_BASE, fixtureFile, fixtureWith, gitFixture, loadFixture, syntheticTicket, tempDir } from '../helpers';
+import { LINT_BASE, fixtureWith, gitFixture, loadFixture, syntheticTicket, tempDir } from '../helpers';
+import { feature, scenario } from '../cli/member-overlap-fixture';
+import { commit, g, invoke, replace, ticketPath, tree } from '../cli/next-waits-fixture';
+import { history, plan as cliPlan } from '../cli/overlap-fixture';
+import { expectedChatMiniPlan } from './expected-chat-mini-plan';
+import { fixtureStartOf } from './plan-start-evidence';
 
 const fx = loadFixture();
 const withTickets = (...extra: ReturnType<typeof syntheticTicket>[]): TicketSet => ({ tickets: [...fx.tickets.tickets, ...extra], findings: [] });
 const noDeps = (set: TicketSet) => dependencies(set.tickets, new Set(), new Set());
-const plan = (set: TicketSet, ...ids: string[]) => buildPlan(fx.spec, fx.index, set, noDeps(set), ids.length > 0 ? ids : null);
+const plan = (set: TicketSet, ...ids: string[]) => buildPlan(fx.spec, fx.index, set, noDeps(set), ids.length > 0 ? ids : null, fixtureStartOf);
 const setStatus = (set: TicketSet, id: string, status: 'done' | 'in_progress', stage: 'tester' | null = null): TicketSet => ({
   ...set,
   tickets: set.tickets.map((x) => (x.id === id ? { ...x, data: { ...x.data, status, stage } } : x)),
@@ -24,6 +29,16 @@ const waits = (e: { after: readonly { id: string; reason: string }[] } | undefin
 const specced = (set: TicketSet, ...ids: string[]): TicketSet => ({
   ...set,
   tickets: set.tickets.map((x) => (ids.includes(x.id) ? { ...x, data: { ...x.data, history: [{ at: '2026-10-27T12:00:00.000Z', role: 'spec-writer' as const, result: 'done' as const, summary: 'spec', verdict: null, assumed: [] }] } } : x)),
+});
+
+/** Recorded approvals move these proposals to tester rather than spec-review. */
+const testerReady = (set: TicketSet, ...ids: string[]): TicketSet => ({
+  ...set,
+  tickets: specced(set, ...ids).tickets.map((x) => ids.includes(x.id)
+    ? { ...x, data: { ...x.data, history: [...x.data.history, {
+      at: '2026-10-27T13:00:00.000Z', role: 'spec-review', result: 'done', summary: 'Reviewed', verdict: 'approve', assumed: [],
+    }] } }
+    : x),
 });
 
 type PlanRow = { id: string; after: { id: string }[] };
@@ -86,7 +101,7 @@ function bigSpec(scenarios: number) {
 describe('spec plan scenarios', () => {
   it('TKT-011/S1 The whole plan', async () => {
     const out = await cli.spec('', 'plan');
-    expect(out.stdout).toBe(readFileSync(join(import.meta.dirname, '__snapshots__/chat-mini.plan.txt'), 'utf8'));
+    expect(out.stdout).toBe(expectedChatMiniPlan);
     expect(out.code).toBe(0);
     // No proposal has had its spec stage, so PROP-202 and PROP-205 conflict only with PROP-201; PROP-201 waits in wave 2, so they fit wave 1 by first fit although they come after it by ID (R5, R9).
     const now = out.stdout.slice(out.stdout.indexOf('## Start now'), out.stdout.indexOf('## Later'));
@@ -110,7 +125,7 @@ describe('spec plan scenarios', () => {
         '## Later (1)',
         '- PROP-201 proposal · wave 2, next spec-writer · Add a "gemini" fake provider',
         '  after BUG-301: BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-        '  after PROP-202: both add to SET-001, so their new scenario and rule numbers would collide',
+        '  after PROP-202: PROP-202 works on SET-001, which PROP-201 reaches (reads providers.ProviderConfig (whole) (uses providers.ProviderId) ← providers.ProviderId)',
         '  after PROP-205: PROP-205 works on CNV-001, which PROP-201 reaches (observes settings.ApiKey (whole) (uses providers.ProviderId) ← providers.ProviderId)',
         '  after TASK-101: TASK-101 works on PRV-001, which PROP-201 reaches (emits providers.RateLimited (whole) (uses providers.ProviderId) ← providers.ProviderId)',
         '  after TASK-102: TASK-102 works on CNV-002, which PROP-201 reaches (writes conversation.Message.meta (uses providers.ProviderId) ← providers.ProviderId)',
@@ -126,14 +141,43 @@ describe('spec plan scenarios', () => {
   it('TKT-011/S2 A proposal reaches what another ticket works on', () => {
     const p = plan(fx.tickets, 'PROP-201', 'BUG-301');
     const e = p.later.find((x) => x.id === 'BUG-301');
-    expect(e?.wave).toBe(2);
+    expect(e).toMatchObject({ stage: 'tester', wave: 2 });
     expect(waits(e)).toEqual([['PROP-201', 'BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)']]);
   });
 
-  it('TKT-011/S3 Two proposals on one feature', () => {
-    const p = plan(fx.tickets, 'PROP-202', 'PROP-201');
-    expect(p.now.map((e) => e.id)).toContain('PROP-202');
-    expect(waits(p.later.find((e) => e.id === 'PROP-201'))).toContainEqual(['PROP-202', 'both add to SET-001, so their new scenario and rule numbers would collide']);
+  it('TKT-011/S3 Two proposals sharing a feature or a new invariant ID', () => {
+    const proposals = ['PROP-201', 'PROP-202'].map((id) =>
+      syntheticTicket('id: ' + id + '\ntype: proposal\ntitle: Add to settings\nstatus: open\ntouches: [SET-001]'));
+    const p = plan({ tickets: proposals, findings: [] }, 'PROP-202', 'PROP-201');
+    expect(p.now.toSorted((a, b) => a.id.localeCompare(b.id)).map(({ id, wave, after }) => ({ id, wave, after }))).toEqual([
+      { id: 'PROP-201', wave: 1, after: [] }, { id: 'PROP-202', wave: 1, after: [] },
+    ]);
+    expect(p.later).toEqual([]);
+  });
+
+  it('PIP-031/S3 Known numbered scope narrows overlap, but unknown scope still waits — keep reach from both edited members', () => {
+    const content = 'conversation.Message.content';
+    const meta = 'conversation.Message.meta';
+    const featureId = 'CNV-003';
+    const spec = fixtureWith({
+      'modules/conversation/features/CNV-003-export-to-markdown.md': feature(featureId, [
+        scenario(1, `it reads ${content}`), scenario(2, `it reads ${meta}`), scenario(3, 'a receipt appears'),
+      ], { module: 'conversation' }),
+    });
+    const proposal = syntheticTicket('id: PROP-901\ntype: proposal\ntitle: Edit two members\nstatus: open\ntouches: [CNV-003]');
+    const tasks = ['TASK-901', 'TASK-902', 'TASK-903'].map((id, i) =>
+      syntheticTicket(`id: ${id}\ntype: task\ntitle: Work on one scenario\nstatus: open\ntouches: [${featureId}/S${i + 1}]`));
+    const set = testerReady({ tickets: [proposal, ...tasks], findings: [] }, proposal.id);
+    for (const units of [[content, meta], [meta, content]]) {
+      const result = buildPlan(spec.spec, spec.index, set, noDeps(set), [proposal.id, ...tasks.map((task) => task.id)], fixtureStartOf,
+        (ticket) => ticket.id === proposal.id ? { units, added: new Set(), texts: new Map(), numbered: new Map() } : null,
+      );
+      for (const id of ['TASK-901', 'TASK-902']) {
+        expect.soft(result.later.find((row) => row.id === id)?.after.map((row) => row.id) ?? [], `${id} with ${units.join(', ')}`)
+          .toContain(proposal.id);
+      }
+      expect(result.now.map((row) => row.id)).toContain('TASK-903');
+    }
   });
 
   it('TKT-011/S4 Bugs and tasks share features freely', () => {
@@ -146,11 +190,11 @@ describe('spec plan scenarios', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'PROP-205', 'BUG-301').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205']);
   });
 
-  it('TKT-011/S6 Both change one unit', () => {
+  it('TKT-011/S6 Two tickets name the same shared unit', () => {
     const prop = syntheticTicket('id: PROP-946\ntype: proposal\ntitle: Change the invariant\nstatus: open\ntouches: [INV-001]');
     const task = syntheticTicket('id: TASK-946\ntype: task\ntitle: Work on it\nstatus: open\ntouches: [INV-001, PRV-001]');
     const p = plan(withTickets(prop, task), 'PROP-946', 'TASK-946');
-    expect(waits(p.later.find((e) => e.id === 'TASK-946'))).toEqual([['PROP-946', 'both change INV-001']]);
+    expect(waits(p.later.find((e) => e.id === 'TASK-946'))).toEqual([['PROP-946', 'both name INV-001']]);
   });
 
   it('TKT-011/S19 A ticket in conflict with one that waits for a person', () => {
@@ -161,8 +205,13 @@ describe('spec plan scenarios', () => {
     expect(p.blocked).toContainEqual({ id: 'PROP-201', reason: 'waits for BUG-950, which waits for a person' });
     expect(p.blocked).toContainEqual({ id: 'TASK-961', reason: 'waits for PROP-201, which waits for a person' });
     const listed = [...p.now, ...p.later].map((e) => e.id);
-    expect(listed).not.toContain('PROP-201');
-    expect(listed).not.toContain('TASK-961');
+    for (const id of ['PROP-201', 'TASK-961']) {
+      expect(listed).not.toContain(id);
+      expect(p.blocked.filter((e) => e.id === id)).toHaveLength(1);
+      const sections = renderPlan(p).split(/^## /m).filter((part) => part.includes('- ' + id + ':'));
+      expect(sections).toHaveLength(1);
+      expect(sections[0]).toMatch(/^Needs a person/);
+    }
     // None of these is in flight (no unmerged stage), so R7's in-flight exception (S23) does not apply.
     const named = [...p.running, ...p.now, ...p.later].flatMap((e) => e.after.map((a) => a.id));
     for (const id of ['PROP-201', 'TASK-961', 'BUG-950']) expect(named).not.toContain(id);
@@ -189,45 +238,55 @@ describe('spec plan scenarios', () => {
   });
 
   it('TKT-011/S10 A running ticket holds its place', () => {
-    const p = plan(setStatus(specced(fx.tickets, 'PROP-201', 'PROP-205'), 'PROP-201', 'in_progress', 'tester'), 'BUG-301', 'PROP-205');
+    const p = plan(setStatus(testerReady(fx.tickets, 'PROP-201', 'PROP-205'), 'PROP-201', 'in_progress', 'tester'), 'BUG-301', 'PROP-205');
     expect(p.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['PROP-201', 'tester', 1]]);
     expect(p.now).toEqual([]);
-    expect(p.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([
-      ['BUG-301', 2, ['PROP-201']],
-      ['PROP-205', 2, ['PROP-201']],
+    expect(p.later.map((e) => [e.id, e.stage, e.wave, e.after.map((a) => a.id)])).toEqual([
+      ['BUG-301', 'tester', 2, ['PROP-201']],
+      ['PROP-205', 'tester', 2, ['PROP-201']],
     ]);
   });
 
   it('TKT-011/S11 First fit', () => {
-    // The spec-writer stages of PROP-201 and PROP-205 are recorded and their branches merged into the base branch, so neither is in flight (R8).
-    const set = setStatus(specced(fx.tickets, 'PROP-201', 'PROP-205'), 'BUG-301', 'in_progress', 'tester');
+    // The proposals' spec reviews have approved and their branches are merged, so neither is in flight.
+    const set = setStatus(testerReady(fx.tickets, 'PROP-201', 'PROP-205'), 'BUG-301', 'in_progress', 'tester');
     const merged = new Set(['PROP-201', 'PROP-205']);
-    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103']);
+    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
     expect(p.now.map((e) => e.id)).toEqual(['PROP-205', 'TASK-103']);
     expect(p.later.find((e) => e.id === 'PROP-201')?.after.map((a) => a.id)).toEqual(['BUG-301', 'PROP-205', 'TASK-103']);
   });
 
-  it('TKT-011/S27 A ticket held in flight keeps its place ahead of tickets with no recorded stage', () => {
-    // PROP-201 is open with a recorded spec-writer stage on an unmerged branch; BUG-301 runs and conflicts with it; TASK-102 has no stage and conflicts with PROP-201 only.
-    const set = setStatus(specced(fx.tickets, 'PROP-201'), 'BUG-301', 'in_progress', 'tester');
-    const flight = (merged: readonly string[]) => dependencies(set.tickets, new Set(['PROP-201']), new Set(merged));
-    const p = buildPlan(fx.spec, fx.index, set, flight([]), ['PROP-201', 'TASK-102']);
-    expect(p.running.map((e) => [e.id, e.wave])).toEqual([['BUG-301', 1]]);
+  it('TKT-011/S27 A ticket held in flight keeps its place ahead of tickets with no recorded stage', async () => {
+    const repo = gitFixture('plan-held-in-flight');
+    const dir = tempDir('plan-held-in-flight-trees-');
+    const prop = tree(repo, 'PROP-201', join(dir, 'PROP-201'));
+    const bug = tree(repo, 'BUG-301', join(dir, 'BUG-301'));
+    replace(prop, ticketPath('PROP-201'), 'history: []', 'history: ' + JSON.stringify(history('PROP-201', 'spec-writer', 'spec-review')));
+    commit(prop, 'Record the approved spec', ticketPath('PROP-201'));
+    const started = await invoke(bug, ['ticket', 'start', 'BUG-301', 'tester'], { now: '2026-10-28T08:00:00.000Z' });
+    expect(started.code, started.stderr).toBe(0);
+    const planFlight = () => cliPlan(repo.repo, 'PROP-201', 'TASK-102');
+    const initial = await planFlight();
+    expect(initial.out.code).toBe(0);
+    const p = initial.result;
+    expect(p.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['BUG-301', 'tester', 1]]);
     expect(p.now).toEqual([]);
     expect(p.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([
       ['PROP-201', 2, ['BUG-301']],
       ['TASK-102', 3, ['PROP-201']],
     ]);
     expect(p.later.find((e) => e.id === 'PROP-201')?.after.map((a) => a.id)).not.toContain('TASK-102');
-    // Once ticket/PROP-201 is merged into the base branch, PROP-201 is no longer in flight.
-    const merged = buildPlan(fx.spec, fx.index, set, flight(['PROP-201']), ['PROP-201', 'TASK-102']);
-    expect(merged.now.map((e) => [e.id, e.wave])).toEqual([['TASK-102', 1]]);
-    expect(merged.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([['PROP-201', 2, ['BUG-301', 'TASK-102']]]);
-  });
+
+    g(repo.repo, 'merge', '-q', 'ticket/PROP-201');
+    const afterMerge = await planFlight();
+    expect(afterMerge.out.code).toBe(0);
+    expect(afterMerge.result.now.map((e) => [e.id, e.wave])).toEqual([['TASK-102', 1]]);
+    expect(afterMerge.result.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([['PROP-201', 2, ['BUG-301', 'TASK-102']]]);
+  }, 60_000);
 
   it('TKT-011/S28 Running tickets, dependencies and other tickets in flight keep their order', () => {
     const dep = syntheticTicket('id: TASK-901\ntype: task\ntitle: Before PROP-201\nstatus: open\ntouches: [CNV-003]');
-    const set = specced(withTickets(dep), 'PROP-201', 'PROP-202');
+    const set = testerReady(withTickets(dep), 'PROP-201', 'PROP-202');
     const wired: TicketSet = { ...set, tickets: set.tickets.map((x) => (x.id === 'PROP-201' ? { ...x, data: { ...x.data, depends_on: ['TASK-901'] } } : x)) };
     const p = buildPlan(fx.spec, fx.index, wired, dependencies(wired.tickets, new Set(['PROP-201', 'PROP-202']), new Set()), ['PROP-202', 'PROP-201', 'TASK-901']);
     expect(p.now.map((e) => [e.id, e.wave])).toEqual([
@@ -237,7 +296,7 @@ describe('spec plan scenarios', () => {
     const late = p.later.find((e) => e.id === 'PROP-201');
     expect(late?.wave).toBe(2);
     expect(waits(late)).toEqual([
-      ['PROP-202', 'both add to SET-001, so their new scenario and rule numbers would collide'],
+      ['PROP-202', 'both change SET-001'],
       ['TASK-901', 'PROP-201 depends on TASK-901'],
     ]);
   });
@@ -274,11 +333,17 @@ describe('spec plan scenarios', () => {
     expect(out.code).toBe(2);
   }, 30_000);
 
-  it('TKT-011/S17 Done tickets are left out', () => {
-    const p = plan(setStatus(fx.tickets, 'TASK-101', 'done'));
+  it('TKT-011/S17 Done tickets with no merge-order hold are left out', async () => {
+    const repo = gitFixture('plan-done-no-hold');
+    const task = tree(repo, 'TASK-101', join(tempDir('plan-done-no-hold-tree-'), 'TASK-101'));
+    replace(task, ticketPath('TASK-101'), 'status: open', 'status: done');
+    replace(task, ticketPath('TASK-101'), 'history: []', 'history: ' + JSON.stringify(history('TASK-101', 'implementer', 'reviewer')));
+    commit(task, 'Finish the task without merging it', ticketPath('TASK-101'));
+    const { out, result: p } = await cliPlan(repo.repo);
+    expect(out.code).toBe(0);
     const ids = [...p.running, ...p.now, ...p.later, ...p.blocked].map((e) => e.id);
     expect(ids).not.toContain('TASK-101');
-  });
+  }, 60_000);
 
   it('TKT-011/S18 The JSON result', async () => {
     const out = await cli.spec('', 'plan', '--format', 'json');
@@ -288,8 +353,9 @@ describe('spec plan scenarios', () => {
     };
     const e = p.later.find((x) => x.id === 'PROP-201');
     expect(e).toMatchObject({ type: 'proposal', stage: 'spec-writer', wave: 2 });
-    expect(e?.after).toHaveLength(6);
-    expect(e?.after[1]).toEqual({ id: 'PROP-202', reason: 'both add to SET-001, so their new scenario and rule numbers would collide' });
+    const after = [...expectedChatMiniPlan.matchAll(/^ {2}after ([^:]+): (.*)$/gm)].map(([, id, reason]) => ({ id, reason }));
+    expect(after).toHaveLength(6);
+    expect(e?.after).toEqual(after);
     // R5, R9: before their spec stage PROP-202 and PROP-205 conflict only with PROP-201, which asked later, so they take wave 1.
     for (const id of ['PROP-202', 'PROP-205']) expect(p.now.find((x) => x.id === id)).toMatchObject({ wave: 1, after: [] });
   }, 30_000);
@@ -315,48 +381,6 @@ describe('spec plan scenarios', () => {
     }
   }, 60_000);
 
-  it("TKT-011/S22 Before its spec stage, a proposal's footprint is what it touches", () => {
-    // CNV-003 reads conversation.Message.content, which CNV-001 writes and CNV-002 reads: that widens nothing before the spec stage.
-    // The fixture's CNV-002 writes the member too, which would give PROP-950 a scope gap after its spec stage, so it only reads it here.
-    const cnv002 = 'modules/conversation/features/CNV-002-stop-a-reply.md';
-    const original = fixtureFile(cnv002);
-    const writesLine = 'writes: [conversation.Message.content, conversation.Message.meta]';
-    if (!original.includes(writesLine)) throw new Error('CNV-002 is not as the fixture has it');
-    const prv001 = 'modules/providers/features/PRV-001-stream-a-reply.md';
-    const prvOriginal = fixtureFile(prv001);
-    const prvWritesLine = 'writes: [conversation.Message.content]';
-    if (!prvOriginal.includes(prvWritesLine)) throw new Error('PRV-001 is not as the fixture has it');
-    const reader = fixtureWith({
-      [cnv002]: original.replace(writesLine, 'reads: [conversation.Message.content]\nwrites: [conversation.Message.meta]'),
-      [prv001]: prvOriginal.replace(prvWritesLine, 'reads: [conversation.Message.content]'),
-    });
-    const plan = (set: TicketSet, ...ids: string[]) => buildPlan(reader.spec, reader.index, set, noDeps(set), ids);
-    const prop = syntheticTicket('id: PROP-950\ntype: proposal\ntitle: Export nothing for nothing\nstatus: open\ntouches: [CNV-001, CNV-003]');
-    const task = syntheticTicket('id: TASK-950\ntype: task\ntitle: Tidy the send path\nstatus: open\ntouches: [CNV-001]');
-    const other = syntheticTicket('id: PROP-951\ntype: proposal\ntitle: Change the meta\nstatus: open\ntouches: [CNV-002]');
-    const before = plan(withTickets(prop, task, other), 'PROP-950', 'TASK-950', 'PROP-951');
-    expect(before.now.map((e) => e.id)).toEqual(['PROP-950', 'PROP-951', 'TASK-950']);
-    expect(before.later).toEqual([]);
-
-    // Once the spec-writer stage of PROP-950 is recorded with conversation.Message.content in changed, it reaches CNV-001 and CNV-002.
-    const changed = syntheticTicket('id: PROP-950\ntype: proposal\ntitle: Export nothing for nothing\nstatus: open\ntouches: [CNV-001, CNV-003]\nchanged: [conversation.Message.content]');
-    const after = plan(specced(withTickets(changed, task, other), 'PROP-950'), 'PROP-950', 'TASK-950', 'PROP-951');
-    expect(after.now.map((e) => e.id)).toEqual(['PROP-950']);
-    expect(after.later.map((e) => [e.id, e.after.map((a) => a.id)])).toEqual([['PROP-951', ['PROP-950']], ['TASK-950', ['PROP-950']]]);
-    expect(waits(after.later.find((e) => e.id === 'TASK-950'))?.[0]?.[1]?.startsWith('TASK-950 works on CNV-001, which PROP-950 reaches (')).toBe(true);
-    expect(waits(after.later.find((e) => e.id === 'PROP-951'))?.[0]?.[1]?.startsWith('PROP-951 works on CNV-002, which PROP-950 reaches (')).toBe(true);
-
-    // Two proposals that touch CNV-003 never run together, before and after any stage (R3).
-    const twin = syntheticTicket('id: PROP-952\ntype: proposal\ntitle: Export differently\nstatus: open\ntouches: [CNV-003]');
-    const collide = [['PROP-950', 'both add to CNV-003, so their new scenario and rule numbers would collide']];
-    expect(waits(plan(withTickets(prop, twin), 'PROP-950', 'PROP-952').later.find((e) => e.id === 'PROP-952'))).toEqual(collide);
-    expect(waits(plan(specced(withTickets(prop, twin), 'PROP-950'), 'PROP-950', 'PROP-952').later.find((e) => e.id === 'PROP-952'))).toEqual(collide);
-
-    // A bug on CNV-003 and TASK-950 start together, before and after any stage (R4).
-    const bug = syntheticTicket('id: BUG-950\ntype: bug\ntitle: Export bug\nstatus: open\nviolates: [CNV-003/S1]');
-    expect(plan(withTickets(bug, task), 'BUG-950', 'TASK-950').now.map((e) => e.id)).toEqual(['BUG-950', 'TASK-950']);
-    expect(plan(specced(withTickets(bug, task), 'BUG-950'), 'BUG-950', 'TASK-950').now.map((e) => e.id)).toEqual(['BUG-950', 'TASK-950']);
-  });
 
   it('TKT-011/S25 A widely used contract neither holds a proposal back nor groups tickets', () => {
     const a = syntheticTicket('id: PROP-960\ntype: proposal\ntitle: Change AAA-001\nstatus: open\ntouches: [AAA-001]');

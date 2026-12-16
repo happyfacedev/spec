@@ -1,4 +1,5 @@
 // core/invariants.md and core/glossary.md: no frontmatter, ### sections.
+import { directiveLines } from '../citations';
 import { type Finding, finding } from '../findings';
 import { PATTERNS } from '../ids';
 import { parseMarkdown, sectionText, splitSections } from '../markdown';
@@ -19,7 +20,7 @@ const linesOf = (raw: string, start: number) =>
     .map((t, i) => ({ text: t.trim(), line: start + i }))
     .filter((l) => l.text !== '');
 
-export function parseInvariants(file: string, text: string): { invariants: Invariant[]; findings: Finding[] } {
+export function parseInvariants(file: string, text: string, legacy = false): { invariants: Invariant[]; findings: Finding[] } {
   const findings: Finding[] = [];
   const { doc, sections } = deepSections(text);
   const invariants: Invariant[] = [];
@@ -30,7 +31,7 @@ export function parseInvariants(file: string, text: string): { invariants: Invar
       findings.push(finding('L002', file, s.line, id, `invariant heading "${s.title}" is not "INV-<NNN>: <title>"`, 'write the heading as "### INV-<NNN>: <title>"'));
       continue;
     }
-    const lines = s.blocks.flatMap((b) => linesOf(b.raw, b.line));
+    const lines = directiveLines(s.blocks, legacy);
     const decisions: Ref[] = [];
     const applies: Ref[] = [];
     let shownBy: string | null = null;
@@ -39,9 +40,9 @@ export function parseInvariants(file: string, text: string): { invariants: Invar
     let draft: readonly string[] | null = null;
     for (const l of lines) {
       // One spelling for a decision link everywhere: `Decisions:`, as on contracts.
-      const old = /^Why:\s*(.*)$/.exec(l.text);
+      const old = l.visible.startsWith('Why:') ? /^Why:\s*(.*)$/.exec(l.text) : null;
       if (old) findings.push(finding('L001', file, l.line, id, `"Why:" is format 1; write "Decisions: ${(old[1] ?? '').trim()}"`, 'rename the line to Decisions:'));
-      const w = /^Decisions:\s*(.*)$/.exec(l.text);
+      const w = l.visible.startsWith('Decisions:') ? /^Decisions:\s*(.*)$/.exec(l.text) : null;
       if (w) {
         for (const adr of splitList(w[1] ?? '')) {
           if (PATTERNS.decision.test(adr)) decisions.push({ id: adr, line: l.line });
@@ -49,11 +50,11 @@ export function parseInvariants(file: string, text: string): { invariants: Invar
         }
       }
       // What it constrains: impact on these contracts reaches it. Each target is checked by L004.
-      const a = /^Applies to:\s*(.*)$/.exec(l.text);
+      const a = l.visible.startsWith('Applies to:') ? /^Applies to:\s*(.*)$/.exec(l.text) : null;
       if (a) for (const target of splitList(a[1] ?? '')) applies.push({ id: target, line: l.line });
-      const sb = /^Shown by:\s*(\S.*)$/.exec(l.text);
+      const sb = l.visible.startsWith('Shown by:') ? /^Shown by:\s*(\S.*)$/.exec(l.text) : null;
       if (sb?.[1]) shownBy = sb[1].trim();
-      const st = optionalStatusLine(file, id, l.text, l.line, findings);
+      const st = l.visible.startsWith('Status:') ? optionalStatusLine(file, id, l.text, l.line, findings) : null;
       if (st) {
         status = st.status;
         supersededBy = st.supersededBy;

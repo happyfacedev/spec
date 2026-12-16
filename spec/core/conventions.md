@@ -4,9 +4,9 @@
 
 A scenario is one paragraph of step lines. Every line starts with Given, When, Then, And or But. Each scenario has at least one When and at least one Then. Each Then states a value a test can check.
 
-Steps write contract and screen IDs verbatim, and so link the feature to what it reads, calls, consumes and emits. The frontmatter lists only `writes`, `provides` and `observes`, each written in at least one step. A quoted string is data, never an ID: `Then the export is "vendor.Cancelled"` names no contract.
+Steps write contract and screen IDs verbatim outside literal data, and so link the feature to what it reads, calls, consumes and emits. The frontmatter lists only `writes`, `provides` and `observes`, each cited in a step.
 
-This spec is about specs, so its steps are full of example IDs, file paths and command lines. Write each of them inside double quotes, on one line: `When the developer runs "spec show \"PRV-002/S3\""` is better written `When the developer runs spec show on "PRV-002/S3"`. Backticks and fenced blocks do not stop an ID from being a cite. Inside a quoted value, write an inner double quote as `''`: two single quotes stand for one double-quote character, never for single quotes, so `"listed ''notes''"` means the output `listed "notes"`. Write a value that changes from run to run as a placeholder in angle brackets: `<time>`, `<abbreviated HEAD>`, `<major>.<minor>.<patch>`.
+Use the literal-data notation in FMT-005/R8 for examples, including IDs that a command prints but the step does not cite.
 
 ## Member names
 

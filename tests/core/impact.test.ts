@@ -11,7 +11,7 @@ const ticketImpact = (id: string) => computeImpact(spec, index, id, ticketOf(tic
 const ring = (items: { id: string; scenarios: string[] }[]) => Object.fromEntries(items.map((i) => [i.id, i.scenarios]));
 
 describe('impact: contracts and fields', () => {
-  it('a field reaches its writers, and readers of the whole entity, with only the scenarios that cite it', () => {
+  it('GRF-008/S2 A member reaches its writers and the readers of the whole contract', () => {
     const i = impact('conversation.Message.meta');
     expect(ring(i.mustChange)).toEqual({
       'CNV-002': ['CNV-002/S2'],
@@ -22,19 +22,22 @@ describe('impact: contracts and fields', () => {
     expect(i.reverify).toEqual([{ id: 'CNV-003', via: ['reads conversation.Message (whole)'], scenarios: ['CNV-003/S1', 'CNV-003/S2'] }]);
   });
 
-  it('a sibling field is not reached: Message.usage leaves the meta writers alone', () => {
+  it('GRF-008/S3 A sibling member is not reached', () => {
     const i = impact('conversation.Message.usage');
     expect(ring(i.mustChange)).toEqual({ 'PRV-003': ['PRV-003/S1'] });
     expect(ring(i.reverify)).toEqual({ 'CNV-003': ['CNV-003/S1', 'CNV-003/S2'] });
   });
 
-  it('a whole entity reaches the writers of every field', () => {
+  it('GRF-008/S4 A whole contract reaches the writers of every member', () => {
     expect(Object.keys(ring(impact('conversation.Message').mustChange))).toEqual(['CNV-001', 'CNV-002', 'PRV-001', 'PRV-002', 'PRV-003']);
   });
 
-  it('an entity reached through one field link flags scenarios citing that entity or any field', () => {
+  it('GRF-008/S5 Only the scenarios that cite it are reached', () => {
     const i = impact('providers.ProviderConfig');
-    expect(ring(i.mustChange)).toEqual({ 'SET-001': ['SET-001/S1', 'SET-001/S2', 'SET-001/S3'] });
+    expect(i.mustChange).toEqual([{
+      id: 'SET-001', via: ['reads providers.ProviderConfig', 'writes providers.ProviderConfig'],
+      scenarios: ['SET-001/S1', 'SET-001/S2', 'SET-001/S3'],
+    }]);
     expect(ring(i.reverify)).toEqual({
       'CNV-001': ['CNV-001/S1', 'CNV-001/S2'],
       // INV-001 applies to ProviderConfig.enabled: the scenarios that show it must still hold.
@@ -45,10 +48,12 @@ describe('impact: contracts and fields', () => {
     });
   });
 
-  it('an event reaches its emitter and its consumers', () => {
+  it('GRF-008/S1 The emitter must change, the consumer re-verifies', () => {
     const i = impact('providers.RateLimited');
-    expect(ring(i.mustChange)).toEqual({ 'PRV-001': ['PRV-001/S2'] });
-    expect(ring(i.reverify)).toEqual({ 'PRV-002': ['PRV-002/S1', 'PRV-002/S2', 'PRV-002/S3', 'PRV-002/S4'] });
+    expect(i.mustChange).toEqual([{ id: 'PRV-001', via: ['emits providers.RateLimited'], scenarios: ['PRV-001/S2'] }]);
+    expect(i.reverify).toEqual([{
+      id: 'PRV-002', via: ['consumes providers.RateLimited'], scenarios: ['PRV-002/S1', 'PRV-002/S2', 'PRV-002/S3', 'PRV-002/S4'],
+    }]);
   });
 });
 

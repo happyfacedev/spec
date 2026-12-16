@@ -1,0 +1,121 @@
+---
+id: PIP-026
+title: Run the project's selected tests for a stage check
+module: pipeline
+status: active
+invariants: [INV-004, INV-015, INV-016, INV-023]
+---
+## Intent
+A project can use its runner's dependency knowledge to check ticket changes without running unrelated tests on every implementer check. Spec supplies the changed paths, not a list of scenario names. A selected run is not a full test inventory. A tester still needs the full inventory and full results for test first, and a build stage still needs the full inventory of the tests it wrote; merge independently runs the full suite on the merged result.
+
+## Behaviour
+### S1: Both stage check entry points use the selected command
+Given "TASK-101" has a valid done implementer report and format.Config.stageTestCommand set, and its selected tests run and pass
+When the role checks the report through pipeline.CheckReport, or the driver records it through pipeline.AdvanceTicket with no kept run
+Then the selected command runs and format.Config.testCommand does not run (R1, R3)
+And both accept the check, with the usual test-running notice for a fresh run (PIP-004/R12)
+And the same selection applies when the finish hook checks the report, or the main session advances it from the primary checkout using a report file, stdin or the stored report (R1)
+But if the selected test fails and only the checked project's config sets format.Config.flakyRerun to false, the report is refused without a rerun, including when advance runs from the primary checkout (R1, PIP-032/R1)
+
+### S2: The runner receives the merge base and each changed path as data
+Given "ticket/TASK-101" and the configured base branch have diverged, both after their one common merge base
+And the ticket committed an edit and a deletion, renamed a file, has a staged edit and an unstaged edit, and added a non-ignored untracked file
+And the base branch alone changed another file, and the ticket tree also holds an ignored untracked file
+And the changed paths include "notes/résumé.md", a name with a space, a name with a single quote and shell metacharacters, and a symlink to a path outside the project
+When pipeline.CheckReport starts the configured selected command with "{base}", "{files}" and "{report}"
+Then the runner receives the common merge base's full commit ID, a fresh report path and a separate literal argument for each changed path, both names of the rename included, but neither the base-only nor the ignored untracked path (R2)
+And the runner gets "notes/résumé.md" exactly, not Git's quoted display form; the symlink's own path is passed, case is preserved, and no path is executed or expanded by the shell (R2, INV-023)
+And from a relative root, a symlinked root or a legacy skill spec root resolving to the same project, the command runs in the same project root and gets the same changed paths (R2)
+
+### S3: No changed paths means a full stage run
+Given format.Config.stageTestCommand uses "{files}" and the ticket's checked tree has no paths changed from the merge base
+When the implementer report is checked through pipeline.CheckReport
+Then only the full format.Config.testCommand runs, without a filter, and it still has to give passing results (R1, R2, INV-004)
+And a proposal or bug still cannot pass with a required scenario missing from the full results (R3)
+
+### S4: Selected results must cover the implementer's required scenarios
+Given a proposal's selected run exits 0 with passing tests for only one of its two added scenarios
+When its implementer report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
+Then it is refused with the missing coverage problem of PIP-023/R1 for the omitted scenario, even if a test for it exists outside the selection (R3)
+And adding a passing test for that scenario to the selected run lets it satisfy coverage, whether the test uses a scenario ID or another name PIP-011 matches (R3)
+But a selected report with all required scenarios and a test that still fails on its rerun, even another test with the same title, refuses the stage and names the failure (R3, PIP-032/R3)
+
+### S5: The full stage-tree run decides the tester's checks on that tree
+Given an otherwise valid done tester report on a proposal with format.Config.stageTestCommand set
+And the selected report looks sufficient for coverage and test first
+When the report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
+Then the full command also runs unfiltered, and tester coverage, tests naming no scenario, required red or documented passing tests, and errors instead of assertions on the stage tree are checked from that full report, with required passing tests eligible for PIP-032 (R4, INV-004)
+And each of these is refused independently: the full report lacks an in-scope scenario, lists a test claiming a nonexistent scenario, shows every test that should start red passing, or holds an error instead of an assertion in a second test with the same title (R4)
+And a claimed scenario is refused if it has no stage-tree pass after any eligible rerun; even with that pass, the claim still needs the separate full proof run (R4, PIP-032/R3, PIP-033/R1)
+And a valid full report can supply an in-scope test omitted by the selected run (R4)
+And a bug's violated scenarios still each need the failing evidence from the full run before the fix, and decisions to skip an implementer after a tester read the full result after applying the rerun policy (R4, PIP-032/R3)
+
+### S6: A build still checks the full inventory and its proof
+Given a done build stage whose selected run on the stage tree passes
+When its report is checked through pipeline.CheckReport
+Then the full command also runs on the stage tree; a missing in-scope test or a test for an absent scenario in that full report refuses the report even if selection passed (R4)
+And when the stage-tree checks pass, the test-first proof runs the full format.Config.testCommand on the code before the build with the branch's tests, as PIP-024/R2 requires (R4, INV-004)
+And a required test that passes in that proof cannot be hidden by selecting only other tests (R4)
+
+### S7: Unavailable or unusable evidence cannot pass a check
+Given the stage needs a selected run, and the ticket and configured base have no merge base, Git lists two best merge bases, the changed paths cannot be determined, or the configured stage command is invalid
+When the report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
+Then it says which selection input or configuration is invalid or unavailable, runs neither test command nor any check command, and does not accept the report (R2, R5, PIP-037/R1)
+And when selection is valid but either required run times out, does not write a report, or writes a report in an unknown format, advance fails with pipeline.CheckCouldNotRun if that is the only problem, leaving the running stage and its attempts unchanged (R5, INV-015)
+And if a required selected run exits 143 after writing some results, or writes the cut-off Dart stream of PIP-010/S16, its early-end reason is shown first and no missing coverage or per-test problem is reported from it, even if the required full run passed (R5, PIP-022/R2)
+But a completed full result that independently refuses the stage still does so, with its problem after the early-end reason (R5, PIP-022/R2)
+
+### S8: A checked result is reused only for the same selection
+Given pipeline.CheckReport got finished selected and full results for a done tester report and kept them with "finished" true
+When pipeline.AdvanceTicket checks that same stage with the same tree, merge base, path arguments and commands
+Then it reuses both runs, checks the results again and evaluates format.Config.checkCommands independently under PIP-037/R2 (R6, PIP-008/R12)
+But if the stage command or mode changes, the merge base or path arguments change, or a required kept result is missing or unreadable or the entry lacks "finished" true, it runs the required commands again instead of reusing the incomplete check (R6)
+And neither a full-only run nor a run from a former selection can stand in for a new selected run (R6, INV-023)
+
+### S9: Stage checks and full tests share a turn
+Given format.Config.maxTestRuns is 1, and pipeline.CheckReport is running a selected command in a ticket worktree
+When the developer runs "spec test" through pipeline.RunTests from the main checkout while the selected command is in progress
+Then the full command waits with the usual notice, starts after the selected command gives its turn back, and runs only format.Config.testCommand (R1, PIP-009/R3, INV-016)
+
+### S10: A selection changing during a run cannot be accepted
+Given a selected stage run is in progress
+When the stage tree or the merge base changes before the check is complete
+Then neither pipeline.CheckReport nor pipeline.AdvanceTicket accepts or keeps those results for the changed inputs, and the check says to run it again (R6, INV-023)
+And with no other report problem, advance fails with pipeline.CheckCouldNotRun without using an attempt (R5, INV-015)
+
+### S11: An empty selected report cannot show a changed task is green
+Given a task in its implementer stage with changed files, and its selected command exits 0 with a finished report listing no executed test
+When its done report is checked through pipeline.CheckReport
+Then the full command also runs, and its result must pass for the stage to pass (R3)
+And a failed test in that full run that fails again on the rerun is named and refuses the report (R3, PIP-032/R3)
+
+### S12: Each untracked file in a new folder is its own argument
+Given the project root is the repository root and the only changes are the untracked, non-ignored files "src/extra/a.ts" and "src/extra/b.ts" in a new folder
+When pipeline.CheckReport runs format.Config.stageTestCommand with "{files}"
+Then the two files are passed as separate literal arguments, and no "src/extra/" folder entry is passed (R2)
+
+### S13: A changed path outside the configured root forces a full stage run
+Given the spec root is "repo/spec", format.Config.projectRoot is "../app", and format.Config.stageTestCommand is set
+And the ticket changed both "repo/app/src/app.ts" and "repo/spec/notes.md"
+When the stage is checked through pipeline.CheckReport or pipeline.AdvanceTicket
+Then only format.Config.testCommand runs, unfiltered, in "repo/app"; the selected command is not run on a partial path list (R1, R2, INV-023)
+And the same holds when "repo/spec/notes.md" is the only changed path (R1, R2)
+
+### S14: Selected and full runs both end early
+Given a valid done tester report requires both a selected run and a full run; the selected report is cut off before "testResults" as in PIP-010/S17 and the full command and its timeout retry are stopped after spec's 2-second time limit (PIP-034/R2)
+When the report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
+Then with "--format json" pipeline.ReportCheck.problems and pipeline.Advanced.problems each contain exactly ["the test command gave no results: the report is cut off or is not valid JSON", "the test command gave no results: the test command timed out after 2s"] in that order (R5, PIP-022/R2)
+And in text check-report lists those problems in that order as in PIP-004/S2; advance prints "the check could not run: the test command gave no results: the report is cut off or is not valid JSON" and then "the check could not run: the test command gave no results: the test command timed out after 2s" on separate stderr lines with no heading, fails with pipeline.CheckCouldNotRun and exit code 3, keeps the stage running and counts no attempt (R5, INV-015)
+And if both commands and their timeout retries run past the same time limit, that reason appears twice, once per required result (PIP-022/R2, PIP-034/R2)
+
+## Rules
+- R1: Whenever a stage needs a run on its own tree (PIP-006/R5), check-report and ticket advance use format.Config.stageTestCommand only when set, at least one path changed, and every changed path is inside the project root (R2); otherwise use only the unfiltered format.Config.testCommand on the stage tree. The commands and format.Config.flakyRerun come from the ticket's checked project, including when the finish hook calls check-report or the driver submits a report from another checkout (PIP-018, INS-020). Commands not checking a stage, including spec test, spec gaps and spec merge, never use stageTestCommand. Both commands use the same project root, shell, test-run turn, time limit and report formats (PIP-009, PIP-010); each run gets its own report path. A blocked report starts no selected run. Nor does the docs-lane spec-writer: its lane check still uses the full command (PIP-021/R5).
+- R2: `git merge-base --all` lists the best common ancestors of the ticket branch's tip and format.Config.baseBranch; {base} is the full commit ID only when that list has exactly one entry. {files} is the net difference from that commit to the working tree tested: additions, modifications and deletions, including committed, staged, unstaged and non-ignored untracked changes as seen by that run. It includes both paths of a rename; it excludes paths only the base branch changed after the merge base. Git paths are read NUL-separated (`-z`), retaining their original bytes rather than Git's display quoting. Non-ignored untracked files are listed individually, including inside a new folder, as `git ls-files --others --exclude-standard -z` lists them; no folder entry stands in for its files. If any changed path is outside the project root, use the full command as in R1 rather than omitting that path and running selection on an incomplete list. The full command also runs when there are no changed paths. When selection runs, paths are passed relative to the project root with their recorded case and without following symlinks; a path beginning with a dash has "./" prepended. Arguments are literal, one per path. {report} is the temporary report path as one literal argument. If the base or the path list cannot be established, the command is not run with substitute values, even if its template leaves those inputs out.
+- R3: When selection runs, an implementer needs a passing selected report (PIP-006/R5), and an ordinary proposal or bug must show PIP-023/R1 coverage in that report; absence cannot be excused as unselected. A changed task with a finished selected report listing no executed test must also pass the full command. The selection never relaxes PIP-011's name matching. Tests remain separate even when their names repeat. When the build or recovery checks require a full run on the stage tree, coverage is read from that full report, but a full run never excuses an unresolved failure in selection (PIP-032).
+- R4: A tester using selection must also run the full test command with no filter. The full results decide PIP-006/R1 to R4, R8 and R10: scope coverage, tests claiming absent scenarios, required failing or passing tests and errors instead of assertions. Results are checked per test, not collapsed by title. The original full stage-tree result supplies the tester's required failing evidence; required stage-tree passes can clear failures under PIP-032. Documentation claims still need the separate full proof run (PIP-033/R1). The full result after applying PIP-032 also decides any tests-lane or hand-off shortcut (PIP-021/R7, PIP-008/R14). A build stage also needs a passing full run on its stage tree to decide scope coverage and tests claiming absent scenarios (PIP-024/R1). Its proof run remains full under PIP-024/R2; it is not evidence that a test ran on the stage tree. Check commands and stub checks are unchanged.
+- R5: An invalid command or unavailable selection input gives a configuration or selection problem, not a successful run. A required run that gives no interpretable results, including a selected or full run that ended early (PIP-022/R2), makes the check one that could not run under PIP-022; a passing run of the other command cannot replace it. A change to selection inputs during checking has the same outcome. An independent problem with the report, including one established by another finished required run, still refuses it.
+- R6: In addition to PIP-008/R12, advance reuses selected and accompanying full results only as a complete set of finished runs in an entry with "finished" true, for the same test modes, configured commands, merge base and exact path arguments, comparing these and the tree before and after checking. When these inputs differ during checking, the results are not kept. The kept run is a local cache under the same local-process trust assumptions as INV-016, not independent evidence and never a substitute for the merge run.
+
+## Out of scope
+- Merging and recovering from a failed full test run (WSP-010)
+- How runner reports are read (PIP-010)

@@ -38,10 +38,16 @@ Given the feature "ALP-001" lists "decisions: [ADR-001]"
 When `spec show "ADR-001"` runs
 Then its "Used by:" list holds "- ALP-001 decisions — Make a widget" (R3)
 
+### S6: A decision's Explains line belongs in Context
+Given the spec of FMT-008/S18 with the format.Decision.explains line moved from Context to Consequences
+When `spec build` writes "_generated/graph.json"
+Then its "edges" hold no format.Link of kind "cites" from "ADR-099" to either ID on that line (R5)
+
 ## Rules
 - R1: A decision's status is accepted or superseded; accepted reads as active and superseded as removed.
 - R2: supersedes names one decision or a list of them; superseded_by names the one that replaced it.
 - R3: Features (decisions:), contracts and invariants (a Decisions: line) link the decisions behind them.
+- R5: An optional `Explains:` line in `## Context` lists unit IDs separated by commas. A final period is optional. Which IDs become links is defined by FMT-008/R8.
 
 ## Out of scope
 - Where an ID written in a decision's prose must exist: lint

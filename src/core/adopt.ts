@@ -79,7 +79,8 @@ export function findGaps(spec: Spec, index: UnitIndex, tests: readonly TestCase[
   const typedBy = new Set(index.links.filter((l) => l.kind === 'uses').map((l) => l.to.split('.').slice(0, 2).join('.')));
   const used = (id: string) => typedBy.has(id) || spec.features.some((f) => CONTRACT_LINKS.some((k) => f.links[k].some((r) => r.id === id || r.id.startsWith(`${id}.`))));
   const unusedContracts = spec.contracts.filter((c) => c.status === 'active' && !used(c.id)).map((c) => c.id);
-  const scenarios = spec.features.filter((f) => f.status !== 'removed').flatMap((f) => f.scenarios.map((s) => s.id));
+  const scenarios = spec.features.filter((f) => f.status !== 'removed')
+    .flatMap((f) => f.scenarios.filter((s) => !index.byId.get(s.id)?.supersededBy).map((s) => s.id));
   const scenariosWithoutTests = tests === null ? null : scenarios.filter((s) => !tests.some((t) => coversScenario(t.name, s)));
   const prefixes = new Set(spec.modules.map((m) => m.prefix));
   const testsWithoutScenario =
@@ -87,7 +88,8 @@ export function findGaps(spec: Spec, index: UnitIndex, tests: readonly TestCase[
       ? null
       : tests.filter((t) => {
           const s = claimedScenario(t.name, prefixes);
-          return s !== null && !index.byId.has(s);
+          const unit = s === null ? undefined : index.byId.get(s);
+          return s !== null && (!unit || (unit.type === 'scenario' && unit.supersededBy !== undefined));
         }).map((t) => t.name);
   return {
     drafts: drafts.sort((a, b) => compareIds(a.id, b.id)),

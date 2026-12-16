@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import type { SourceFile } from '../core/source';
@@ -13,6 +14,23 @@ export function realPath(p: string): string {
     return realpathSync(p);
   } catch {
     return p;
+  }
+}
+
+const REPLACEMENT_PREFIX = '.spec-replace-';
+export const isReplacementFile = (name: string): boolean => name.startsWith(REPLACEMENT_PREFIX) && name.endsWith('.tmp');
+
+/** Publishes the whole file at once, or returns the refusal from a final check before renaming it. */
+export function replaceFileSync(path: string, text: string, mode?: number, refusePublish?: () => string | null): string | null {
+  const temporary = join(dirname(path), `${REPLACEMENT_PREFIX}${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, text, { flag: 'wx', mode });
+    if (mode !== undefined) chmodSync(temporary, mode);
+    const refusal = refusePublish?.() ?? null;
+    if (refusal === null) renameSync(temporary, path);
+    return refusal;
+  } finally {
+    rmSync(temporary, { force: true });
   }
 }
 
@@ -45,7 +63,7 @@ function unreadableReason(full: string, error: unknown): string {
  * Every file under `dir`, with POSIX paths relative to `base` (default `dir`). Sorted by path.
  * An entry that cannot be stat'ed or read is skipped and, when `skipped` is given, recorded there.
  */
-export function loadDir(dir: string, base: string = dir, skipped?: UnreadableEntry[]): SourceFile[] {
+export function loadDir(dir: string, base: string = dir, skipped?: UnreadableEntry[], ignore?: (name: string, fullPath: string) => boolean): SourceFile[] {
   const out: SourceFile[] = [];
   if (!existsSync(dir)) return out;
   // Only a caller that collects skipped entries tolerates them; any other fails, naming the entry.
@@ -63,8 +81,8 @@ export function loadDir(dir: string, base: string = dir, skipped?: UnreadableEnt
       return;
     }
     for (const name of names) {
-      if (SKIP_DIRS.has(name)) continue;
       const full = join(d, name);
+      if (SKIP_DIRS.has(name) || ignore?.(name, full)) continue;
       let isDir = false;
       try {
         const st = statSync(full);

@@ -2,6 +2,7 @@
 // feature's implementer brief, with "Not specified by the spec" always on offer. Three trials,
 // majority vote. A wrong answer, or "not specified" where the spec should decide, is a gap.
 //   npx tsx evals/probes.ts [--model m] [--trials n] [--parallel n]
+import { gitEnvironment } from '../src/io/git-environment';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,7 +32,7 @@ function ask(prompt: string): Promise<string> {
   return new Promise((resolve) => {
     const cwd = mkdtempSync(join(tmpdir(), 'probe-'));
     const tools = ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'Agent', 'Skill', 'WebFetch', 'WebSearch', 'NotebookEdit', 'TodoWrite'];
-    const child = spawn('claude', ['-p', prompt, '--model', MODEL, '--setting-sources', 'project', '--strict-mcp-config', '--disallowedTools', ...tools, '--output-format', 'json'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn('claude', ['-p', prompt, '--model', MODEL, '--setting-sources', 'project', '--strict-mcp-config', '--disallowedTools', ...tools, '--output-format', 'json'], { cwd, env: gitEnvironment('target'), stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     child.stdout.on('data', (c: Buffer) => (out += c.toString('utf8')));
     child.on('close', () => {

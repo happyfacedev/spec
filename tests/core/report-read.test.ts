@@ -41,6 +41,13 @@ describe('PIP-003 the report block', () => {
     expect(r.problems[0]?.startsWith('report result: ')).toBe(true);
   });
 
+  it('PIP-003/R2 two invalid fields give the first problem alone', () => {
+    const r = extractReport(block(BASE.replace('role: implementer', 'role: wizard').replace('TASK-101', 'task-101')));
+    expect(r.report).toBeNull();
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]?.startsWith('report role: ')).toBe(true);
+  });
+
   it('PIP-003/S7 An unknown key', () => {
     const r = extractReport(block(`${BASE}\nnotes: hello`));
     expect(r.problems).toHaveLength(1);
@@ -148,5 +155,17 @@ describe('PIP-003 the report block', () => {
       expect(refused.problems, bad).toHaveLength(1);
       expect(refused.problems[0], bad).toMatch(/^report findings[.\d]*: /);
     }
+  });
+
+  it('PIP-003/S22 (R9) A report block with no closing fence, or no body', () => {
+    const open = (body: string) => `Done.\n\n\`\`\`report\n${body}`;
+    expect(extractReport(open(BASE))).toMatchObject({ problems: [], report: { role: 'implementer', summary: 'Extracted provider selection' } });
+    // Text below an unclosed block is part of it.
+    const below = extractReport(open(`${BASE}\n\nThanks for waiting.`));
+    expect(below.report).toBeNull();
+    expect(below.problems).toHaveLength(1);
+    expect(below.problems[0]?.startsWith('the report is not valid YAML: ')).toBe(true);
+    const empty = ['```report', '```report\n', '```report\n```', 'Done.\n```report\n```\n'];
+    for (const message of empty) expect(extractReport(message).problems, message).toEqual(['report (root): Invalid input: expected object, received null']);
   });
 });

@@ -25,6 +25,7 @@ And its tester's report is accepted, and its tree passes every check a done impl
 When its stages are recorded one at a time through pipeline.AdvanceTicket
 Then pipeline.Advanced.next is "tester" after "spec-writer" and "reviewer" after "tester" (R1, R6, R7)
 And the first pipeline.StageRecord has pipeline.StageRecord.lane "tests", and no later one has pipeline.StageRecord.lane (R2)
+And with all the full run's failures cleared by its rerun, "reviewer" is still next and the lane stays "tests" (R7, PIP-032/R3)
 And on its empty history, pipeline.StartStage refuses "spec-review" with the message "spec-review is not a stage of a proposal in the tests lane: spec-writer → tester → reviewer" (R1)
 
 ### S3: A docs-lane spec-writer whose scenarios lack a passing test moves the proposal to the full lane
@@ -43,14 +44,14 @@ And once the spec review approves, pipeline.Advanced.next is "tester", then "imp
 And tickets.Ticket.lane still reads "docs" in the ticket file, though the order is the full one (R3)
 
 ### S4: A tests-lane spec-writer that changes the spec sends the proposal to the spec review
-Given a proposal "PROP-211" whose tickets.Ticket.lane is "tests" and whose spec-writer stage changes a file in the spec folder
+Given a proposal "PROP-211" whose tickets.Ticket.lane is "tests" and whose spec-writer stage changes a file in the spec folder or a path matching format.Config.specGlobs
 When its done report is recorded through pipeline.AdvanceTicket
 Then the new pipeline.StageRecord has pipeline.StageRecord.lane "full" and pipeline.Advanced.next is "spec-review" (R6)
 And after the spec review's "approve", pipeline.Advanced.next is "tester", then "implementer", then "reviewer" (R3)
 
 ### S5: A tests-lane tester is checked as any tester first, then against the implementer's checks
 Given a proposal "PROP-211" whose tickets.Ticket.lane is "tests" and whose history is a done "spec-writer" with pipeline.StageRecord.lane "tests"
-When its tester's done report is accepted by the tester's own checks and recorded through pipeline.AdvanceTicket, while a test fails, a command of format.Config.checkCommands fails on a file outside testGlobs, or a "SPEC-STUB" line the branch added is left
+When its tester's done report is accepted by the tester's own checks and recorded through pipeline.AdvanceTicket, while the full run still fails after the rerun even if a selected run passed, a command of format.Config.checkCommands fails on a file outside testGlobs, or a "SPEC-STUB" line the branch added is left
 Then the new "tester" pipeline.StageRecord has pipeline.StageRecord.lane "full" and pipeline.Advanced.next is "implementer" (R7)
 And once that implementer stage is done, pipeline.Advanced.next is "reviewer" (R3)
 But when "npm run lint" fails on its own test file, as in PIP-006/S19, the tester's report is refused as on any tester stage, no pipeline.StageRecord.lane is recorded, and the next stage is "tester" again (R7)
@@ -68,7 +69,8 @@ And its reviewer stage reports verdict "changes" with one pipeline.ReviewFinding
 When it is recorded through pipeline.AdvanceTicket
 Then the new pipeline.StageRecord has pipeline.StageRecord.lane "full" and pipeline.Advanced.next is "tester", then "implementer", then "reviewer" (R8)
 And with a finding with pipeline.ReviewFinding.spec true instead, pipeline.Advanced.next is "spec-writer", and after it the full order: "spec-review", "tester", "implementer", "reviewer" (R8)
-But with findings marked neither way, pipeline.Advanced.next is "implementer", then "reviewer", and the record has no pipeline.StageRecord.lane (R8)
+And on a tests-lane proposal that reached the reviewer with a scenario documented by the tester, a finding citing that scenario takes the same route as the spec finding even without an explicit mark (R8, PIP-001/R5)
+But with no spec finding and no tests mark, pipeline.Advanced.next is "implementer", then "reviewer", and the record has no pipeline.StageRecord.lane (R8)
 
 ### S8: The lane is fixed once the first stage is recorded
 Given a proposal "PROP-212" with no tickets.Ticket.lane whose history is a done "spec-writer" that changed the spec, so its record has no pipeline.StageRecord.lane
@@ -141,6 +143,17 @@ When it is recorded through pipeline.AdvanceTicket
 Then pipeline.Advanced.next is "tester", its changes are in the stash "PROP-215 build: blocked", and the branch still holds the first build stage's commit (R10, R11)
 And that tester may leave every test passing, as the first build stage's done record counts (PIP-006/R9)
 
+### S17: The docs-lane gate does not rerun a failed test
+Given the docs-lane spec-writer's run fails a test that would pass on a second invocation, and format.Config.flakyRerun is true
+When the done report is recorded through pipeline.AdvanceTicket
+Then the command runs once, prints no flaky notice, and moves the proposal to the full lane with pipeline.StageRecord.lane "full" and pipeline.Advanced.next "spec-review" (R5, PIP-032/R1)
+
+### S18: A ticket that leaves a light lane runs the tester before the implementer
+Given a proposal "PROP-210" whose history is a done "spec-writer" with pipeline.StageRecord.lane "docs", "spec-review" approve, then "reviewer" with verdict "changes" and no mark, so the implementer runs in the docs lane (R8)
+When its implementer's done report with pipeline.Report.lane "full" is recorded through pipeline.AdvanceTicket, and the reviewer then says "changes" with no mark
+Then the implementer's pipeline.StageRecord has pipeline.StageRecord.lane "full" and pipeline.Advanced.next is "tester", not "implementer" (R3, R4, R8, PIP-001/R12)
+And after that tester, pipeline.Advanced.next is "implementer", then "reviewer" (R3)
+
 ## Rules
 - R9: A build stage is an implementer stage run while the ticket is in the "build" lane (R2, R3). It writes the tests and the code, and its done report is held to PIP-024, its mutations kept as a tester's are (PIP-019/R3). A refused report leaves the lane as it is.
 - R10: A build stage's report with pipeline.Report.lane "full", done or blocked, gives up the stage: it is checked as a blocked report is, a done one needing no blocker, so no test and no check command runs and no mutation is asked for. Its record holds lane "full" and no mutations, its changes are stashed (R11) and never committed, and the tester runs next, after any question its blockers raise is answered. The record does not count as an implementer stage for PIP-006/R9 and R10 and PIP-014/R4.
@@ -148,12 +161,12 @@ And that tester may leave every test passing, as the first build stage's done re
 - R12: In the "build" lane a blocker marked pipeline.Blocker.tests is refused, whatever the report's lane (PIP-004/R9), so no hand-off (PIP-008/R13) happens in it.
 - R1: A proposal in the "docs" lane runs spec-writer → spec-review → reviewer; one in the "tests" lane runs spec-writer → tester → reviewer; one in the "build" lane runs spec-writer → spec-review → implementer → reviewer; the "full" lane is PIP-001/R1. Every other rule of PIP-001 (a blocked stage, a reopened stage, the rounds of changes and their limits) applies in a light lane as in the full one. pipeline.StartStage refuses a role the lane skips with "<role> is not a stage of a proposal in the <lane> lane: <its order>" when the history gives no other next stage.
 - R2: tickets.Ticket.lane is read only while the history is empty, so an edit of it before the first stage is recorded, even while that stage is running, is the lane the first record keeps. Recording the first stage keeps it in that record's pipeline.StageRecord.lane when it is "docs", "tests" or "build" (or "full" when that stage moves the ticket out, R3). From then on the lane is the first record's pipeline.StageRecord.lane, or "full" when it has none, and a later edit of tickets.Ticket.lane changes nothing.
-- R3: A ticket leaves its light lane for good when a later record holds pipeline.StageRecord.lane "full" (R4 to R8, R10); from that record on it runs the full order of its type, going on from the recorded role as PIP-001/R1, R3, R5 and R6 say, except after a build stage, which the tester follows (R10).
+- R3: A ticket leaves its light lane for good when a later record holds pipeline.StageRecord.lane "full" (R4 to R8, R10); from that record on it runs the full order of its type, going on from the recorded role as PIP-001/R1, R3, R5 and R6 say, except after a build stage, which the tester follows (R10), and the implementer waits for a finished tester stage wherever the full order has one (PIP-001/R12).
 - R4: A report's pipeline.Report.lane "full", from any role, done or blocked, moves the ticket to the full lane; no other value is accepted.
-- R5: In the "docs" lane, each done spec-writer stage is checked by the CLI running the project's test command on the stage's tree. The ticket stays in the lane only when the command exits 0, no test fails, and every scenario the branch added, changed or reworded (PIP-014/R2) has at least one test that covers it (PIP-011) and passes; otherwise, including when the tests cannot be run or their results read, the record holds lane "full".
-- R6: In the "tests" lane, a done spec-writer stage that changes any file in the spec folder moves the ticket to the full lane.
-- R7: In the "tests" lane, a tester's report is first checked as on any tester stage (PIP-004, PIP-006); a report those checks refuse is refused as there, and the lane does not change. An accepted done tester stage whose tree then fails any check a done implementer stage gets (PIP-006/R5, R6, R7: the test command exits 0 with no failed test, every command of format.Config.checkCommands exits 0, no "SPEC-STUB" line the branch added is left) moves the ticket to the full lane, and the implementer runs next.
-- R8: A reviewer "changes" with a finding marked pipeline.ReviewFinding.spec or pipeline.ReviewFinding.tests moves a light-lane ticket to the full lane, and PIP-001/R5 and R6 name the next stage; one with neither mark leaves the lane as it is, and the implementer then the reviewer run (PIP-001/R3).
+- R5: In the "docs" lane, each done spec-writer stage is checked by running the project's test command once on the stage's tree; failures are not rerun under PIP-032. The ticket stays in the lane only when the command exits 0, no test fails, and every scenario the branch added, changed or reworded (PIP-014/R2) has at least one test that covers it (PIP-011) and passes; otherwise, including when the tests cannot be run or their results read, the record holds lane "full".
+- R6: In the "tests" lane, a done spec-writer stage that changes any file in the spec folder or a path matching format.Config.specGlobs (PIP-005/R5) moves the ticket to the full lane.
+- R7: In the "tests" lane, a tester's report is first checked as on any tester stage (PIP-004, PIP-006); a report those checks refuse is refused as there, and the lane does not change. Skipping the implementer requires the full format.Config.testCommand on the tester's tree to pass after applying PIP-032 to its results (PIP-026/R4), each command of format.Config.checkCommands to exit 0, and no "SPEC-STUB" line the branch added to be left. If any of those checks fail on an accepted done tester stage, the ticket moves to the full lane and the implementer runs next.
+- R8: A reviewer "changes" with a spec finding under PIP-001/R5 or a finding marked pipeline.ReviewFinding.tests moves a light-lane ticket to the full lane, and PIP-001/R5 and R6 name the next stage; one with neither leaves the lane as it is, and the implementer then the reviewer run (PIP-001/R3). A ticket that a report's lane, R4, or a marked review has moved to the full lane meets PIP-001/R12 on its way: the tester runs before the implementer when none has finished.
 
 ## Out of scope
 - The full order and its loops: PIP-001

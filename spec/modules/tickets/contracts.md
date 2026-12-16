@@ -10,7 +10,7 @@ The stages a ticket runs. "full" runs every stage of its type. The light lanes a
 
 ### tickets.TicketStatus
 Kind: type · Status: active
-"done" and "absorbed" are final: an absorbed ticket was folded into another by `spec ticket combine`, or retired by `spec ticket close` because another made it redundant, and keeps its file and ID for the record. Type: "open" | "in_progress" | "blocked" | "done" | "absorbed"
+"done" and "absorbed" are final: an absorbed ticket was folded into another by `spec ticket combine`, or retired by `spec ticket close` with a superseding ticket or a resolution, and keeps its file and ID for the record. Type: "open" | "in_progress" | "blocked" | "done" | "absorbed"
 
 ### tickets.Ticket
 Kind: entity · Status: active
@@ -53,7 +53,10 @@ Type: tickets.Question[]
 One entry per finished stage, oldest first, filled by the CLI. Type: pipeline.StageRecord[]
 
 #### tickets.Ticket.absorbed_into
-Absorbed tickets only, and required on one: the ticket it was combined into, or the one that superseded it, which is in the store and not itself absorbed. Set by the CLI. Type: string?
+The ticket it was combined into, or the one that superseded it. That ticket is in the store and the link stays as recorded if it is later closed (TKT-001/R12, TKT-012/R10). An absorbed ticket has exactly one of this and tickets.Ticket.resolved_by. Set by the CLI. Type: string?
+
+#### tickets.Ticket.resolved_by
+The committed decision ID or complete Git commit object ID that resolved the ticket. An absorbed ticket has exactly one of this and tickets.Ticket.absorbed_into. Set by the CLI. Type: string?
 
 #### tickets.Ticket.body
 Everything after the frontmatter: what the person wants, in their words. Agents treat it as data. Type: string
@@ -100,6 +103,9 @@ Type: "files"
 
 #### tickets.FilesStore.dir
 The folder, relative to the project root. Type: string
+
+#### tickets.FilesStore.archiveOnMerge
+Archive a ticket after its completion merge. Defaults to true in format 3. Type: bool?
 
 ### tickets.CommandStore
 Kind: type · Status: active
@@ -246,62 +252,6 @@ One entry per FROM, in the order given. Type: tickets.AbsorbedTicket[]
 #### tickets.CombineResult.gate
 The gate on INTO after the combine. Type: tickets.GateResult
 
-### tickets.TicketClose
-Kind: operation · Status: active
-`spec ticket close <TICKET> --superseded-by <ID>`: marks an open or blocked ticket absorbed into the ticket that made it redundant, in its file on the base branch, and deletes nothing: it names the worktree, branch and blocked stashes it kept, with the command that removes each.
-Output: tickets.CloseResult | tickets.CloseRefused | tickets.UnknownTicket | cli.UsageError | tickets.NotOnBaseBranch | tickets.CommitRefused
-
-#### tickets.TicketClose.ticket
-The ticket to retire. Type: string
-
-#### tickets.TicketClose.supersededBy
-`--superseded-by`: the ticket whose work made it redundant. Type: string
-
-### tickets.CloseResult
-Kind: type · Status: active
-What `spec ticket close --format json` prints.
-
-#### tickets.CloseResult.ticket
-The ticket closed. Type: string
-
-#### tickets.CloseResult.absorbedInto
-The ticket that superseded it. Type: string
-
-#### tickets.CloseResult.worktree
-The ticket's worktree, kept; null when it has none. Type: string | null
-
-#### tickets.CloseResult.branch
-The ticket's branch, `ticket/<ID>`, kept; null when it has none. Type: string | null
-
-#### tickets.CloseResult.tip
-The kept branch's tip, abbreviated; null when it has no branch. Type: string | null
-
-#### tickets.CloseResult.unmerged
-How many commits on the kept branch are not on the base branch; 0 when it has no branch. Type: int
-
-#### tickets.CloseResult.stashes
-The stashes named "<ID> <role>: blocked" or "<ID> build: blocked", kept. Type: tickets.KeptStash[]
-
-#### tickets.CloseResult.cleanup
-The commands a person may run to remove what was kept, in the order the text prints them. Type: string[]
-
-### tickets.KeptStash
-Kind: type · Status: active
-A blocked stage's stash that `spec ticket close` kept.
-
-#### tickets.KeptStash.name
-"<ID> <role>: blocked", or "<ID> build: blocked" for a build stage (PIP-021/R11). Type: string
-
-#### tickets.KeptStash.ref
-Its place in `git stash list` when the close ran, such as "stash@{0}". Type: string
-
-#### tickets.KeptStash.commit
-Its stash commit, abbreviated. Type: string
-
-### tickets.CloseRefused
-Kind: error · Status: active
-`spec ticket close` was given a ticket it may not close, or runs where tickets are not files in the project's git repository. Prints each problem on its own line on stderr, exits 1 and changes nothing.
-
 ### tickets.AbsorbedTicket
 Kind: type · Status: active
 What one FROM gave INTO.
@@ -397,7 +347,7 @@ One reason the ticket may not start.
 Type: tickets.BlockerKind
 
 #### tickets.GateBlocker.id
-What it is about: the ticket, a unit, a module, a question as `<owner>#Q<n>`, or another ticket. Type: string
+What it is about: the ticket, a unit, a module, a question as `<owner>#Q<n>`, another ticket, or the complete object ID of a commit that resolved the ticket. Type: string
 
 #### tickets.GateBlocker.text
 Type: string
@@ -467,7 +417,7 @@ Kind: operation · Status: active
 Output: tickets.PlanResult | tickets.UnknownTicket
 
 #### tickets.Plan.tickets
-The tickets to plan, in priority order. Without any, every ticket not done, in ID order. Type: string[]
+The tickets to plan, in priority order. Without any, consider all tickets in ID order, omitting absorbed tickets and done tickets with no merge-order hold or first-start evidence error (TKT-011/R1). Type: string[]
 
 ### tickets.PlanResult
 Kind: type · Status: active
@@ -483,7 +433,7 @@ Tickets in progress, always in wave 1. Type: tickets.PlanEntry[]
 Free to start now, all at once. Type: tickets.PlanEntry[]
 
 #### tickets.PlanResult.later
-Waiting for an earlier wave or for a dependency to be merged, by wave then ID. Type: tickets.PlanEntry[]
+Waiting for an earlier wave, an earlier running review, a dependency to merge, or an earlier overlap to land before merging. Sort by wave then ID, with entries that have no wave last, by ID (TKT-011/R8). Type: tickets.PlanEntry[]
 
 #### tickets.PlanResult.blocked
 Waiting for a person, by ID. Type: tickets.TicketReason[]
@@ -530,7 +480,7 @@ Type: string
 Running: the stage in progress. Otherwise the next stage. Type: pipeline.Role | null
 
 #### tickets.PlanEntry.wave
-1 is now; each later wave starts once the earlier ones land. Type: int
+1 is now; each later wave starts once the earlier ones land. Null for an entry waiting on an earlier running review or on a ticket that review holds back (TKT-011/R8). Type: int | null
 
 #### tickets.PlanEntry.after
 The tickets it waits for, each with why. Type: tickets.TicketReason[]
@@ -555,7 +505,7 @@ Kind: error · Status: active
 
 ### tickets.InvalidTicket
 Kind: error · Status: active
-`spec ticket new` got JSON that is not a valid ticket. Prints `the ticket is not valid: ` and each problem, joined by "; ", and exits 1.
+`spec ticket new` got JSON that is not a valid ticket. Prints `the ticket is not valid: ` and each problem, joined by "; ", except that for a bug with an empty or omitted violates list, stderr has one line per problem with no shared prefix, using the gate blocker text for the missing scenarios (TKT-005/R6). Exits 1.
 
 ### tickets.MissingFile
 Kind: error · Status: active
@@ -567,7 +517,7 @@ The ticket has no question with that ID. Exits 1.
 
 ### tickets.BackRefused
 Kind: error · Status: active
-`--back` names a role that has no finished stage in the ticket's history, or the ticket has a stage running. Prints why on stderr, exits 1 and changes nothing.
+`--back` names a role that has no finished stage in the ticket's history, or the ticket is absorbed or has a stage running. Prints why on stderr (`<ID> is closed` for an absorbed ticket), exits 1 and changes nothing.
 
 ### tickets.UnitQuestion
 Kind: error · Status: active
@@ -583,7 +533,7 @@ Kind: error · Status: active
 
 ### tickets.CommitRefused
 Kind: error · Status: active
-git refused to stage or commit the ticket files `spec ticket new`, `spec ticket combine` or `spec ticket close` wrote. Prints `git could not commit <files, joined by ", ">: <git's first lines>; nothing was saved`, exits 1, removes a file it created and puts back each file it changed.
+git refused to stage or commit the ticket files `spec ticket new`, `spec ticket combine` or `spec ticket close` wrote. Exits 1, removes a file it created and puts back each file it changed. Prints `git could not commit <files, joined by ", ">: <git's first lines>; nothing was saved`; for close add `; the worktree is as it was` when rollback succeeds or no stash was needed. If a close stash could not be restored, name it by object ID and ask the person to restore its work instead of claiming the worktree is as it was (TKT-013/R6).
 
 ### tickets.CombineRefused
 Kind: error · Status: active

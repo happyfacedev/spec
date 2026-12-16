@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { run } from '../src/cli/run';
 import { tempDir } from './helpers';
+import { testGitEnv } from './git-environment';
 
 const REPO = join(import.meta.dirname, '..');
 const FIXTURE_SPEC = join(REPO, 'fixtures/chat-mini/spec');
@@ -16,9 +17,9 @@ let trackedAfter = '';
 // Modified tracked files are compared by name and content hash, not by a full diff: an uncommitted
 // rebuilt bundle makes `git diff` larger than execFileSync's output buffer.
 const trackedState = (): string => {
-  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: REPO, encoding: 'utf8' });
-  const modified = execFileSync('git', ['diff', '--name-only', '--diff-filter=d'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter((path) => path !== '');
-  const hashes = modified.length === 0 ? '' : execFileSync('git', ['hash-object', '--', ...modified], { cwd: REPO, encoding: 'utf8' });
+  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { env: testGitEnv(), cwd: REPO, encoding: 'utf8' });
+  const modified = execFileSync('git', ['diff', '--name-only', '--diff-filter=d'], { env: testGitEnv(), cwd: REPO, encoding: 'utf8' }).split('\n').filter((path) => path !== '');
+  const hashes = modified.length === 0 ? '' : execFileSync('git', ['hash-object', '--', ...modified], { env: testGitEnv(), cwd: REPO, encoding: 'utf8' });
   return status + modified.join('\n') + '\n' + hashes;
 };
 
@@ -56,7 +57,7 @@ describe('dist/spec', () => {
     tmp = tempDir('spec-dist-');
     pluginBuild = join(tmp, 'plugin-output');
     trackedBefore = trackedState();
-    execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts', '--out', pluginBuild], { cwd: REPO });
+    execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts', '--out', pluginBuild], { env: testGitEnv(), cwd: REPO });
     trackedAfter = trackedState();
   }, 60_000);
   afterAll(() => {
@@ -66,7 +67,7 @@ describe('dist/spec', () => {
   for (const type of ['module', 'commonjs', null]) {
     it(`runs in a repo with package.json type ${String(type)}`, () => {
       const bin = install(join(tmp, String(type)), type);
-      expect(execFileSync(bin, ['--version'], { encoding: 'utf8' })).toMatch(/^spec \d+\.\d+\.\d+\n$/);
+      expect(execFileSync(bin, ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toMatch(/^spec \d+\.\d+\.\d+\n$/);
     });
   }
 
@@ -74,7 +75,7 @@ describe('dist/spec', () => {
     const bin = install(join(tmp, 'linked'), null);
     const link = join(tmp, 'spec-link');
     symlinkSync(bin, link);
-    expect(execFileSync(link, ['--version'], { encoding: 'utf8' })).toMatch(/^spec /);
+    expect(execFileSync(link, ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toMatch(/^spec /);
   });
 
   it("finds the spec root through the skill folder's skill.json", () => {
@@ -82,7 +83,7 @@ describe('dist/spec', () => {
     const bin = install(dir, 'module');
     cpSync(FIXTURE_SPEC, join(dir, 'spec'), { recursive: true });
     writeFileSync(join(dir, '.claude/skills/chat-spec/skill.json'), JSON.stringify({ specRoot: 'spec' }));
-    const out = execFileSync(bin, ['show', 'PRV-002/S3'], { encoding: 'utf8', cwd: tmp });
+    const out = execFileSync(bin, ['show', 'PRV-002/S3'], { env: testGitEnv(), encoding: 'utf8', cwd: tmp });
     expect(out).toContain('### S3: Fallback provider also rate-limits');
   });
 
@@ -90,7 +91,7 @@ describe('dist/spec', () => {
     const dir = join(tmp, 'older');
     const bin = install(dir, null);
     cpSync(FIXTURE_SPEC, join(dir, '.claude/skills/chat-spec'), { recursive: true });
-    expect(execFileSync(bin, ['show', 'PRV-002/S3'], { encoding: 'utf8', cwd: tmp })).toContain('### S3:');
+    expect(execFileSync(bin, ['show', 'PRV-002/S3'], { env: testGitEnv(), encoding: 'utf8', cwd: tmp })).toContain('### S3:');
   });
 
   it('INS-014/S14 Build output can be compared without changing the repository', () => {
@@ -170,12 +171,12 @@ describe('dist/spec', () => {
       expect(String(plugin.description).length, root).toBeGreaterThan(0);
       expect(Object.hasOwn(plugin, 'version'), root + ' has no version key').toBe(false);
     }
-    expect(execFileSync(join(REPO, 'dist/spec'), ['--version'], { encoding: 'utf8' })).toBe(`spec ${pkg.version}\n`);
+    expect(execFileSync(join(REPO, 'dist/spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${pkg.version}\n`);
   });
 
   it('INS-019/S1 This repository publishes no marketplace', () => {
     expect(existsSync(join(REPO, '.claude-plugin/marketplace.json'))).toBe(false);
-    expect(execFileSync('git', ['ls-files', '--', '.claude-plugin/marketplace.json'], { cwd: REPO, encoding: 'utf8' })).toBe('');
+    expect(execFileSync('git', ['ls-files', '--', '.claude-plugin/marketplace.json'], { env: testGitEnv(), cwd: REPO, encoding: 'utf8' })).toBe('');
     expect(existsSync(join(pluginBuild, '.claude-plugin/marketplace.json'))).toBe(false);
     const manifests = filesUnder(pluginBuild).filter((path) => path.endsWith('.json') && (path.includes('.claude-plugin/') || /(^|\/)marketplace\.json$/.test(path)));
     expect(manifests).toEqual(['plugin/.claude-plugin/plugin.json']);
@@ -195,6 +196,8 @@ describe('dist/spec', () => {
       expect(text, name).toContain('Marketplaces > happyface');
       expect(text, name).toContain('autoUpdate');
       expect(text, name).toMatch(/managed settings/i);
+      expect(text, name).toContain('gh auth login');
+      expect(text, name).toContain('gh auth setup-git');
       expect(text, name).not.toMatch(/marketplace add (https:\/\/github\.com\/)?happyfacedev\/spec(?![\w-])/);
       expect(text, name).not.toMatch(/install spec@spec(?![\w-])/);
     }
@@ -209,7 +212,7 @@ describe('dist/spec', () => {
     const config = JSON.parse(readFileSync(join(REPO, 'spec/config.json'), 'utf8')) as Record<string, unknown>;
     expect(config.afterMerge).toBeUndefined();
     for (const file of ['spec', 'spec.cjs']) {
-      expect(execFileSync('git', ['ls-files', '--error-unmatch', '.spec/bin/' + file], { cwd: REPO, encoding: 'utf8' }).trim()).toBe('.spec/bin/' + file);
+      expect(execFileSync('git', ['ls-files', '--error-unmatch', '.spec/bin/' + file], { env: testGitEnv(), cwd: REPO, encoding: 'utf8' }).trim()).toBe('.spec/bin/' + file);
       expect(readFileSync(join(REPO, '.spec/bin', file))).toEqual(readFileSync(join(REPO, 'plugin/scripts', file)));
     }
   });
@@ -718,10 +721,10 @@ describe('in-place build of a copy', () => {
   const buildInPlace = (setup: (copy: string) => void): string => {
     const copy = tempDir('spec-inplace-build-');
     copies.push(copy);
-    for (const path of ['package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs']) cpSync(join(REPO, path), join(copy, path), { recursive: true });
+    for (const path of ['package.json', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs']) cpSync(join(REPO, path), join(copy, path), { recursive: true });
     symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'));
     setup(copy);
-    execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts'], { cwd: copy });
+    execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts'], { env: testGitEnv(), cwd: copy });
     return copy;
   };
 

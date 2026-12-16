@@ -15,7 +15,7 @@ questions:
     raised_by: null
 ---
 ## Intent
-Tickets run in parallel, each in its own worktree, unless one depends on the other: explicitly through depends_on, or through the spec, when a proposal's change reaches what the other works on, or when both change the same unit. Touching the same feature, and so the same files, is fine: merging resolves that. Until a proposal's spec stage is recorded, its footprint is what its `touches` names, with its depends_on: a guess through every contract its features read would make nearly every pair of tickets look related, since a few members are read almost everywhere. Once its spec stage is recorded, its footprint is what the spec change actually changed. Scenario and rule numbers are what parallel proposals must not share: two proposals that add to one touched feature never run together; a spec stage that adds to a feature outside its touches is refused a number another running ticket's recorded spec stage already took there (PIP-007/R10); and once one branch has merged, `spec lint --ci` on the later branch names each number both took (L035, LNT-018), and `spec merge` lands no merged spec with lint errors (WSP-006). `spec plan` says which tickets can start now, in which wave each other one follows and after which tickets, and which need a person. It also suggests tickets that could be combined into one, as advice that changes no wave. A ticket that has done work and is held waits in its own wave, and a ticket that has done none and conflicts with it never jumps ahead of it, so the work already done is not lost to a hand merge.
+Tickets run in parallel in their own worktrees unless an explicit dependency or an overlap holds back the next stage. A proposal overlaps another ticket when its shared scope reaches the other's work or when their edits intersect. Sharing a file does not itself make an overlap; any textual conflict still follows the ordinary merge conflict path (WSP-006/S7). Until a proposal's spec stage is recorded, its footprint starts from what `touches` and `depends_on` name (R9): a guess through every contract its features read would make nearly every pair of tickets look related, since a few members are read almost everywhere. Once its spec stage is recorded, its Git spec diff supplies its edits, not the ticket's list of changed IDs. Scenario and rule numbers are what parallel proposals must not share: proposals with verified disjoint numbered changes in a shared feature may run together, but a proposal whose numbered changes there are unknown still reserves the feature; a spec stage that adds to a feature outside its touches is refused a number another running ticket's recorded spec stage already took there (PIP-007/R10); and once one branch has merged, `spec lint --ci` on the later branch names each number both took (L035, LNT-018), and `spec merge` lands no merged spec with lint errors (WSP-006). `spec plan` says which tickets can start now, in which wave each other one follows and after which tickets, and which need a person. It also suggests tickets that could be combined into one, as advice that changes no wave. A ticket that has done work and is held waits in its own wave, and a ticket that has done none and conflicts with it never jumps ahead of it, so the work already done is not lost to a hand merge.
 
 ## Behaviour
 ### S1: The whole plan
@@ -48,22 +48,22 @@ None
 - PROP-206: question PROP-206#Q1: Do renamed providers keep their usage history?
 
 ```
-And PROP-201's six after lines, in order, are "  after BUG-301: BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)", "  after PROP-202: both add to SET-001, so their new scenario and rule numbers would collide", "  after PROP-205: PROP-205 works on CNV-001, which PROP-201 reaches (observes settings.ApiKey (whole) (uses providers.ProviderId) ← providers.ProviderId)", "  after TASK-101: TASK-101 works on PRV-001, which PROP-201 reaches (emits providers.RateLimited (whole) (uses providers.ProviderId) ← providers.ProviderId)", "  after TASK-102: TASK-102 works on CNV-002, which PROP-201 reaches (writes conversation.Message.meta (uses providers.ProviderId) ← providers.ProviderId)" and "  after TASK-103: TASK-103 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)" (R2, R3, R5)
-And no proposal has had its spec stage, so "PROP-202" and "PROP-205" conflict only with "PROP-201", and since "PROP-201" waits in wave 2, they fit wave 1 by first fit although they come after it by ID (R5, R9)
+And PROP-201's after lines other than the one for PROP-202, in order, are "  after BUG-301: BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)", "  after PROP-205: PROP-205 works on CNV-001, which PROP-201 reaches (observes settings.ApiKey (whole) (uses providers.ProviderId) ← providers.ProviderId)", "  after TASK-101: TASK-101 works on PRV-001, which PROP-201 reaches (emits providers.RateLimited (whole) (uses providers.ProviderId) ← providers.ProviderId)", "  after TASK-102: TASK-102 works on CNV-002, which PROP-201 reaches (writes conversation.Message.meta (uses providers.ProviderId) ← providers.ProviderId)" and "  after TASK-103: TASK-103 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)" (R2, R3, R5)
+And the second after line is "  after PROP-202: PROP-202 works on SET-001, which PROP-201 reaches (reads providers.ProviderConfig (whole) (uses providers.ProviderId) ← providers.ProviderId)" (R2, R3, R9)
+And "PROP-202" and "PROP-205" fit wave 1 because the proposal that reaches their work is already in wave 2 (R5)
 And no after line in the plan holds "may reach" (R9)
 And the two group lines are the two that S26 names (R11)
 And cli.CommandResult.exitCode is 0
-
 ### S2: A proposal reaches what another ticket works on
 Given "PROP-201" touches the type "providers.ProviderId", which types a member of the event "providers.FallbackTriggered" that the feature "PRV-002" emits
-And "BUG-301" violates "PRV-002/S3"
+And "BUG-301" violates "PRV-002/S3" and has tester next
 When the developer runs `spec plan PROP-201 BUG-301` through tickets.Plan
 Then "BUG-301" is in tickets.PlanResult.later with tickets.PlanEntry.wave 2 and one tickets.PlanEntry.after: id "PROP-201", reason "BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)" (R2, R5)
 
-### S3: Two proposals on one feature
-Given "PROP-201" and "PROP-202" both touch the feature "SET-001"
-When the developer runs `spec plan PROP-202 PROP-201` through tickets.Plan
-Then "PROP-202" is in tickets.PlanResult.now, and "PROP-201" waits after it with the reason "both add to SET-001, so their new scenario and rule numbers would collide" (R3)
+### S3: Two proposals sharing a feature or a new invariant ID
+Given "PROP-201" and "PROP-202" touch only the feature "SET-001" and neither has recorded its spec-writer stage; in a separate case, both instead have recorded spec stages that independently add different invariants under "INV-901", both have approved spec reviews and are ready for tester, and neither reaches the other's work or has an explicit dependency
+When the developer runs `spec plan PROP-202 PROP-201` through tickets.Plan in each case
+Then tickets.PlanResult.now holds both in wave 1 with no tickets.PlanEntry.after entries, and the no-ID wave from `spec next` offers both next stages without starting either (R3, R9, CLI-007/R3)
 
 ### S4: Bugs and tasks share features freely
 Given "BUG-301" violates "PRV-002/S3", and "TASK-103" touches "PRV-002"
@@ -76,14 +76,14 @@ And "BUG-301" works on a feature "PROP-205" does not touch
 When the developer runs `spec plan PROP-205 BUG-301` through tickets.Plan
 Then tickets.PlanResult.now holds both (R2)
 
-### S6: Both change one unit
+### S6: Two tickets name the same shared unit
 Given the proposal "PROP-946" touches only the invariant "INV-001", and the task "TASK-946" touches "INV-001" and "PRV-001", which the change to "INV-001" does not reach
 When the developer runs `spec plan PROP-946 TASK-946` through tickets.Plan
-Then "TASK-946" waits after "PROP-946" with the reason "both change INV-001" (R2)
+Then "TASK-946" waits after "PROP-946" with the reason "both name INV-001"; naming the invariant supplies overlap scope, not a recorded edit (R2, R9)
 
 ### S19: A ticket in conflict with one that waits for a person
 Given "BUG-950" violates "PRV-002/S3" and depends on "PROP-206", which has an open blocker question
-And "PROP-201" reaches "PRV-002", and "TASK-961" depends on "PROP-201"
+And "PROP-201" reaches "PRV-002" and has spec-writer next, and "TASK-961" depends on "PROP-201"
 When the developer runs `spec plan` through tickets.Plan
 Then tickets.PlanResult.blocked holds id "BUG-950", reason "waits for PROP-206, which needs a person" (R7)
 And tickets.PlanResult.blocked holds id "PROP-201", reason "waits for BUG-950, which waits for a person" (R7)
@@ -107,14 +107,14 @@ When the developer runs `spec plan BUG-301 PROP-205 TASK-103` through tickets.Pl
 Then the ids in tickets.PlanResult.now are "BUG-301", "PROP-205", "TASK-103" (R5)
 
 ### S10: A running ticket holds its place
-Given "PROP-201" is in progress at stage tester, and the spec-writer stages of "PROP-201" and "PROP-205" are recorded
+Given "PROP-201" is in progress at stage tester, and "PROP-205" has finished spec review and is ready for tester
 When the developer runs `spec plan BUG-301 PROP-205` through tickets.Plan
 Then tickets.PlanResult.running holds "PROP-201" with tickets.PlanEntry.stage "tester" and wave 1 (R1)
 And tickets.PlanResult.now is empty
 And tickets.PlanResult.later holds "BUG-301" and "PROP-205", each in wave 2 after "PROP-201" (R5)
 
 ### S11: First fit
-Given "BUG-301" is in progress, "PROP-201" conflicts with it and with "PROP-205" and "TASK-103", and those two conflict with nothing else, the spec-writer stages of "PROP-201" and "PROP-205" being recorded and their branches merged into the base branch, so neither is in flight
+Given "BUG-301" is in progress, "PROP-201" conflicts with it and with "PROP-205" and "TASK-103", and those two conflict with nothing else, "PROP-201" and "PROP-205" being ready for tester and their branches merged into the base branch, so neither is in flight
 When the developer runs `spec plan PROP-201 PROP-205 TASK-103` through tickets.Plan
 Then the ids in tickets.PlanResult.now are "PROP-205", "TASK-103" (R5)
 And "PROP-201" is in tickets.PlanResult.later after "BUG-301", "PROP-205" and "TASK-103" (R5)
@@ -146,43 +146,43 @@ When the developer runs `spec plan PRV-001` through tickets.Plan
 Then the command fails with tickets.UnknownTicket, and cli.CommandResult.stderr starts "Unknown PRV-001."
 And cli.CommandResult.exitCode is 2
 
-### S17: Done tickets are left out
-Given "TASK-101" is done
+### S17: Done tickets with no merge-order hold are left out
+Given "TASK-101" is done and has no merge-order hold or first-start evidence error
 When the developer runs `spec plan` through tickets.Plan
-Then "TASK-101" is in none of tickets.PlanResult.running, tickets.PlanResult.now, tickets.PlanResult.later and tickets.PlanResult.blocked
+Then "TASK-101" is in none of tickets.PlanResult.running, tickets.PlanResult.now, tickets.PlanResult.later and tickets.PlanResult.blocked (R1)
 
 ### S18: The JSON result
 Given the chat-mini fixture's tickets
 When the developer runs `spec plan --format json` through tickets.Plan
-Then cli.CommandResult.stdout is a tickets.PlanResult, and its entry for "PROP-201" in tickets.PlanResult.later has tickets.PlanEntry.type "proposal", tickets.PlanEntry.stage "spec-writer", tickets.PlanEntry.wave 2, and six tickets.PlanEntry.after items, the second with id "PROP-202" and reason "both add to SET-001, so their new scenario and rule numbers would collide"
+Then cli.CommandResult.stdout is a tickets.PlanResult, and its entry for "PROP-201" in tickets.PlanResult.later has tickets.PlanEntry.type "proposal", tickets.PlanEntry.stage "spec-writer", tickets.PlanEntry.wave 2, and the tickets.PlanEntry.after items from S1 in that order, including id "PROP-202" with reason "PROP-202 works on SET-001, which PROP-201 reaches (reads providers.ProviderConfig (whole) (uses providers.ProviderId) ← providers.ProviderId)" (R2, R3, R5)
 And tickets.PlanResult.now holds "PROP-202" and "PROP-205" with tickets.PlanEntry.wave 1 and no tickets.PlanEntry.after items (R5, R9)
 
 ### S20: An open ticket with an unmerged stage holds its place
 Given "PROP-201" is open, and its branch "ticket/PROP-201" holds a recorded spec-writer stage not merged into the base branch
-And "PROP-201" and "PROP-202" both touch the feature "SET-001"
+And "PROP-201" and "PROP-202" both touch the feature "SET-001"; the recorded diff of "PROP-201" changes its intent, and "PROP-202" has not recorded its spec-writer stage
 When the developer runs `spec plan PROP-202 PROP-201` through tickets.Plan
-Then "PROP-201" is in tickets.PlanResult.now, and "PROP-202" is in tickets.PlanResult.later with wave 2 after "PROP-201" with the reason "both add to SET-001, so their new scenario and rule numbers would collide", although "PROP-202" was asked first (R5, R8)
+Then "PROP-201" is in tickets.PlanResult.now, and "PROP-202" is in tickets.PlanResult.later with wave 2 after "PROP-201" because "PROP-201" edits the whole feature, although "PROP-202" was asked first (R2, R5, R8)
 
 ### S21: A blocked ticket with an unmerged stage holds its place until it is merged
 Given "PROP-201" is blocked, and its branch holds a recorded stage not merged into the base branch
-And "BUG-301" works on "PRV-002", which "PROP-201" reaches
+And "BUG-301" has tester next and works on "PRV-002", which "PROP-201" reaches
 When the developer runs `spec plan BUG-301` through tickets.Plan
 Then "BUG-301" is in tickets.PlanResult.later with wave 2 and one tickets.PlanEntry.after with id "PROP-201" (R8)
 But once "ticket/PROP-201" is merged into the base branch, "BUG-301" is in tickets.PlanResult.now (R8)
 
 ### S22: Before its spec stage, a proposal's footprint is what it touches
 Given the proposal "PROP-950" touches only "CNV-003", which reads "conversation.Message.content", and "CNV-001", which writes it, and has no recorded spec-writer stage
-And the task "TASK-950" touches "CNV-001", and the proposal "PROP-951", with no recorded stage, touches only "CNV-002", which reads "conversation.Message.content"
+And the task "TASK-950" touches all of "CNV-001", and the proposal "PROP-951", with no recorded stage or numbered scope, touches only the whole feature "CNV-002", which reads "conversation.Message.content"
 When the developer runs `spec plan PROP-950 TASK-950 PROP-951` through tickets.Plan
-Then the ids in tickets.PlanResult.now are "PROP-950", "PROP-951", "TASK-950", in wave and then ID order, and tickets.PlanResult.later is empty (R9)
-But once the spec-writer stage of "PROP-950" is recorded with "conversation.Message.content" in its tickets.Ticket.changed, so the gate finds no scope gap, "TASK-950" and "PROP-951" are in tickets.PlanResult.later after "PROP-950", TASK-950's reason starting "TASK-950 works on CNV-001, which PROP-950 reaches (" and PROP-951's starting "PROP-951 works on CNV-002, which PROP-950 reaches (" (R2, R9)
-And the proposal "PROP-952", with no recorded stage, that touches "CNV-003" too waits after "PROP-950" in `spec plan PROP-950 PROP-952` with the reason "both add to CNV-003, so their new scenario and rule numbers would collide", before and after any stage (R3, R9)
+Then the ids in tickets.PlanResult.now are "PROP-950", "PROP-951", "TASK-950", in wave and then ID order, and tickets.PlanResult.later is empty; naming "CNV-001" does not make it an edit for either ticket (R2, R9)
+But once the spec-writer stage of "PROP-950" is recorded and its branch's spec diff edits "conversation.Message.content" but nothing in "CNV-003", with no scope gap, "TASK-950" and "PROP-951" are in tickets.PlanResult.later after "PROP-950": the member reaches their features and neither ticket has narrower numbered scope. TASK-950's reason starts "TASK-950 works on CNV-001, which PROP-950 reaches (" and PROP-951's starts "PROP-951 works on CNV-002, which PROP-950 reaches (" (R2, R9)
+And when planned together, the proposal "PROP-952", with no recorded stage and only "CNV-003" in scope, waits after "PROP-950" only once the recorded member edit reaches "CNV-003", not because both tickets name that feature (R2, R3, R9)
 And a bug on "CNV-003" and "TASK-950" start together, before and after any stage (R4)
 
 ### S23: A ticket that waits for a person while in flight
 Given "PROP-201" is blocked on its unanswered blocker question "PROP-201#Q1", "Which providers?", and its branch "ticket/PROP-201" holds a recorded spec-writer stage not merged into the base branch
-And "BUG-301" works on "PRV-002", which "PROP-201" reaches
-When the developer runs `spec plan PROP-201 BUG-301` through tickets.Plan
+And the recorded spec diff of "PROP-201" edits "providers.ProviderId", and "BUG-301" has tester next and works on "PRV-002", which that edit reaches
+When the developer runs `spec plan PROP-201 BUG-301 --format json` through tickets.Plan
 Then tickets.PlanResult.blocked holds id "PROP-201", reason "question PROP-201#Q1: Which providers?" (R7)
 And "PROP-201" is in neither tickets.PlanResult.now nor tickets.PlanResult.later (R7)
 And tickets.PlanResult.now is empty, and "BUG-301" is in tickets.PlanResult.later with wave 2 and one tickets.PlanEntry.after: id "PROP-201", reason "BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)" (R7, R8)
@@ -213,8 +213,8 @@ But a ticket whose joining would take a group above 60 scenarios to re-verify st
 And two tickets whose `spec impact` re-verify lists are empty, each working on its own feature of 31 scenarios, count 62 together and are not grouped (R11)
 
 ### S27: A ticket held in flight keeps its place ahead of tickets with no recorded stage
-Given "PROP-201" is open, and its branch "ticket/PROP-201" holds a recorded spec-writer stage not merged into the base branch
-And "BUG-301" is in progress and conflicts with "PROP-201", so "PROP-201" cannot sit in wave 1
+Given "PROP-201" is open with tester next and usable first-start evidence, and its branch "ticket/PROP-201" holds recorded stages not merged into the base branch
+And "BUG-301" is running its tester stage and conflicts with "PROP-201", so "PROP-201" cannot sit in wave 1
 And "TASK-102" has no recorded stage, conflicts with "PROP-201" and does not conflict with "BUG-301"
 When the developer runs `spec plan PROP-201 TASK-102` through tickets.Plan
 Then "BUG-301" is in tickets.PlanResult.running in wave 1 (R1)
@@ -224,23 +224,23 @@ And tickets.PlanResult.now is empty, and no tickets.PlanEntry.after of "PROP-201
 But when "ticket/PROP-201" is merged into the base branch, "PROP-201" is no longer in flight: "TASK-102" is in tickets.PlanResult.now with wave 1, and "PROP-201" is in tickets.PlanResult.later with wave 2 after "BUG-301" and "TASK-102" (R5)
 
 ### S28: Running tickets, dependencies and other tickets in flight keep their order
-Given "PROP-201" and "PROP-202" both touch the feature "SET-001", and the branch of each holds a recorded spec-writer stage not merged into the base branch
+Given "PROP-201" and "PROP-202" both touch the feature "SET-001", both have tester next, and the branch of each holds recorded stages not merged into the base branch, but their numbered changes in "SET-001" cannot be established
 And "TASK-901" has no recorded stage, conflicts with "PROP-201" and with nothing else, and "PROP-201" depends on it
 When the developer runs `spec plan PROP-202 PROP-201 TASK-901` through tickets.Plan
 Then "TASK-901" is in tickets.PlanResult.now with wave 1, since "PROP-201" depends on it (R5, R6, R8)
 And "PROP-202" is in tickets.PlanResult.now with wave 1, since it was asked before "PROP-201" and both are in flight (R5)
-And "PROP-201" is in tickets.PlanResult.later with wave 2 after "PROP-202" with the reason "both add to SET-001, so their new scenario and rule numbers would collide", and after "TASK-901" (R3, R5, R6)
+And "PROP-201" is in tickets.PlanResult.later with wave 2 after "PROP-202" with reason "both change SET-001", and after "TASK-901" with reason "PROP-201 depends on TASK-901" (R3, R5, R6)
 
 ## Rules
-- R1: Running tickets are always in the plan, in wave 1, with their running stage; done and absorbed tickets never are, even when asked for; the rest are the tickets asked for, or every ticket neither done nor absorbed
-- R2: A proposal reaches every unit its change to a contract, member, invariant, decision or screen reaches; a ticket that works on a feature or unit a proposal reaches waits for it, as does a ticket that changes a unit a proposal also changes; a proposal whose footprint (R9) names only features reaches nothing
-- R3: Two proposals that add to the same feature never run together, since their new scenario and rule numbers would collide
+- R1: Running tickets are always in the plan, in wave 1, with their running stage. Of the rest, show the tickets asked for, or all tickets if none were named. Always omit absorbed tickets and omit done tickets unless overlap order holds their merge or cannot be determined (PIP-027/R1, R8). Show a done ticket held by merge order only under Later, in a later wave than its listed predecessors and at least wave 2, with no next stage and an after reason "merge after <ID>" for each predecessor it waits on.
+- R2: A proposal conflicts with another ticket when their edits intersect, when a whole-feature edit meets work on any unit in that feature, or when a contract, member, invariant, decision or screen in the proposal's shared scope matches or reaches the other ticket's work (PIP-031/R2, PIP-031/R3). Only the recorded spec diff supplies actual edits; `touches` declares work. An unavailable diff counts as a whole-contract edit for the contracts in scope (PIP-031/R1). Two tickets that only name the same shared unit wait with "both name <ID>", not "both change <ID>". Naming only features gives a proposal no reach.
+- R3: Two proposals that edit or retire the same scenario or rule wait, naming the ID. An unrecorded proposal does not reserve scenario or rule numbers just by naming a feature. An unreadable recorded diff still falls back to the whole feature (PIP-031/R1); when both recorded diffs fall back to the same whole feature, the reason is "both change <feature>". When scenario, rule, contract member, invariant, feature or decision IDs are proved to be independent additions on both branches (PIP-035/R1), the shared ID alone is not an edit or a reach match and does not reserve the ID before merge. Whole-feature edits, reads of existing shared units, other overlaps and explicit dependencies still count (R2, R6, PIP-031/R3).
 - R4: Bugs and tasks change no spec, so they reach nothing and may share features with each other
-- R5: Each ticket takes the earliest wave in which nothing it conflicts with runs, in priority order: running tickets, then dependencies before their dependents, then tickets in flight (R8), then the order asked (by ID without arguments); a ticket excludes a conflicting one only from the wave it sits in, so a ticket asked later can take an earlier wave than a ticket it conflicts with, except that a ticket with no recorded stage never precedes a conflicting ticket in flight (R8); it lists, as after, every ticket it conflicts with in an earlier wave
+- R5: Each ticket takes the earliest wave in which no overlap holds it back (R8), in priority order: running tickets, then dependencies before their dependents, then tickets in flight (R8), then the order asked (by ID without arguments). A ticket excludes a conflicting one only from its own wave, except that a ticket with no recorded stage never precedes a conflicting ticket in flight (R8). It lists, as after, every ticket it conflicts with in an earlier wave. When placing a spec-review or reviewer next stage, ignore overlap waits and omit their after entries (PIP-027); dependencies (R6) and the ticket's own gate still apply.
 - R6: A ticket comes after every ticket it depends on; one outside the plan that has not landed puts it in wave 2 at least, with the reason
-- R7: A ticket waits for a person when a person must unblock it (a gate blocker other than a dependency, or a pipeline that needs a decision), when it depends on a ticket that waits for a person, or when it conflicts with a ticket ahead of it in priority order (R5) that waits for a person through a dependency. It is listed under Needs a person with its first reason: "waits for <ID>, which needs a person" for a dependency a person must unblock, "waits for <ID>, which waits for a person" for any other. It is listed there only: it takes no wave, is in neither Start now nor Later, and is in no ticket's after list. The one exception is a ticket in flight (R8): it is still listed only under Needs a person, but it holds its place in wave 1, and a ticket that conflicts with it waits after it
-- R8: A ticket is in flight, for every conflict rule (R2, R3), while its branch holds a recorded stage not merged into the base branch, whatever its status (open, blocked or in progress); a ticket that conflicts with it waits after it; a conflicting ticket with no recorded stage, other than one the in-flight ticket depends on, takes a wave later than the one the in-flight ticket itself sits in, even when a running ticket or a dependency holds the in-flight ticket back from wave 1; running tickets, dependencies and other tickets in flight keep the order of R5; it stops being in flight once its branch is merged
-- R9: A ticket's footprint, for every conflict rule (R2, R3, R6) in `spec plan` and in the start check of `spec ticket start` and `spec next`, is what its `touches` and `violates` name, with its depends_on; once a proposal's spec-writer stage is recorded, it is also the units its spec change changed (tickets.Ticket.changed). Until that stage is recorded, the contracts its features read or write widen nothing: it reaches only through the shared units it touches (R2), adds to the features it touches (R3), and no reason says "may reach"
+- R7: A ticket waits for a person when a person must unblock it (a gate blocker other than a dependency, or a pipeline that needs a decision), when it depends on a ticket that waits for a person, or when its next stage may change files and it conflicts with a ticket ahead of it in priority order (R5) that waits for a person through a dependency. It is listed under Needs a person with its first reason: "waits for <ID>, which needs a person" for a dependency a person must unblock, "waits for <ID>, which waits for a person" for any other. It is listed there only: it takes no wave, is in neither Start now nor Later, and is in no ticket's after list. The one exception is a ticket in flight (R8): it is still listed only under Needs a person, but it holds its place in wave 1, and a ticket with a file-changing next stage that conflicts with it waits after it
+- R8: A ticket is in flight, for every conflict rule (R2, R3), while its branch holds a recorded stage not merged into the base branch, whatever its status (open, blocked or in progress); a ticket with a file-changing next stage that conflicts with it waits after it; a conflicting ticket with no recorded stage, other than one the in-flight ticket depends on, takes a wave later than the one the in-flight ticket itself sits in, even when a running ticket or a dependency holds the in-flight ticket back from wave 1; running tickets, dependencies and other tickets in flight keep the order of R5. For a running overlap, use the same admission rule as `spec next` (PIP-002/R2): a later ticket's running read-only stage adds no overlap wait or after entry for an earlier-started ticket. If an earlier ticket's running read-only stage holds back a file-changing next stage, list the waiting ticket in Later without a wave and with an after entry for the running ticket (PIP-027/S15). A ticket that must follow that waiting ticket under R6 or this rule also has no wave and lists the ticket it waits for. If a ticket's start or merge is refused because required first-start evidence is unavailable, list the refused ticket only under Needs a person with the same diagnostic as `spec next` (PIP-027/S14); dependencies still apply (R6). A ticket stops being in flight once its branch is merged
+- R9: `spec plan`, `spec ticket start`, `spec next` and overlap merge ordering (PIP-027/R1) compare the same footprints (R2, R3, R6). `touches` and `violates` declare work, not edits; `depends_on` still orders it. Before a proposal records its spec stage, only the shared units it names give it reach, and a member named in `touches` counts as naming its whole contract (PIP-031/R1). Unspecified contracts used by its features widen nothing, and no reason says "may reach". After it records the stage, recompute its edited units and establish the scope of its work as PIP-031/R1 says. tickets.Ticket.changed never narrows either; features recorded only as reach (PIP-008/R7) are not edits.
 - R10: A contract or member is widely used when at least 10 of the spec's active features, and more than a tenth of them, read or write it; a feature that reads or writes its whole contract counts, and for a whole contract so does one that reads or writes any of its members
 - R11: "Could run together", after Later, is advice: it changes no wave and no after list. It groups tickets of one type that are in Start now or Later, open, with no recorded stage. A ticket shares a module with another when each works on a feature in it, and a contract when a feature each works on reads or writes it or one of its members, never a widely used one (R10). Taken in ID order, a ticket joins the first group of its type when it shares the group's module and contract with it and the group's reach stays at most 60; otherwise it pairs with the first earlier ticket of its type in no group with which it shares a module and a contract, naming the first module by name and the first contract by ID, when their reach is at most 60. A group's reach is the number of distinct scenarios that `spec impact` gives its tickets to re-verify, where a ticket whose re-verify list is empty counts the scenarios of the features it works on instead. Each group, by its first ID, is the line "- <ID> + <ID>... · <type> · module <module>, contract <contract> · re-verify <reach> scenarios · spec ticket combine <ID> <ID>...", IDs in ID order
 

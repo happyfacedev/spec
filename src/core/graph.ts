@@ -28,8 +28,10 @@ export interface Graph {
 export function buildGraph(spec: Spec, index: UnitIndex = buildIndex(spec)): Graph {
   const nodes: GraphNode[] = [];
   for (const u of index.byId.values()) {
-    if (u.type === 'scenario') continue;
     switch (u.type) {
+      case 'scenario':
+        if (u.supersededBy) nodes.push({ id: u.id, type: u.type, status: 'removed', file: u.file, line: u.line });
+        continue;
       case 'module':
         nodes.push({ id: u.id, type: u.type, status: u.status, file: u.file, line: u.line });
         continue;
@@ -69,7 +71,8 @@ export function buildGraph(spec: Spec, index: UnitIndex = buildIndex(spec)): Gra
   edges.sort((a, b) => compareIds(a.from, b.from) || compareIds(a.to, b.to) || compareStrings(a.kind, b.kind));
 
   const scenarios = spec.features
-    .flatMap((f) => f.scenarios.map((s) => ({ id: s.id, feature: f.id, title: s.title, cites: s.cites.map((c) => c.id) })))
+    .flatMap((f) => f.scenarios.filter((s) => !index.byId.get(s.id)?.supersededBy)
+      .map((s) => ({ id: s.id, feature: f.id, title: s.title, cites: s.cites.map((c) => c.id) })))
     .sort((a, b) => compareIds(a.id, b.id));
 
   const questions = index.questions

@@ -19,8 +19,8 @@ const children = new Set<ChildProcess>();
 const keep = () => process.env['SPEC_KEEP_TMP'] === '1';
 
 /** A new temp folder under the OS temp folder, removed when the test file ends. */
-export function tempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+export function tempDir(prefix: string, parent = tmpdir()): string {
+  const dir = mkdtempSync(join(parent, prefix));
   folders.add(dir);
   const manifest = process.env['SPEC_TMP_MANIFEST'];
   if (manifest) appendFileSync(manifest, `${dir}\n`);

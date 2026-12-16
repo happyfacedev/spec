@@ -30,6 +30,10 @@ export interface Workspace {
   readonly unreadable: readonly UnreadableEntry[];
   readonly store: TicketStore;
   readonly tickets: TicketSet;
+  readonly allTickets: () => TicketSet;
+  readonly archivedDependencies: () => readonly import('../core/model').Ticket[];
+  /** Lint reads the live overlay plus any tickets present only on the base branch. */
+  readonly lintTickets: () => TicketSet;
   /** Where each ticket's branch and worktree stand. */
   readonly ticketGit: TicketGitState;
 }
@@ -54,25 +58,27 @@ export function projectUsesLegacyCli(ws: Workspace): boolean {
 /** The same workspace read again from disk, with the same ticket store. */
 export const reloadWorkspace = (ws: Workspace): Promise<Workspace> => loadWorkspace(ws.specRoot, ws.store instanceof FileTicketStore ? ws.ticketsDir : null, ws.projectRoot);
 
-export async function loadWorkspace(specRoot: string, ticketsFlag: string | null, cwd: string): Promise<Workspace> {
+export async function loadWorkspace(specRoot: string, ticketsFlag: string | null, cwd: string, projectRootOverride?: string, ticketReadErrors?: Map<string, string>): Promise<Workspace> {
   const cfgPath = resolve(specRoot, 'config.json');
   const config = existsSync(cfgPath) ? parseConfig('config.json', readFileSync(cfgPath, 'utf8')).config : null;
   const localPath = resolve(specRoot, 'config.local.json');
   const local = existsSync(localPath) ? parseLocalConfig('config.local.json', readFileSync(localPath, 'utf8')) : { delegation: {}, unavailableModels: [], findings: [] };
   const delegation = mergeDelegation(config?.delegation ?? {}, local.delegation);
   const mergedConfig = config === null ? null : { ...config, ...(Object.keys(delegation).length > 0 ? { delegation } : {}) };
-  const projectRoot = resolveProjectRoot(specRoot, config?.projectRoot);
+  const projectRoot = projectRootOverride ?? resolveProjectRoot(specRoot, config?.projectRoot);
   const base = config?.baseBranch ?? 'main';
   const t = config?.tickets ?? { adapter: 'files' as const, dir: 'tickets' };
   const store: TicketStore =
     t.adapter === 'command' && !ticketsFlag
       ? new CommandTicketStore(t.command, projectRoot)
-      : new FileTicketStore(ticketsFlag ? resolve(cwd, ticketsFlag) : resolve(projectRoot, t.adapter === 'files' ? t.dir : 'tickets'), projectRoot, base);
+      : new FileTicketStore(ticketsFlag ? resolve(cwd, ticketsFlag) : resolve(projectRoot, t.adapter === 'files' ? t.dir : 'tickets'), projectRoot, base, config?.formatVersion);
   const ticketsRel = store.dirRel ?? TRACKER_DIR;
   const outside = store.dirRel !== null && store.dirRel.startsWith('..');
-  const ticketGit = outside ? NO_TICKET_GIT : ticketGitState(projectRoot, store.dirRel, base);
+  const ticketGit = outside ? NO_TICKET_GIT : ticketGitState(projectRoot, store.dirRel, base, ticketReadErrors);
   const unreadable: UnreadableEntry[] = [];
   const specFiles = loadDir(specRoot, specRoot, unreadable);
+  const ticketSnapshot = store instanceof FileTicketStore ? store.snapshot(ticketGit, ticketReadErrors) : null;
+  const tickets = ticketSnapshot?.tickets ?? await store.list(ticketGit);
   return {
     specRoot,
     projectRoot,
@@ -86,7 +92,10 @@ export async function loadWorkspace(specRoot: string, ticketsFlag: string | null
     spec: parseSpec(specFiles),
     unreadable,
     store,
-    tickets: await store.list(ticketGit),
+    tickets,
+    allTickets: ticketSnapshot?.allTickets ?? (() => tickets),
+    archivedDependencies: ticketSnapshot?.archivedDependencies ?? (() => []),
+    lintTickets: ticketSnapshot?.lintTickets ?? (() => tickets),
     ticketGit,
   };
 }

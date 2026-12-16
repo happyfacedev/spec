@@ -45,6 +45,7 @@ function candidatePaths(projectRoot: string): string[] {
 export async function cmdGaps(ws: Workspace, args: Args, write?: (text: string) => void): Promise<Out> {
   const execution = args.noTests || !ws.config ? null : await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, '', {
     command: 'spec gaps',
+    testTimeoutSeconds: ws.config.testTimeout,
     maxTestRuns: ws.config.maxTestRuns ?? 1,
     ticket: testRunTicket(ws.ticketGit.current),
     location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
@@ -53,7 +54,8 @@ export async function cmdGaps(ws: Workspace, args: Args, write?: (text: string) 
   const run = execution?.run ?? null;
   const tests = run && run.error === null ? run.tests : null;
   const g = findGaps(ws.spec, buildIndex(ws.spec), tests, codeFiles(ws));
-  const out = args.format === 'json' ? json({ spec: ws.spec.version, ...g }) : ok(renderGaps(g, ws.spec.version, run?.error ?? null));
+  const reason = run?.endedEarly ? `the test command ended early: ${run.error}` : run?.error ?? null;
+  const out = args.format === 'json' ? json({ spec: ws.spec.version, ...g }) : ok(renderGaps(g, ws.spec.version, reason));
   return execution?.stderr ? { ...out, stderr: `${execution.stderr}${out.stderr}` } : out;
 }
 

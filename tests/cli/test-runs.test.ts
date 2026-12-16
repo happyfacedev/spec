@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const TSX = join(REPO, 'node_modules/tsx/dist/cli.mjs');
 const MAIN = join(REPO, 'src/cli/main.ts');
@@ -61,14 +62,16 @@ function quote(value: string): string {
 
 function gatedCommand(repo: string): string {
   const markers = quote(markerDirectory(repo));
-  return `mkdir -p ${markers}; pid=$$; touch ${markers}/started-$pid; printf '%s' "$SPEC_TEST_RUN_PARENT" > ${markers}/env-$pid; mkdir ${markers}/active-$pid; printf '%s\\n' "$pid" >> ${markers}/starts; while [ ! -f ${markers}/release-$pid ] && [ ! -f ${markers}/release-all ]; do sleep 0.01; done; rmdir ${markers}/active-$pid; mode=pass; if [ -f ${markers}/mode ]; then mode=$(cat ${markers}/mode); fi; if [ "$mode" = fail ]; then cp failing.json "{report}"; exit 1; elif [ "$mode" = no-report ]; then exit 0; else cp passing.json "{report}"; fi`;
+  return `mkdir -p ${markers}; pid=$$; touch ${markers}/started-$pid; printf '%s' "$SPEC_TEST_RUN_PARENT" > ${markers}/env-$pid; mkdir ${markers}/active-$pid; printf '%s\\n' "$pid" >> ${markers}/starts; while [ ! -f ${markers}/release-$pid ] && [ ! -f ${markers}/release-all ]; do sleep 0.01; done; rmdir ${markers}/active-$pid; mode=pass; if [ -f ${markers}/mode ] && [ "$SPEC_WAITING_TEST" != 1 ]; then mode=$(cat ${markers}/mode); fi; if [ "$mode" = fail ]; then cp failing.json "{report}"; exit 1; elif [ "$mode" = no-report ]; then exit 0; else cp passing.json "{report}"; fi`;
 }
 
 function timeLimitedCommand(repo: string): string {
   const markers = quote(markerDirectory(repo));
-  const firstStatement = quote(join(repo, 'time-limited-command-started'));
-  const child = `const fs=require("node:fs");const dir=process.argv[1];fs.writeFileSync(dir+"/time-limited-child-pid",String(process.pid));setInterval(()=>{if(fs.existsSync(dir+"/release-time-limited-child"))process.exit(0)},10)`;
-  return `touch ${firstStatement}; mkdir -p ${markers}; pid=$$; touch ${markers}/started-$pid; mkdir ${markers}/active-$pid; printf '%s\\n' "$pid" >> ${markers}/starts; node -e ${quote(child)} ${markers}; rmdir ${markers}/active-$pid; cp passing.json "{report}"`;
+  const child = 'const fs=require("node:fs");const dir=process.argv[1];const pid=String(process.pid);'
+    + 'fs.writeFileSync(dir+"/started-"+pid, "");fs.appendFileSync(dir+"/starts",pid+"\\n");'
+    + 'setInterval(()=>{if(fs.existsSync(dir+"/release-time-limited-child"))process.exit(0)},10)';
+  return 'if [ "$SPEC_WAITING_TEST" != 1 ]; then exec ' + quote(process.execPath) + ' -e ' + quote(child) + ' ' + markers
+    + '; fi; ' + gatedCommand(repo);
 }
 
 function gatedAuxCommand(repo: string, name: string): string {
@@ -92,8 +95,15 @@ function releaseAuxCommand(fx: ReturnType<typeof gitFixture>, name: string): voi
 
 function interruptibleCommand(repo: string): string {
   const markers = quote(markerDirectory(repo));
+  // A killed child can still have a PID until it is reaped; it is no longer running.
+  const checkStoppedHolder = `if [ -n "$S24_HOLDER_RECORD" ]; then
+    if [ -e "$S24_HOLDER_RECORD" ] || { ps -o stat= -p "$S24_HOLDER_CHILD" -p "$S24_HOLDER_SHELL" | grep -q '^[[:space:]]*[^Z[:space:]]'; }; then
+      echo "holder still running or holding its turn when merge started" >&2
+      exit 1
+    fi
+  fi`;
   const child = `const fs=require("node:fs");const shell=process.argv[1];const dir=process.argv[2];const pid=process.pid;fs.appendFileSync(dir+"/child-pids",pid+"\\n");setInterval(()=>{if(fs.existsSync(dir+"/child-release-"+shell)){fs.writeFileSync(dir+"/child-done-"+shell,"done");process.exit(0)}},10)`;
-  return `mkdir -p ${markers}; pid=$$; touch ${markers}/started-$pid; mkdir ${markers}/active-$pid; printf '%s\\n' "$pid" >> ${markers}/starts; node -e ${quote(child)} "$pid" ${markers}; rmdir ${markers}/active-$pid; cp passing.json "{report}"`;
+  return `${checkStoppedHolder}; mkdir -p ${markers}; pid=$$; touch ${markers}/started-$pid; mkdir ${markers}/active-$pid; printf '%s\\n' "$pid" >> ${markers}/starts; node -e ${quote(child)} "$pid" ${markers}; rmdir ${markers}/active-$pid; cp passing.json "{report}"`;
 }
 
 function nestedRepositoryCommand(repo: string, otherRepo: string): string {
@@ -159,6 +169,7 @@ interface Running {
   done: Promise<Result>;
   readonly stdout: string;
   readonly stderr: string;
+  readonly closed: boolean;
 }
 
 interface StartSpecOptions {
@@ -176,7 +187,7 @@ function startSpecWith(fx: ReturnType<typeof gitFixture>, cwd: string, options: 
   Object.assign(env, options.env ?? {});
   const command = [process.execPath, TSX, MAIN, ...args, '--root', join(cwd, 'spec')];
   const child = trackChild(options.goFile === undefined
-    ? spawn(command[0] ?? process.execPath, command.slice(1), { cwd, env, detached: options.detached, stdio: ['ignore', 'pipe', 'pipe'] })
+    ? spawn(command[0] ?? process.execPath, command.slice(1), { cwd, env: testGitEnv(env), detached: options.detached, stdio: ['ignore', 'pipe', 'pipe'] })
     : spawn('/bin/sh', [
         '-c',
         'mkdir -p "$2"; touch "$2/armed-$$"; while [ ! -f "$1" ]; do sleep 0.01; done; shift 2; exec "$@"',
@@ -184,16 +195,20 @@ function startSpecWith(fx: ReturnType<typeof gitFixture>, cwd: string, options: 
         options.goFile,
         markerDirectory(fx.repo),
         ...command,
-      ], { cwd, env, detached: options.detached, stdio: ['ignore', 'pipe', 'pipe'] }));
+      ], { cwd, env: testGitEnv(env), detached: options.detached, stdio: ['ignore', 'pipe', 'pipe'] }));
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (part: string) => { stdout += part; });
   child.stderr.setEncoding('utf8').on('data', (part: string) => { stderr += part; });
+  let closed = false;
   const done = new Promise<Result>((resolve, reject) => {
     child.once('error', reject);
-    child.once('close', (code, signal) => { resolve({ code, signal, stdout, stderr }); });
+    child.once('close', (code, signal) => {
+      closed = true;
+      resolve({ code, signal, stdout, stderr });
+    });
   });
-  return { child, done, get stdout() { return stdout; }, get stderr() { return stderr; } };
+  return { child, done, get stdout() { return stdout; }, get stderr() { return stderr; }, get closed() { return closed; } };
 }
 
 function startSpec(fx: ReturnType<typeof gitFixture>, cwd: string, ...args: string[]): Running {
@@ -223,17 +238,31 @@ async function invoke(fx: ReturnType<typeof gitFixture>, cwd: string, ...args: s
   });
 }
 
+function testTimeLeft(timeout: number): () => number {
+  const deadline = performance.now() + timeout;
+  return () => Math.max(0, deadline - performance.now());
+}
+
 async function waitFor(predicate: () => boolean, message: string, timeout = EVENT_WAIT_TIMEOUT_MS): Promise<void> {
-  const until = Date.now() + timeout;
-  while (!predicate() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(predicate(), message).toBe(true);
+  const timeLeft = testTimeLeft(timeout);
+  while (!predicate()) {
+    const remaining = timeLeft();
+    if (remaining === 0) throw new Error(message);
+    await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
+  }
 }
 
 async function waitForRunCondition(run: Running, predicate: () => boolean, message: string, timeout = EVENT_WAIT_TIMEOUT_MS): Promise<void> {
-  let finished = false;
-  void run.done.then(() => { finished = true; });
-  await waitFor(() => predicate() || finished, message, timeout);
-  expect(predicate(), `${message}; stdout: ${run.stdout}; stderr: ${run.stderr}`).toBe(true);
+  await waitFor(() => {
+    if (predicate()) return true;
+    if (run.closed) throw new Error(`${message}; stdout: ${run.stdout}; stderr: ${run.stderr}`);
+    return false;
+  }, message, timeout);
+}
+
+async function waitForExit(run: Running, message: string, timeout: number): Promise<Result> {
+  await waitFor(() => run.closed, message, timeout);
+  return run.done;
 }
 
 async function waitForOutput(run: Running, output: string, message: string, timeout = 10_000): Promise<void> {
@@ -390,6 +419,8 @@ describe('PIP-009: test-command turns', () => {
   }, TEST_TIMEOUT_MS);
 
   it('PIP-009/S16 Waiting is not a test result', async () => {
+    const timeLeft = testTimeLeft(TEST_TIMEOUT_MS);
+    const commandTimeoutMs = 3_000;
     const fx = fixture((dir) => {
       const advanceStarted = quote(join(dir, 'advance-test-command-started'));
       const commandStart = quote(join(dir, 'test-command-first-statement'));
@@ -405,23 +436,24 @@ describe('PIP-009: test-command turns', () => {
 
     const validReport = passingImplementerReport();
     const checkHolder = startSpec(fx, fx.repo, 'test');
-    const check = startSpecWithEnv(fx, ticketTree, quickWaitEnv, 'check-report', 'implementer', 'TASK-101', '--report-file', validReport);
+    let check: Running | null = null;
     try {
-      await waitForStarted(fx, 1, checkHolder, 'the check-report holder did not start its test command');
+      await waitForStarted(fx, 1, checkHolder, 'the check-report holder did not start its test command', timeLeft());
       const checkHolderPid = startedPids(fx)[0] ?? '';
-      await waitForOutput(check, 'waiting for a test run to finish', 'check-report did not announce its wait');
+      check = startSpecWithEnv(fx, ticketTree, quickWaitEnv, 'check-report', 'implementer', 'TASK-101', '--report-file', validReport);
+      await waitForOutput(check, 'waiting for a test run to finish', 'check-report did not announce its wait', timeLeft());
       expect(startedPids(fx)).toHaveLength(1);
       releaseRun(fx, checkHolderPid);
-      await waitForStarted(fx, 2, check, 'check-report did not start its test command after release');
+      await waitForStarted(fx, 2, check, 'check-report did not start its test command after release', timeLeft());
       releaseRun(fx, startedPids(fx)[1] ?? '');
-      expect((await checkHolder.done).code).toBe(0);
-      const checked = await check.done;
+      expect((await waitForExit(checkHolder, 'the check-report holder did not exit after release', timeLeft())).code).toBe(0);
+      const checked = await waitForExit(check, 'check-report did not exit after its test command was released', timeLeft());
       expect(checked.code).toBe(0);
       expect(checked.stdout).toBe('report ok\n');
       expect(checked.stderr).not.toContain('check could not run');
     } finally {
       releaseAllRuns(fx);
-      await Promise.allSettled([checkHolder.done, check.done]);
+      await Promise.allSettled([checkHolder.done, ...(check ? [check.done] : [])]);
       resetRuns(fx);
     }
 
@@ -429,26 +461,28 @@ describe('PIP-009: test-command turns', () => {
     const holder = startSpec(fx, fx.repo, 'test');
     let advance: Running | null = null;
     try {
-      await waitForStarted(fx, 1, holder, 'the advance holder did not start its test command');
+      await waitForStarted(fx, 1, holder, 'the advance holder did not start its test command', timeLeft());
       const advanceHolderPid = startedPids(fx)[0] ?? '';
       rmSync(commandStart, { force: true });
       const waitingAdvance = startSpecWithEnv(fx, fx.repo, {
         ...quickWaitEnv,
-        [RUN_TIMEOUT_ENV]: '3000',
+        [RUN_TIMEOUT_ENV]: String(commandTimeoutMs),
         PROP113_TEST_ADVANCE: '1',
       }, 'ticket', 'advance', 'TASK-101', '--report-file', validReport);
       advance = waitingAdvance;
-      await waitForOutput(waitingAdvance, 'waiting for a test run to finish', 'ticket advance did not announce its wait');
-      let advanceFinished = false;
-      void waitingAdvance.done.then(() => { advanceFinished = true; });
-      await waitFor(() => waitingLines(waitingAdvance.stderr).length >= 32 || advanceFinished, 'ticket advance did not wait past its test-command time limit');
-      expect(waitingLines(waitingAdvance.stderr).length).toBeGreaterThanOrEqual(32);
+      await waitForOutput(waitingAdvance, 'waiting for a test run to finish', 'ticket advance did not announce its wait', timeLeft());
+      const waitBegan = performance.now();
+      await waitForRunCondition(waitingAdvance, () => {
+        expect(existsSync(commandStart), 'ticket advance started its test command before the turn was free').toBe(false);
+        return performance.now() - waitBegan > commandTimeoutMs
+          && waitingLines(waitingAdvance.stderr).length >= 32
+          && !waitingAdvance.closed;
+      }, 'ticket advance did not wait past its test-command time limit', timeLeft());
       expect(startedPids(fx)).toHaveLength(1);
       releaseRun(fx, advanceHolderPid);
-      await waitFor(() => existsSync(advanceStarted) || advanceFinished, 'ticket advance test command did not start after its longer wait');
-      expect(existsSync(advanceStarted)).toBe(true);
-      expect((await holder.done).code).toBe(0);
-      const advanced = await waitingAdvance.done;
+      await waitForRunCondition(waitingAdvance, () => existsSync(advanceStarted), 'ticket advance test command did not start after its longer wait', timeLeft());
+      expect((await waitForExit(holder, 'the advance holder did not exit after release', timeLeft())).code).toBe(0);
+      const advanced = await waitForExit(waitingAdvance, 'ticket advance did not exit after its test command ran', timeLeft());
       expect(advanced.code, `advance stdout: ${advanced.stdout}; stderr: ${advanced.stderr}`).toBe(0);
       expect(advanced.stderr).not.toContain('check could not run');
       expect(advanced.stdout).not.toContain('could not run');
@@ -462,60 +496,32 @@ describe('PIP-009: test-command turns', () => {
   }, TEST_TIMEOUT_MS);
 
   it.each(['pass', 'fail', 'no-report', 'timeout'] as const)('PIP-009/S17 The turn is given back however a run ends (%s)', async (mode) => {
-    const fx = fixture((dir) => mode === 'timeout' ? timeLimitedCommand(dir) : gatedCommand(dir), {}, (dir) => {
-      const configPath = join(dir, 'spec/config.json');
-      const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-      config['checkCommands'] = [gatedAuxCommand(dir, 'check')];
-      writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
-    });
+    const fx = fixture((dir) => mode === 'timeout' ? timeLimitedCommand(dir) : gatedCommand(dir), mode === 'fail' ? { flakyRerun: false } : {});
     await startImplementer(fx, fx.repo);
     mkdirSync(markerDirectory(fx.repo), { recursive: true });
     writeFileSync(join(markerDirectory(fx.repo), 'mode'), mode === 'timeout' ? 'pass' : mode);
     const holder = startSpecWithEnv(fx, fx.repo, mode === 'timeout' ? { [RUN_TIMEOUT_ENV]: '5000' } : {}, 'check-report', 'implementer', 'TASK-101', '--report-file', passingImplementerReport());
     let waiter: Running | null = null;
     const record = join(fx.repo, '.git', 'spec-test-runs', String(holder.child.pid));
-    let timedChildPid = 0;
     try {
-      if (mode === 'timeout') {
-        await waitForRunCondition(holder, () => existsSync(join(fx.repo, 'time-limited-command-started')), 'timeout test command did not write its first-statement marker');
-        await waitFor(() => existsSync(join(markerDirectory(fx.repo), 'time-limited-child-pid')), 'timeout test command did not start its child');
-      }
-      await waitForStarted(fx, 1, holder, `${mode} check-report test command did not start`);
+      await waitForStarted(fx, 1, holder, mode + ' check-report test command did not start');
       const holderTestPid = startedPids(fx)[0] ?? '';
-      const checkStarted = join(markerDirectory(fx.repo), 'check-started');
-      if (mode !== 'timeout') releaseRun(fx, holderTestPid);
-      let checkFinished = false;
-      void holder.done.then(() => { checkFinished = true; });
-      await waitFor(() => existsSync(checkStarted) || checkFinished, `${mode} check command did not start after its test command ended`);
-      expect(existsSync(checkStarted)).toBe(true);
-      expect(existsSync(record)).toBe(false);
-      if (mode === 'timeout') {
-        timedChildPid = Number(readFileSync(join(markerDirectory(fx.repo), 'time-limited-child-pid'), 'utf8'));
-        expect(timedChildPid).toBeGreaterThan(0);
-        await waitFor(() => !pidAlive(timedChildPid), 'time-limited command child was still running after the command timed out');
-        expect(pidAlive(timedChildPid)).toBe(false);
-      }
-
-      writeFileSync(join(markerDirectory(fx.repo), 'mode'), 'pass');
-      setTestCommand(fx.repo, gatedCommand(fx.repo));
-      const waitingRun = startSpecWithEnv(fx, fx.repo, quickWaitEnv, 'test');
+      const waitingRun = startSpecWithEnv(fx, fx.repo, { ...quickWaitEnv, SPEC_WAITING_TEST: '1' }, 'test');
       waiter = waitingRun;
-      await waitForStarted(fx, 2, waitingRun, `${mode} test command did not start while check-report remained busy`);
-      expect(waitingLines(waitingRun.stderr)).toHaveLength(0);
+      await waitForOutput(waitingRun, 'waiting for a test run to finish', 'the other test command waits while the check holds the turn');
+      if (mode !== 'timeout') releaseRun(fx, holderTestPid);
+      const expectedStarts = mode === 'timeout' ? 3 : 2;
+      await waitForStarted(fx, expectedStarts, waitingRun, mode + ' did not give its turn back', 20_000);
+      if (mode === 'timeout') {
+        expect(holder.stderr).toContain('timed out after 5s; retrying once');
+        const timedPids = startedPids(fx).slice(0, 2).map(Number);
+        expect(timedPids).toHaveLength(2);
+        for (const pid of timedPids) expect(pidAlive(pid)).toBe(false);
+      }
       expect(existsSync(record)).toBe(false);
-      expect(holder.child.exitCode).toBeNull();
-      expect(existsSync(join(markerDirectory(fx.repo), 'check-ended'))).toBe(false);
-
-      const waiterTestPid = startedPids(fx)[1] ?? '';
-      releaseRun(fx, waiterTestPid);
-      await waitFor(() => !existsSync(join(markerDirectory(fx.repo), `active-${waiterTestPid}`)), `${mode} second test command did not end while check-report remained busy`);
+      releaseRun(fx, startedPids(fx)[expectedStarts - 1] ?? '');
       expect((await waitingRun.done).code).toBe(0);
-      expect(holder.child.exitCode).toBeNull();
-      expect(existsSync(join(markerDirectory(fx.repo), 'check-ended'))).toBe(false);
-
-      releaseAuxCommand(fx, 'check');
       const checked = await holder.done;
-      expect(existsSync(join(markerDirectory(fx.repo), 'check-ended'))).toBe(true);
       if (mode === 'pass') expect(checked.code, `check-report stdout: ${checked.stdout}; stderr: ${checked.stderr}`).toBe(0);
       else expect(checked.code).not.toBe(0);
       if (mode === 'timeout') {
@@ -524,10 +530,37 @@ describe('PIP-009: test-command turns', () => {
       }
     } finally {
       releaseAllRuns(fx);
-      releaseAllAuxCommands(fx);
       if (mode === 'timeout') writeFileSync(join(markerDirectory(fx.repo), 'release-time-limited-child'), 'release');
       await Promise.allSettled([holder.done, ...(waiter ? [waiter.done] : [])]);
       resetRuns(fx);
+    }
+  }, TEST_TIMEOUT_MS);
+
+  it('PIP-009/S30 A failure with reruns disabled gives the turn back', async () => {
+    const fx = fixture((dir) => gatedCommand(dir), { flakyRerun: false });
+    await startImplementer(fx, fx.repo);
+    const tree = tempDir('spec-opt-out-waiter-');
+    expect(fx.git('worktree', 'add', '--detach', tree, 'main').code).toBe(0);
+    setTestCommand(tree, 'cp passing.json "{report}"');
+    mkdirSync(markerDirectory(fx.repo), { recursive: true });
+    writeFileSync(join(markerDirectory(fx.repo), 'mode'), 'fail');
+    const holder = startSpecWithEnv(fx, fx.repo, quickWaitEnv, 'check-report', 'implementer', 'TASK-101', '--report-file', passingImplementerReport());
+    let waiter: Running | undefined;
+    try {
+      await waitForStarted(fx, 1, holder, 'opted-out check takes the turn');
+      waiter = startSpecWithEnv(fx, tree, quickWaitEnv, 'test', '--root', join(tree, 'spec'));
+      await waitForOutput(waiter, 'waiting for a test run to finish', 'the other worktree is waiting');
+      releaseAllRuns(fx);
+      const refused = await holder.done;
+      expect(refused.code, refused.stdout + refused.stderr).toBe(1);
+      expect(refused.stdout).toContain('tests fail (exit 1): PRV-001/S1 Streams tokens');
+      expect(refused.stderr).not.toContain('flaky:');
+      expect(startedPids(fx)).toHaveLength(1);
+      expect((await waiter.done).stdout).toContain('PASS PRV-001/S1 Streams tokens');
+      expect(turnRecordPids(fx.repo)).toEqual([]);
+    } finally {
+      releaseAllRuns(fx);
+      await Promise.allSettled([holder.done, waiter?.done]);
     }
   }, TEST_TIMEOUT_MS);
 
@@ -680,26 +713,27 @@ describe('PIP-009: test-command turns', () => {
         writeFileSync(join(dir, 'spec/config.json'), `${JSON.stringify(config, null, 2)}\n`);
       });
       await startImplementer(fx, fx.repo);
-      const check = startSpec(fx, fx.repo, 'check-report', 'implementer', 'TASK-101', '--report-file', passingImplementerReport());
-      let turnHolder: Running | null = null;
+      const turnHolder = startSpec(fx, fx.repo, 'test');
+      let check: Running | null = null;
       try {
-        await waitForStarted(fx, 1, check, 'check-report test command did not start');
-        releaseRun(fx, startedPids(fx)[0] ?? '');
-        await waitFor(() => existsSync(join(markerDirectory(fx.repo), 'check-started')), 'checkCommands did not start after check-report gave its turn back');
-        expect(existsSync(join(fx.repo, '.git', 'spec-test-runs', String(check.child.pid)))).toBe(false);
-        turnHolder = startSpec(fx, fx.repo, 'test');
-        await waitForStarted(fx, 2, turnHolder, 'the checkCommands turn holder did not start');
-        expect(active(fx.repo)).toBe(1);
+        await waitForStarted(fx, 1, turnHolder, 'the other test command did not take the turn');
+        const running = startSpecWithEnv(fx, fx.repo, quickWaitEnv, 'check-report', 'implementer', 'TASK-101', '--report-file', passingImplementerReport());
+        check = running;
+        await waitFor(() => existsSync(join(markerDirectory(fx.repo), 'check-started')), 'the check command did not start while the turn was held');
+        expect(existsSync(join(fx.repo, '.git', 'spec-test-runs', String(running.child.pid)))).toBe(false);
+        expect(running.stderr).not.toContain('waiting for a test run to finish');
         releaseAuxCommand(fx, 'check');
-        const checked = await check.done;
-        expect(checked.code).toBe(0);
-        expect(checked.stderr).not.toContain('waiting for a test run to finish');
+        await waitForOutput(running, 'waiting for a test run to finish', 'check-report did not wait for its test turn');
         expect(existsSync(join(markerDirectory(fx.repo), 'check-ended'))).toBe(true);
         expect(active(fx.repo)).toBe(1);
+        releaseRun(fx, startedPids(fx)[0] ?? '');
+        await waitForStarted(fx, 2, running, 'the check-report test command did not start after the turn was free');
+        releaseRun(fx, startedPids(fx)[1] ?? '');
+        expect((await running.done).code).toBe(0);
       } finally {
         releaseAllRuns(fx);
         releaseAllAuxCommands(fx);
-        await Promise.allSettled([check.done, ...(turnHolder ? [turnHolder.done] : [])]);
+        await Promise.allSettled([turnHolder.done, ...(check ? [check.done] : [])]);
         resetRuns(fx);
       }
       return;
@@ -823,6 +857,7 @@ describe('PIP-009: test-command turns', () => {
   });
 
   it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)('PIP-009/S24 Interrupting the holder stops its test command and frees the turn (%s)', async (signal) => {
+    const timeLeft = testTimeLeft(TEST_TIMEOUT_MS);
     const fx = fixture((dir) => interruptibleCommand(dir), {}, (dir) => { setTicketDone(dir, 'TASK-103'); });
     createUnmergedTicketBranch(fx, 'TASK-103');
     const ticketTree = addWorktree(fx, 'TASK-101', 'TASK-101');
@@ -830,31 +865,42 @@ describe('PIP-009: test-command turns', () => {
     let waiter: Running | null = null;
     let childPid = 0;
     let holderShell = '';
-    let waiterShell = '';
     try {
-      await waitForRunCondition(holder, () => existsSync(join(markerDirectory(fx.repo), 'child-pids')), 'test command did not start its child');
-      await waitForStarted(fx, 1, holder, 'test command did not mark its start');
+      await waitForStarted(fx, 1, holder, 'test command did not mark its start', timeLeft());
       holderShell = startedPids(fx)[0] ?? '';
-      childPid = Number(readFileSync(join(markerDirectory(fx.repo), 'child-pids'), 'utf8').trim().split('\n')[0]);
-      waiter = startSpec(fx, fx.repo, 'merge', 'TASK-103');
-      await waitForOutput(waiter, 'waiting for a test run to finish', 'merge did not wait for holder');
-      expect(waiter.stderr).toContain(`''spec test'' on TASK-101 (pid ${holder.child.pid})`);
+      const childPids = join(markerDirectory(fx.repo), 'child-pids');
+      await waitForRunCondition(holder, () => {
+        if (!existsSync(childPids)) return false;
+        const pidLine = /^([1-9]\d*)\n/.exec(readFileSync(childPids, 'utf8'));
+        childPid = Number(pidLine?.[1] ?? 0);
+        return childPid > 0;
+      }, 'test command did not record its child PID', timeLeft());
+      const record = join(turnDirectory(fx.repo), String(holder.child.pid));
+      // Check the ordering in the merge command itself, not just when this worker sees it start.
+      waiter = startSpecWithEnv(fx, fx.repo, {
+        S24_HOLDER_CHILD: String(childPid),
+        S24_HOLDER_SHELL: holderShell,
+        S24_HOLDER_RECORD: record,
+      }, 'merge', 'TASK-103');
+      await waitForOutput(waiter, `spec merge: waiting for a test run to finish: ''spec test'' on TASK-101 (pid ${holder.child.pid})\n`, 'merge did not wait for holder', timeLeft());
       expect(startedPids(fx)).toHaveLength(1);
+      expect(pidAlive(childPid)).toBe(true);
+      expect(existsSync(record)).toBe(true);
       if (signal === 'SIGHUP') process.kill(-Number(holder.child.pid), signal);
       else holder.child.kill(signal);
-      await waitForStarted(fx, 2, waiter, `${signal} did not free the turn for the merge test command`);
-      expect(pidAlive(childPid)).toBe(false);
-      expect(pidAlive(Number(holderShell))).toBe(false);
+      await waitFor(() => !pidAlive(childPid) && !pidAlive(Number(holderShell)), `${signal} did not stop the holder's test command and its child`, timeLeft());
+      await waitFor(() => !existsSync(record), `${signal} did not remove the holder's turn record`, timeLeft());
+      await waitForStarted(fx, 2, waiter, `${signal} did not free the turn for the merge test command`, timeLeft());
       expect(existsSync(join(markerDirectory(fx.repo), `child-done-${holderShell}`))).toBe(false);
-      expect(existsSync(join(turnDirectory(fx.repo), String(holder.child.pid)))).toBe(false);
-      await holder.done;
-      waiterShell = startedPids(fx)[1] ?? '';
+      await waitForExit(holder, `holder did not exit after ${signal}`, timeLeft());
+      const waiterShell = startedPids(fx)[1] ?? '';
       writeFileSync(join(markerDirectory(fx.repo), `child-release-${waiterShell}`), 'release');
-      expect((await waiter.done).code).toBe(0);
+      expect((await waitForExit(waiter, 'merge did not exit after its test command was released', timeLeft())).code).toBe(0);
       expect(existsSync(join(markerDirectory(fx.repo), `active-${waiterShell}`))).toBe(false);
     } finally {
       if (holderShell !== '') writeFileSync(join(markerDirectory(fx.repo), `child-release-${holderShell}`), 'release');
-      if (waiterShell !== '') writeFileSync(join(markerDirectory(fx.repo), `child-release-${waiterShell}`), 'release');
+      const startedWaiterShell = startedPids(fx)[1];
+      if (startedWaiterShell) writeFileSync(join(markerDirectory(fx.repo), `child-release-${startedWaiterShell}`), 'release');
       releaseAllRuns(fx);
       if (childPid > 0 && pidAlive(childPid)) {
         try { process.kill(childPid, 'SIGKILL'); } catch { /* process exited between the check and signal */ }
@@ -867,6 +913,7 @@ describe('PIP-009: test-command turns', () => {
   }, TEST_TIMEOUT_MS);
 
   it('PIP-009/S25 Where a turn is kept, and how a person frees one', async () => {
+    const timeLeft = testTimeLeft(TEST_TIMEOUT_MS);
     const fx = fixture((dir) => gatedCommand(dir));
     const ticketTree = addWorktree(fx, 'TASK-101', 'TASK-101');
     const holderTree = addWorktree(fx, 'TASK-103', 'TASK-103');
@@ -875,18 +922,18 @@ describe('PIP-009: test-command turns', () => {
     const holder = startSpec(fx, holderTree, 'check-report', 'implementer', 'TASK-103', '--report-file', holderReport);
     let waiter: Running | null = null;
     try {
-      await waitForStarted(fx, 1, holder, 'holder did not start');
+      await waitForStarted(fx, 1, holder, 'holder did not start', timeLeft());
       const holderTestPid = startedPids(fx)[0] ?? '';
       const record = join(fx.repo, '.git', 'spec-test-runs', String(holder.child.pid));
       expect(existsSync(record)).toBe(true);
 
       const waitingRun = startSpecWithEnv(fx, ticketTree, { [POLL_INTERVAL_ENV]: '10' }, 'test');
       waiter = waitingRun;
-      await waitForOutput(waitingRun, 'waiting for a test run to finish', 'worktree did not wait');
-      const notice = waitingRun.stderr;
-      expect(notice).toContain(`''spec check-report'' on TASK-103 (pid ${holder.child.pid})`);
+      const notice = `spec test: waiting for a test run to finish: ''spec check-report'' on TASK-103 (pid ${holder.child.pid})\n`;
+      const hint = `spec test: each turn is a file in ${turnDirectory(fx.repo)}; remove one whose process is not a spec run to free its turn\n`;
+      await waitForOutput(waitingRun, notice + hint, 'worktree did not print the waiting notice followed by the turn-file hint', timeLeft());
       rmSync(record);
-      await waitForStarted(fx, 2, waitingRun, 'waiter did not take the removed turn at its next look');
+      await waitForStarted(fx, 2, waitingRun, 'waiter did not take the removed turn at its next look', timeLeft());
       expect(startedPids(fx)).toHaveLength(2);
       expect(waitingLines(waitingRun.stderr)).toHaveLength(1);
       const waiterTestPid = startedPids(fx)[1] ?? '';
@@ -898,8 +945,6 @@ describe('PIP-009: test-command turns', () => {
       expect(holderResult.code).toBe(0);
       expect(holderResult.stdout).toBe('report ok\n');
       expect(waitingLines(waiter.stderr)).toHaveLength(1);
-      const canonicalTurnDirectory = turnDirectory(fx.repo);
-      expect(notice).toContain(`spec test: each turn is a file in ${canonicalTurnDirectory}; remove one whose process is not a spec run to free its turn`);
     } finally {
       releaseAllRuns(fx);
       await Promise.allSettled([holder.done, ...(waiter ? [waiter.done] : [])]);
@@ -913,7 +958,7 @@ describe('PIP-009: test-command turns', () => {
     utimesSync(reusedPidRecord, oldTime, oldTime);
     const afterRestartRun = startSpec(fx, fx.repo, 'test');
     try {
-      await waitForStarted(fx, 1, afterRestartRun, 'pre-restart record prevented a new test command');
+      await waitForStarted(fx, 1, afterRestartRun, 'pre-restart record prevented a new test command', timeLeft());
       expect(afterRestartRun.stderr).not.toContain('waiting for a test run to finish');
       releaseRun(fx, startedPids(fx)[0] ?? '');
       expect((await afterRestartRun.done).code).toBe(0);
@@ -925,17 +970,19 @@ describe('PIP-009: test-command turns', () => {
   }, TEST_TIMEOUT_MS);
 
   it('PIP-009/S25 A waiter restores a turn folder removed while it waits', async () => {
+    const timeLeft = testTimeLeft(TEST_TIMEOUT_MS);
     const fx = fixture((dir) => gatedCommand(dir));
     const holder = startSpec(fx, fx.repo, 'test');
     let waiter: Running | null = null;
     try {
-      await waitForStarted(fx, 1, holder, 'turn-folder-removal holder did not start');
+      await waitForStarted(fx, 1, holder, 'turn-folder-removal holder did not start', timeLeft());
       const holderPid = startedPids(fx)[0] ?? '';
       const waitingRun = startSpecWithEnv(fx, fx.repo, { [POLL_INTERVAL_ENV]: '10' }, 'test');
       waiter = waitingRun;
-      await waitForOutput(waitingRun, 'waiting for a test run to finish', 'waiter did not wait before the turn folder was removed');
+      const notice = `spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${holder.child.pid})\n`;
+      await waitForOutput(waitingRun, notice, 'waiter did not wait before the turn folder was removed', timeLeft());
       rmSync(turnDirectory(fx.repo), { recursive: true, force: true });
-      await waitForStarted(fx, 2, waitingRun, 'waiter did not take a turn after the folder was removed');
+      await waitForStarted(fx, 2, waitingRun, 'waiter did not take a turn after the folder was removed', timeLeft());
       expect(existsSync(turnDirectory(fx.repo))).toBe(true);
       expect(turnRecordPids(fx.repo)).toContain(String(waitingRun.child.pid));
       expect(waitingRun.stderr).not.toContain('no turn can be kept');
@@ -989,6 +1036,7 @@ describe('PIP-009: test-command turns', () => {
   }, TEST_TIMEOUT_MS);
 
   it('PIP-009/S27 A run inside a holder\'s test command does not wait for its own parent', async () => {
+    const timeLeft = testTimeLeft(LONG_TEST_TIMEOUT_MS);
     const otherFx = fixture((dir) => gatedCommand(dir));
     const fx = fixture((dir) => nestedRepositoryCommand(dir, otherFx.repo));
     await startImplementer(fx, fx.repo);
@@ -997,10 +1045,9 @@ describe('PIP-009: test-command turns', () => {
     let otherHolder: Running | null = null;
     try {
       const parentStarted = join(fx.repo, 'parent-started');
-      await waitFor(() => existsSync(parentStarted), 'holder test command did not start');
+      await waitForRunCondition(holder, () => existsSync(parentStarted), 'holder test command did not start', timeLeft());
       const sameDone = join(fx.repo, 'same-done');
-      await waitFor(() => existsSync(sameDone) || holder.child.exitCode !== null, 'same-repository nested test did not finish');
-      expect(existsSync(sameDone)).toBe(true);
+      await waitForRunCondition(holder, () => existsSync(sameDone), 'same-repository nested test did not finish', timeLeft());
       const parentValue = JSON.stringify({ pid: holder.child.pid, repository: realpathSync(join(fx.repo, '.git')) });
       expect(readFileSync(join(fx.repo, 'parent-env'), 'utf8')).toBe(parentValue);
       expect(readFileSync(join(fx.repo, 'parent-child-env'), 'utf8')).toBe(parentValue);
@@ -1012,27 +1059,31 @@ describe('PIP-009: test-command turns', () => {
 
       const secondRepositoryHolder = startSpec(otherFx, otherFx.repo, 'test');
       otherHolder = secondRepositoryHolder;
-      await waitForStarted(otherFx, 1, secondRepositoryHolder, 'second-repository holder did not start');
+      await waitForStarted(otherFx, 1, secondRepositoryHolder, 'second-repository holder did not start', timeLeft());
       writeFileSync(join(fx.repo, 'allow-other'), 'go');
       const foreignStderr = join(otherFx.repo, 'nested-stderr');
-      await waitFor(() => (existsSync(foreignStderr) && readFileSync(foreignStderr, 'utf8').includes('waiting for a test run to finish')) || startedPids(otherFx).length > 1, 'second-repository nested run did not resolve its own turn');
-      expect(readFileSync(foreignStderr, 'utf8')).toContain(`spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${secondRepositoryHolder.child.pid})`);
+      const notice = `spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${secondRepositoryHolder.child.pid})\n`;
+      await waitForRunCondition(holder, () => {
+        expect(startedPids(otherFx), 'nested run started before the second-repository holder released its turn').toHaveLength(1);
+        return existsSync(foreignStderr) && readFileSync(foreignStderr, 'utf8').includes(notice);
+      }, 'second-repository nested run did not announce its wait for its own turn', timeLeft());
       expect(startedPids(otherFx)).toHaveLength(1);
       expect(turnRecordPids(otherFx.repo)).toEqual([String(secondRepositoryHolder.child.pid)]);
       releaseRun(otherFx, startedPids(otherFx)[0] ?? '');
       const nestedStatus = join(otherFx.repo, 'nested-status');
-      await waitFor(() => startedPids(otherFx).length >= 2 || existsSync(nestedStatus), 'nested second-repository test command did not start after its holder ended');
-      expect(startedPids(otherFx), `nested run stderr: ${readFileSync(foreignStderr, 'utf8')}; stdout: ${readFileSync(join(otherFx.repo, 'nested-stdout'), 'utf8')}; status: ${existsSync(nestedStatus) ? readFileSync(nestedStatus, 'utf8') : '<still running>'}`).toHaveLength(2);
+      const readNestedStatus = () => existsSync(nestedStatus) ? readFileSync(nestedStatus, 'utf8') : '';
+      await waitForRunCondition(holder, () => startedPids(otherFx).length >= 2 || readNestedStatus() !== '', 'nested second-repository test command did not start after its holder ended', timeLeft());
+      expect(startedPids(otherFx), `nested run stderr: ${readFileSync(foreignStderr, 'utf8')}; stdout: ${readFileSync(join(otherFx.repo, 'nested-stdout'), 'utf8')}; status: ${readNestedStatus() || '<still running>'}`).toHaveLength(2);
       const nestedRecords = turnRecordPids(otherFx.repo);
       expect(nestedRecords).toHaveLength(1);
       expect(nestedRecords[0]).not.toBe(String(secondRepositoryHolder.child.pid));
       const nestedTestPid = startedPids(otherFx)[1] ?? '';
       expect(readFileSync(join(markerDirectory(otherFx.repo), `env-${nestedTestPid}`), 'utf8')).toBe(JSON.stringify({ pid: Number(nestedRecords[0]), repository: realpathSync(join(otherFx.repo, '.git')) }));
       releaseRun(otherFx, nestedTestPid);
-      expect((await secondRepositoryHolder.done).code).toBe(0);
-      await waitFor(() => existsSync(nestedStatus), 'nested second-repository CLI did not finish after its test command ended');
-      expect(readFileSync(nestedStatus, 'utf8')).toBe('0');
-      const out = await holder.done;
+      expect((await waitForExit(secondRepositoryHolder, 'second-repository holder did not exit after release', timeLeft())).code).toBe(0);
+      await waitForRunCondition(holder, () => readNestedStatus() !== '', 'nested second-repository CLI did not finish after its test command ended', timeLeft());
+      expect(readNestedStatus()).toBe('0');
+      const out = await waitForExit(holder, 'outer check-report did not exit after its nested runs finished', timeLeft());
       const details = `outer stdout: ${out.stdout}; outer stderr: ${out.stderr}; second-repository stderr: ${readFileSync(foreignStderr, 'utf8')}`;
       expect(out.code, details).toBe(0);
       expect(out.stdout, details).toBe('report ok\n');
@@ -1047,7 +1098,7 @@ describe('PIP-009: test-command turns', () => {
       resetRuns(otherFx);
     }
 
-    const deadProcess = trackChild(spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' }));
+    const deadProcess = trackChild(spawn(process.execPath, ['-e', 'process.exit(0)'], { env: testGitEnv(), stdio: 'ignore' }));
     const deadPid = deadProcess.pid ?? 0;
     expect(deadPid).toBeGreaterThan(0);
     await new Promise<void>((resolve) => { deadProcess.once('close', () => { resolve(); }); });
@@ -1063,22 +1114,25 @@ describe('PIP-009: test-command turns', () => {
       let foreignHolder: Running | null = null;
       let waiter: Running | null = null;
       try {
-        await waitForStarted(markerFx, 1, localHolder, `${testCase.name} marker holder did not start`);
+        await waitForStarted(markerFx, 1, localHolder, `${testCase.name} marker holder did not start`, timeLeft());
         let marker = testCase.marker;
         if (testCase.foreign) {
           const runningForeignHolder = startSpec(otherFx, otherFx.repo, 'test');
           foreignHolder = runningForeignHolder;
-          await waitForStarted(otherFx, 1, runningForeignHolder, 'other-repository marker holder did not start');
+          await waitForStarted(otherFx, 1, runningForeignHolder, 'other-repository marker holder did not start', timeLeft());
           marker = JSON.stringify({ pid: runningForeignHolder.child.pid, repository: realpathSync(join(otherFx.repo, '.git')) });
         }
         const launched = startSpecWithEnv(markerFx, markerFx.repo, { ...quickWaitEnv, SPEC_TEST_RUN_PARENT: marker }, 'test');
         waiter = launched;
-        await waitFor(() => waitingLines(launched.stderr).length > 0 || startedPids(markerFx).length > 1 || launched.child.exitCode !== null, `${testCase.name} parent marker was not rejected`);
-        expect(launched.stderr).toContain(`''spec test'' in the main checkout (pid ${localHolder.child.pid})`);
+        const notice = `spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${localHolder.child.pid})\n`;
+        await waitForRunCondition(launched, () => {
+          expect(startedPids(markerFx), `${testCase.name} marker let the run skip its turn`).toHaveLength(1);
+          return launched.stderr.includes(notice);
+        }, `${testCase.name} parent marker was not rejected`, timeLeft());
         expect(startedPids(markerFx)).toHaveLength(1);
         if (foreignHolder) expect(startedPids(otherFx)).toHaveLength(1);
         releaseRun(markerFx, startedPids(markerFx)[0] ?? '');
-        await waitForStarted(markerFx, 2, launched, `${testCase.name} marker run did not take its own turn`);
+        await waitForStarted(markerFx, 2, launched, `${testCase.name} marker run did not take its own turn`, timeLeft());
         releaseRun(markerFx, startedPids(markerFx)[1] ?? '');
         expect((await Promise.all([localHolder.done, launched.done])).every((result) => result.code === 0)).toBe(true);
       } finally {
@@ -1103,9 +1157,10 @@ describe('PIP-009: test-command turns', () => {
 
     const out = await startSpec(fx, fx.repo, 'test').done;
     const lines = out.stderr.split('\n').filter(Boolean);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(`spec test: no turn can be kept in ${folder}: `);
-    expect(lines[0]?.endsWith('; running without one')).toBe(true);
+    expect(lines).toHaveLength(2);
+    const notice = lines.find((line) => line.startsWith(`spec test: no turn can be kept in ${folder}: `));
+    expect(notice).toMatch(/; running without one$/);
+    expect(lines.filter((line) => /^ran \d+(?:\.\d{0,2}[1-9])?s of a 600s limit$/.test(line))).toHaveLength(1);
     expect(out.stderr).not.toContain('internal error');
     expect(out.stderr).not.toContain(' at ');
     expect(out.code).toBe(control.code);
@@ -1122,7 +1177,7 @@ describe('PIP-009: test-command turns', () => {
     const dummy = trackChild(spawn(process.execPath, [
       '-e',
       `require("node:fs").writeFileSync(${JSON.stringify(ready)}, "ready"); setInterval(() => {}, 1000)`,
-    ], { stdio: 'ignore' }));
+    ], { env: testGitEnv(), stdio: 'ignore' }));
     const dummyPid = dummy.pid ?? 0;
     let waiter: Running | null = null;
     try {
@@ -1166,26 +1221,34 @@ describe('PIP-009: test-command turns', () => {
     }
   }, TEST_TIMEOUT_MS);
 
-  it('PIP-009/S29 A lower time limit gives no results', async () => {
-    const fx = fixture((dir) => `touch ${quote(join(dir, 'lower-time-limit-command-started'))}; sleep 3; cp passing.json "{report}"`);
-    const out = await startSpecWithEnv(fx, fx.repo, { [RUN_TIMEOUT_ENV]: '1000' }, 'test').done;
-    expect(existsSync(join(fx.repo, 'lower-time-limit-command-started'))).toBe(true);
+  it('PIP-009/S29 The settings can only lower a limit or interval (timeout)', async () => {
+    const runner = 'const fs = require("node:fs"); fs.appendFileSync("lower-time-limit-command-started", "ready\\n");'
+      + 'setTimeout(() => fs.copyFileSync("passing.json", process.argv[1]), 3000);';
+    const fx = fixture(() => 'exec ' + quote(process.execPath) + ' -e ' + quote(runner) + ' "{report}"');
+    const starts = join(fx.repo, 'lower-time-limit-command-started');
+    const out = await startSpecWithEnv(fx, fx.repo, { [RUN_TIMEOUT_ENV]: '1234' }, 'test').done;
+    expect(readFileSync(starts, 'utf8')).toBe('ready\nready\n');
     expect(out.code).toBe(1);
-    expect(out.stderr).toMatch(/^spec test: /);
+    expect(out.stderr.trimEnd().split('\n')).toContain('spec test: the test command timed out after 2s');
+    expect(out.stderr.match(/timed out after 2s; retrying once/g)).toHaveLength(1);
     expect(out.stdout).not.toContain('PASS PRV-001/S1 Streams tokens');
+
+    const json = await startSpecWithEnv(fx, fx.repo, { [RUN_TIMEOUT_ENV]: '1234' }, 'test', '--format', 'json').done;
+    expect(json.code).toBe(1);
+    expect(JSON.parse(json.stdout)).toMatchObject({ error: 'the test command timed out after 2s', tests: [], limitSeconds: 1.234 });
+    expect(readFileSync(starts, 'utf8')).toBe('ready\nready\nready\nready\n');
   }, TEST_TIMEOUT_MS);
 
-  it.each(['700000', '600000', '0', '-5', '1.5', '1e3', '0x10', ' 7 ', 'abc', ''] as const)('PIP-009/S29 A setting that is not a lower plain decimal value is ignored (%s)', async (value) => {
-    const commandDuration = value === '1e3' ? '1.2' : value === '0x10' || value === ' 7 ' ? '0.1' : null;
-    const fx = fixture((dir) => `touch ${quote(join(dir, 'ignored-setting-command-started'))}; ${commandDuration === null ? '' : `sleep ${commandDuration}; `}cp passing.json "{report}"`);
+  it.each(['700000', '600000', '0', '-5', '1.5', '1e3', '0x10', ' 7 ', 'abc', ''] as const)('PIP-009/S29 The settings can only lower a limit or interval (ignored value %s)', async (value) => {
+    const fx = fixture((dir) => `printf '%s' "$SPEC_TEST_TIMEOUT_MS" > ${quote(join(dir, 'ignored-setting-command-started'))}; cp passing.json "{report}"`);
     const out = await startSpecWithEnv(fx, fx.repo, { [RUN_TIMEOUT_ENV]: value }, 'test').done;
     expect(out.code, `SPEC_TEST_RUN_TIMEOUT_MS=${JSON.stringify(value)} stderr: ${out.stderr}`).toBe(0);
-    expect(existsSync(join(fx.repo, 'ignored-setting-command-started'))).toBe(true);
+    expect(readFileSync(join(fx.repo, 'ignored-setting-command-started'), 'utf8')).toBe('600000');
     expect(out.stdout).toContain('PASS PRV-001/S1 Streams tokens');
     expect(out.stderr).not.toContain('timed out');
   }, TEST_TIMEOUT_MS);
 
-  it('PIP-009/S29 One-millisecond intervals do not skip a wait', async () => {
+  it('PIP-009/S29 The settings can only lower a limit or interval (one-millisecond intervals)', async () => {
     const fx = fixture((dir) => gatedCommand(dir));
     const holder = startSpec(fx, fx.repo, 'test');
     let waiter: Running | null = null;

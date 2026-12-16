@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { REPO, gitFixture, tempDir, trackChild } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const ID = 'TASK-101';
 const TSX = join(REPO, 'node_modules/.bin/tsx');
@@ -74,7 +75,7 @@ function repo(prefix: string) {
   /** `spec worktree add` as its own process. */
   const start = (): Promise<Result> =>
     new Promise((resolve) => {
-      const child = trackChild(spawn(TSX, [MAIN, 'worktree', 'add', ID, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
+      const child = trackChild(spawn(TSX, [MAIN, 'worktree', 'add', ID, '--root', join(fx.repo, 'spec')], { env: testGitEnv(), cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));

@@ -21,7 +21,7 @@ But without format.Config.generated, merging "TASK-113" fails with workspace.Mer
 Given format.Config.generated names "src/generated/**", only "src/generated/assets.ts" conflicts, and format.GeneratedConfig.command prints "build a", "build b", "build c", "build d" and exits 1
 When "spec merge TASK-113" runs through workspace.Merge
 Then merging "TASK-113" fails with workspace.GeneratedRebuildFails, stdout "TASK-113: not merged, the generated files do not rebuild: build b | build c | build d" (R3)
-And "main" is where it was before, with no merge in progress, and the tests did not run (INV-002)
+And the candidate is discarded, "main" never moves, no merge is in progress, and the tests did not run (INV-002, R3)
 
 ### S3: The sync at a stage's start rebuilds them too
 Given format.Config.generated is {"globs": ["src/generated/**"], "command": "npm run build --silent"}, and "ticket/TASK-101" and "main" both changed "templates/reviewer.md" and "src/generated/assets.ts", and only "src/generated/assets.ts" conflicts
@@ -67,12 +67,12 @@ But when the stash was made by an earlier version and also holds ".spec/bin/spec
 ## Rules
 - R1: A file that format.GeneratedConfig.globs matches is generated, as the spec's own generated files are (WSP-006/R2, PIP-002/R6), whether or not format.GeneratedConfig.command is set: a conflict in it takes the side being merged in, the ticket's branch in a merge and the base branch in a sync, and never needs a person. Without format.Config.generated such a conflict needs a person, as any other does
 - R2: When such a file conflicted and format.GeneratedConfig.command is set, the command runs once in the project root, after the spec's own files are rebuilt and before lint and the tests, and the merge commit or the sync commit holds what it wrote to the files the globs match. When none of them conflicted, or no command is set, nothing runs and the side taken stands
-- R3: A command that exits non-zero undoes the merge or the sync: a merge is refused with workspace.GeneratedRebuildFails, and a start with pipeline.StageRefused, "syncing ticket/<ID> with <base>: the generated files do not rebuild: <its last three lines of output, joined by " | ">", leaving the branch and the ticket as they were
+- R3: A command that exits non-zero discards the merge candidate without moving the base branch and refuses with workspace.GeneratedRebuildFails. In a sync it aborts the sync and refuses the start with pipeline.StageRefused, "syncing ticket/<ID> with <base>: the generated files do not rebuild: <its last three lines of output, joined by " | ">", leaving the branch and the ticket as they were
 - R4: An old config's `generatedGlobs` is read as more format.GeneratedConfig.globs without a command (FMT-002/R9): a conflict in its paths takes one side as R1 says, and the command runs only when a file the `generated` globs match conflicted
 - R5: When a blocked stage's changes are stashed (PIP-008/R9), the stash leaves out every file a generated glob matches, an old `generatedGlobs` among them, and every file under `.spec/bin/`, tracked or new, and those files are put back as the branch's HEAD has them, so nothing is left uncommitted. The stash keeps everything else, new files included
 - R6: When the stage's stash is applied at its next start (PIP-002/R4), a file in it that a generated glob matches or that is under `.spec/bin/`, in a stash made by an earlier version, is put back as the branch has it and never conflicts. Then, when format.GeneratedConfig.command is set, it runs once in the project root, and its output stays uncommitted with the rest of the stage's work. A command that exits non-zero refuses nothing: the generated files are put back as the branch has them, the restored files stay, the stash is dropped, the start succeeds, and stderr is "<ID>: the generated files do not rebuild after the stash: <its last three lines of output, joined by " | ">; they are as ticket/<ID> has them". When no stash was applied, or no command is set, nothing runs
 
 ## Out of scope
-- Which other conflicts need a person, and how a refused merge is undone (WSP-006)
+- Which other conflicts need a person and what a refused merge leaves untouched (WSP-006)
 - When the sync runs and how a sync conflict blocks a ticket (PIP-002)
 - When a stage is stashed and restored, and how a stash that does not apply blocks the ticket (PIP-008, PIP-002)

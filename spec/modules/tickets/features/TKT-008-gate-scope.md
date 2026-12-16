@@ -91,12 +91,19 @@ And "PROP-903" touches only "settings.ApiKey"
 When the developer runs `spec gate PROP-903` through tickets.Gate
 Then tickets.GateResult.blockers holds no "scope_gap" (R5)
 
+### S15: A moved scenario in a ticket is refused with its replacement
+Given active feature "FMT-006" has "retired: [S2]" and format.Feature.moved maps "S2" to "FMT-016/S1"
+And "TASK-938" touches "FMT-006/S2"
+When the developer runs `spec gate TASK-938` through tickets.Gate
+Then tickets.GateResult.blockers is exactly one tickets.GateBlocker: kind "removed", id "FMT-006/S2", text "FMT-006/S2 is removed; use FMT-016/S1" (R2, R6)
+
 ## Rules
 - R1: Every ID in touches and violates names a unit of the spec; one that does not is refused, with the closest ID when one is near enough to be a typo
 - R2: A removed unit is history and is refused, naming what superseded it when anything did; a deprecated unit is still served, so work on it may start
 - R3: A unit whose module is removed is refused, once per module, whatever its own status
 - R4: Work never builds on a draft: a drafted unit in scope is refused, as is any draft that a feature in scope names in its links, directly or through the types those contracts use; a scenario, rule or member is reported as its feature or contract
 - R5: Every active feature that writes or emits a contract in touches or changed must itself be in scope; a contract and its members match each other
+- R6: A retired scenario or rule with a `moved:` entry is refused as removed, with its replacement named from that map
 
 ## Out of scope
 - Questions on the units in scope (TKT-007) and dependencies (TKT-009)

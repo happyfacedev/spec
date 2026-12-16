@@ -68,6 +68,14 @@ When the developer runs "spec build" through graph.Build
 Then graph.Graph and graph.Index are written, and the command exits 0
 But "spec lint" on the same spec still exits 1
 
+### S8: An unresolved YAML alias stops the build
+Given the "chat-mini" fixture spec has just been built
+And line 5 of "modules/settings/features/SET-002-manage-api-keys.md" is replaced with "status: *nope", with no anchor named "nope"
+When the developer runs "spec build" through graph.Build
+Then the build fails with graph.SpecDoesNotParse, and neither graph.Graph nor graph.Index is written (R1)
+And the first line of stderr is "build stopped: the spec does not parse", followed by an "L001" error for "modules/settings/features/SET-002-manage-api-keys.md" line 5 whose message starts with "invalid YAML: Unresolved alias"
+And stdout is empty and the command exits 1
+
 ## Rules
 - R1: A build that cannot parse the spec writes nothing, and exits 1.
 - R2: Each generated file is written only when its content differs from what is on disk.

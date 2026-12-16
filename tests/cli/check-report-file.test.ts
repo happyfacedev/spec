@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { REPO, gitFixture, report } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -100,7 +101,7 @@ function spawnEntry(entry: string[], fx: Fx, input: string | null, argv: string[
   delete env.CLAUDE_PROJECT_DIR;
   delete env.SPEC_CLI_DELEGATED;
   delete env.SPEC_PLUGIN_VERSION;
-  const child = spawn(process.execPath, [...entry, ...argv, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [...entry, ...argv, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, env: testGitEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
   const started = Date.now();
   let stdout = '';
   let stderr = '';
@@ -125,6 +126,91 @@ function spawnEntry(entry: string[], fx: Fx, input: string | null, argv: string[
     });
   });
 }
+
+it('PIP-004/S30 A bug or task review cannot ask for a spec change', async () => {
+  const advice = 'a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal';
+  for (const [id, prior] of [['BUG-301', ['tester', 'implementer']], ['TASK-101', ['implementer']]] as const) {
+    const fx = gitFixture('spec-review-spec-mark', {
+      setup(dir) {
+        const path = join(dir, 'tickets', `${id}.md`);
+        const history = prior.map((role) => `  - { at: "2026-10-27T10:00:00Z", role: ${role}, result: done, summary: Finished, verdict: null, assumed: [] }`);
+        writeFileSync(path, readFileSync(path, 'utf8').replace('history: []', `history:\n${history.join('\n')}`));
+      },
+    });
+    made.push(fx);
+    const started = await fx.spec('', 'ticket', 'start', id, 'reviewer');
+    expect(started.code, started.stderr).toBe(0);
+    expect(fx.ticket(id)?.history).toHaveLength(prior.length);
+    const submission = (verdict: string, text: string, mark = '') => report([
+      'role: reviewer', `ticket: ${id}`, 'result: done', 'summary: Review complete', `verdict: ${verdict}`,
+      'findings:',
+      '  - { cites: [PRV-002/S3], text: "Follow-up: tidy the retry log wording.", class: C9 }',
+      `  - { cites: [PRV-002/S3], text: "${text}", class: C9${mark} }`,
+    ].join('\n'));
+    const marked = submission('changes', 'The retry policy needs a scenario for this case.', ', spec: true');
+    const check = (stdin: string, ...args: string[]) => fx.spec(stdin, 'check-report', 'reviewer', id, '--format', 'json', ...args);
+    const filename = putFile(fx, '.git/spec-review.yml', marked);
+
+    for (const [stdin, args] of [[marked, []], ['', ['--report-file', filename]]] as const) {
+      const out = await check(stdin, ...args);
+      expect.soft(out.code, id).toBe(1);
+      expect.soft(JSON.parse(out.stdout), id).toMatchObject({ ok: false, problems: expect.arrayContaining([advice]) as unknown });
+    }
+    for (const verdict of ['changes', 'approve']) {
+      const out = await check(submission(verdict, 'Follow-up: file a proposal for a retry policy scenario.', ', spec: true'));
+      expect.soft(out.code, `${id} ${verdict}`).toBe(1);
+      expect.soft(JSON.parse(out.stdout), `${id} ${verdict}`).toMatchObject({ ok: false, problems: expect.arrayContaining([advice]) as unknown });
+    }
+    for (const mark of ['', ', spec: false']) {
+      const out = await check(submission('changes', 'Correct the retry path.', mark));
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+      expect(JSON.parse(out.stdout)).toMatchObject({ ok: true, problems: [] });
+    }
+    const advanced = await fx.spec(marked, 'ticket', 'advance', id, '--report', '-', '--format', 'json');
+    expect.soft(advanced.code, id).toBe(1);
+    expect.soft(JSON.parse(advanced.stdout), id).toMatchObject({ problems: expect.arrayContaining([advice]) as unknown });
+    const recorded = fx.ticket(id)?.history.filter((record) => record.role === 'reviewer');
+    expect.soft(recorded, id).toBeDefined();
+    for (const record of recorded ?? []) {
+      expect.soft(record.verdict, id).toBeNull();
+      expect.soft(record.findings ?? [], id).toEqual([]);
+    }
+  }
+}, 120_000);
+
+it('PIP-004/S31 A blocked review sets no verdict and no findings', async () => {
+  const problem = 'a blocked review sets no verdict and no findings: the stage did not finish, so nothing is judged; drop them, or report done with a verdict';
+  const finding = '  - { cites: [PRV-002/S3], text: "The retry path needs work.", class: C9 }';
+  for (const [role, prior] of [['reviewer', ['spec-writer', 'spec-review', 'tester', 'implementer']], ['spec-review', ['spec-writer']]] as const) {
+    const fx = gitFixture('blocked-review-verdict', {
+      setup(dir) {
+        const path = join(dir, 'tickets', 'PROP-201.md');
+        const history = prior.map((r) => `  - { at: "2026-10-27T10:00:00Z", role: ${r}, result: done, summary: Finished, verdict: ${r === 'spec-review' ? 'approve' : 'null'}, assumed: [] }`);
+        writeFileSync(path, readFileSync(path, 'utf8').replace('history: []', `history:\n${history.join('\n')}`));
+      },
+    });
+    made.push(fx);
+    const started = await fx.spec('', 'ticket', 'start', 'PROP-201', role);
+    expect(started.code, started.stderr).toBe(0);
+    const blocked = (extra: string) => report([
+      `role: ${role}`, 'ticket: PROP-201', 'result: blocked', 'summary: Cannot decide', 'blockers:',
+      '  - { text: "Which retry policy applies?", cites: [PRV-002/S3] }', extra,
+    ].join('\n'));
+    const check = (stdin: string) => fx.spec(stdin, 'check-report', role, 'PROP-201', '--format', 'json');
+    for (const extra of ['verdict: changes\nfindings:\n' + finding, 'verdict: approve', 'findings:\n' + finding]) {
+      const out = await check(blocked(extra));
+      expect.soft(out.code, `${role} ${extra}`).toBe(1);
+      expect.soft(JSON.parse(out.stdout), `${role} ${extra}`).toMatchObject({ ok: false, problems: [problem] });
+    }
+    const plain = await check(blocked('verdict: null'));
+    expect(plain.code, plain.stdout + plain.stderr).toBe(0);
+    expect(JSON.parse(plain.stdout)).toMatchObject({ ok: true, problems: [] });
+    const advanced = await fx.spec(blocked('verdict: approve'), 'ticket', 'advance', 'PROP-201', '--report', '-', '--format', 'json');
+    expect(advanced.code).toBe(1);
+    expect(JSON.parse(advanced.stdout)).toMatchObject({ problems: [problem] });
+    expect(fx.ticket('PROP-201')?.history).toHaveLength(prior.length);
+  }
+}, 120_000);
 
 describe('PIP-004 check-report --report-file', () => {
   it('PIP-004/S24 A report in a file is checked as one on stdin', async () => {

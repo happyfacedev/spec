@@ -1,19 +1,19 @@
+import { maskProseCites } from '../citations';
 import { type Finding, finding } from '../findings';
 import { INDEX_PATH, renderIndex } from '../index-md';
 import { RESERVED_PREFIXES, classifyId, closestId, compareStrings, contractModule, idsInText, refsMatch } from '../ids';
 import { CONTRACT_LINKS, type ContractLink, type Feature, LINK_TARGET_KINDS, type OwnedQuestion, type Spec, type TicketSet, type TypeExpr, type Unit } from '../model';
-import { stepCites } from '../parse/feature';
 import { parseConfig } from '../parse/tickets';
 import { isContractRef } from '../scope';
 import { FORMAT_VERSION, type Status, ticketTypeProblems } from '../schemas';
 import { lineCount, textOf } from '../source';
+import { absorptionEnd } from '../ticket-absorption';
 import { PRIMITIVES, checkType } from '../types';
 import { type UnitIndex, contractKindOf, isLive, sameKind, statusOf } from '../units';
 
 export interface RuleContext {
   readonly spec: Spec;
   readonly index: UnitIndex;
-  readonly tickets: TicketSet | null;
   readonly budgets: Readonly<Record<string, number>>;
 }
 
@@ -30,7 +30,7 @@ export function configRule({ spec }: RuleContext): Finding[] {
     return [finding('L001', 'config.json', 1, null, `config.json has no formatVersion; this spec CLI reads format ${FORMAT_VERSION}`, `migrate the spec to format ${FORMAT_VERSION} (docs/FORMAT.md, "From format 1"), then add "formatVersion": ${FORMAT_VERSION}`)];
   }
   if (v > FORMAT_VERSION) return [finding('L001', 'config.json', 1, null, `config.json is format ${v}, newer than this spec CLI (format ${FORMAT_VERSION})`, 'update the spec CLI')];
-  if (v < FORMAT_VERSION) return [finding('L001', 'config.json', 1, null, `config.json is format ${v}; this spec CLI reads format ${FORMAT_VERSION}`, `migrate the spec (docs/FORMAT.md), then set "formatVersion": ${FORMAT_VERSION}`)];
+  if (v < 2) return [finding('L001', 'config.json', 1, null, `config.json is format ${v}; this spec CLI reads format ${FORMAT_VERSION}`, `migrate the spec (docs/FORMAT.md), then set "formatVersion": ${FORMAT_VERSION}`)];
   return [];
 }
 
@@ -75,6 +75,8 @@ export function refResolves({ spec, index }: RuleContext): Finding[] {
   const known = [...index.byId.keys()];
   const external = new Set(spec.modules.filter((m) => m.external).map((m) => m.id));
   for (const l of index.links) {
+    const source = l.kind === 'superseded_by' ? index.byId.get(l.from) : undefined;
+    if (source?.type === 'scenario' || source?.type === 'rule') continue; // L038 checks moved targets.
     const target = index.byId.get(l.to);
     if (!target) {
       const near = closestId(l.to, known.filter((k) => classifyId(k) === classifyId(l.to)));
@@ -118,6 +120,20 @@ export function refResolves({ spec, index }: RuleContext): Finding[] {
   return out;
 }
 
+// ---------- L038 moved-unit ----------
+export function movedEntries({ spec, index }: RuleContext): Finding[] {
+  const out: Finding[] = [];
+  for (const f of spec.features) {
+    const retired = new Set(f.retired.map((r) => r.id));
+    for (const [no, ref] of f.moved) {
+      const kind = no.startsWith('S') ? 'scenario' : 'rule';
+      if (!retired.has(no)) out.push(finding('L038', f.file, ref.line, f.id, `moved[${no}]: ${no} is not listed in retired`, `add ${no} to retired, or remove moved[${no}]`));
+      if (index.byId.get(ref.id)?.type !== kind) out.push(finding('L038', f.file, ref.line, f.id, `moved[${no}]: ${ref.id} is not an existing ${kind} ID`, `map ${no} to an existing ${kind} ID`));
+    }
+  }
+  return out;
+}
+
 // ---------- L005 ref-active ----------
 export function refActive({ spec, index }: RuleContext): Finding[] {
   const out: Finding[] = [];
@@ -141,7 +157,7 @@ export function refActive({ spec, index }: RuleContext): Finding[] {
     if (!target) continue;
     const st = statusOf(target, index.byId);
     if (st === 'active' || (st === 'deprecated' && l.fromStatus !== 'active')) continue;
-    const sup = 'supersededBy' in target && target.supersededBy ? target.supersededBy.id : null;
+    const sup = target.supersededBy?.id;
     const fix = sup ? `point to ${sup} instead` : `point to the unit that replaces ${l.to}`;
     out.push(finding('L005', l.file, l.line, l.from, `${l.fromStatus} ${l.from} ${l.kind} ${l.to}, which is ${st}`, fix, st === 'deprecated' ? 'warning' : 'error'));
   }
@@ -169,7 +185,7 @@ function stepKeywordsCiting(f: Feature, ref: string): string[] {
     for (const st of s.steps) {
       if (st.keyword !== 'And' && st.keyword !== 'But') current = st.keyword;
       // Every step, not the scenario's cites: those keep only an ID's first mention.
-      if (stepCites(`${st.text}\n${st.attachment}`).some((id) => isContractRef(id) && refsMatch(id, ref))) out.push(current);
+      if (st.cites.some(({ id }) => isContractRef(id) && refsMatch(id, ref))) out.push(current);
     }
   }
   return out;
@@ -197,13 +213,22 @@ export function stepsMatchLinks({ spec }: RuleContext): Finding[] {
         out.push(finding('L008', f.file, c.line, c.scenario, `${c.scenario} cites ${c.id}, which is not in the frontmatter`, `add ${c.id} to writes or provides if the feature's code changes or implements it, or to observes if the scenario only sets it up or checks it; or remove it from the step`));
       }
     }
+    let mentioned: string[] | undefined;
+    // Raw mentions choose whether to give the positional fix for a literal-only example.
+    // They never satisfy the declared link.
+    const mentions = (ref: string) => {
+      mentioned ??= f.scenarios.flatMap((s) =>
+        s.steps.flatMap((st) => idsInText(`${st.text}\n${st.attachment}`).filter(isContractRef)),
+      );
+      return mentioned.some((id) => refsMatch(id, ref));
+    };
     for (const d of declared) {
-      if (!citedContracts.some((c) => refsMatch(c.id, d.id))) {
+      const place = PLACE[d.kind];
+      const citedAnywhere = citedContracts.some((c) => refsMatch(c.id, d.id));
+      if (!citedAnywhere && (!place || !mentions(d.id))) {
         out.push(finding('L008', f.file, d.line, f.id, `${d.id} is in ${d.kind} but no step cites it`, `write ${d.id} in the step that depends on it, or remove it from ${d.kind}`));
         continue;
       }
-      // The verb is checked against where the steps cite it (X114).
-      const place = PLACE[d.kind];
       if (place && !stepKeywordsCiting(f, d.id).some((k) => place.keywords.includes(k))) {
         out.push(finding('L008', f.file, d.line, f.id, `${f.id} ${d.kind} ${d.id}, but no ${place.keywords.join(' or ')} step cites it`, place.fix));
       }
@@ -353,19 +378,17 @@ export function proseRefs({ spec, index }: RuleContext): Finding[] {
   const prefixes = new Set(spec.modules.map((m) => m.prefix));
   const ours = (ref: string, k: string) => !['feature', 'scenario', 'rule'].includes(k) || prefixes.has(ref.split('-')[0] ?? '');
   const check = (id: string, file: string, line: number, raw: string) => {
-    // A quoted string is a literal value ("vendor.Cancelled"), and a heading defines a unit; neither
-    // is a pointer. Blanked, not cut, so line numbers hold.
-    const text = raw.replace(/"[^"\n]*"/g, (m) => ' '.repeat(m.length)).replace(/^#.*$/gm, '');
-    for (const ref of idsInText(text)) {
-      const k = classifyId(ref);
-      if (k === null || k === 'ticket' || !ours(ref, k) || linked.has(ref) || index.byId.has(ref)) continue;
-      const at = text.slice(0, text.indexOf(ref)).split('\n').length - 1;
-      out.push(finding('L026', file, line + at, id, `${id} mentions ${ref}, which does not exist`, 'correct the ID, or write the name without an ID', 'warning'));
-    }
+    const seen = new Set<string>();
+    maskProseCites(raw).split('\n').forEach((text, at) => {
+      for (const ref of idsInText(text)) {
+        const k = classifyId(ref);
+        if (k === null || k === 'ticket' || !ours(ref, k) || linked.has(ref) || index.byId.has(ref) || seen.has(ref)) continue;
+        seen.add(ref);
+        out.push(finding('L026', file, line + at, id, `${id} mentions ${ref}, which does not exist`, 'correct the ID, or write the name without an ID', 'warning'));
+      }
+    });
   };
-  // Frontmatter holds links, which L004 checks; blank it but keep its lines.
-  const body = (text: string) => text.replace(/^---\n[\s\S]*?\n---\n/, (fm) => '\n'.repeat(fm.split('\n').length - 1));
-  for (const u of [...spec.modules, ...spec.features, ...spec.decisions, ...spec.screens]) check(u.id, u.file, 1, body(u.text));
+  for (const u of [...spec.modules, ...spec.features, ...spec.decisions, ...spec.screens]) check(u.id, u.file, 1, u.text);
   for (const c of spec.contracts) check(c.id, c.file, c.line, c.text);
   for (const i of spec.invariants) check(i.id, i.file, i.line, i.text);
   return out;
@@ -528,8 +551,7 @@ export function memberDrafts({ spec }: RuleContext): Finding[] {
 }
 
 // ---------- L020 ticket-schema ----------
-export function ticketSchema({ tickets }: RuleContext): Finding[] {
-  if (!tickets) return [];
+export function ticketSchema(tickets: TicketSet): Finding[] {
   const out: Finding[] = [...tickets.findings];
   for (const t of tickets.tickets) {
     // Type-required fields are the gate's refusals; lint reports them so CI does not fail on a
@@ -544,29 +566,34 @@ export function ticketSchema({ tickets }: RuleContext): Finding[] {
   return out;
 }
 
-/** absorbed_into is on an absorbed ticket and only there, and names another ticket that is not absorbed (TKT-001/R12). */
+/** absorbed_into is on an absorbed ticket and only there, and its links do not form cycles (TKT-001/R12). */
 function absorbedProblems(tickets: TicketSet): Finding[] {
   const out: Finding[] = [];
   const byId = new Map(tickets.tickets.map((t) => [t.id, t]));
   for (const t of tickets.tickets) {
-    const into = t.data.absorbed_into;
+    const { absorbed_into: into, resolved_by: resolution } = t.data;
     const at = (message: string, fix: string, key: string): void => {
       out.push(finding('L020', t.file, t.lineOf([key]), t.id, message, fix, 'error'));
     };
     if (t.data.status !== 'absorbed') {
       if (into !== undefined) at('only an absorbed ticket has absorbed_into', 'remove absorbed_into', 'absorbed_into');
+      if (resolution !== undefined) at('only an absorbed ticket has resolved_by', 'remove resolved_by', 'resolved_by');
+      continue;
+    }
+    if (resolution !== undefined) {
+      if (into !== undefined) at('an absorbed ticket cannot have both absorbed_into and resolved_by', 'keep only one close reason', 'absorbed_into');
       continue;
     }
     if (into === undefined) {
-      at('an absorbed ticket names the ticket it went into', 'add absorbed_into', 'status');
+      at('an absorbed ticket needs absorbed_into or resolved_by', 'add absorbed_into or resolved_by', 'status');
       continue;
     }
     const target = byId.get(into);
     if (into === t.id) at('absorbed_into names the ticket itself', 'name the ticket it was combined into', 'absorbed_into');
     else if (!target) at(`absorbed_into ${into}, which is not a ticket`, 'name the ticket it was combined into', 'absorbed_into');
     else if (target.data.status === 'absorbed') {
-      const onward = target.data.absorbed_into;
-      at(`absorbed_into ${into}, which is itself absorbed${onward === undefined ? '' : ` into ${onward}`}`, onward === undefined ? 'name the ticket it was combined into' : `set absorbed_into to ${onward}`, 'absorbed_into');
+      const end = absorptionEnd(t.id, (id) => byId.get(id)?.data);
+      if (end.kind === 'cycle' && end.id === t.id) at('absorbed_into forms a cycle', 'break the cycle in absorbed_into', 'absorbed_into');
     }
   }
   return out;

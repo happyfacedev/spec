@@ -1,4 +1,4 @@
-// TKT-001 (S1..S8, S10, S12..S15) and LNT-014 (S1, S2, S4..S15): the ticket file's type rules and
+// TKT-001 (S1..S8, S10, S12..S15) and LNT-014 (S1, S2, S4..S15, S21): the ticket file's type rules and
 // the L020 findings about tickets, through the CLI on throwaway git copies of the lint base spec.
 // The unknown-key scenarios of both features are in ticket-unknown-keys.test.ts.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -256,6 +256,19 @@ describe('LNT-014: Report broken tickets (L020)', () => {
     const { findings } = await lintJson(fx);
     expect(findings).toContainEqual(expect.objectContaining({ rule: 'L020', severity: 'error', file: 'tracker/TASK-001.md', line: 1, id: 'TASK-001', message: 'ticket is missing required field title' }));
   });
+
+  it('LNT-014/S21 An unclosed flow sequence in a ticket\'s history', async () => {
+    const file = 'tickets/TASK-001.md';
+    const fx = base((d) => {
+      patch(d, file, (text) => text.replace('history: []', 'history:\n  - role: spec-writer\n    documents: [ALP-001/S1\n    result: done'));
+    });
+    const { code, findings } = await lintJson(fx);
+    const syntaxFindings = findings.filter((finding) => finding.message.startsWith('invalid YAML: Flow sequence in block collection'));
+    expect(syntaxFindings).toContainEqual(expect.objectContaining({
+      rule: 'L020', severity: 'error', file, line: 20, id: null, fix: 'fix the YAML syntax',
+    }));
+    expect(code).toBe(1);
+  });
 });
 
 /** An absorbed-ticket file: `absorbed_into` sits on line 6, straight after the status. */
@@ -267,9 +280,10 @@ describe('TKT-001/R12: absorbed tickets', () => {
     const fx = base((d) => {
       put(d, 'tickets/PROP-201.md', proposal('PROP-201', 'open', null));
       put(d, 'tickets/PROP-202.md', proposal('PROP-202', 'absorbed', 'PROP-201'));
+      put(d, 'tickets/PROP-203.md', proposal('PROP-203', 'absorbed', null).replace('stage: null', 'resolved_by: ADR-042\nstage: null'));
     });
     const { findings } = await lintJson(fx);
-    expect(findings.filter((f) => f.file === 'tickets/PROP-202.md')).toEqual([]);
+    expect(findings.filter((f) => /tickets\/PROP-20[23]\.md$/.test(f.file))).toEqual([]);
   });
 
   it('TKT-001/S28 absorbed_into that does not hold', async () => {
@@ -277,15 +291,20 @@ describe('TKT-001/R12: absorbed tickets', () => {
       put(d, 'tickets/PROP-201.md', proposal('PROP-201', 'open', null));
       put(d, 'tickets/PROP-203.md', proposal('PROP-203', 'absorbed', 'PROP-201'));
       put(d, 'tickets/PROP-204.md', proposal('PROP-204', 'absorbed', 'PROP-299'));
-      put(d, 'tickets/PROP-205.md', proposal('PROP-205', 'absorbed', 'PROP-203'));
+      put(d, 'tickets/PROP-205.md', proposal('PROP-205', 'absorbed', 'PROP-205'));
       put(d, 'tickets/PROP-206.md', proposal('PROP-206', 'open', 'PROP-201'));
       put(d, 'tickets/PROP-207.md', proposal('PROP-207', 'absorbed', null));
+      put(d, 'tickets/PROP-208.md', proposal('PROP-208', 'absorbed', 'PROP-209'));
+      put(d, 'tickets/PROP-209.md', proposal('PROP-209', 'absorbed', 'PROP-208'));
     });
     const { findings } = await lintJson(fx);
     const errors = (id: string) => findings.filter((f) => f.file === `tickets/${id}.md` && f.rule === 'L020' && f.severity === 'error');
     expect(errors('PROP-204')).toEqual([L020('tickets/PROP-204.md', 6, 'PROP-204', 'absorbed_into PROP-299, which is not a ticket', 'name the ticket it was combined into')]);
-    expect(errors('PROP-205')).toEqual([L020('tickets/PROP-205.md', 6, 'PROP-205', 'absorbed_into PROP-203, which is itself absorbed into PROP-201', 'set absorbed_into to PROP-201')]);
+    expect(errors('PROP-205')).toEqual([L020('tickets/PROP-205.md', 6, 'PROP-205', 'absorbed_into names the ticket itself', 'name the ticket it was combined into')]);
     expect(errors('PROP-206')).toEqual([L020('tickets/PROP-206.md', 6, 'PROP-206', 'only an absorbed ticket has absorbed_into', 'remove absorbed_into')]);
-    expect(errors('PROP-207')).toEqual([L020('tickets/PROP-207.md', 5, 'PROP-207', 'an absorbed ticket names the ticket it went into', 'add absorbed_into')]);
+    for (const id of ['PROP-208', 'PROP-209']) {
+      expect.soft(errors(id)).toContainEqual(L020(`tickets/${id}.md`, 6, id, 'absorbed_into forms a cycle', 'break the cycle in absorbed_into'));
+    }
+    expect(errors('PROP-207')).toEqual([L020('tickets/PROP-207.md', 5, 'PROP-207', 'an absorbed ticket needs absorbed_into or resolved_by', 'add absorbed_into or resolved_by')]);
   });
 });

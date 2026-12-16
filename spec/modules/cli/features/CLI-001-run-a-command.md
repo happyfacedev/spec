@@ -41,9 +41,10 @@ commands:
   upgrade [<repo>] [--from <dir>] [--force]  update the project's pinned .spec/bin CLI
   build                               write index.md and _generated/graph.json
   lint [--files <paths>] [--ci] [--base <ref>]  validate the spec and every ticket
-  show <ID>                           one unit as stored, plus its backlinks
+  show <ID>                           one unit as stored with backlinks, or a ticket summary
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  split <feature> <scenario or rule IDs...> --into <new feature title>  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
   check-report <role> <TICKET> [--report-file <path>] validate a finished stage (report on stdin or in the file)
@@ -57,9 +58,12 @@ commands:
   ticket advance <TICKET> [--report-file <path>|--report -] record a stage
   ticket answer <TICKET> <Q> <text>   answer one of a ticket's questions
   ticket combine <INTO> <FROM>...     fold open tickets into one; each FROM keeps its file, marked absorbed
-  ticket close <TICKET> --superseded-by <ID> retire a ticket another one made redundant; deletes nothing
+  ticket close <TICKET> (--superseded-by <ID> | --resolved-by <ADR-ID | commit>) retire a ticket without deleting work
+  ticket archive [--before <date>|--all-done] move closed tickets to the archive
+  migrate tickets [--write]           preview or apply the format-3 ticket migration
   worktree add|remove <TICKET>        a ticket's own git worktree; worktree list
-  merge <TICKET>...                   merge done tickets when tests and lint still pass
+  merge <TICKET>...                   merge done tickets when the merged result passes
+  merge --status                     show the running merge, if any
   bypass "<reason>" [--approved-by-person] | --status | --cancel create or inspect a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
@@ -72,7 +76,7 @@ options:
   --accept-edits       init: set personal .claude/settings.local.json permissions.defaultMode to acceptEdits
   --local              config set: save the delegation model in ignored config.local.json
   --force              config set: allow an unknown harness; upgrade: allow downgrades
-  --root <dir>         spec root (else SPEC_ROOT, launcher location, or nearest spec/config.json)
+  --root <dir>         spec, repository or worktree root (else SPEC_ROOT, launcher location, or nearest spec/config.json)
   --tickets <dir>      ticket store (else config.json tickets.dir)
   --format text|json   output format (default text)
   --harness <name>     delegation model key (else detected from the session)
@@ -82,6 +86,7 @@ options:
   --report-file <path> ticket advance, check-report: read a subagent final message from a file
   --report -           ticket advance: read a subagent final message from stdin
   --superseded-by <ID> ticket close: the ticket whose work made it redundant
+  --resolved-by <ADR-ID | commit> ticket close: the base-branch decision or commit that resolved it
   -h, --help           print the usage
   -v, --version        print the version
 ```
@@ -170,11 +175,23 @@ When the developer runs `spec check-report implementer TASK-101 --report-file <r
 Then cli.CommandResult returns without waiting for stdin to close and checks `<report>` (R4)
 And without `--report-file`, the same command reads the report from stdin (R4)
 
+### S17: An unknown ticket subcommand prints only ticket usage
+Given the CLI has a spec root
+When the developer runs `spec ticket show PROP-180` through cli.Run
+Then the command fails with cli.UnknownTicketCommand, with the first stderr line `unknown ticket command "show"; did you mean "spec show PROP-180"?` (R5)
+And after a blank line stderr prints the ticket usage below once and no top-level usage; stdout is empty and the exit code is 2:
+```text
+usage: spec ticket new < ticket.json | spec ticket start <TICKET> <role> | spec ticket advance <TICKET> [--report-file <path>|--report -] | spec ticket answer <TICKET> <Q> <answer> | spec ticket combine <INTO> <FROM>... | spec ticket close <TICKET> (--superseded-by <ID> | --resolved-by <ADR-ID | commit>)
+```
+And for `spec ticket strt PROP-180 reviewer --format json` the first stderr line is `unknown ticket command "strt"; did you mean "spec ticket start PROP-180 reviewer"?` and the rest of the result is the same (R5)
+And with an explicit nonexistent `--root /nonexistent`, or with no spec root to find, the same invocations still give the same result (R5)
+
 ## Rules
 - R1: With `--help`, `-h`, or no command, the CLI prints the usage on stdout and exits 0, whatever else the line holds. Only `--version` wins over it.
 - R2: The first word that is not an option is the command, wherever the options sit; options a command does not use are accepted and ignored.
 - R3: A word that names no command is refused with exit 2 before the spec root is looked for.
 - R4: cli.Run reads stdin only for `hook`, `brief --stdin`, `ticket new` without a file argument, and `check-report` or `ticket advance` without `--report-file`; every other command returns without waiting for stdin to close.
+- R5: Refuse an unknown `spec ticket` subcommand with cli.UnknownTicketCommand before looking for the spec root. Suggest `spec show` for exactly "show"; otherwise suggest the supported ticket subcommand with the fewest single-character insertions, deletions or substitutions, comparing case as given and breaking ties by alphabetical subcommand name. Append any remaining positional words in order, separated by spaces. Print one diagnostic line with the unknown word and the suggested invocation as JSON-quoted strings, then a blank line and the ticket usage once; never run the suggestion.
 
 ## Out of scope
 - What each command does with its own arguments: the module that owns the command

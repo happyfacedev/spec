@@ -7,7 +7,7 @@ invariants: [INV-003]
 decisions: [ADR-001]
 ---
 ## Intent
-Each role owns one kind of file, so a stage cannot quietly do another role's work: the spec-writer writes the spec, the tester the tests, the implementer the code (and, in the build lane, which has no tester, the tests), and the reviewer nothing. `check-report` compares a done stage's uncommitted changes against HEAD with the config's `codeGlobs`, `testGlobs` and `protectedGlobs` and the spec root, and names each file to revert. Ticket files are written by the CLI itself, and what `worktreeSetup` made in the ticket's worktree belongs to no role, so neither ever counts.
+Each role owns one kind of file, so a stage cannot quietly do another role's work: the spec-writer writes the spec, the tester the tests, the implementer the code (and, in the build lane, which has no tester, the tests), and the reviewer nothing. `check-report` compares a done stage's uncommitted changes against HEAD with the config's `codeGlobs`, `testGlobs`, `specGlobs` and `protectedGlobs` and the spec root, and names each file to revert. Ticket files are written by the CLI itself, and what `worktreeSetup` made in the ticket's worktree belongs to no role, so neither ever counts.
 
 ## Behaviour
 ### S1: The implementer changes code only
@@ -52,7 +52,7 @@ Then the problems are "a task changes no spec file in any stage; revert spec/mod
 
 ### S9: Only a proposal has a spec stage
 Given the bug "BUG-301" is in a "spec-writer" stage with no uncommitted change
-When a done report is checked through pipeline.CheckReport
+When a done report with a complete checklist is checked through pipeline.CheckReport
 Then the only problem is "only proposals change the spec; BUG-301 is a bug" (R2)
 
 ### S10: Protected files never change
@@ -85,11 +85,51 @@ Then no problem names either file (R1, INV-003)
 But with "spec/config.json" and "tests/SET-002.test.ts" uncommitted too, the problems about paths are, in order, "the implementer never changes spec files; revert spec/config.json" and "protected files may not change: revert tests/SET-002.test.ts" (INV-003)
 And once "PROP-215" has left the build lane, its implementer's change to "tests/PRV-001.test.ts" is refused as in S5 (R1, INV-003)
 
+### S15: Additional spec paths take precedence over test and code globs
+Given format.Config.specGlobs names `models/**/*.invariants.ts` and `models/known-gaps.json`, format.Config.testGlobs names `models/**` and format.Config.codeGlobs includes `models/**`
+When a proposal's done report is checked through pipeline.CheckReport
+Then only the spec-writer may change "models/pipeline/order.invariants.ts" or "models/known-gaps.json" (R5)
+And the tester may change "models/pipeline/order.explore.ts", which is refused for the spec-writer and for the implementer on that proposal (R1, R5)
+
+### S16: A spec root or a tickets folder at the project root has no prefix
+Given the spec root and the tickets folder are the project root itself, so each has an empty prefix, and format.Config.specGlobs is empty
+When a done spec-writer report for a proposal with "modules/x.md" and "tickets/PROP-201.md" uncommitted, and a done reviewer report with "tickets/PROP-201.md" uncommitted, are checked through pipeline.CheckReport
+Then the spec-writer's only problem is "the spec-writer changes spec files only; revert modules/x.md, tickets/PROP-201.md", and the reviewer's is "the reviewer edits no files; revert tickets/PROP-201.md" (R6)
+And with specGlobs ["modules/**", "tickets/**"] the spec-writer's report gives no path problem (R5, R6)
+
+### S17: The implementer may change files that are neither code, tests nor spec
+Given "TASK-101" is in its "implementer" stage and "src/a.ts", "docs/readme.md" and "Makefile" are uncommitted, and none is a spec file, a protected file or under `testGlobs`
+When a done report is checked through pipeline.CheckReport
+Then no problem names any of the three files (R7)
+But "docs/readme.md" listed in `protectedGlobs`, or `specGlobs`, is refused as S10 and R5 say (R5, R7)
+
+### S18: Stale generated files are refused before any stage command
+Given an implementer changes code and format.Config.generated.command updates, creates or removes generated files
+When check-report or ticket advance checks a valid done report
+Then the generated files return to their state before the command, the index is unchanged, and the refusal names the stale paths and gives the exact rebuild command (R8)
+And neither the test command nor any check command starts until the generator finds the outputs current (R8)
+And after the role runs the rebuild and submits again, advance checks and commits the regenerated files with the code (R8, PIP-008/R6)
+
+### S19: A failed generator or a change to an intent file cannot pass
+Given the stage of S18
+When its generated command fails or would alter a file under format.Config.specGlobs even though it also matches a generated glob
+Then the stage is refused and names the exact command and the failure or disallowed path (R5, R8)
+And the changed generated files return to their state before the command and no test command or check command starts (R8)
+
+### S20: A stage that changes only tests does not run the generator
+Given an implementer of a task changes only a test file and format.Config.generated.command is set
+When check-report checks a valid done report
+Then it runs the stage's required checks without starting the generator (R8)
+
 ## Rules
+- R8: After the pure checks pass, a stage with changes under codeGlobs that are neither test, spec nor generated paths must run format.Config.generated.command in the project root when configured. Run it before the test and check commands, including for an eligible implementer hand-off before its check commands (PIP-008/R13). Compare the tracked and unignored tree before and after the command. Restore any changed generated paths without changing the stage's index. If the outputs differ or the command fails, refuse and give the exact command so the role can rebuild and submit again. A command that touches an undeclared, spec-owned or protected path is refused and names the path. Only generated paths are restored; other edits are left for the role to inspect. This check grants no permission to edit files under R1 to R7.
+- R7: The implementer's path rules refuse a spec file (R2, R5), a file under `testGlobs` where R1 holds, and a protected file (INV-003); no other path is refused, so a file that is neither code, test nor spec is the implementer's to change, whatever its name. Code is not a category the check enforces: `codeGlobs` limits the tester's stubs (PIP-006/R6), not the implementer.
+- R6: A spec root or a tickets folder with an empty prefix, the project root itself, holds no path by position: a path is under a folder only when the folder is named. Nothing is then left out of the path rules as a ticket file (R3), and only the paths `specGlobs` names are spec files (R5).
 - R1: On a ticket whose pipeline has a tester stage (proposal, bug), the implementer changes no file under `testGlobs`, a build stage aside (PIP-021/R9), which writes the tests; on a task it may.
 - R2: Only a proposal's stages change spec files: a spec-writer stage on a bug or a task is refused, and so is any spec change on a task by any role but the implementer, whose own rule already refuses it.
 - R3: Files under the tickets folder are left out of every path rule.
 - R4: The untracked paths recorded when the ticket's worktree was set up (WSP-001) are left out of every path rule, and out of the stubs the implementer must replace; a ticket with no record leaves nothing out.
+- R5: format.Config.specGlobs adds governed paths to the spec root's ownership. A matching path counts as spec even if a test or code glob also matches it. Only a proposal's spec-writer may edit it, subject to protected paths (R2, INV-003). Treat it as spec on the build proof tree (PIP-024). The spec review sees it (PIP-012/R11).
 
 ## Out of scope
 - Which code changes count as stubs (PIP-006)

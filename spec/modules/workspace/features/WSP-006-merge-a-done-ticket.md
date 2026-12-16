@@ -32,7 +32,7 @@ questions:
     raised_by: null
 ---
 ## Intent
-Land finished tickets with no person in the loop, but never land one that breaks the project: a done ticket's branch is merged into the base branch, and the merge is kept only when the merged result still lints clean and passes every test.
+Land finished tickets with no person in the loop, but never land an unchecked result. The base branch moves only after the merged result passes its gate (WSP-011). WSP-010 covers the full merge run and reopening a ticket for failures in that run.
 
 ## Behaviour
 ### S1: A done ticket merges
@@ -48,12 +48,12 @@ Given ticket "TASK-105" is done, and "ticket/TASK-105" breaks scenario "CNV-003/
 And "main" is at commit "a1b2c3d"
 When "spec merge TASK-105" runs through workspace.Merge
 Then merging "TASK-105" fails with workspace.MergedTestsFail
-And stdout starts with "TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1" and ends with "); ticket/TASK-105 stays unmerged"
+And stdout starts with "TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1" and ends with "); ticket/TASK-105 stays unmerged; next: implementer" (WSP-010/R3)
 And "main" is still at "a1b2c3d" and "git status --porcelain" prints nothing (INV-002, R1)
 And the exit code is 1
 
 ### S3: The test detail when no test is named
-Given format.Config.testCommand, run on the merged result, exits 1 and reports no failed test
+Given format.Config.testCommand, run on the merged result, finishes with exit 1 and reports no failed test, file or suite
 When "spec merge TASK-105" runs through workspace.Merge
 Then merging "TASK-105" fails with workspace.MergedTestsFail, and stdout is "TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged" (INV-002)
 
@@ -116,24 +116,26 @@ When "spec merge TASK-109" runs through workspace.Merge
 Then merging fails with workspace.MergeConflict because ".claude/agents/reviewer.md" is not a generated path, and a person must merge it
 And stdout is "TASK-109: not merged, merging ticket/TASK-109 conflicts in .claude/agents/reviewer.md; a person must merge it" (R2)
 
-### S16: A flaky test still refuses the merge
-Given ticket "TASK-111" is done, and the test command fails "CNV-003/S1 Copy a message" on the merged result and passes it on the rerun
+### S16: Verified flaky tests do not refuse a merge
+Given ticket "TASK-111" is done, and the full test command fails "CNV-003/S1 Copy a message" on the merged result and passes it on the one rerun
 When "spec merge TASK-111" runs through workspace.Merge
-Then merging "TASK-111" fails with workspace.MergedTestsFail
-And stdout is "TASK-111: not merged, after merging ticket/TASK-111 tests fail (CNV-003/S1 Copy a message (flaky: failed, then passed on the rerun)); ticket/TASK-111 stays unmerged"
-And "main" is where it was before (INV-002, R1, R5)
+Then the checked result lands, the exit code is 0, and after the merged verdict stderr says "flaky: CNV-003/S1 Copy a message failed, then passed on the rerun" (INV-002, R5)
+And the checked commit and tickets.Ticket.history are unchanged by the flaky notice; no flaky result is saved (R5, INV-002)
+And with "--format json" stdout is only the workspace.MergeResult list and the notice is on stderr; a carriage return, ESC, DEL or U+009B in the name is escaped in the notice in either mode (R5)
+But if the rerun cannot match the failure to a passing result, the merge refuses with workspace.MergedTestsFail, and the base branch is unchanged (R1, R5, INV-002)
 
 ### S17: A test that fails again is not flaky
-Given the test command fails "CNV-003/S1 Copy a message" on the merged result and fails it on the rerun
-When "spec merge TASK-111" runs through workspace.Merge
-Then stdout is "TASK-111: not merged, after merging ticket/TASK-111 tests fail (CNV-003/S1 Copy a message); ticket/TASK-111 stays unmerged" (R5)
+Given "TASK-111" is done and the test command fails "CNV-003/S1 Copy a message" on the merged result and on the rerun
+When "spec merge TASK-111" runs through workspace.Merge and another worktree starts "spec test" through pipeline.RunTests during the first run with only one turn available
+Then that test command waits until the merge's rerun releases the same turn (R5, PIP-009/R3)
+And stdout for merge is "TASK-111: not merged, after merging ticket/TASK-111 tests fail (CNV-003/S1 Copy a message); ticket/TASK-111 stays unmerged; next: implementer" (R5, WSP-010/R3)
 
 ### S18: afterMerge runs after a merge and its changes are committed
-Given format.Config.afterMerge is "npm run build && cp dist/spec.cjs tools/spec.cjs", and it changes "tools/spec.cjs"
+Given format.Config.afterMerge is "npm run build && cp dist/spec.cjs tools/spec.cjs", and it changes "tools/spec.cjs", a path named by format.Config.generated
 And ticket "TASK-112" is done
 When "spec merge TASK-112" runs through workspace.Merge
 Then format.Config.afterMerge ran once in "/work/app" on "main", after the merge commit (R6)
-And "main" has one more commit after the merge, with message "TASK-112: after merge", holding "tools/spec.cjs"
+And "main" has one more commit after the merge, with message "TASK-112: after merge", holding the generated "tools/spec.cjs"; it does not run through the merge gate (INV-002, INS-016/R15)
 And stdout is "TASK-112: merged (<abbreviated HEAD>)", with the abbreviated HEAD of that last commit, and the exit code is 0
 
 ### S19: afterMerge that changes nothing makes no commit
@@ -171,28 +173,28 @@ When "spec merge TASK-108" runs through workspace.Merge with no format.Config.af
 Then the project's build does not run, the bundled CLI is as the merge left it, and stdout is "TASK-108: merged (<abbreviated HEAD>)" (R6)
 But with format.Config.afterMerge "npm run build --silent", the bundled CLI is the build of the merged source, committed as "TASK-108: after merge" (R6)
 
-### S25: Two merges at once: a refused one never undoes the other
+### S25: Two merges at once: a refused one never changes the other's result
 Given "TASK-201" and "TASK-202" are done, and the tests fail on any result that holds "ticket/TASK-202"
 When "spec merge TASK-201" and "spec merge TASK-202" run at the same time through workspace.Merge
-Then "TASK-201" merges and "TASK-202" fails with workspace.MergedTestsFail, whichever ran first (R7)
+Then only the lock holder runs its gate, the waiter reads the base again after taking the lock, and "TASK-201" merges while "TASK-202" fails with workspace.MergedTestsFail, whichever ran first (R7)
 And "main" holds "Merge ticket/TASK-201: …" and nothing from "ticket/TASK-202", with nothing uncommitted (INV-002)
 
 ### S26: A refused merge leaves a base branch that moved on
-Given "TASK-203" is done, the tests fail on its merged result, and while they run something outside spec commits "someone else" on "main"
+Given "TASK-203" is done, the full command fails on its merged result without a named test, file or suite failure, and while it runs something outside spec commits "someone else" on "main"
 When "spec merge TASK-203" runs through workspace.Merge
-Then it fails with workspace.MergedTestsFail, and stdout ends "; main moved to <abbreviated HEAD> during the merge, so spec left it as it is: undo the merge of ticket/TASK-203 by hand" (R7)
-And the newest commit on "main" is still "someone else"
+Then it fails with workspace.MergedTestsFail, and stdout ends "; ticket/TASK-203 stays unmerged" (R1)
+And the newest commit on "main" is still "someone else", whose history contains nothing from "ticket/TASK-203" (INV-002)
 
 ### S27: A refused merge keeps what was changed in the checkout meanwhile
 Given "TASK-204" is done, the tests fail on its merged result, and while they run someone edits "src/state.ts", which the merge does not touch, in "/work/app"
 When "spec merge TASK-204" runs through workspace.Merge
-Then it fails with workspace.MergedTestsFail, "main" is back at the commit it had, and the edit to "src/state.ts" is still there, uncommitted (R1)
+Then it fails with workspace.MergedTestsFail, "main" never moves, and the edit to "src/state.ts" is still there, uncommitted (INV-002, R1)
 
-### S28: A refused merge that would overwrite a change leaves the base branch for a person
-Given "TASK-205" is done and changed "src/conversation/export.ts", the tests fail on its merged result, and while they run someone edits "src/conversation/export.ts" in "/work/app"
+### S28: A refused merge preserves an edit to a path the candidate changes
+Given "TASK-205" is done and changed "src/conversation/export.ts", the full command fails on its merged result without a named test, file or suite failure, and while it runs someone edits "src/conversation/export.ts" in "/work/app"
 When "spec merge TASK-205" runs through workspace.Merge
-Then it fails with workspace.MergedTestsFail, and stdout is "TASK-205: not merged, after merging ticket/TASK-205 tests fail (…); spec could not move main back to <abbreviated commit> without overwriting uncommitted changes in src/conversation/export.ts, so it left main as it is: undo the merge of ticket/TASK-205 by hand" (R1, R7)
-And the newest commit on "main" is "Merge ticket/TASK-205: …", and the edit is still there
+Then it fails with workspace.MergedTestsFail, and stdout ends "; ticket/TASK-205 stays unmerged" (R1)
+And "main" never moves, and the edit to "src/conversation/export.ts" is still there, uncommitted (INV-002, R1)
 
 ### S29: A merge waits for an add of the same ticket before it removes the worktree
 Given ticket "TASK-101" is done and has its worktree at "/work/app.worktrees/TASK-101" with nothing uncommitted, and its earlier setup failed
@@ -231,15 +233,15 @@ When "spec merge TASK-103" runs through workspace.Merge
 Then `.spec/bin/spec.cjs` is treated as generated, the branch copy is kept, and stdout includes "generated files rebuilt" (R2)
 
 ## Rules
-- R1: A refused merge is undone completely: any merge in progress is aborted and the base branch is moved back to the commit it had before, so it holds nothing from the ticket. The move keeps uncommitted changes (`git reset --keep`): an edit made in the checkout while the tests ran survives, and when keeping it would mean overwriting it, the base branch is left as it is and the refusal names the files and says to undo the merge by hand (ADR-002)
+- R1: A merge refused before publication never writes its candidate to the base branch or leaves a merge in progress there; it keeps work made meanwhile, even at paths the candidate changes. An interrupted or unverified publication follows WSP-011/R3 (INV-002)
 - R2: Conflicts in `index.md` and under `_generated/` of the spec root, in the project-pinned `.spec/bin/` CLI, in the legacy skill bundle, and in the project's own generated files that format.Config.generated names (an old config's `generatedGlobs` among them, FMT-002/R9) are never merged by hand: the merge takes the branch's side, rebuilds the spec index and graph, rebuilds the project's own when format.GeneratedConfig.command is set, as WSP-009 says, and leaves other generated paths as the branch's copy
 - R3: Tickets merge one at a time in the order given, each against the result of the merges before it, and a refusal does not stop the next ticket
 - R4: Before lint and the tests run, a generated-file conflict rebuilds the spec's index and graph from the merged source. The project-pinned CLI and generated files without a format.GeneratedConfig.command are not rebuilt by spec; format.Config.afterMerge can rebuild them after the merge
-- R7: One merge runs at a time in a repository, under a lock in its git directory; a merge waits for the one before, then reads the base branch again, and a lock whose process has ended is taken over atomically, as PIP-002/R7 says. A refused merge moves the base branch back only while it still stands where this merge left it, at the merge commit or, before that commit, at the commit it started from; otherwise the base branch is left as it is, and the refusal says where it moved and that the merge must be undone by hand. A refusal that leaves the base branch holding the merge drops its "<branch> stays unmerged"
-- R5: When tests fail on the merged result, the test command is run once more; a test that passes on the rerun is reported as flaky with both results, and the merge is refused all the same
+- R7: One merge runs at a time in a repository, under a lock in its common git directory; a merge waits for the one before, then reads the base branch again. A lock whose process has ended is taken over atomically, as PIP-002/R7 says. See WSP-011 for waiting notices and status
+- R5: The merge test gate follows WSP-010/R1, including its opt-out. Any rerun holds the first run's turn (PIP-009/R3). After deciding each verdict, report its confirmed flakes on stderr, in text and JSON modes, on separate "flaky: <test name> failed, then passed on the rerun" lines, escaping the same characters in names as PIP-032/R5. Flaky merge results are output only; do not save them in ticket history or anywhere else. With the opt-out, only the legacy refusal detail applies (WSP-010/R3).
 
 - R6: When format.Config.afterMerge is set, it runs once after each successful merge, in the project root on the base branch, and never for a refused merge. If it changed files, they are committed as `<ID>: after merge`; the ticket stays merged whether it succeeds or fails. A failure is reported on the ticket's line (`, but afterMerge failed: <detail>`) and makes the exit code 1. Without it nothing changes
-- R8: After a successful merge, and before format.Config.afterMerge runs, the merge holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree add` and `spec worktree remove` hold (WSP-001/R6, WSP-002/R2), from before it looks for the ticket's worktree until it has removed the tree and the ticket's "spec/setup/<ID>.failed" file; git keeps a tree with uncommitted changes, and then the ".failed" file stays too, and the ticket's line ends ", but its worktree was kept: <path> has uncommitted changes: <paths>", the first five changed or untracked paths of the tree in sorted order joined by ", ", or ", but its worktree was kept: git could not remove <path>: <git's message>" when git refuses for another reason; the ticket stays merged, with exit code 0 unless something else failed. It takes the ticket's lock only while it already holds the merge lock, and releases it first; add and remove never take the merge lock, so the two locks cannot deadlock. It waits up to 15 minutes for an add or a remove of the same ticket that holds the lock; then the ticket stays merged, its worktree and setup state are left as they were, and its line ends ", but its worktree was not removed: another spec worktree add for <ID> is still running (pid <pid>)", the message an add that waits too long prints, with exit code 0 unless something else failed. A lock whose process has ended is taken over atomically, as PIP-002/R7 says
+- R8: After a successful merge, and before format.Config.afterMerge runs, the merge holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree add` and `spec worktree remove` hold (WSP-001/R6, WSP-002/R2), from before it looks for the ticket's worktree until it has removed the tree and the ticket's "spec/setup/<ID>.failed" and "spec/setup/<ID>.pending" files; git keeps a tree with uncommitted changes, and then the ".failed" file stays too, and the ticket's line ends ", but its worktree was kept: <path> has uncommitted changes: <paths>", the first five changed or untracked paths of the tree in sorted order joined by ", ", or ", but its worktree was kept: git could not remove <path>: <git's message>" when git refuses for another reason; the ticket stays merged, with exit code 0 unless something else failed. It takes the ticket's lock only while it already holds the merge lock, and releases it first; add and remove never take the merge lock, so the two locks cannot deadlock. It waits up to 15 minutes for an add or a remove of the same ticket that holds the lock; then the ticket stays merged, its worktree and setup state are left as they were, and its line ends ", but its worktree was not removed: another spec worktree add for <ID> is still running (pid <pid>)", the message an add that waits too long prints, with exit code 0 unless something else failed. A lock whose process has ended is taken over atomically, as PIP-002/R7 says
 
 ## Out of scope
 - What refuses a merge before it is tried (WSP-007)

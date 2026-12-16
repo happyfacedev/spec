@@ -1,6 +1,9 @@
 import { delimiter } from 'node:path';
 import { afterAll } from 'vitest';
 import { finishFile } from './tmp';
+import { clearTestGitEnv } from './git-environment';
+
+clearTestGitEnv();
 
 const realGitDirectory = process.env['SPEC_TEST_REAL_GIT_DIR'];
 if (realGitDirectory && process.env.PATH?.split(delimiter)[0] !== realGitDirectory) {

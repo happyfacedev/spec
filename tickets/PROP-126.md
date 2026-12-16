@@ -16,7 +16,6 @@ questions:
     cites: [PIP-025]
     answer: null
     raised_by: null
-history: []
 ---
 Scale review of 2026-11-22. Before building anything to keep briefs small as the spec grows, measure where they are already too big. spec stats records time, model and cost per role (PIP-025), but not the size of the brief each stage started from, so nobody can tell which roles or which tickets run over budget, or whether a change made briefs smaller.
 

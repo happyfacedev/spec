@@ -1,32 +1,29 @@
 // `spec gate <TICKET>`: ready only with a clear path. No brief is built for a ticket it refuses.
 import { type Finding, compareFindings } from './findings';
-import { closestId, compareIds } from './ids';
+import { PATTERNS, classifyId, closestId, compareIds } from './ids';
 import { questionKind } from './lint/rules';
 import { LINK_KINDS, type OwnedQuestion, type Spec, type Ticket } from './model';
 import { ticketTypeProblems } from './schemas';
 import { scopeGaps, ticketScope } from './scope';
+import { absorptionEnd } from './ticket-absorption';
 import { type UnitIndex, draftOf, statusOf } from './units';
 
 export type BlockerKind = 'absorbed' | 'schema' | 'unresolved' | 'removed' | 'draft' | 'question' | 'scope_gap' | 'dependency';
 
-/** What the gate needs to know about other tickets: their status, and whether their work landed. */
+/** What the gate needs to know about other tickets: their state, and whether their work landed. */
 export interface Dependencies {
-  readonly status: ReadonlyMap<string, string>;
   /** Tickets whose work is in the base branch: done, with their branch merged or never made. */
   readonly landed: ReadonlySet<string>;
   /** Tickets with a branch not merged into the base branch. */
   readonly unmerged: ReadonlySet<string>;
-  /** Absorbed tickets and the ticket each went into. */
-  readonly absorbedInto: ReadonlyMap<string, string>;
+  readonly tickets: ReadonlyMap<string, Ticket['data']>;
 }
 
 /** `branches`: tickets with a branch; `merged`: tickets whose branch is merged into the base. */
 export function dependencies(tickets: readonly Ticket[], branches: ReadonlySet<string>, merged: ReadonlySet<string>): Dependencies {
-  const status = new Map(tickets.map((t) => [t.id, t.data.status]));
   const landed = new Set(tickets.filter((t) => t.data.status === 'done' && (!branches.has(t.id) || merged.has(t.id))).map((t) => t.id));
   const unmerged = new Set([...branches].filter((id) => !merged.has(id)));
-  const absorbedInto = new Map(tickets.flatMap((t) => (t.data.status === 'absorbed' && t.data.absorbed_into !== undefined ? [[t.id, t.data.absorbed_into] as [string, string]] : [])));
-  return { status, landed, unmerged, absorbedInto };
+  return { landed, unmerged, tickets: new Map(tickets.map((t) => [t.id, t.data])) };
 }
 
 export interface GateBlocker {
@@ -62,15 +59,19 @@ export function scopeQuestions(index: UnitIndex, ticket: Ticket): OwnedQuestion[
  * `ticket` is null when the file does not parse; `fileFindings` are the store's findings for it.
  * `deps` checks `depends_on`; without it, dependencies are not checked.
  */
-export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | null, fileFindings: readonly Finding[], deps: Dependencies | null = null): GateResult {
+export type MemberOnlyFor = (ticket: Ticket) => ReadonlySet<string> | undefined;
+
+export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | null, fileFindings: readonly Finding[], deps: Dependencies | null = null, memberOnly?: MemberOnlyFor): GateResult {
   const blockers: GateBlocker[] = [];
   const schema = (f: Pick<Finding, 'message' | 'fix'>) => blockers.push({ kind: 'schema', id, text: `${f.message}: ${f.fix}` });
 
   // 0. An absorbed ticket is final: its work goes on in the ticket it went into, and nothing else is checked (TKT-012/R4).
   if (ticket?.data.status === 'absorbed') {
-    const into = ticket.data.absorbed_into;
-    if (into === undefined) schema({ message: 'an absorbed ticket names the ticket it went into', fix: 'add absorbed_into' });
-    else blockers.push({ kind: 'absorbed', id: into, text: `${id} was absorbed into ${into}; its work goes on there` });
+    const end = absorptionEnd(id, (other) => other === id ? ticket.data : deps?.tickets.get(other));
+    if (end.kind === 'resolution') blockers.push({ kind: 'absorbed', id: end.id, text: `${id} was closed as resolved by ${end.id}` });
+    else if (end.kind === 'ticket') blockers.push({ kind: 'absorbed', id: end.id, text: `${id} was absorbed into ${end.id}; its work goes on there` });
+    else if (end.kind === 'no-reason' && end.id === id) schema({ message: 'an absorbed ticket needs absorbed_into or resolved_by', fix: 'add absorbed_into or resolved_by' });
+    else blockers.push({ kind: 'absorbed', id, text: `${id} is absorbed; no valid destination was found` });
     return finish(id, blockers, []);
   }
 
@@ -89,7 +90,7 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
       blockers.push({ kind: 'unresolved', id: ref, text: `${ref} does not exist${near ? `; did you mean ${near}?` : ''}` });
     } else if (statusOf(u, index.byId) === 'removed') {
       // A deprecated unit is still served, so a bug or a migration may work on it; a removed one is history.
-      const sup = 'supersededBy' in u && u.supersededBy ? `; use ${u.supersededBy.id}` : '';
+      const sup = u.supersededBy ? `; use ${u.supersededBy.id}` : '';
       blockers.push({ kind: 'removed', id: ref, text: `${ref} is removed${sup}` });
     } else {
       // A removed module's units are history too, whatever their own status says (X130).
@@ -135,18 +136,28 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   }
 
   // 4. No scope gap.
-  for (const g of scopeGaps(spec, ticketScope(ticket.data))) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
+  let gaps = scopeGaps(spec, ticketScope(ticket.data));
+  // The recorded delta lists the parent for reporting, but a member-only edit does not
+  // require sibling writers. A whole contract explicitly in touches still does.
+  if (gaps.length > 0 && memberOnly && ticket.data.changed.some((id) => classifyId(id) === 'contract' && !ticket.data.touches.includes(id))) {
+    const narrow = memberOnly(ticket);
+    if (narrow?.size) gaps = scopeGaps(spec, ticketScope(ticket.data, narrow));
+  }
+  for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
 
   // 5. Every ticket it depends on is done, and its work is in the base branch.
   if (deps) {
     for (const dep of ticket.data.depends_on) {
-      const st = deps.status.get(dep);
+      const st = deps.tickets.get(dep)?.status;
       if (st === undefined) {
-        const near = closestId(dep, [...deps.status.keys()]);
+        const near = closestId(dep, [...deps.tickets.keys()]);
         blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which is not a ticket${near ? `; did you mean ${near}?` : ''}` });
       } else if (st === 'absorbed') {
-        const into = deps.absorbedInto.get(dep);
-        blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which was absorbed${into === undefined ? '' : ` into ${into}`}: depend on ${into ?? 'the ticket it went into'} instead` });
+        const end = absorptionEnd(dep, (id) => deps.tickets.get(id));
+        const reason = end.kind === 'ticket' ? `was absorbed into ${end.id}: depend on ${end.id} instead`
+          : end.kind === 'resolution' ? `was closed as resolved by ${end.id}: update depends_on`
+            : 'is absorbed with no valid destination: update depends_on';
+        blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which ${reason}` });
       } else if (st !== 'done') blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}, which is ${st.replace('_', ' ')}` });
       else if (!deps.landed.has(dep)) blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}: it is done, but ticket/${dep} is not merged into the base branch yet` });
     }
@@ -180,7 +191,13 @@ export function renderGate(g: GateResult, ticketFile: string | null): string {
     for (const b of g.blockers) lines.push(`- ${b.kind} ${b.id}: ${b.text}`);
     lines.push('', 'To unblock:');
     for (const kind of KIND_ORDER) {
-      if (g.blockers.some((b) => b.kind === kind)) lines.push(`- ${kind}: ${UNBLOCK[kind]}${ticketFile && kind === 'schema' ? ` (${ticketFile})` : ''}`);
+      const blocker = g.blockers.find((b) => b.kind === kind);
+      if (blocker === undefined) continue;
+      const guidance = kind !== 'absorbed' ? UNBLOCK[kind]
+        : blocker.id === g.ticket ? 'nothing to clear: no valid destination was found'
+          : PATTERNS.ticket.test(blocker.id) ? `nothing to clear: work on ${blocker.id}`
+            : `nothing to clear: closed as resolved by ${blocker.id}`;
+      lines.push(`- ${kind}: ${guidance}${ticketFile && kind === 'schema' ? ` (${ticketFile})` : ''}`);
     }
   }
   if (g.preferences.length > 0) {

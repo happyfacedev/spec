@@ -64,7 +64,7 @@ describe('X106 active, deprecated (still served), removed (tombstone)', () => {
     const rem = baseWith({ [BET]: removedBet });
     expect(gateTicket(rem.spec, rem.index, 'TASK-900', t, []).blockers.map((b) => `${b.kind} ${b.id}`)).toEqual(['removed BET-001']);
   });
-  it('a removed feature holds no scenarios: they are retired, and Behaviour may be None', () => {
+  it('LNT-010/S14 A removed feature that still holds scenarios', () => {
     // beta.Order loses its only writer, so it is an orphan now: true, and only a warning.
     expect(lint({ [BET]: removedBet }).filter((x) => !x.startsWith('L012'))).toEqual([]);
     expect(lint({ [BET]: lintFeatureBet('removed') }).filter((x) => x.startsWith('L006'))).toEqual(['L006 e BET-001: removed BET-001 still holds S1; retire it (retired: [S1]) and write None under ## Behaviour']);

@@ -151,13 +151,36 @@ Given `.spec/bin/spec` and `.spec/bin/spec.cjs` exist in the main tree but are n
 When `spec worktree add TASK-101` runs through workspace.AddWorktree
 Then it copies both pinned CLI files into the new worktree
 
+### S23: A kill between making the worktree and recording its setup
+Given format.Config.worktreeSetup is "touch setup-ran" in "/work/app", and ticket "TASK-101" has no worktree
+And a "spec worktree add TASK-101" made "/work/app.worktrees/TASK-101" and was killed before it recorded the setup outcome
+And "/work/app/.git/spec/setup/TASK-101.pending" exists, and neither "/work/app/.git/spec/setup/TASK-101.txt" nor "/work/app/.git/spec/setup/TASK-101.failed" does
+When "spec worktree add TASK-101" runs through workspace.AddWorktree from "/work/app"
+Then worktreeSetup runs in workspace.Worktree.project, with SPEC_MAIN_ROOT "/work/app" and SPEC_TICKET "TASK-101" in its environment, and no new worktree or branch is made (R2, R7)
+And stdout is "TASK-101: set up /work/app.worktrees/TASK-101 on ticket/TASK-101" and the exit code is 0
+And "/work/app/.git/spec/setup/TASK-101.txt" lists every untracked path in the worktree, "setup-ran" included, and "/work/app/.git/spec/setup/TASK-101.pending" no longer exists (R4, R7)
+And a second "spec worktree add TASK-101" prints "TASK-101: already at /work/app.worktrees/TASK-101 on ticket/TASK-101" and does not run worktreeSetup
+
+### S24: A kill leaves setup to fail on the next add
+Given "spec worktree add TASK-101" was killed after it made "/work/app.worktrees/TASK-101", so "/work/app/.git/spec/setup/TASK-101.pending" exists, and format.Config.worktreeSetup now prints "npm ERR! a" and exits 1
+When "spec worktree add TASK-101" runs through workspace.AddWorktree from "/work/app"
+Then the command fails with workspace.SetupFailed and the exit code is 1
+And "/work/app/.git/spec/setup/TASK-101.failed" exists, "/work/app/.git/spec/setup/TASK-101.pending" no longer exists and "/work/app/.git/spec/setup/TASK-101.txt" is not written (R5, R7)
+
+### S25: A stage start sets up a worktree whose setup never finished
+Given "/work/app/.git/spec/setup/TASK-101.pending" names the worktree "/work/app.worktrees/TASK-101", which an add made and was killed in, and format.Config.worktreeSetup is "touch setup-ran"
+When the session starts the stage of ticket "TASK-101" with "spec next TASK-101" (CLI-007) from "/work/app"
+Then worktreeSetup runs in "/work/app.worktrees/TASK-101" before the stage starts, and the stage is delegated there (R7)
+And "/work/app/.git/spec/setup/TASK-101.pending" no longer exists once the stage has started
+
 ## Rules
 - R1: A ticket's worktree has `ticket/<ID>` checked out; the branch is made from `baseBranch` only when it does not exist yet
 - R2: worktreeSetup runs when the worktree is made, and again on each later add until it succeeds; once it has succeeded, or for a worktree whose setup never failed, it does not run again. It runs in the worktree's project root, with SPEC_MAIN_ROOT set to the project root of the tree that ran the command and SPEC_TICKET set to the ticket ID
 - R3: An untracked `.spec/bin/` is copied only when the main tree has it and the new tree does not; committed copies arrive from the checked-out branch. An older `.claude/skills/<name>/scripts/` CLI is copied for legacy installs only when it exists in the main tree and not the new tree
 - R4: Once a worktree's setup succeeds, whether when the worktree is made or on a later add, its untracked paths, untracked symlinks included, are recorded in "spec/setup/<ID>.txt" in the repository's common git directory, so no stage's check counts them (PIP-005); after a re-run they include what the failed runs left
 - R5: A failed worktreeSetup leaves "spec/setup/<ID>.failed" in the repository's common git directory and no "spec/setup/<ID>.txt"; an add that finds the ".failed" file runs worktreeSetup in the existing worktree instead of answering "already at", and removes the file when setup succeeds
-- R6: An add holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree remove` holds (WSP-002), from before it looks for the ticket's worktree until it has made the worktree, run worktreeSetup and recorded or marked the setup (R4, R5), so one add or remove of a ticket runs at a time. The lock holds the pid of the process that holds it. An add waits up to 15 minutes for another add or a remove of the same ticket that holds the lock, then fails with "another spec worktree add for <ID> is still running (pid <pid>)" and changes nothing. A lock whose process has ended is taken over atomically, as PIP-002/R7 says
+- R6: An add holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree remove` holds (WSP-002), from before it looks for the ticket's worktree until it has made the worktree, run worktreeSetup and recorded or marked the setup (R4, R5, R7), so one add or remove of a ticket runs at a time. The lock holds the pid of the process that holds it. An add waits up to 15 minutes for another add or a remove of the same ticket that holds the lock, then fails with "another spec worktree add for <ID> is still running (pid <pid>)" and changes nothing. A lock whose process has ended is taken over atomically, as PIP-002/R7 says
+- R7: An add writes "spec/setup/<ID>.pending" in the repository's common git directory, naming the worktree's path, before it asks git to make the worktree, and removes it only once the setup outcome is recorded: after the success of R4 or the ".failed" file of R5. So a process killed anywhere in between leaves the file. An add that finds the ticket's worktree at the path the ".pending" file names treats it as a failed setup (R2, R5): it runs worktreeSetup there instead of answering "already at", and so does a stage start (CLI-007) that finds it. A ".pending" file that names another path than the ticket's worktree is ignored, and an add git refuses removes the file it wrote. A remove deletes the file with the ".failed" file (WSP-002/R3)
 
 ## Out of scope
 - Installing dependencies: that is whatever worktreeSetup does

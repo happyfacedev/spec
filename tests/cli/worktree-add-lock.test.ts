@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import { REPO, gitFixture, tempDir, trackChild } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const ID = 'TASK-101';
 const TSX = join(REPO, 'node_modules/.bin/tsx');
@@ -50,7 +51,7 @@ function repo(prefix: string, setup?: (dir: string) => void) {
   const at = (name: string) => join(scratch, name);
   const proc = (...args: string[]): Promise<Result> =>
     new Promise((resolve) => {
-      const child = trackChild(spawn(TSX, [MAIN, ...args, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
+      const child = trackChild(spawn(TSX, [MAIN, ...args, '--root', join(fx.repo, 'spec')], { env: testGitEnv(), cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));
@@ -122,7 +123,7 @@ describe('WSP-001/R6: add and the ticket lock', () => {
   it('WSP-001/S20 An add that waits too long', async () => {
     const r = repo('spec-wt-add-s20');
     // A live process holds the lock: its pid is the one the message names.
-    const holder = trackChild(spawn('sleep', ['600'], { stdio: 'ignore' }));
+    const holder = trackChild(spawn('sleep', ['600'], { env: testGitEnv(), stdio: 'ignore' }));
     const pid = holder.pid;
     expect(pid).toBeDefined();
     mkdirSync(join(r.top, '.git/spec'), { recursive: true });
@@ -170,7 +171,7 @@ describe('WSP-001/R6: add and the ticket lock', () => {
 
   it('WSP-001/S21 A lock left by a process that has ended', async () => {
     const r = repo('spec-wt-add-s21');
-    const gone = spawn('true', [], { stdio: 'ignore' });
+    const gone = spawn('true', [], { env: testGitEnv(), stdio: 'ignore' });
     await new Promise((done) => gone.on('close', done));
     mkdirSync(join(r.top, '.git/spec'), { recursive: true });
     writeFileSync(r.lock, `${String(gone.pid)} left\n`);

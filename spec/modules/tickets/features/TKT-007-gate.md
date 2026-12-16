@@ -78,11 +78,11 @@ And the schema line is "- schema: fix the ticket file so it matches the ticket s
 But once "TASK-930" is absorbed into "TASK-101", its blockers are only the one of kind "absorbed", which comes before every other kind (R4)
 
 ### S10: How each kind is cleared
-Given a ticket refused for every kind of tickets.BlockerKind
-When the developer runs `spec gate` for it through tickets.Gate
-Then "To unblock:" holds these lines, in this order (R5):
+Given a ticket refused for each kind of tickets.BlockerKind
+When the developer runs `spec gate` for each ticket through tickets.Gate
+Then the "To unblock:" line for each kind is as follows (R5):
 | line |
-| - absorbed: nothing to clear: work on the ticket it was absorbed into |
+| - absorbed: nothing to clear: work on <ticket at the end of the chain> |
 | - schema: fix the ticket file so it matches the ticket schema (<ticket file>) |
 | - unresolved: correct the ID in touches or violates, or create the unit first |
 | - removed: point the ticket at the unit that replaced it |
@@ -90,6 +90,7 @@ Then "To unblock:" holds these lines, in this order (R5):
 | - question: answer it by setting the question's answer: field in its owner's file (the ID before #); it stays for the record |
 | - scope_gap: add the named feature to touches, or narrow the contracts the ticket touches |
 | - dependency: finish the ticket it depends on and merge its branch; this clears by itself, no answer is needed |
+But when the absorbed ticket's chain ends in a resolution, the absorbed line is "- absorbed: nothing to clear: closed as resolved by <resolution>" (R5, TKT-013/R5)
 
 ### S11: A ticket the store does not hold
 Given the store holds "PROP-201", "PROP-202", "PROP-205" and "PROP-206" and no file "tickets/PROP-20.md"
@@ -131,7 +132,7 @@ But once tickets.Question.answer is "yes, verified in a spike", tickets.GateResu
 - R2: An open question blocks when it is a blocker or an external question on the ticket, or on a unit in its scope: each ID in touches, violates and changed, and the feature that owns each named scenario or rule; an answered question never blocks
 - R3: An open preference with a default in that scope never blocks; it is listed with its default
 - R4: Blockers are ordered by kind (absorbed, schema, unresolved, removed, draft, question, scope_gap, dependency), then by ID in natural order; the exit code is 0 when there is none, else 1
-- R5: "To unblock:" names, once per kind present, how to clear that kind; the schema line ends with the ticket's file in parentheses
+- R5: "To unblock:" names, once per kind present, how to clear that kind; the schema line ends with the ticket's file in parentheses. The absorbed line names the destination ticket or resolution, following TKT-012/R4
 
 ## Out of scope
 - What makes a ticket file valid (TKT-001), which IDs and drafts block (TKT-008), dependencies (TKT-009), and absorbed tickets (TKT-012)

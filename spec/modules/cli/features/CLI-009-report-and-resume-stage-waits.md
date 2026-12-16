@@ -1,0 +1,200 @@
+---
+id: CLI-009
+title: Report and resume stage waits
+module: cli
+status: active
+invariants: [INV-017, INV-022]
+---
+## Intent
+A session can tell why a stage has not started, resume a sync that needs a person and see a running stage's current delegate entry without starting it again. The recovery commands follow the official Git manuals for [global options](https://git-scm.com/docs/git#_options), [merge](https://git-scm.com/docs/git-merge#_options), [rebase](https://git-scm.com/docs/git-rebase#_options), [cherry-pick](https://git-scm.com/docs/git-cherry-pick#_options), [revert](https://git-scm.com/docs/git-revert#_options), [am](https://git-scm.com/docs/git-am#_options), [add](https://git-scm.com/docs/git-add#_options), [commit](https://git-scm.com/docs/git-commit#_options), [restore](https://git-scm.com/docs/git-restore#_options), [rm](https://git-scm.com/docs/git-rm), [diff](https://git-scm.com/docs/git-diff), and [revision names](https://git-scm.com/docs/gitrevisions).
+
+## Behaviour
+### S1: A dependency waits until its ticket is merged
+Given "TASK-101" depends on "TASK-102" and "TASK-103"; the former is running and the latter is done but not merged
+When the main session runs "spec next TASK-101 --format json"
+Then cli.Next.action is "waiting", cli.Next.reason.kind is "depends_on", cli.Next.reason.tickets contains "TASK-102" and "TASK-103", and the exit code is 1 (R1)
+And merging only "TASK-103" removes that ID from cli.Next.reason.tickets, not "TASK-102", and no stage of "TASK-101" starts (R1)
+And with only dependency blockers, the text answer identifies "depends_on" and the tickets it waits on (R1)
+But when "TASK-101" also has an open blocker "Q3", cli.Next.reason.kind is "question" and the reason names both "TASK-101#Q3" and the remaining dependency (R1)
+
+### S2: An overlap with an earlier ticket is a wait
+Given "PROP-201" is running its tester stage in its own worktree with usable first-start evidence, and has a conflicting footprint with "PROP-202", which has not started and does not depend on it
+When the main session runs "spec next PROP-202 --format json"
+Then cli.Next.action is "waiting", cli.Next.reason.kind is "overlap", cli.Next.reason.tickets names "PROP-201", and cli.Next.blockers explains the overlap; no stage of "PROP-202" starts (R1, PIP-002/R2)
+And the text answer identifies the same wait and ticket, and the Claude Code stage request denies delegation and names that conflicting ticket (R1, INS-020/R3)
+But with an open blocker question, the answer is "question", not "overlap"; with no gate blocker but all of the role's supported models marked unavailable, the answer is "models-unavailable", not "overlap", and neither case starts a stage (R1)
+And with no gate or model wait but with uncommitted changes and neither an in-progress Git operation nor unmerged paths, cli.Next.reason.kind is "question", not "overlap", and no stage starts; marking all models unavailable again takes precedence over those changes (R1)
+And after those changes and model marks are cleared, overlap still takes precedence over a base sync that would conflict (R1)
+But if "PROP-202" started before "PROP-201" and is ready for a later stage, the overlap does not hold it back when that stage changes no files or "PROP-201" runs a read-only stage; if both stages may change files, it still reports the "overlap" wait naming "PROP-201" (R1, PIP-002/R2)
+
+### S3: The named ticket's branch supplies its spec
+Given "PROP-201" finished its spec-writer stage and its ticket names a feature committed on "ticket/PROP-201", checked out in a worktree, that is absent from the base and another ticket's branch
+When the session runs "spec next PROP-201 --format json" from the main checkout, from that other ticket's checkout, or with the named ticket's spec root supplied by a relative, absolute or symlinked "--root" path, in separate copies of the same state
+Then it receives the next stage's delegate entry for the same absolute worktree and the new feature is resolved in the task, without changing the caller's checkout (R3)
+And an equivalent Claude Code request for "spec:PROP-201" with a configured model also starts that stage and resolves the same feature (R3, INV-022)
+But from the main checkout, standalone "spec gate PROP-201" still reports the missing feature; "spec next" with no ID, "--summary" or "--start" still omits the ticket when that feature is missing from the caller's spec (R3, CLI-007/R3, TKT-008/S1)
+
+### S4: A branch lookup does not bypass the gate or fall back silently
+Given a ticket's worktree has a unit removed on its committed branch that is active in the caller's checkout, and the ticket still names it
+When the main session runs "spec next PROP-201 --format json" from the caller's checkout
+Then cli.Next.action is "waiting", cli.Next.reason.kind is "question", cli.Next.blockers identifies the removed unit, and nothing starts (R1, R3, INV-022)
+But when that ticket's spec cannot be read, cli.Next.action is "error" with the failing spec named, no reason object, and nothing starts (R1, R3)
+
+### S5: A running answer rebuilds the current entry without starting again
+Given "TASK-101" has an "implementer" stage started by "spec next" with model "opus", and its worktree contains stage edits and it has a kept report
+And the base moved so its current brief differs from the one at start, Git shows the ticket's worktree at a new path, and the local model selection has changed
+When the session runs "spec next TASK-101 --format json" without "--restart" from the main checkout or the ticket worktree
+Then cli.Next.action is "waiting", the exit code is 1, and cli.Next.reason has kind "running" and names "TASK-101" (R1, R2)
+And cli.Next.ticket and cli.Next.role name "TASK-101" and "implementer", cli.Next.worktree and cli.Next.branch match Git, the brief in cli.Next.task is built for "implementer" from the ticket branch's committed spec, and cli.Next.advance is the command CLI-007/R14 gives for that same live state; text output gives the same current task and advance command (R2)
+And cli.Next.model is "opus" from the stage start record, not the current model selection, and cli.Next.effort is null (R2, INV-017)
+And the stage, start record, worktree, kept report and refusal count do not change; an open blocker question or a newly marked model does not replace the "running" reason, and a Claude Code request still denies a repeated delegation (R1, R2, INV-022)
+
+### S6: Concurrent calls cannot delegate the same stage twice
+Given "TASK-101" is ready to start
+When a second "spec next TASK-101 --format json" runs while the first is starting it
+Then only one call starts and returns a delegate action, and the other returns waiting with cli.Next.reason.kind "running" and names "TASK-101", without waiting for its per-ticket lock (R1, R2, PIP-002/R7)
+And once the stage is running, recovery shows its rebuilt entry without starting it again (R2)
+
+### S7: A direct start also has a rebuilt running entry
+Given "TASK-101" has an in-progress "implementer" stage started directly by "spec ticket start TASK-101 implementer" and has no model recorded for that start
+When the main session runs "spec next TASK-101 --format json"
+Then cli.Next.action is "waiting" with cli.Next.reason.kind "running", cli.Next.ticket and cli.Next.role name "TASK-101" and "implementer", and cli.Next.worktree and cli.Next.branch match Git (R2)
+And cli.Next.task uses the brief from "spec brief implementer TASK-101" and cli.Next.advance follows CLI-007/R14 on that same live state (R2)
+And cli.Next.model is null (R2, INV-017)
+And nothing starts or changes (R2, INV-022)
+
+### S8: A sync conflict gives the exact steps to resume in the right worktree
+Given "TASK-101" is ready for its next stage and its branch and "main" changed the same lines of "src/one.ts" and "src/two words.ts"
+And its checkout is "/work/chat trees/TASK-101"
+When the main session runs "spec next TASK-101 --format json"
+Then cli.Next.action is "waiting", cli.Next.reason.kind is "sync-conflict", cli.Next.reason.paths names both paths, and cli.Next.reason.worktree is "/work/chat trees/TASK-101" (R1, R4)
+And cli.Next.reason.commands contains in order "git -C '/work/chat trees/TASK-101' merge --no-ff --no-commit 'refs/heads/main'", "git -C '/work/chat trees/TASK-101' --literal-pathspecs add -A -- 'src/one.ts' 'src/two words.ts'", "git -C '/work/chat trees/TASK-101' commit -m 'TASK-101: sync with main' -m 'Spec-Ticket: TASK-101'", and, in a pinned project, ".spec/bin/spec next TASK-101" (R4, INV-022)
+And text output names the same paths and commands, says to resolve the conflicts before staging, and says to run the last command from the project root (R4)
+And the automatic merge aborts, the branch stays at its previous commit, and no stage or question is created; tickets.Ticket.status and tickets.Ticket.stage are unchanged, and neither cli.Next.questions nor cli.NextReason.questions is present (R4, PIP-002/R6)
+When a person runs the commands, resolving both conflicts before staging and then committing
+Then the last command starts the same next stage on that merge commit if "main" has not moved, without a ticket answer or a second sync commit (R4)
+But retrying before the merge starts simply tries the sync again; retrying during the manual merge returns "sync-conflict", lists the paths still unmerged and, once there are none, directs the person to commit; neither retry starts a stage nor disrupts a manual merge (R4)
+And committing on another branch or merely copying the sync message and trailer does not let a start skip the normal Git sync check (R4, INV-022)
+But an ambiguous renumbering after a clean sync merge also gives a "sync-conflict" wait, listing the files with ambiguous references rather than Git's unmerged paths (R1, PIP-035/S3)
+
+### S9: Unknown tickets are errors, not waits
+Given "TASK-999" does not exist
+When the main session runs "spec next TASK-999 --format json" or "spec next TASK-999" in text
+Then JSON returns cli.Next.action "error", cli.Next.blockers has the text "Unknown TASK-999.", and cli.Next.reason is absent; text reports "Unknown TASK-999." as a usage error (R1, CLI-007/R7)
+And either call exits 2 and changes nothing (R1)
+
+### S10: A sync wait adds a reason to a wave start
+Given the ticket in S8 and an unrelated ready ticket are both in the safe wave
+And "spec/index.md" also conflicts for the ticket in S8
+When the session runs "spec next --start --format json"
+Then the unrelated ticket starts and keeps its delegate entry shape, and the entry for the ticket in S8 has action "waiting", a cli.Next.blockers diagnostic naming the two source paths, and cli.Next.reason.kind "sync-conflict" (R1, CLI-007/R3)
+And the exit code is 1 even though the unrelated ticket started (CLI-007/R3)
+And cli.Next.reason.paths lists all three conflicting paths, cli.NextReason.generatedPaths lists only "spec/index.md", and the final command retries only "TASK-101" (R4, R5)
+And the commands include "git -C '/work/chat trees/TASK-101' --literal-pathspecs restore --source='MERGE_HEAD' --staged --worktree -- 'spec/index.md'", then, after source resolution, ".spec/bin/spec --root '/work/chat trees/TASK-101/spec' build", and stage the rebuilt index before committing; the person does not merge the index by hand (R5, PIP-002/R6)
+But when that file is the only conflict, the stage starts without a manual wait and its sync commit has the rebuilt index (PIP-002/R6)
+
+### S11: The ticket branch can supply its spec even without a checkout
+Given the committed branch in S3 still exists but its worktree has been removed
+When the session runs "spec next PROP-201 --format json" from the main checkout
+Then the branch's committed feature resolves, the stage starts in a worktree for the existing branch, and the task includes the feature (R3)
+But when no ticket branch exists, the same request uses the selected project spec and waits on the missing feature, without creating a branch or worktree (R3, INV-022)
+
+### S12: A newer base tip still goes through the start checks
+Given the person has committed the merge in S8 on the ticket branch, and "main" then adds a commit that touches a different source file
+When the session runs "spec next TASK-101 --format json"
+Then the stage starts only after the newer base tip is synced and the person's original merge is still in the ticket branch's history (R4, PIP-002/R6)
+But if the newer base tip conflicts with that merge, the result is a new "sync-conflict" wait naming the new conflicting paths (R4)
+And if the ticket now has an unrelated open blocker question, the answer is "question" and no sync or stage starts, whether or not the manual merge has been committed (R1, R4, INV-022)
+And an existing sync blocker question raised by a direct or older start remains a gate question; a clean manual merge does not silently answer it (R1, R4, INV-022)
+
+### S13: Rebuild a running entry after a wave start
+Given "spec next --start --format json" has started "TASK-101" in its "implementer" stage and an unrelated ticket, and the brief built from the committed ticket branch for "TASK-101" differs from its brief at the start
+And the ticket worktree has an uncommitted spec edit that would change its working-copy brief
+When a session requests "spec next TASK-101 --format json" while both stages are still running
+Then cli.Next.action is "waiting" with cli.Next.reason.kind "running", cli.Next.ticket and cli.Next.role name "TASK-101" and "implementer", and cli.Next.worktree and cli.Next.branch match Git for "TASK-101", not for the other ticket (R2)
+And the brief in cli.Next.task is built for "implementer" from the ticket branch's committed spec and does not include the uncommitted edit (R2)
+And cli.Next.advance is the command CLI-007/R14 gives for that same live state, and cli.Next.model comes from the "TASK-101" stage start record (R2)
+And neither stage is restarted or changed (R2, INV-022)
+
+### S14: Sync recovery uses the launcher installed in a pointer-layout project
+Given the mixed conflict in S10 occurs in a project with the old "skill.json" pointer and ".claude/skills/spec/scripts/spec", and without ".spec/bin/spec.cjs"
+When the session requests "spec next TASK-101 --format json"
+Then cli.Next.reason.commands includes ".claude/skills/spec/scripts/spec --root '/work/chat trees/TASK-101/spec' build" and ends with ".claude/skills/spec/scripts/spec next TASK-101", both to run from the project root (R4, R5, PIP-017/S20)
+
+### S15: Project-generated conflicts are not hand-merged in a mixed sync
+Given the two source conflicts in S8, and "src/generated/assets.ts" also conflicts and format.Config.generated names it
+When the session requests "spec next TASK-101 --format json"
+Then cli.Next.reason.paths lists all three paths and cli.NextReason.generatedPaths lists only "src/generated/assets.ts"; the commands take the generated path from the incoming base and never ask the person to edit it (R5, PIP-002/R6, WSP-009/R1)
+And when format.GeneratedConfig.command is set, the instructions place it after the source resolution and any spec rebuild, run it from the ticket's project folder, and stage its generated outputs before committing; with no command, the base copy is committed (R5, WSP-009/R2)
+But when the base deleted another configured generated path, "src/generated/old.ts", that the ticket branch modified, the recovery commands use "git -C '/work/chat trees/TASK-101' --literal-pathspecs rm -- 'src/generated/old.ts'" instead of restore, whether or not a rebuild command is configured (R5)
+And any format.GeneratedConfig.command runs after the removal; if the rebuild recreates "src/generated/old.ts" from the merged sources, the rebuilt file is staged and committed, otherwise the deletion is committed (R5)
+And a failed rebuild is not a resolution to commit (R5)
+
+### S16: A refused restart resumes only as a restart
+Given an in-progress "implementer" stage for "TASK-101" with edits including a new file set aside by an explicit restart whose sync conflicts with the base, and the session has confirmed that no subagent is running it
+When the main session receives the restart's "sync-conflict" wait
+Then the final command in cli.Next.reason.commands retains "--restart"; the running role and kept report have not changed, and there is no new question (R4, CLI-007/R10, CLI-007/R11)
+When the person starts the manual merge in the ticket worktree and the session reruns the printed restart command with "--format json" before the merge is committed
+Then cli.Next.action is "waiting", cli.Next.reason.kind is "sync-conflict" and cli.NextReason.paths lists exactly the paths still unmerged; with unmerged paths but no "MERGE_HEAD" the same wait lists those paths, and with all resolutions staged but "MERGE_HEAD" still present the wait has an empty path list (R1, R4)
+And each retry leaves the worktree, index and "MERGE_HEAD" unchanged and adds no stash entry (R1, R4, CLI-007/R10)
+When the person commits the manual merge and the session asks for "spec next TASK-101"
+Then it still reports "running" without delegation; the printed restart command, run instead, restarts the role and restores its work if the stash applies cleanly (R2, R4)
+But if the stashed edits conflict with the committed merge, the restart returns a "question" wait, the ticket is blocked with a new blocker question, nothing is delegated, and the entire stash, including its new file, is kept (R4, PIP-002/R5)
+
+### S17: Sync commands preserve non-ASCII names and quote apostrophes
+Given the source-only sync conflict in S8, but the conflicting path "src/two words.ts" is instead "src/owner's café.ts", and the base branch is "owner's-base"
+When the session requests "spec next TASK-101 --format json"
+Then the merge command quotes the fully qualified base ref and the staging command quotes the literal path, escaping each apostrophe with the exact POSIX sequence in R4 (R4, INV-022)
+And cli.NextReason.paths and the text answer name "src/owner's café.ts" without Git's display quoting or octal escapes, and a POSIX shell reads the printed path and ref each as one argument with the exact original name (R4, INV-022)
+
+### S18: A running answer shows only a bounded model from the current start
+Given "TASK-101" has a running "implementer" stage started by "spec next" with model "worker-model", and its stage start record names the running role and has "entries" equal to the ticket's history count
+When the session runs "spec next TASK-101 --format json"
+Then cli.Next.model is "worker-model" and the stage and its start record do not change (R2, INV-017)
+But a model outside PIP-025/R3's bounds, or a record from an earlier start whose "entries" differs from the ticket's history count, gives null for cli.Next.model (R2, INV-017)
+
+### S19: A fully staged manual merge prints commit then restart
+Given the manual merge in S16 is in progress with all resolutions staged in a pinned project, with base branch "main" and ticket worktree "/work/owner's worktrees/TASK-101"
+When the main session reruns ".spec/bin/spec next TASK-101 --restart" in text and JSON
+Then cli.NextReason.commands is exactly `git -C '/work/owner'\''s worktrees/TASK-101' commit -m 'TASK-101: sync with main' -m 'Spec-Ticket: TASK-101'` followed by `.spec/bin/spec next TASK-101 --restart`, and the text wait prints the same commands in that order (R4, INV-022)
+
+### S20: Restart waits for a stopped rebase, cherry-pick, revert or am
+Given "TASK-101" has a running "implementer" stage in the pinned project with its worktree at "/work/owner's worktrees/TASK-101", and the main session has confirmed no subagent is running
+And in separate cases a rebase using either Git backend, a cherry-pick, a revert or a `git am` has stopped on a conflict in "src/owner's café.ts" in that worktree
+And the worktree also contains the stage's own uncommitted edit to "src/stage.ts"
+When the main session runs ".spec/bin/spec next TASK-101 --restart" from the project root in text and JSON while the operation is stopped, with HEAD detached in the ticket worktree during either rebase
+Then it exits 1 with cli.Next.action "waiting", cli.Next.reason.kind "sync-conflict", cli.NextReason.worktree naming that worktree, and cli.NextReason.paths listing the still-unmerged path without Git display quoting (R1, R4)
+And cli.NextReason.commands is exactly `git -C '/work/owner'\''s worktrees/TASK-101' <operation> --continue`, `git -C '/work/owner'\''s worktrees/TASK-101' <operation> --abort`, then `.spec/bin/spec next TASK-101 --restart`, with `<operation>` set to `rebase`, `cherry-pick`, `revert` or `am` as applicable; the text wait prints the same commands in that order, with the first two as alternatives and the last to run from the project root (R4, INV-022)
+And after the person stages the resolution but before continuing or aborting, a second restart gives the same wait and commands with cli.NextReason.paths empty (R1, R4)
+And neither request stashes anything or changes the worktree, index, Git operation, running stage, stage start record or kept report, and neither delegates or creates a ticket question (R1, R4, CLI-007/R10, INV-022)
+But if Git fails when checking the worktree's operation state, the restart returns cli.Next.action "error", not a wait, and still stashes and starts nothing (R1, CLI-007/R10)
+
+### S21: An ordinary next waits for the same stopped Git operations
+Given "TASK-101" has no stage running and is otherwise ready for its next stage, with the worktree and separate stopped-operation cases in S20
+When the main session runs ".spec/bin/spec next TASK-101" from the project root in text and JSON, before and after staging the resolution in each case
+Then it exits 1 with cli.Next.action "waiting" and cli.Next.reason.kind "sync-conflict", not "question", and cli.NextReason.worktree and cli.NextReason.paths match the corresponding state in S20 (R1, R4)
+And cli.NextReason.commands is exactly the continue and abort commands from S20 for that operation, in that order, followed by `.spec/bin/spec next TASK-101`; text prints the same alternatives and the plain retry (R4, INV-022)
+And no stage starts or question is created, and the worktree, index, Git operation and stash are unchanged (R1, R4, INV-022)
+
+### S22: A remove, a close or a recording advance holding the ticket's lock is busy, not running
+Given "TASK-101" is open with no stage started or running, and "spec worktree remove TASK-101" holds its per-ticket start lock "/work/chat/.git/spec/start/TASK-101.lock" as process 4242
+When the main session runs "spec next TASK-101 --format json"
+Then cli.Next.action is "waiting", the exit code is 1, cli.Next.reason.kind is "busy" and cli.NextReason.tickets contains "TASK-101" (R1)
+And cli.Next.blockers has the text "TASK-101 is busy: spec worktree remove (pid 4242) holds /work/chat/.git/spec/start/TASK-101.lock; try again once it ends", the text answer shows the kind and the same ticket, and a Claude Code stage request for "spec:TASK-101" is denied with that text and does not call the ticket running (R1, INS-020/R3)
+And the call does not wait for the lock; no stage starts, no question is created, and tickets.Ticket.status and tickets.Ticket.stage are unchanged (R1, INV-022)
+But when "spec ticket close TASK-101" holds the lock, the text names "spec ticket close"; and when the holder is a start or a restart of "TASK-101", or names no command, the answer is still "running" as in S6 (R1, R2, PIP-002/R7)
+And when "spec ticket advance TASK-101" holds the lock and "TASK-101" is open or blocked, because the advance has already recorded its stage, the ordinary request and the entry in "spec next --start --format json" are each "waiting" with cli.Next.reason.kind "busy" and the text "TASK-101 is busy: spec ticket advance (pid 4242) holds /work/chat/.git/spec/start/TASK-101.lock; try again once it ends" (R1)
+But while that advance holds the lock and "TASK-101" is still in progress, with its stage not yet recorded, the answer is "running" as in S6 (R1, R2)
+And "spec next TASK-101 --restart --format json" while "TASK-101" has a running stage and a close holds the lock, and the entry for "TASK-101" in "spec next --start --format json" while a remove holds it, are each "waiting" with cli.Next.reason.kind "busy" and the same text, and nothing is stashed, started or recorded (R1, CLI-007/R3, CLI-007/R10)
+But when "TASK-101" is done and merged while a remove or the advance that recorded its last stage holds the lock, "spec next TASK-101" gives its done answer, not "busy" (R1)
+
+## Rules
+- R1: A single-ticket wait exits 1 and returns cli.Next.action "waiting" with cli.Next.reason; unknown tickets, unreadable specs and Git failures are errors, not waits. For an ordinary request, an already running or concurrently starting stage reports "running" first, and a ticket that is not done and whose per-ticket lock a remove or a close holds, or an advance holds once the ticket is no longer in progress, reports "busy" first (S22). Otherwise report the first wait reached: the gate ("depends_on" if it blocks only on unlanded dependencies, otherwise "question"), then any review-round hold ("question"), then all supported models marked unavailable ("models-unavailable"), then an in-progress Git operation or unmerged paths as defined below ("sync-conflict"), then other human-action start blockers such as uncommitted changes ("question"), then an overlap ("overlap") only for a file-changing stage if a conflicting ticket is running a file-changing stage or an earlier-started conflicting ticket is running any stage (PIP-002/R2), then a conflict in automatic base sync or an ambiguous renumbering at sync ("sync-conflict"). For an ambiguous renumbering use the recovery and file paths from PIP-035/R2 instead of the Git-conflict recovery in R4. For a done ticket that cannot merge ahead of an earlier overlap, return "overlap" instead of the merge action, naming the earlier ticket in cli.Next.reason.tickets (PIP-027/R1, CLI-007/R5). If required first-start evidence is still missing or unreadable after the fallback in PIP-002/R2, report an error, not a wait. A gate wait includes all open question IDs and outstanding dependency IDs it found. A valid explicit restart is not a "running" lookup (CLI-007/R12). Its checks use the ordinary order: the gate first, then the review-round hold, then models (CLI-007/R15, CLI-007/R18). For either request, check the ticket worktree's Git directory. A stopped am has `rebase-apply/applying`; a stopped rebase has `rebase-merge/` or `rebase-apply/` without `applying`. When rebase detaches the worktree's HEAD, use the branch Git records in `rebase-merge/head-name` or `rebase-apply/head-name` to identify the ticket's worktree ([Git's operation-state check](https://github.com/git/git/blob/v2.52.0/wt-status.c#L1611-L1634)). A stopped cherry-pick has `CHERRY_PICK_HEAD` and a stopped revert has `REVERT_HEAD`. These states count even with no unmerged paths, as does a manual merge with `MERGE_HEAD`; unmerged paths alone still count. Return the "sync-conflict" wait with the paths (R4) without stashing or changing the operation. Only if that check finds no operation or unmerged paths does a restart stash the stage's own uncommitted changes before the remaining start checks (CLI-007/R10). A gate refusal leaves the worktree and stash untouched. An ordinary request that loses a start race for the same ticket returns "running" (R2). A busy per-ticket lock or a repository start-lock timeout also returns "waiting" with cli.Next.reason.kind "running" and the lock diagnostic in cli.Next.blockers (PIP-002/R7); do not delegate or invent a running stage. The exception is a per-ticket lock held by `spec worktree remove` (WSP-002/R2) or `spec ticket close` (TKT-012/R13), which name their command in the lock: no stage runs or starts then, so the answer is "waiting" with cli.Next.reason.kind "busy" and cli.Next.reason.tickets naming the ticket, and cli.Next.blockers holds "<ID> is busy: <command> (pid <n>) holds <path>; try again once it ends", with `<command>` "spec worktree remove" or "spec ticket close", the absolute lock path and "?" for an unknown PID (S22). A lock whose holder names no command, or another one, stays "running". The holder decides, not the moment the lock was read: an ordinary request, an explicit restart (CLI-007/R10), a ticket's entry in a wave start (CLI-007/R3) and a request that read the lock free and then found a remove or a close holding it all answer "busy" for that holder, and "running" for any other, as in S6. A done ticket keeps its terminal answer. The answer does not wait for the lock, starts nothing and changes no state. Retain the diagnostics. Wave mode only adds reasons to the existing waiting entries, including "question" for a per-entry preparation failure not otherwise classified (CLI-007/R3). Text shows the kind and who or what it waits on.
+- R2: A request for a running stage rebuilds its delegate entry as a start would, without starting a stage, delegating or changing state. It uses the live ticket and role, the brief built for that role from the ticket branch's committed spec (R3), Git's current worktree and branch, and an advance command derived as CLI-007/R14 and PIP-017/R4 say. The restart task uses that same committed spec rule (CLI-007/R10). Neither task includes uncommitted spec work; the working-copy view of `spec brief` may differ while spec edits are uncommitted. It does not store a handoff file. The running answer shows the model from the stage start record (PIP-025/R2), not from current model selection. The record must name the live role and its "entries" must equal the ticket's history count; a different count means an earlier start. cli.Next.model is null if the record does not match or the model is missing or outside PIP-025/R3's bounds (INV-017). cli.Next.effort is always null on a running answer. The task is the current task and may differ from the one at start if the base moved. It is for information only: the main session never passes it to an Agent call while the stage's subagent may still be running (INV-022). Re-delegation is only through the restart in CLI-007/R10; this rule never authorizes a hand-written Agent call, even after a confirmed stop. If the entry cannot be rebuilt, including when Git no longer has the worktree, the wait names the running role when known and does not invent missing fields or create a worktree. A request that races a start obeys PIP-002/R7.
+- R3: For `spec next <ID>`, with or without `--restart`, or an equivalent Claude Code stage request, each gate uses the ticket branch's committed spec for unit lookup, status and scope. If the branch exists but is not checked out, resolve from the branch without creating a worktree until start. If there is no ticket branch, the initial gate uses the selected project spec and the start checks its new worktree as usual. Do not fall back to the caller's spec if the ticket branch's spec cannot be read. The standalone `spec gate <ID>` and the no-ID wave plan, including for `--start` and `--summary`, keep checking the selected spec root, not each ticket branch (TKT-008, CLI-007/R3). A wave start still rechecks selected tickets in their own worktrees (PIP-002/R1).
+- R4: On a non-generated stage-start sync conflict, `spec next` reads the conflicting paths NUL-separated from Git (`git diff --name-only --diff-filter=U -z`) before aborting its automatic merge. It creates no ticket question or new blocked state (PIP-002/R6). It gives every conflicting path without Git display quoting, the absolute ticket checkout, and the ordered commands to merge the fully qualified base branch ref without committing, stage the resolved literal paths after the person resolves the source conflicts, commit with the sync message and exactly one ticket trailer, and rerun the request from the project root using the installed launcher (PIP-017/R2). Quote every printed path and ref with POSIX single quotes, replacing an embedded apostrophe with `'\''`; a literal Git path is not a pattern. A retry from a clean checkout runs the usual stage-start checks and rechecks sync from Git ancestry; no special merge record or ticket answer is used. Existing questions from direct or older starts still go through the gate as written. If a manual merge of the base is in progress, the wait lists only paths still unmerged, does not issue a second merge command, and keeps the merge untouched, without starting a stage before commit. If the base branch advances, state and sync checks use its new tip. A restart's sync wait names the same `--restart` request to retry; the running role and kept report stay as they were (CLI-007/R10, CLI-007/R11). For a stopped rebase, cherry-pick, revert or am, list only the paths still unmerged, if any. Instead of the merge instructions, give `git -C <worktree> <operation> --continue` (after the person resolves and stages any conflicts), then `git -C <worktree> <operation> --abort` as the alternative, quoting the worktree as above. The final command retries the original request, with `--restart` only if it was a restart, after either alternative. After the person commits the manual merge, that restart restores the set-aside edits. If they do not apply cleanly, it blocks the ticket with a question and keeps the stash whole (PIP-002/R5), returning a "question" wait instead of a delegate entry.
+- R5: On a mix of source and generated conflicts, the wait lists all conflicts in cli.NextReason.paths and only the generated conflicts in cli.NextReason.generatedPaths. The manual commands take the incoming base version for generated conflicts instead of asking the person to merge them; when the incoming base deleted a generated path, use `git rm -- <path>` with literal path handling whether or not a rebuild command is configured. After source resolution and the removals, rebuild the spec's outputs using the launcher in R4, then run format.GeneratedConfig.command in the ticket's project folder if a path it governs conflicted (PIP-002/R6, WSP-009/R2). The rebuild's output from the merged sources is authoritative, including any path it recreates. The commands stage only the resolved sources and sync-generated outputs, and direct the person not to commit if a rebuild fails. Generated-only conflicts still take the automatic path.
+
+## Out of scope
+- Which tickets overlap and which other waits the gate checks: tickets and pipeline
+- Deciding conflict resolutions or running the recovery commands for a person

@@ -39,6 +39,18 @@ export interface Section {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+function openingFence(line: string): { mark: string; info: string } | null {
+  const [, mark, info = ''] = FENCE.exec(line) ?? [];
+  if (!mark || (mark.startsWith('`') && info.includes('`'))) return null;
+  return { mark, info };
+}
+
+/** The first word of the info string; null for an indented (non-fenced) code block. */
+export function fenceTag(raw: string): string | null {
+  const fence = openingFence(raw.split('\n', 1)[0] ?? '');
+  return fence ? (fence.info.trim().split(/\s+/, 1)[0] ?? '') : null;
+}
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+|$)/;
 const THEMATIC = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
@@ -53,13 +65,13 @@ const indentOf = (l: string) => l.length - l.trimStart().length;
 const isListItem = (l: string) => (BULLET.test(l) && !THEMATIC.test(l)) || ORDERED.test(l);
 /** Lines that end a paragraph without a blank line before them. */
 function interruptsParagraph(l: string): boolean {
-  if (ATX.test(l) || FENCE.test(l) || THEMATIC.test(l) || QUOTE.test(l) || HTML.test(l)) return true;
+  if (ATX.test(l) || openingFence(l) || THEMATIC.test(l) || QUOTE.test(l) || HTML.test(l)) return true;
   if (BULLET.test(l)) return !blank(l.replace(/^ {0,3}[-*+]/, ''));
   const o = ORDERED.exec(l);
   return o !== null && o[1] === '1' && !blank(l.replace(ORDERED, ''));
 }
 /** Lines that start a new top-level block, ending a list or quote's lazy continuation. */
-const startsBlock = (l: string) => ATX.test(l) || FENCE.test(l) || THEMATIC.test(l) || QUOTE.test(l) || HTML.test(l);
+const startsBlock = (l: string) => ATX.test(l) || openingFence(l) !== null || THEMATIC.test(l) || QUOTE.test(l) || HTML.test(l);
 
 function headingTitle(raw: string): string {
   const first = raw.split('\n')[0] ?? '';
@@ -101,9 +113,9 @@ export function parseMarkdown(text: string): MdDoc {
       i++;
       continue;
     }
-    const fence = FENCE.exec(l);
-    if (fence && !(fence[1]?.startsWith('`') && fence[2]?.includes('`'))) {
-      const mark = fence[1] ?? '```';
+    const fence = openingFence(l);
+    if (fence) {
+      const { mark } = fence;
       const closeRe = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}[ \\t]*$`);
       let j = i + 1;
       while (j < n && !closeRe.test(at(j))) j++;
@@ -269,16 +281,18 @@ export function isNone(blocks: readonly Block[]): boolean {
   return blocks.length === 1 && blocks[0]?.type === 'paragraph' && /^None\.?$/.test(blocks[0].raw.trim());
 }
 
-/** Items of a list block: raw text without the bullet, with their line. */
-export function listItems(b: Block): { text: string; line: number }[] {
-  const items: { text: string; line: number }[] = [];
+/** Items of a list block: text without the bullet, with the original line breaks also available. */
+export function listItems(b: Block): { text: string; raw: string; line: number }[] {
+  const items: { text: string; raw: string; line: number }[] = [];
   const lines = b.raw.split('\n');
   lines.forEach((l, i) => {
     const m = /^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$/.exec(l);
-    if (m) items.push({ text: (m[1] ?? '').trim(), line: b.line + i });
+    if (m) items.push({ text: (m[1] ?? '').trim(), raw: m[1] ?? '', line: b.line + i });
     else {
       const prev = items[items.length - 1];
-      if (prev && l.trim() !== '') items[items.length - 1] = { text: `${prev.text} ${l.trim()}`, line: prev.line };
+      if (!prev) return;
+      prev.raw += `\n${l}`;
+      if (l.trim() !== '') prev.text += ` ${l.trim()}`;
     }
   });
   return items;

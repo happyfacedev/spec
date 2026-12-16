@@ -4,10 +4,11 @@ title: Check a finished stage's report
 module: pipeline
 status: active
 provides: [pipeline.CheckReport]
+invariants: [INV-003]
 decisions: [ADR-002]
 ---
 ## Intent
-`spec check-report <role> <TICKET> [--report-file <path>]` reads a stage's final message from the file, or else on stdin, and says whether the stage may be recorded: the report fits the ticket and its running stage, every ID it names exists, a blocked stage says why, a done stage leaves lint clean and fits its role, and a reviewer's approval names no gap. A blocked stage may leave its work in the tree: `ticket advance` keeps it (PIP-008). It changes nothing, so a role or the finish hook can run it as often as it likes. The path, test and spec-stage checks are their own features (PIP-005, PIP-006, PIP-007); this one covers the rest and the output.
+`spec check-report <role> <TICKET> [--report-file <path>]` reads a stage's final message from the file, or else on stdin, and says whether the stage may be recorded: the report fits the ticket and its running stage, every ID it names exists, a blocked stage says why, a done stage passes the stage's lint (spec, own ticket file, ticket store) and fits its role, and a reviewer's approval names no gap. Errors in the spec or the stage's own ticket file, and a failed tickets command, prevent a done stage from being recorded. A blocked stage may leave its work in the tree: `ticket advance` keeps it (PIP-008). It does not record or refuse the stage, so a role or the finish hook can run it as often as it likes. The saved test result is a separate kept-run file (PIP-008/R12). The path, test and spec-stage checks are their own features (PIP-005, PIP-006, PIP-007); this one covers the rest and the output.
 
 ## Behaviour
 ### S1: A valid stage
@@ -63,6 +64,7 @@ Given a done report with changed ["PRV-001/S9"], where the spec has no "PRV-001/
 When it is checked through pipeline.CheckReport
 Then the only problem is "changed lists PRV-001/S9, which does not exist" (R3)
 And a blocker or finding citing a missing ID gives "a blocker cites <ID>, which does not exist" or "a finding cites <ID>, which does not exist"
+And a blocker citing "tombstone" gives that problem unless the glossary defines a term "tombstone", and one citing "Rate limit" gives "report blockers.0: not a valid ID" whatever the glossary holds (R3)
 
 ### S11: A blocker may cite its own ticket and its questions
 Given "TASK-102" is in its "implementer" stage and the report is blocked with one pipeline.Blocker whose pipeline.Blocker.cites are ["conversation.Message.meta", "TASK-102"]
@@ -83,9 +85,9 @@ Then the only problem is "only the reviewer and the spec review set verdict and 
 But a spec-review report with a verdict and findings gives no such problem (PIP-007)
 
 ### S14: Lint must be clean when done
-Given "PROP-201" is in its "spec-writer" stage and lint reports one error
+Given "PROP-201" is in its "spec-writer" stage and lint reports an error in the spec
 When a done report is checked through pipeline.CheckReport
-Then the only problem starts "lint is not clean: " followed by up to 5 errors as "<file>:<line> <code> <message>" joined by "; ", then "; and <n> more" when there are more
+Then the only problem starts "lint is not clean: " followed by up to 5 lint errors not downgraded under PIP-030/R1, each shown as "<file>:<line> <code> <message>", joined by "; ", then "; and <n> more" when there are more (R4)
 And lint warnings never refuse a stage (R4)
 
 ### S15: The reviewer's verdict
@@ -113,6 +115,7 @@ And the report has verdict "approve" and summary "Clean refactor, but the build 
 When it is checked through pipeline.CheckReport
 Then the only problem is "an approval names a gap; give changes, or reword if it is not one" (R5)
 And a finding of an approval whose text holds "TODO" and does not start with "Follow-up:" gives the same problem
+And a summary "The retry does nothing wrong; dismissing the idea" holds no gap word, which match as whole words, but "Not implemented." gives the same problem (R5)
 But a report with verdict "changes" whose summary says "missing" and whose finding says "does not" is accepted
 
 ### S19: Only a verdict of changes marks a gap in the spec
@@ -191,11 +194,38 @@ And the report has verdict "approve", summary "Clean refactor, every checklist i
 When it is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true and pipeline.ReportCheck.problems is empty (R5)
 And with the finding's text "Follow-up: TODO tidy the log wording", the check is still ok (R5)
+And a finding "  Follow-up: the retry path is missing" padded with leading spaces is exempt too, but "Note: Follow-up: the retry path is missing" is checked (R5)
 But with a second finding whose text is "The retry path is missing a test" the only problem is "an approval names a gap; give changes, or reword if it is not one" (R5)
 And with summary "Clean refactor, but the build does not write the skill's bundle" and only the Follow-up finding, the only problem is the same (R5)
 And a Follow-up finding marked pipeline.ReviewFinding.spec true on an approval still gives "a finding marked spec: true needs verdict changes" (R6)
 
+### S30: A bug or task review cannot ask for a spec change
+Given a bug and a task each in the reviewer stage, with otherwise valid verdict "changes" reports and two findings each
+And just one finding in each report has pipeline.ReviewFinding.spec true
+When each report is checked through pipeline.CheckReport, on stdin or with `--report-file`
+Then each pipeline.ReportCheck.ok is false, its problems include "a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal", and the command exits 1 (R13, INV-003)
+And marking that finding "Follow-up:" without removing the mark still gives the problem, even on an approval (R13)
+And submitting either marked report through pipeline.AdvanceTicket fails with pipeline.InvalidReport and records no reviewer verdict or findings (R13, PIP-001/R5)
+But with the spec mark omitted or false, this check does not refuse the report (R13)
+
+### S31: A blocked review sets no verdict and no findings
+Given "PROP-201" is in its "reviewer" stage, and the same for its "spec-review" stage, with a clean tree
+When a blocked report with one pipeline.Blocker and verdict "changes" and one pipeline.ReviewFinding, or just verdict "approve", or just one pipeline.ReviewFinding, is checked through pipeline.CheckReport
+Then the only problem is "a blocked review sets no verdict and no findings: the stage did not finish, so nothing is judged; drop them, or report done with a verdict" (R14)
+And the same blocked report with pipeline.Report.verdict null and no pipeline.Report.findings gives no problem (R2, R14)
+And submitting the report with the verdict through pipeline.AdvanceTicket fails with pipeline.InvalidReport and records no verdict (R14)
+
+### S32: A blocked reviewer leaves no changed file
+Given "TASK-102" is in its "reviewer" stage, "src/conversation/message.ts" is uncommitted, and the report is blocked with one pipeline.Blocker
+When it is checked through pipeline.CheckReport
+Then the only problem is "the reviewer edits no files; revert src/conversation/message.ts" (R2, R15, INV-003)
+And with only "tickets/TASK-102.md" uncommitted, or a clean tree, the same report is accepted (R15)
+And a blocked spec-review report is refused the same way (R15, PIP-007/S21)
+
 ## Rules
+- R15: A reviewer's report is refused for each file its stage left changed, done or blocked, as the spec review's is (PIP-007/S21): the reviewer changes nothing, so a blocked reviewer has no work for `ticket advance` to keep or stash (INV-003). The ticket's own files do not count (PIP-005/S11). The problem is "the reviewer edits no files; revert <paths>".
+- R14: A blocked report of the reviewer or the spec review holds no pipeline.Report.verdict and no pipeline.Report.findings, whatever the ticket's type: the stage did not finish, so it judged nothing, and a recorded verdict would count as a round (PIP-001/R3, R7). Each blocked report that does gives one problem, "a blocked review sets no verdict and no findings: the stage did not finish, so nothing is judged; drop them, or report done with a verdict". A done report is checked as R6 and the rules above say.
+- R13: A reviewer report on a bug or task is refused if any finding has pipeline.ReviewFinding.spec true, whatever its verdict or text. The check uses the live ticket's type, and the fix is to mark the gap a Follow-up without the spec mark and file a proposal (PIP-005/R2, INV-003).
 - R12: A check that runs the project's test command writes the first line of stderr, "tests: running the test command", before the run starts, so a caller sees why it waits; stdout and the exit code do not change. A check that runs no test writes no such line.
 - R11: A `--report-file` path that names no file, or a file that cannot be read, is refused with pipeline.UnreadableReportFile before any check runs; an empty or missing value is refused as any option without a value is (CLI-003).
 - R10: With `--report-file <path>`, the message is the file's content, read as `ticket advance --report-file` reads it (PIP-018/R1), and stdin is not read (CLI-001/R4); without it, the message is stdin's, as before. Either way the same checks apply.
@@ -204,12 +234,13 @@ And a Follow-up finding marked pipeline.ReviewFinding.spec true on an approval s
 - R7: Only a spec-writer's report may hold checklist entries; a report of any other role that holds one is refused, whatever its result.
 - R6: A finding marked pipeline.ReviewFinding.spec true or pipeline.ReviewFinding.tests true is accepted only with verdict changes: an approval names no gap. A finding may carry both marks.
 - R1: Every rule about paths and tests applies to the role whose stage is running, not to the role the report names.
-- R2: A blocked stage has at least one blocker, and may leave uncommitted changes for `ticket advance` to keep; a done stage has no blockers.
-- R5: A reviewer's report with verdict approve is refused when its summary or a finding holds, in any case, one of the words "does not", "doesn't", "not implemented", "missing" or "TODO", kept in one list: an approval means every checklist item holds and names no gap. A finding whose text starts with "Follow-up:" is optional by definition and is not checked for these words; every other finding is.
-- R3: Every ID in changed, in a blocker's cites or in a finding's cites is a unit of the spec, the ticket itself, or one of the ticket's questions.
-- R4: Lint errors on the spec and tickets refuse a done stage; warnings do not.
+- R2: A blocked stage has at least one blocker, and may leave uncommitted changes for `ticket advance` to keep, except the reviewer and the spec review (R15); a done stage has no blockers.
+- R5: A reviewer's report with verdict approve is refused when its summary or a finding holds, in any case, one of the words "does not", "doesn't", "not implemented", "missing" or "TODO", kept in one list: an approval means every checklist item holds and names no gap. The words match whole words: "does nothing wrong" does not hold "does not" and "dismissing" does not hold "missing". A finding whose text starts with "Follow-up:", after any leading whitespace, is optional by definition and is not checked for these words; every other finding is.
+- R3: Every ID in changed, in a blocker's cites or in a finding's cites is a unit of the spec, the ticket itself, or one of the ticket's questions, or a glossary term. A report holds only text in the shape of an ID, so a term counts only when it is spelled in one of those shapes, a lowercase single word such as "tombstone"; any other term, such as "Rate limit", is refused as not a valid ID (PIP-003/S9).
+- R4: Lint errors refuse a done stage unless they come from another ticket's file (PIP-030/R1); warnings do not.
 
 ## Out of scope
+- Choosing a stage test command, which evidence it must give and when the full command still runs (PIP-026)
 - Which files each role may change (PIP-005)
 - The tests each stage needs (PIP-006)
 - What a spec stage may remove or change, and the spec-writer's case checklist (PIP-007)

@@ -1,4 +1,4 @@
-import { LineCounter, isMap, isSeq, parseDocument, type Node as YamlNode } from 'yaml';
+import { CST, LineCounter, Parser, isMap, isSeq, parseDocument, visit, type Alias, type Document, type Node as YamlNode, type YAMLParseError } from 'yaml';
 import type { z } from 'zod';
 import { type Finding, finding } from './findings';
 import type { MdDoc } from './markdown';
@@ -41,6 +41,50 @@ function getIn(value: unknown, path: Path): unknown {
 
 const show = (v: unknown): string => (typeof v === 'string' ? `"${v}"` : v === undefined ? 'nothing' : JSON.stringify(v));
 const pathText = (p: Path): string => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i === 0 ? String(k) : `.${String(k)}`)).join('');
+export const invalidIdMessage = (raw: unknown, path: Path, kind: string): string => `${pathText(path)}: ${show(getIn(raw, path))} is not a valid ${kind} ID`;
+
+function isUnclosedFlowError(error: YAMLParseError): boolean {
+  return (error.code === 'BAD_INDENT' || error.code === 'MISSING_CHAR')
+    && /^Flow (?:map|sequence) (?:in block collection must be sufficiently indented and end with|must end with) a [}\]]$/.test(error.message);
+}
+
+/** Aliases with no anchor before them, in file order: converting one throws the library's "Unresolved alias" error. */
+function unresolvedAliases(doc: Document): Alias[] {
+  const aliases: Alias[] = [];
+  visit(doc, {
+    Alias(_key, node) {
+      aliases.push(node);
+    },
+  });
+  return aliases.filter((node) => node.resolve(doc) === undefined);
+}
+
+/** A stack in reverse composition order: YAML reports missing closers after composing a collection's children. */
+function unclosedFlowOpeners(raw: string): CST.SourceToken[] {
+  const pending: CST.Token[] = [];
+  for (const token of new Parser().parse(raw)) {
+    if (token.type !== 'document') continue;
+    if (token.value) pending.push(token.value);
+    break; // parseDocument only reports YAML syntax errors in the first document.
+  }
+
+  const openers: CST.SourceToken[] = [];
+  for (let token = pending.pop(); token; token = pending.pop()) {
+    if (!CST.isCollection(token)) continue;
+    if (token.type === 'flow-collection') {
+      const closer = token.start.type === 'flow-map-start' ? 'flow-map-end' : 'flow-seq-end';
+      if (token.end[0]?.type !== closer) openers.push(token.start);
+    }
+    for (const { start, key, sep, value } of token.items) {
+      // The CST can retain incomplete items that the composer skips during recovery.
+      const hasKeyProps = start.some((t) => t.type === 'explicit-key-ind' || t.type === 'anchor' || t.type === 'tag');
+      if (!hasKeyProps && !sep && (token.type === 'block-map' || (token.type === 'flow-collection' && !value))) continue;
+      if (key) pending.push(key);
+      if (value && (token.type !== 'block-map' || sep?.some((t) => t.type === 'map-value-ind'))) pending.push(value);
+    }
+  }
+  return openers;
+}
 
 export function parseFrontmatter<S extends z.ZodType>(
   file: string,
@@ -82,13 +126,29 @@ export function parseFrontmatter<S extends z.ZodType>(
   };
 
   if (ydoc.errors.length > 0) {
+    let openers: CST.SourceToken[] | undefined;
     for (const e of ydoc.errors) {
-      findings.push(finding('L001', file, toLine(e.pos[0]), null, `invalid YAML: ${e.message.split('\n')[0] ?? ''}`, 'fix the YAML syntax'));
+      let [offset] = e.pos;
+      if (isUnclosedFlowError(e)) {
+        const opener = (openers ??= unclosedFlowOpeners(fm.raw)).pop();
+        const expected = e.message.endsWith(']') ? 'flow-seq-start' : 'flow-map-start';
+        if (opener?.type === expected && opener.offset < offset) offset = opener.offset;
+      }
+      findings.push(finding('L001', file, toLine(offset), null, `invalid YAML: ${e.message.split('\n')[0] ?? ''}`, 'fix the YAML syntax'));
     }
     return { data: null, raw: null, findings, lineOf };
   }
 
-  const raw: unknown = ydoc.toJS();
+  let raw: unknown;
+  try {
+    raw = ydoc.toJS();
+  } catch (error) {
+    // The library throws at the first alias with no anchor before it, or when one anchor is used too often.
+    const offset = unresolvedAliases(ydoc)[0]?.range?.[0];
+    const message = error instanceof Error ? error.message : String(error);
+    findings.push(finding('L001', file, offset === undefined ? lineOf([]) : toLine(offset), null, `invalid YAML: ${message.split('\n')[0] ?? ''}`, 'fix the YAML syntax'));
+    return { data: null, raw: null, findings, lineOf };
+  }
   const parsed = schema.safeParse(raw ?? {});
   if (parsed.success) return { data: parsed.data, raw, findings, lineOf };
 
@@ -106,7 +166,7 @@ export function parseFrontmatter<S extends z.ZodType>(
     if (issue.message.startsWith(ID_FORMAT)) {
       const kind = issue.message.slice(ID_FORMAT.length);
       const example = ID_EXAMPLES[kind];
-      findings.push(finding('L002', file, lineOf(path), unitId, `${pathText(path)}: ${show(value)} is not a valid ${kind} ID`, example ? `write it like ${example}` : `write a valid ${kind} ID`));
+      findings.push(finding('L002', file, lineOf(path), unitId, invalidIdMessage(raw, path, kind), example ? `write it like ${example}` : `write a valid ${kind} ID`));
       continue;
     }
     if (value === undefined) {

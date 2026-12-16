@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { gitFixture } from '../helpers';
+import { OVER_BUDGET, diffGroup, expectListing, gitPatch, patches, rev } from './reviewer-diff-helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -27,7 +28,7 @@ function fresh(prefix: string, opts: { onBranch: boolean }): Fx {
     setup: (dir) => {
       const path = join(dir, 'spec/config.json');
       const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-      const budgets = Object.fromEntries(ROLES.map((r) => [`brief.${r}`, 1]));
+      const budgets = { ...Object.fromEntries(ROLES.map((r) => [`brief.${r}`, 1])), 'brief.reviewer.diff': 1 };
       writeFileSync(path, `${JSON.stringify({ ...config, budgets }, null, 2)}\n`);
       if (!opts.onBranch) addScenario(dir);
     },
@@ -45,9 +46,28 @@ function fresh(prefix: string, opts: { onBranch: boolean }): Fx {
 
 const WHOLE = '##### S4: Streams from gemini\nGiven providers.ProviderConfig has "gemini" as the active and enabled provider\nWhen providers.StreamReply runs for a message and "gemini" streams "Hi"\nThen providers.TokenStreamed is emitted once, with "Hi"';
 
+function expectBriefWithoutBase(text: string, role: string): void {
+  const features = group(text, 'Features in scope');
+  expect(text, role).toContain('```ticket');
+  if (role === 'reviewer') {
+    // Without a base tip, R7 uses the 8,000-token default; this fixture fits without any cuts.
+    expect(features, role).toContain(WHOLE);
+    expect(features, role).not.toContain('- PRV-001/S4 Streams from gemini');
+    expect(features, role).toContain('##### S1: Streams tokens');
+    expect(features, role).not.toContain('Listed by title to fit the budget');
+    expect(text, role).not.toContain('> Warning');
+    return;
+  }
+  expect(features, role).toContain('- PRV-001/S4 Streams from gemini');
+  expect(features, role).toContain('- PRV-001/S1 Streams tokens');
+  expect(features, role).not.toContain(WHOLE);
+}
+
 describe('PIP-013 what the ticket\'s branch changed stays whole', () => {
   it("PIP-013/S11 What the ticket's branch changed stays whole in every role's brief", async () => {
     const fx = fresh('spec-brief-changed', { onBranch: true });
+    const base = rev(fx.repo, 'main');
+    const tip = rev(fx.repo, 'HEAD');
     for (const role of ROLES) {
       const out = await fx.spec('', 'brief', role, 'PROP-201');
       expect(out.code, role).toBe(0);
@@ -56,8 +76,14 @@ describe('PIP-013 what the ticket\'s branch changed stays whole', () => {
       expect(out.stdout, role).not.toContain('##### S1: Streams tokens');
       // "New in the spec" lists it as "- PRV-001/S4 Streams from gemini (added)"; only the scope group must not hold it as a bare line.
       expect(group(out.stdout, 'Features in scope'), role).not.toContain('- PRV-001/S4 Streams from gemini');
-      if (role === 'spec-review') expect(out.stdout).toContain('+Then providers.TokenStreamed is emitted once, with "Hi"');
-      if (role === 'reviewer') expect(out.stdout).toContain('+// BRANCH-CODE-MARKER');
+      if (role === 'spec-review') {
+        expect(patches(group(out.stdout, 'Spec delta')).trimEnd()).toBe(gitPatch(fx.repo, base, tip, FEATURE).trimEnd());
+      }
+      if (role === 'reviewer') {
+        const diff = diffGroup(out.stdout);
+        expectListing(diff, OVER_BUDGET, fx.repo, base, tip, [['src/gemini.ts', '+2 / -0']]);
+        expect(patches(diff)).toBe('');
+      }
     }
   }, 120_000);
 
@@ -67,21 +93,18 @@ describe('PIP-013 what the ticket\'s branch changed stays whole', () => {
     for (const role of ROLES) {
       const out = await fx.spec('', 'brief', role, 'PROP-201');
       expect(out.code, role).toBe(0);
-      expect(group(out.stdout, 'Features in scope'), role).toContain('- PRV-001/S4 Streams from gemini');
-      expect(out.stdout, role).not.toContain(WHOLE);
-      expect(out.stdout, role).toContain('- PRV-001/S1 Streams tokens');
-      expect(out.stdout, role).toContain('```ticket');
+      expectBriefWithoutBase(out.stdout, role);
     }
   }, 120_000);
 
   it('PIP-013/S11 Without the base branch nothing counts as changed', async () => {
     const fx = fresh('spec-brief-changed-nobase', { onBranch: true });
-    fx.git('branch', '-m', 'main', 'trunk');
+    const moved = fx.git('branch', '-m', 'main', 'trunk');
+    expect(moved.code, moved.stderr).toBe(0);
     for (const role of ROLES) {
       const out = await fx.spec('', 'brief', role, 'PROP-201');
       expect(out.code, role).toBe(0);
-      expect(group(out.stdout, 'Features in scope'), role).toContain('- PRV-001/S4 Streams from gemini');
-      expect(out.stdout, role).not.toContain(WHOLE);
+      expectBriefWithoutBase(out.stdout, role);
     }
   }, 120_000);
 });

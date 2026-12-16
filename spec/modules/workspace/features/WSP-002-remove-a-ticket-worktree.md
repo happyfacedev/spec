@@ -8,7 +8,7 @@ provides: [workspace.RemoveWorktree]
 observes: [format.Config, workspace.SetupFailed]
 ---
 ## Intent
-Take away a ticket's checkout once it is no longer needed, without ever losing work: the branch stays, and git refuses to remove a tree with uncommitted changes. Running it again over what is left, such as what a merge that ended early left of a merged ticket, ends in the same state.
+Take away a ticket's checkout once it is no longer needed, never while a stage runs in it, and without ever losing work: the branch stays, and git refuses to remove a tree with uncommitted changes. Running it again over what is left, such as what a merge that ended early left of a merged ticket, ends in the same state.
 
 ## Behaviour
 ### S1: Remove a worktree and keep its branch
@@ -59,7 +59,8 @@ And stdout is "TASK-103: removed /work/app.worktrees/TASK-103; ticket/TASK-103 i
 ### S8: A remove waits for an add in progress
 Given "spec worktree add BUG-301" is running in "/work/app" on the worktree "/work/app.worktrees/BUG-301" whose earlier setup failed, and holds "/work/app/.git/spec/worktree-BUG-301.lock" while its format.Config.worktreeSetup runs again and fails again
 When "spec worktree remove BUG-301" runs in "/work/app" through workspace.RemoveWorktree while that add is running
-Then the remove waits, and removes nothing until the add has ended with workspace.SetupFailed and released the lock (R2)
+Then the remove takes the ticket's start lock, waits for the worktree lock, and removes nothing until the add has ended with workspace.SetupFailed and released that lock (R2)
+And while the remove waits, `spec next BUG-301 --format json` answers cli.Next.action "waiting" with cli.Next.reason.kind "busy" and cli.Next.blockers naming "spec worktree remove", not "running" (R2, CLI-009/S22)
 And "/work/app.worktrees/BUG-301" no longer exists and "/work/app/.git/spec/setup/BUG-301.failed" does not exist once the remove ends
 And stdout is "BUG-301: removed /work/app.worktrees/BUG-301; ticket/BUG-301 is kept" and the exit code is 0
 And "/work/app/.git/spec/worktree-BUG-301.lock" does not exist once the remove ends (R2)
@@ -92,10 +93,19 @@ When "spec worktree remove TASK-101" runs in "/work/app" through workspace.Remov
 Then the command fails with workspace.NoWorktree, stderr is "TASK-101 has no worktree", and the exit code is 1
 And "/work/app/.git/spec/setup/TASK-101.failed" no longer exists (R3)
 
+### S13: A ticket whose stage is running keeps its worktree
+Given tickets.StoreConfig is a tickets.FilesStore with tickets.FilesStore.dir "../tickets", a folder outside the repository
+And ticket "TASK-101" has its worktree at "/work/app.worktrees/TASK-101" with nothing uncommitted, tickets.Ticket.status is "in_progress" and tickets.Ticket.stage is "implementer"
+When "spec worktree remove TASK-101" runs in "/work/app" through workspace.RemoveWorktree
+Then the command fails with workspace.StageRunning
+And stderr is "TASK-101 has its implementer stage running; wait for it to finish and record it with spec ticket advance TASK-101, then run spec worktree remove TASK-101 again" and the exit code is 1 (R4)
+And "/work/app.worktrees/TASK-101" and "ticket/TASK-101" are left as they were
+
 ## Rules
 - R1: Removing a worktree never loses work: the branch is kept, and a tree with uncommitted changes is not removed
-- R2: A remove holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree add` holds (WSP-001), from before it looks for the ticket's worktree until it has removed the tree and the ticket's "spec/setup/<ID>.failed" file. It waits up to 15 minutes for an add or another remove of the same ticket that holds the lock, then fails with "another spec worktree add for <ID> is still running (pid <pid>)", the message an add that waits too long prints, and changes nothing. A lock whose process has ended is taken over atomically, as PIP-002/R7 says
-- R3: A remove deletes the ticket's "spec/setup/<ID>.failed" file whether or not it finds a worktree, but not when git keeps the tree; it always keeps the setup record "spec/setup/<ID>.txt". So a remove of a merged ticket whose merge ended before its cleanup (WSP-006/R8) leaves what a completed merge leaves: no tree, no ".failed" file and no lock, and a remove run again changes nothing more
+- R2: A remove holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree add` holds (WSP-001), from before it looks for the ticket's worktree until it has removed the tree and the ticket's "spec/setup/<ID>.failed" file. It waits up to 15 minutes for an add or another remove of the same ticket that holds the lock, then fails with "another spec worktree add for <ID> is still running (pid <pid>)", the message an add that waits too long prints, and changes nothing. A lock whose process has ended is taken over atomically, as PIP-002/R7 says. Before taking the worktree lock, remove takes and holds the ticket's start lock (PIP-002/R7) until it ends. Remove waits up to 15 minutes for the start lock; if it is still held at the limit, remove exits 1 with stderr "<ID> is busy (start lock held); run spec worktree remove again" and changes nothing. While it holds the start lock, the lock names the command "spec worktree remove", so that `spec next <ID>` reports the ticket as busy, not running (CLI-009/S22). A close never waits for a remove holding the start lock (TKT-012/R13, TKT-013/R6).
+- R3: A remove deletes the ticket's "spec/setup/<ID>.failed" file whether or not it finds a worktree, but not when git keeps the tree; it deletes the ticket's "spec/setup/<ID>.pending" file (WSP-001/R7) with it, and it always keeps the setup record "spec/setup/<ID>.txt". So a remove of a merged ticket whose merge ended before its cleanup (WSP-006/R8) leaves what a completed merge leaves: no tree, no ".failed" file and no lock, and a remove run again changes nothing more
+- R4: A remove refuses while the ticket is in progress, with a stage running, whether or not git would keep the tree: it fails with "<ID> has its <stage> stage running; wait for it to finish and record it with spec ticket advance <ID>, then run spec worktree remove <ID> again", exit code 1, and changes nothing. It reads the ticket after it holds the ticket's start lock (R2), so a start that has marked the ticket running is seen. Once the stage is recorded and the ticket is no longer in progress, the remove goes on as before. No option removes the tree of a running stage
 
 ## Out of scope
 - Deleting the ticket's branch

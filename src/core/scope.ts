@@ -1,5 +1,5 @@
 // A ticket's scope and its scope gaps. impact and gate share this one rule.
-import { classifyId, refsMatch, uniqueSorted } from './ids';
+import { classifyId, parseContractRef, refsMatch, uniqueSorted } from './ids';
 import { type Feature, PRODUCER_LINKS, type Spec } from './model';
 import type { TicketFrontmatter } from './schemas';
 
@@ -30,10 +30,14 @@ export interface TicketScope {
   readonly contracts: readonly string[];
 }
 
-export function ticketScope(t: Pick<TicketFrontmatter, 'touches' | 'violates' | 'changed'>): TicketScope {
+export function ticketScope(t: Pick<TicketFrontmatter, 'touches' | 'violates' | 'changed'>, memberOnly?: ReadonlySet<string>): TicketScope {
   const units = [...new Set([...t.touches, ...t.violates, ...t.changed])];
   const features = uniqueSorted(units.map(owningFeature).filter((f): f is string => f !== null));
-  const contracts = uniqueSorted([...t.touches, ...t.changed].filter(isContractRef));
+  const contractRefs = [...t.touches, ...t.changed].filter(isContractRef);
+  const memberParents = memberOnly?.size
+    ? new Set(contractRefs.filter((id) => classifyId(id) === 'field').map((id) => parseContractRef(id).entity))
+    : undefined;
+  const contracts = uniqueSorted(contractRefs.filter((id) => !memberOnly?.has(id) || !memberParents?.has(id) || t.touches.includes(id)));
   return { units, features, contracts };
 }
 
@@ -55,7 +59,11 @@ export function scopeGaps(spec: Spec, scope: TicketScope): ScopeGap[] {
 function producerLinksMatching(f: Feature, contracts: readonly string[]): string[] {
   const out: string[] = [];
   for (const kind of PRODUCER_LINKS) {
-    for (const r of f.links[kind]) if (contracts.some((c) => refsMatch(r.id, c))) out.push(`${kind} ${r.id}`);
+    for (const r of f.links[kind]) if (contracts.some((c) => {
+      const scope = parseContractRef(c);
+      const writer = parseContractRef(r.id);
+      return scope.field === null ? refsMatch(r.id, c) : writer.entity === scope.entity && (writer.field === null || writer.field === scope.field);
+    })) out.push(`${kind} ${r.id}`);
   }
   return out;
 }

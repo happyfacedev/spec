@@ -1,12 +1,15 @@
 // spec ticket advance records a stage's duration, and its model and cost when the transcript reports them (PIP-008 R8).
 import { spawn } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { saveReport } from '../../src/io/report-store';
+import { fileBarrier } from '../file-barrier';
 import { REPO, gitFixture, report, validTesterMutations, tempDir, trackChild } from '../helpers';
+import { quote } from './stage-selection-fixture';
+import { testGitEnv } from '../git-environment';
 
 const hidden = readFileSync(join(REPO, 'evals/hidden/chat-mini/PRV-002.hidden.test.ts'), 'utf8');
 
@@ -21,7 +24,6 @@ afterAll(() => {
 
 const STARTED = '2026-10-27T12:00:00.000Z';
 const ENDED = '2026-10-27T12:20:30.000Z';
-const EVENT_WAIT_TIMEOUT_MS = 30_000;
 const TSX = join(REPO, 'node_modules/tsx/dist/cli.mjs');
 const MAIN = join(REPO, 'src/cli/main.ts');
 
@@ -61,14 +63,6 @@ const installBug301ScenarioTest = (repo: string): void => {
   appendFileSync(join(repo, 'tests/PRV-002.test.ts'), `\n${hidden.slice(hidden.indexOf("it('PRV-002/S3"))}`);
 };
 
-async function waitForEvent(predicate: () => boolean, message: string): Promise<void> {
-  const began = Date.now();
-  while (!predicate() && Date.now() - began < EVENT_WAIT_TIMEOUT_MS) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  expect(predicate(), message).toBe(true);
-}
-
 function startCliTest(cwd: string) {
   const env = { ...process.env };
   delete env['SPEC_ROOT'];
@@ -77,7 +71,7 @@ function startCliTest(cwd: string) {
   delete env['SPEC_PLUGIN_VERSION'];
   const child = trackChild(spawn(process.execPath, [TSX, MAIN, 'test', '--root', join(cwd, 'spec')], {
     cwd,
-    env,
+    env: testGitEnv(env),
     stdio: ['ignore', 'pipe', 'pipe'],
   }));
   const done = new Promise<number | null>((resolve, reject) => {
@@ -490,6 +484,9 @@ describe('the stage record', () => {
   }, 120_000);
 
   it('PIP-025/S6 Time spent waiting for a test-run turn is in the duration', async () => {
+    const markers = tempDir('spec-recording-turn-');
+    const holderBarrier = fileBarrier(markers, 'holder');
+    const advanceBarrier = fileBarrier(markers, 'advance');
     const fx = gitFixture('spec-model-s6', {
       setup: (dir) => {
         const ticket = join(dir, 'tickets/BUG-301.md');
@@ -499,38 +496,21 @@ describe('the stage record', () => {
           .replace('history: []', `history:\n${tester}`);
         writeFileSync(ticket, source);
         installBug301ScenarioTest(dir);
-        const markers = join(dir, '.git/test-run-markers');
-        mkdirSync(join(dir, 'tests'), { recursive: true });
-        writeFileSync(join(dir, 'tests/recording-turn.cjs'), [
-          "const fs = require('node:fs');",
-          "const path = require('node:path');",
-          "const markers = " + JSON.stringify(markers) + ";",
-          "const report = process.argv[2];",
-          "function waitForFile(file) {",
-          "  if (fs.existsSync(file)) return Promise.resolve();",
-          "  return new Promise((resolve) => {",
-          "    const watcher = fs.watch(markers, (_event, name) => {",
-          "      if (String(name) === path.basename(file) && fs.existsSync(file)) { watcher.close(); resolve(); }",
-          "    });",
-          "    if (fs.existsSync(file)) { watcher.close(); resolve(); }",
-          "  });",
-          "}",
-          "(async () => {",
-          "  fs.mkdirSync(markers, { recursive: true });",
-          "  const holder = path.join(markers, 'holder-started');",
-          "  if (!fs.existsSync(holder)) {",
-          "    fs.writeFileSync(holder, String(process.pid));",
-          "    await waitForFile(path.join(markers, 'release-holder'));",
-          "  } else {",
-          "    fs.writeFileSync(path.join(markers, 'advance-started'), String(process.pid));",
-          "    await waitForFile(path.join(markers, 'record-now'));",
-          "  }",
-          "  fs.writeFileSync(report, JSON.stringify({ testResults: [{ assertionResults: [{ title: 'PRV-002/S3 Fallback provider also rate-limits', status: 'passed' }] }] }));",
-          "})().catch((error) => { console.error(error); process.exitCode = 1; });",
+        const testReport = JSON.stringify({
+          testResults: [{ assertionResults: [{ title: 'PRV-002/S3 Fallback provider also rate-limits', status: 'passed' }] }],
+        });
+        writeFileSync(join(dir, 'tests/recording-turn.sh'), [
+          `if [ -e ${quote(holderBarrier.readyPath)} ]; then`,
+          advanceBarrier.pauseInShell,
+          'else',
+          holderBarrier.pauseInShell,
+          'fi',
+          `printf '%s' ${quote(testReport)} > "$1"`,
+          '',
         ].join('\n'));
         const configPath = join(dir, 'spec/config.json');
         const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-        config.testCommand = 'node tests/recording-turn.cjs "{report}"';
+        config.testCommand = 'sh tests/recording-turn.sh "{report}"';
         writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
       },
     });
@@ -543,41 +523,48 @@ describe('the stage record', () => {
     expect(added.code, added.stderr).toBe(0);
     const ticketTree = (JSON.parse(added.stdout) as { project: string }).project;
     worktrees.push({ fx, path: ticketTree });
-    const markers = join(fx.repo, '.git/test-run-markers');
     const holder = startCliTest(ticketTree);
-    await waitForEvent(() => existsSync(join(markers, 'holder-started')), 'the other ticket did not start its test command');
-
-    let clock = '2026-10-27T12:16:00.000Z';
-    const readings: string[] = [];
-    let notices = '';
-    const advancing = run({
-      argv: ['ticket', 'advance', 'BUG-301', '--root', join(fx.repo, 'spec')],
-      env: {},
-      cwd: fx.repo,
-      scriptPath: undefined,
-      stdin: () => Promise.resolve(done),
-      now: () => { readings.push(clock); return clock; },
-      stderr: (text) => { notices += text; },
-    });
-    await waitForEvent(
-      () => notices.includes('waiting for a test run to finish') || existsSync(join(markers, 'advance-started')),
-      'ticket advance neither waited for the holder nor started its test command',
-    );
-    const startedBeforeRelease = existsSync(join(markers, 'advance-started'));
-    clock = '2026-10-27T12:31:00.000Z';
-    writeFileSync(join(markers, 'release-holder'), 'release');
-    const holderCode = await holder.done;
-    await waitForEvent(() => existsSync(join(markers, 'advance-started')), 'advance test command did not start after the holder released its turn');
-    clock = '2026-10-27T12:40:00.000Z';
-    writeFileSync(join(markers, 'record-now'), 'record');
-    const advanced = await advancing;
-    expect(holderCode).toBe(0);
-    expect(advanced.code, advanced.stderr).toBe(0);
-    expect(startedBeforeRelease).toBe(false);
-    expect(notices).toContain('waiting for a test run to finish');
-    expect(readings[0]).toBe('2026-10-27T12:16:00.000Z');
-    expect(readings.at(-1)).toBe('2026-10-27T12:40:00.000Z');
-    expect(fx.ticket('BUG-301')?.history.at(-1)).toMatchObject({ duration_s: 2400 });
+    let advancing: ReturnType<typeof run> | undefined;
+    try {
+      await holderBarrier.waitUntilReady('the other ticket did not start its test command');
+      let clock = '2026-10-27T12:16:00.000Z';
+      const readings: string[] = [];
+      let notices = '';
+      advancing = run({
+        argv: ['ticket', 'advance', 'BUG-301', '--root', join(fx.repo, 'spec')],
+        env: {},
+        cwd: fx.repo,
+        scriptPath: undefined,
+        stdin: () => Promise.resolve(done),
+        now: () => { readings.push(clock); return clock; },
+        stderr: (text) => { notices += text; },
+      });
+      await vi.waitFor(() => {
+        expect(
+          notices.includes('waiting for a test run to finish') || existsSync(advanceBarrier.readyPath),
+          'ticket advance neither waited for the holder nor started its test command',
+        ).toBe(true);
+      }, { interval: 25, timeout: 30_000 });
+      const startedBeforeRelease = existsSync(advanceBarrier.readyPath);
+      clock = '2026-10-27T12:31:00.000Z';
+      holderBarrier.release();
+      const holderCode = await holder.done;
+      await advanceBarrier.waitUntilReady('advance test command did not start after the holder released its turn');
+      clock = '2026-10-27T12:40:00.000Z';
+      advanceBarrier.release();
+      const advanced = await advancing;
+      expect(holderCode).toBe(0);
+      expect(advanced.code, advanced.stderr).toBe(0);
+      expect(startedBeforeRelease).toBe(false);
+      expect(notices).toContain('waiting for a test run to finish');
+      expect(readings[0]).toBe('2026-10-27T12:16:00.000Z');
+      expect(readings.at(-1)).toBe('2026-10-27T12:40:00.000Z');
+      expect(fx.ticket('BUG-301')?.history.at(-1)).toMatchObject({ duration_s: 2400 });
+    } finally {
+      holderBarrier.release();
+      advanceBarrier.release();
+      await Promise.allSettled([holder.done, advancing]);
+    }
 
     const stats = await fx.spec('', 'stats', 'BUG-301');
     expect(stats.code, stats.stderr).toBe(0);

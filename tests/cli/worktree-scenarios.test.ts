@@ -215,12 +215,30 @@ describe("WSP-002: Remove a ticket's worktree", () => {
   }, 30_000);
 
   it('WSP-002/S6 Tickets in a folder outside the repository', async () => {
-    const r = repo('spec-wt-rm-s6', outside({ 'BUG-301': ticketText('BUG-301', 'in_progress', 'tester') }));
+    const r = repo('spec-wt-rm-s6', outside({ 'BUG-301': ticketText('BUG-301', 'open', null) }));
     const tree = r.tree('BUG-301');
     const out = await r.fx.spec('', 'worktree', 'remove', 'BUG-301');
     expect(out.code, out.stderr).toBe(0);
     expect(existsSync(tree)).toBe(false);
     expect(out.stdout).toBe(`BUG-301: removed ${tree}; ticket/BUG-301 is kept\n`);
+  }, 30_000);
+
+  it('WSP-002/S13 A ticket whose stage is running keeps its worktree', async () => {
+    // The running mark lives outside the repository, so the tree stays clean and git alone would remove it.
+    const r = repo('spec-wt-rm-s13', outside({ 'TASK-101': ticketText('TASK-101', 'in_progress', 'implementer') }));
+    const tree = r.tree('TASK-101');
+    expect(r.fx.git('-C', tree, 'status', '--porcelain').stdout.trim()).toBe('');
+    const out = await r.fx.spec('', 'worktree', 'remove', 'TASK-101');
+    expect(out.code).toBe(1);
+    expect(out.stdout).toBe('');
+    expect(out.stderr).toBe('TASK-101 has its implementer stage running; wait for it to finish and record it with spec ticket advance TASK-101, then run spec worktree remove TASK-101 again\n');
+    expect(existsSync(tree)).toBe(true);
+    expect(r.fx.git('rev-parse', '--verify', '--quiet', 'refs/heads/ticket/TASK-101').code).toBe(0);
+    // Once the stage is recorded and the ticket is no longer in progress, the same remove goes on.
+    writeFileSync(join(`${r.fx.repo}-tickets`, 'TASK-101.md'), ticketText('TASK-101', 'open', null));
+    const again = await r.fx.spec('', 'worktree', 'remove', 'TASK-101');
+    expect(again.code, again.stderr).toBe(0);
+    expect(existsSync(tree)).toBe(false);
   }, 30_000);
 
   it('WSP-002/S7 Tickets in a tracker', async () => {

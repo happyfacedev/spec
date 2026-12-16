@@ -111,6 +111,17 @@ describe('PIP-005 role scope', () => {
     expect(problems).toEqual(['only proposals change the spec; BUG-301 is a bug']);
   }, 60_000);
 
+  it('PIP-004/S32 (R15) A blocked reviewer leaves no changed file', async () => {
+    const fx = running('TASK-101', 'reviewer');
+    const blocked = report('role: reviewer\nticket: TASK-101\nresult: blocked\nsummary: x\nblockers: [{ text: "needs a ruling", cites: [TASK-101] }]');
+    const run = async () => JSON.parse((await fx.spec(blocked, 'check-report', 'reviewer', 'TASK-101', '--format', 'json')).stdout) as { ok: boolean; problems: string[] };
+    expect(await run()).toMatchObject({ ok: true, problems: [] });
+    touch(fx, 'tickets/TASK-101.md');
+    expect(await run()).toMatchObject({ ok: true, problems: [] });
+    touch(fx, 'src/a.ts');
+    expect((await run()).problems).toEqual(['the reviewer edits no files; revert src/a.ts']);
+  }, 60_000);
+
   it('PIP-005/S10 Protected files never change', async () => {
     const fx = running('PROP-205', 'implementer');
     writeFileSync(join(fx.repo, 'src/conversation/copy.ts'), 'export const copy = 1;\n');

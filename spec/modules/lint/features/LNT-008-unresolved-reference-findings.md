@@ -99,11 +99,82 @@ When lint.Lint runs
 Then lint.Report.findings is exactly: error "L004" at "ui/UI-001-widget-card.md" line 5, id "UI-001", message "UI-001 shows alpha.MakeWidget, which is an operation" (R1)
 And its fix is "list alpha.MakeWidget under calls; shows takes entity or type or event or error contracts" (R4)
 
+### S14: Literal output is not an unresolved cite
+Given the base spec with a step in "BET-001/S1" reading "And the command prints `alpha.Widget.colour`"
+And it is followed by "And the command also prints:" with a fence tagged "output" holding the line "alpha.Widget.colour and INV-404"
+And neither "alpha.Widget.colour" nor "INV-404" exists
+When lint.Lint runs
+Then lint.Report.findings is empty (R5)
+And the same holds when the tag is "text" instead of "output"
+
+### S15: A bare missing ID is still an error next to literal output
+Given the spec of S14 with the additional line "And alpha.Widget.colour is the name `alpha.Widget.colour`" in the same scenario
+When lint.Lint runs
+Then lint.Report.findings has the two "L004" errors of S2 for "alpha.Widget.colour", both at that line instead of the literal occurrences (R1, R2, R5)
+And cli.CommandResult.exitCode is 1
+And the same holds when an unmatched double quote or an unmatched two-backtick delimiter precedes the bare ID on that line
+
+### S16: Check an existing format 2 project for lost links
+Given the base spec in a folder without Git history or a generated graph, with its existing format 2 config and these two new lines in "BET-001/S1", in order:
+| step |
+| "And the first field is `alpha.Widget.name`, near `alpha.Gadget`" |
+| "And the other field is `alpha.Widget.size` beside alpha.Widget.size" |
+And no other step in "BET-001" cites either member, and "alpha.Gadget" does not exist
+When lint.Lint runs
+Then lint.Report.findings is exactly the following two "L004" errors at the first of those lines in the feature's file (R1, R6):
+| id | message | fix |
+| "BET-001" | "BET-001 loses reads alpha.Widget.name under literal-data rules" | "write alpha.Widget.name outside literal data if the link is intended" |
+| "BET-001/S1" | "BET-001/S1 loses cites alpha.Widget.name under literal-data rules" | "write alpha.Widget.name outside literal data if the link is intended" |
+And cli.CommandResult.exitCode is 1
+
+### S17: Lost-link errors include rule cites and links from step fences
+Given the spec of S16 without either of its two added lines, with "alpha.Widget.name" appearing in "BET-001/S1" only inside a fenced "text" attachment to a step
+And "ALP-001/R1" also mentions "alpha.Widget.name", but only inside a double-quoted value, and still cites its invariant outside that value
+When lint.Lint runs
+Then lint.Report.findings holds the two loss errors of S16 at the line naming the member inside the fence, plus one for the rule's lost cite on the rule's line (R1, R6)
+And there is no such finding for the invariant the rule still cites
+And the fence errors still hold with a tag of "output" in place of "text"
+And the rule error still holds when the rule encloses the member in backticks instead of double quotes
+But writing the member bare instead in the rule clears the rule's error without clearing the fence errors
+
+### S18: Restoring the cite clears the loss without editing the example
+Given the spec of S16 with "alpha.Widget.name" also written outside the code span in the first of its two added lines
+When lint.Lint runs
+Then lint.Report.findings is empty and cli.CommandResult.exitCode is 0 (R6)
+
+### S19: Lint reports a lost link even when the link kind changes
+Given the spec of "FMT-008/S17", where only a code span in a When and a bare cite in a Then mention "alpha.WidgetMade" in "BET-001"
+When lint.Lint runs
+Then lint.Report.findings is exactly one "L004" error on the When line with id "BET-001" and message "BET-001 loses consumes alpha.WidgetMade under literal-data rules" (R1, R6)
+And it reports no lost cite because "BET-001/S1" still cites the event
+
+### S20: Literal output does not satisfy a written link
+Given the base spec where "BET-001" lists "writes: [beta.Order.total]" and its only step mention of that member is in inline code in its Then
+And "ALP-001" provides a declared operation "alpha.MakeWidget" and observes "beta.Order", with both links in its frontmatter
+And "ALP-001" mentions "alpha.MakeWidget" only in inline code in its When and mentions "beta.Order" only in inline code in its Given
+When lint.Lint runs
+Then lint.Report.findings includes these "L008" errors (R5):
+| id | message |
+| "BET-001" | "BET-001 writes beta.Order.total, but no Then step cites it" |
+| "ALP-001" | "ALP-001 provides alpha.MakeWidget, but no When step cites it" |
+| "ALP-001" | "beta.Order is in observes but no step cites it" |
+And there is one "L004" lost-link error for each of the three lost scenario cites, but none for the frontmatter links, which are not lost (R6)
+
+### S21: A later quote can close a value with a forgotten closing quote
+Given the base spec with the line "And the message is ''first beside alpha.Widget.colour and the label is ''last''" in "BET-001/S1", where each pair of single quotes denotes a double quote
+And "alpha.Widget.colour" does not exist
+When lint.Lint runs
+Then it gives no finding for "alpha.Widget.colour", which is between the first and second double quotes on that line (R5)
+But it reports the two "L004" errors of S2 for "alpha.Widget.colour" if "And the label is ''last''" starts a new step line instead of sharing the first line (R2, R5)
+And both outcomes still hold for the line "`And the message is "first \"item beside alpha.Widget.colour and the label is "last"`": one backslash escapes the double quote before "item", and the intended closing quote after "alpha.Widget.colour" is missing
+
 ## Rules
 - R1: Every L004 finding is an error
 - R2: A step that cites a missing contract or member is reported twice: once for the link the step derives, once for the cite
 - R3: A feature may not provide an external module's operation nor emit its events; it may emit its errors
 - R4: A screen's fix names shows or calls, never writes, provides or observes, which a screen does not have
+- R5: Lint does not look for unresolved cites inside literal data as defined by FMT-005/R8. It cannot tell that an author meant a quote to close earlier than the pairing rule closes it, and it reports no unresolved cite hidden in that value.
+- R6: On a format 2 spec, ordinary lint reports one L004 error for each resolving link the old reading of the same authored spec would have found but the literal-data rule removes, identified by source, kind and target. The location is the first occurrence inside literal data that contributed to the lost link. An unmasked cite that preserves the same link prevents the error. The old reading is used only to find losses: it cannot create a current link, satisfy a written link or report old unresolved targets or prose warnings. The check needs neither Git history nor a generated graph.
 
 ## Out of scope
 - Which link takes which contract kind: format

@@ -18,7 +18,7 @@ The project root inside the checkout: `path` plus the project's folder within th
 
 ### workspace.AddWorktree
 Kind: operation · Status: active
-`spec worktree add <TICKET>`: the ticket's worktree, made if it has none, and set up again if its last setup failed. Prints `<ID>: created <project> on ticket/<ID>`, `<ID>: set up <project> on ticket/<ID>` or `<ID>: already at <project> on ticket/<ID>`.
+`spec worktree add <TICKET>`: the ticket's worktree, made if it has none, and set up again if its last setup failed or never finished. Prints `<ID>: created <project> on ticket/<ID>`, `<ID>: set up <project> on ticket/<ID>` or `<ID>: already at <project> on ticket/<ID>`.
 Output: workspace.WorktreeAdded | cli.UsageError | workspace.UnknownTicket | workspace.NotARepository | workspace.GitRefused | workspace.SetupFailed | workspace.WorktreeBusy
 
 #### workspace.AddWorktree.ticket
@@ -43,7 +43,7 @@ True when this call made the worktree, false when the ticket already had one. Ty
 ### workspace.RemoveWorktree
 Kind: operation · Status: active
 `spec worktree remove <TICKET>`: removes the ticket's worktree and keeps its branch. Prints `<ID>: removed <path>; ticket/<ID> is kept`.
-Output: null | cli.UsageError | workspace.NoWorktree | workspace.OwnWorktree | workspace.GitRefused | workspace.WorktreeBusy
+Output: null | cli.UsageError | workspace.NoWorktree | workspace.OwnWorktree | workspace.StageRunning | workspace.GitRefused | workspace.WorktreeBusy
 
 #### workspace.RemoveWorktree.ticket
 The ticket ID. Type: string
@@ -181,11 +181,16 @@ One line saying why. Type: string
 
 ### workspace.Merge
 Kind: operation · Status: active
-`spec merge <TICKET>...`: merges each done ticket's branch into the base branch, in the order given, each against the result of the ones before. Every argument is checked to be a ticket ID before any ticket is merged. One line per ticket: `<ID>: merged (<commit>)` or `<ID>: not merged, <reason>`; a merged ticket whose worktree git kept adds `, but its worktree was kept: <workspace.MergeResult.worktreeKept>`. Exits 0 only when every ticket merged.
+`spec merge <TICKET>...`: merges each done ticket's branch into the base branch, in the order given, each against the result of the ones before. Every argument is checked to be a ticket ID before any ticket is merged. The gate runs off the base branch (WSP-011). On stdout, one verdict line per ticket: `<ID>: merged (<commit>)` or `<ID>: not merged, <reason>`; a merged ticket whose worktree git kept adds `, but its worktree was kept: <workspace.MergeResult.worktreeKept>`. Flaky notices go to stderr (WSP-006/R5). Exits 0 only when every ticket merged.
 Output: workspace.MergeResult[] | cli.UsageError
 
 #### workspace.Merge.tickets
 The ticket IDs, at least one. Type: string[]
+
+### workspace.MergeStatus
+Kind: operation · Status: active
+`spec merge --status`: report the repository's current merge without taking the merge lock or waiting; see WSP-011. Takes no ticket arguments.
+Output: string | cli.UsageError | workspace.NotARepository
 
 ### workspace.MergeResult
 Kind: type · Status: active
@@ -219,6 +224,9 @@ Merged only: why `format.Config.afterMerge` failed, as `afterMerge failed: <last
 #### workspace.MergeResult.bundleRebuilt
 Status: removed
 Merged only: true when the merge rebuilt the skill's bundled CLI and it changed. Merge no longer builds the bundle; format.Config.afterMerge does (ADR-002). Type: bool?
+
+#### workspace.MergeResult.next
+Not merged only: "implementer" when the refused merge reopened the ticket under WSP-010. Left out otherwise. Type: pipeline.Role?
 
 #### workspace.MergeResult.error
 Not merged only: why. Type: string?
@@ -280,6 +288,10 @@ No worktree has the ticket's branch checked out: `<ID> has no worktree`, exit co
 Kind: error · Status: active
 `worktree remove` was run inside the worktree it would remove: `<ID>'s worktree is this one; run remove from another tree`, exit code 1.
 
+### workspace.StageRunning
+Kind: error · Status: active
+`worktree remove` was run for a ticket that is in progress with a stage running: `<ID> has its <stage> stage running; wait for it to finish and record it with spec ticket advance <ID>, then run spec worktree remove <ID> again`, exit code 1, and nothing is removed.
+
 ### workspace.WorktreeBusy
 Kind: error · Status: active
 `worktree add` or `worktree remove` waited 15 minutes for the ticket's lock, `spec/worktree-<ID>.lock` in the repository's common git directory, and another process still holds it: `another spec worktree add for <ID> is still running (pid <pid>)`, with ` (pid <pid>)` left out when the lock names no process; exit code 1, and nothing is changed. `spec merge` waits the same 15 minutes before it removes a merged ticket's worktree; there it is not a refusal: the ticket stays merged, its worktree is left as it was, and the message follows `, but its worktree was not removed: ` on the ticket's line. When merge refuses an already merged ticket, the message follows `; its worktree was not removed: ` on that refusal's line.
@@ -294,7 +306,7 @@ Kind: error · Status: removed · Superseded by: cli.Next
 
 ### workspace.NotOnBaseBranch
 Kind: error · Status: active
-Merge refusal: `merging happens on <base>; this tree has <branch> checked out`, or `… has no branch checked out` on a detached HEAD.
+Merge refusal: `merging happens on <base>; this tree has <branch> checked out`, or `… has no branch checked out` on a detached HEAD. If the base checkout no longer has the base branch checked out at publication: `the base checkout has <branch> checked out, not <base>; check out <base> and run spec merge <ID> again`, using `no branch` for detached HEAD.
 
 ### workspace.NoTestCommand
 Kind: error · Status: active
@@ -302,7 +314,7 @@ Merge refusal: the spec has no `config.json`, so there is no `testCommand` to ru
 
 ### workspace.BaseBranchDirty
 Kind: error · Status: active
-Merge refusal: `<base> has uncommitted changes: <paths>`, the first five blocking paths in sorted order, joined by ", ": tracked files that are modified, staged or deleted, and untracked files at a path where the merge would write a file, whether found before the merge, found at a generated path when merge checks again before a generated rebuild or format.Config.afterMerge, or named by git when it refuses to merge over them (WSP-007/R4). Other untracked files and ignored files are not listed and do not refuse the merge.
+Merge refusal: `<base> has uncommitted changes: <paths>`, the first five blocking paths in sorted order, joined by ", ": tracked files that are modified, staged or deleted, and untracked files at a path where the merge would write a file, including changes found before a generated rebuild, before publication or reported by Git at publication (WSP-007/R4, WSP-011/R3). Other untracked files and ignored files are not listed and do not refuse the merge.
 
 ### workspace.TicketNotFound
 Kind: error · Status: active
@@ -322,23 +334,39 @@ Merge refusal: `ticket/<ID> is already merged into <base>`. Before it refuses, m
 
 ### workspace.MergeConflict
 Kind: error · Status: active
-Merge refusal: `merging ticket/<ID> conflicts in <paths>; a person must merge it`, naming every conflicted path that is not a generated file. The merge is undone.
+Merge refusal: `merging ticket/<ID> conflicts in <paths>; a person must merge it`, naming every conflicted path that is not a generated file. The base branch does not move.
 
 ### workspace.MergedSpecDoesNotBuild
 Kind: error · Status: active
-Merge refusal: generated files conflicted and the merged spec cannot be built: `the merged spec does not build: <errors joined by "; ">`. The merge is undone.
+Merge refusal: generated files conflicted and the merged spec cannot be built: `the merged spec does not build: <errors joined by "; ">`. The base branch does not move.
 
 ### workspace.GeneratedRebuildFails
 Kind: error · Status: active
-Merge refusal: a file that format.Config.generated names conflicted, and format.GeneratedConfig.command exited non-zero on the merged result: `the generated files do not rebuild: <its last three lines of output, joined by " | ">`. The merge is undone.
+Merge refusal: a file that format.Config.generated names conflicted, and format.GeneratedConfig.command exited non-zero on the merged result: `the generated files do not rebuild: <its last three lines of output, joined by " | ">`. The base branch does not move.
 
 ### workspace.MergedLintFails
 Kind: error · Status: active
-Merge refusal: `after merging ticket/<ID> the spec has lint errors; ticket/<ID> stays unmerged`. The merge is undone.
+Merge refusal: `after merging ticket/<ID> the spec has lint errors; ticket/<ID> stays unmerged`. The base branch does not move.
 
 ### workspace.MergedTestsFail
 Kind: error · Status: active
-Merge refusal: `after merging ticket/<ID> tests fail (<detail>); ticket/<ID> stays unmerged`, where the detail is the first three failed test names joined by "; ", else the test command's error, else `exit <code>`. The test command is run once more first; a name that passed on that rerun is written `<name> (flaky: failed, then passed on the rerun)`, and `exit <code> (flaky: failed, then passed on the rerun)` when no test was named. The merge is undone, flaky or not.
+Merge refusal: `after merging ticket/<ID> tests fail (<detail>); ticket/<ID> stays unmerged`, where the detail is the first three failed test, file or suite entries from WSP-010/R2 joined by "; ", else the test command's error, else `exit <code>`. If the first run ended early, the detail is `the merge test run ended early: <reason>` (WSP-010/R3); exit 1. Only unresolved failures refuse under WSP-010/R1 to R3; a matched passing rerun clears that test's failure when format.Config.flakyRerun is enabled. With the opt-out, the diagnostic-only rerun never clears a first-run failure and appends ` (flaky: failed, then passed on the rerun)` to a named failure shown passing, or to the exit detail when no failure was named and the diagnostic passed (WSP-010/R3). The candidate is discarded without moving the base branch. When the ticket reopens under WSP-010, text appends `; next: implementer`, JSON sets workspace.MergeResult.next, and the complete failure list goes in the ticket record and in the implementer's brief, subject only to its brief budget.
+
+### workspace.MergedCheckFails
+Kind: error · Status: active
+Merge refusal: `check failed: <command> (<detail>); ticket/<ID> stays unmerged`. The detail is the last three nonblank output lines joined by " | ", else why the command could not run, else `exit <code>`. The base branch does not move.
+
+### workspace.MergeLockTimeout
+Kind: error · Status: active
+Merge refusal: `another merge (<ticket>, pid <n>) held the lock for at least <wait>; run spec merge <ID> again`, exit code 1. The default `<wait>` is `30 minutes`; a lowered limit is printed as `<milliseconds> ms`. Unknown holder details are printed as `unknown`.
+
+### workspace.PublishRefused
+Kind: error · Status: active
+Merge refusal, exit code 1. For a Git refusal other than a moved base or blocking local changes: `could not publish the merge: <last nonblank line of Git's stderr>`, or `could not publish the merge: git exit <code>` if stderr has no line. For a leftover index lock at preflight: `could not publish the merge: Git index is locked at <path>; remove it once no Git process runs`. For a kept temporary worktree whose name collides: `could not publish the merge: temporary worktree already exists at <path>`. For a failed verification after Git exits successfully: `could not verify publication: found <branch> at <tip>, expected <base> at <candidate>; found base tip <found tip>`. Only when the found base tip is the candidate, print the manual recovery commands `git -C <checkout> checkout <base>` and `git -C <checkout> reset --keep <old tip>`. Otherwise print the read-only `git -C <checkout> log --oneline <old tip>..<found tip>` and no reset. Here `<old tip>` is the attempt's starting base tip, and `<found tip>` is the observed tip of the base branch, not the tip of another checked-out branch. Name detached HEAD as `detached HEAD` and unavailable branch or tip as `unknown`; if the found tip is unavailable, show the log command as a template with `<found tip>`. Quote shell arguments as in CLI-009/R4. Spec never runs these commands.
+
+### workspace.MergeBaseMoved
+Kind: error · Status: active
+Merge refusal: the base tip no longer matches the candidate's first parent at publication, after one retry. The reason is `<base> moved while testing; run spec merge <ID> again`. Neither candidate lands.
 
 ### workspace.AfterMergeFails
 Kind: error · Status: active

@@ -1,0 +1,5298 @@
+{
+  "spec": "spec@c5d6a61f",
+  "tickets": [
+    {
+      "id": "BUG-001",
+      "type": "bug",
+      "stages": 3,
+      "duration_s": 2240,
+      "timed": 3,
+      "minimum": 3,
+      "rounds": {
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "BUG-002",
+      "type": "bug",
+      "stages": 3,
+      "duration_s": 2577,
+      "timed": 3,
+      "minimum": 3,
+      "rounds": {
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "BUG-003",
+      "type": "bug",
+      "stages": 5,
+      "duration_s": 21567,
+      "timed": 5,
+      "minimum": 3,
+      "rounds": {
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C3": 2,
+        "C5": 1,
+        "C6": 4
+      },
+      "running": null
+    },
+    {
+      "id": "BUG-005",
+      "type": "bug",
+      "stages": 9,
+      "duration_s": 8839,
+      "timed": 9,
+      "minimum": 3,
+      "rounds": {
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C3": 7,
+        "C7": 2,
+        "other": 2
+      },
+      "running": null
+    },
+    {
+      "id": "BUG-009",
+      "type": "bug",
+      "stages": 6,
+      "duration_s": 81709,
+      "timed": 6,
+      "minimum": 3,
+      "rounds": {
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C3": 3,
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "BUG-010",
+      "type": "bug",
+      "stages": 3,
+      "duration_s": 4647,
+      "timed": 3,
+      "minimum": 3,
+      "rounds": {
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C6": 1,
+        "C7": 1,
+        "C9": 2
+      },
+      "running": null
+    },
+    {
+      "id": "BUG-011",
+      "type": "bug",
+      "stages": 0,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 3,
+      "rounds": {},
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [],
+      "findings": {},
+      "running": {
+        "role": "tester",
+        "attempts": 0,
+        "limit": 3
+      }
+    },
+    {
+      "id": "BUG-012",
+      "type": "bug",
+      "stages": 0,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 3,
+      "rounds": {},
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [],
+      "findings": {},
+      "running": {
+        "role": "tester",
+        "attempts": 0,
+        "limit": 3
+      }
+    },
+    {
+      "id": "PROP-001",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-002",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 4833,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-003",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 3,
+        "reviewer": 1
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-004",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 3813,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-005",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 1439,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-006",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2572,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-007",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 4501,
+      "timed": 5,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-008",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-009",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 4774,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-010",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 4271,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-011",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-012",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 5755,
+      "timed": 9,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 2,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 2,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-014",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 3475,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-015",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 4071,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-016",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 3784,
+      "timed": 6,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-017",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2936,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-018",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-019",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 6933,
+      "timed": 12,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 3,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 2,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-020",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 3,
+        "reviewer": 1
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-021",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 5755,
+      "timed": 12,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 3,
+        "implementer": 4,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-022",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 3360,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-023",
+      "type": "proposal",
+      "stages": 14,
+      "duration_s": 11129,
+      "timed": 14,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 3,
+        "implementer": 6,
+        "reviewer": 4
+      },
+      "blocked": 2,
+      "reopened": 2,
+      "refusals": 0,
+      "answered": 3,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 5
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-024",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 3398,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-025",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 4733,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-027",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 4064,
+      "timed": 5,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-028",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-029",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-030",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-031",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-032",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-033",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-034",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-035",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-036",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-037",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-038",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 4490,
+      "timed": 12,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 3,
+        "tester": 3,
+        "implementer": 4,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 2,
+      "refusals": 0,
+      "answered": 3,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 5
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-039",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 2653,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-040",
+      "type": "proposal",
+      "stages": 14,
+      "duration_s": 10822,
+      "timed": 14,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 4,
+        "implementer": 5,
+        "reviewer": 3
+      },
+      "blocked": 3,
+      "reopened": 3,
+      "refusals": 0,
+      "answered": 3,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-041",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 5506,
+      "timed": 6,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-042",
+      "type": "proposal",
+      "stages": 15,
+      "duration_s": 7630,
+      "timed": 15,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 4,
+        "tester": 4,
+        "implementer": 4,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 3,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-043",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 1916,
+      "timed": 6,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 2,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-044",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 12818,
+      "timed": 6,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve",
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-045",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2399,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-046",
+      "type": "proposal",
+      "stages": 20,
+      "duration_s": 51866,
+      "timed": 20,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 5,
+        "implementer": 9,
+        "reviewer": 4
+      },
+      "blocked": 5,
+      "reopened": 4,
+      "refusals": 0,
+      "answered": 6,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 9
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-047",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 4704,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-048",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 5001,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-049",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 45965,
+      "timed": 9,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 4,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-050",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 4740,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-051",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 11423,
+      "timed": 12,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 3,
+        "implementer": 5,
+        "reviewer": 3
+      },
+      "blocked": 2,
+      "reopened": 2,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-052",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 1857,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-053",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2254,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-055",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 2921,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-056",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 3701,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-057",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 6011,
+      "timed": 8,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-058",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 1483,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-059",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 6065,
+      "timed": 12,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 3,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 7
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-060",
+      "type": "proposal",
+      "stages": 11,
+      "duration_s": 6304,
+      "timed": 11,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 1,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 5,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-061",
+      "type": "proposal",
+      "stages": 19,
+      "duration_s": 30614,
+      "timed": 19,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 2,
+        "tester": 6,
+        "implementer": 7,
+        "reviewer": 4
+      },
+      "blocked": 3,
+      "reopened": 5,
+      "refusals": 0,
+      "answered": 7,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 7
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-062",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 5760,
+      "timed": 7,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 3,
+        "reviewer": 1
+      },
+      "blocked": 2,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-063",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 3745,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-064",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 7542,
+      "timed": 9,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-065",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 4430,
+      "timed": 6,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-066",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 7900,
+      "timed": 9,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-067",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 3752,
+      "timed": 6,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-068",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 1612,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-069",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 1872,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-070",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 3312,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-071",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2647,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-072",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2792,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-074",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 4236,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "unclassified": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-075",
+      "type": "proposal",
+      "stages": 4,
+      "duration_s": 2579,
+      "timed": 4,
+      "minimum": 4,
+      "rounds": {
+        "spec-writer": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-076",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 3034,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C4": 1,
+        "C9": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-077",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 3079,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-078",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 3184,
+      "timed": 12,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C6": 1,
+        "C9": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-079",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 1613,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-080",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 2071,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-081",
+      "type": "proposal",
+      "stages": 13,
+      "duration_s": 5974,
+      "timed": 13,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 4,
+        "implementer": 4,
+        "reviewer": 1
+      },
+      "blocked": 3,
+      "reopened": 3,
+      "refusals": 0,
+      "answered": 7,
+      "flaky": 0,
+      "specReview": [
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-082",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 3916,
+      "timed": 6,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 2,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-083",
+      "type": "proposal",
+      "stages": 11,
+      "duration_s": 4369,
+      "timed": 11,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 2,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C4": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-084",
+      "type": "proposal",
+      "stages": 15,
+      "duration_s": 8099,
+      "timed": 15,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 1,
+        "C4": 2,
+        "C5": 1,
+        "C6": 2,
+        "C7": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-085",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 5576,
+      "timed": 8,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C4": 3,
+        "C5": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-087",
+      "type": "proposal",
+      "stages": 13,
+      "duration_s": 6768,
+      "timed": 13,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C5": 3,
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-088",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 3281,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-089",
+      "type": "proposal",
+      "stages": 13,
+      "duration_s": 5988,
+      "timed": 13,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C2": 1,
+        "C3": 2,
+        "C4": 5,
+        "C5": 1,
+        "C6": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-090",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 1436,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-091",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 1448,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-092",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 6871,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 3,
+        "C3": 3,
+        "C4": 1,
+        "C5": 2,
+        "C9": 7
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-093",
+      "type": "proposal",
+      "stages": 6,
+      "duration_s": 2567,
+      "timed": 6,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 2,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-094",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 7621,
+      "timed": 12,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 1,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 0,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C4": 1,
+        "C5": 3,
+        "C7": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-095",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 4683,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C4": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-096",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 5007,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-097",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 2441,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-098",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 4854,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 1,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-099",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 2513,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-100",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 4097,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-101",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 5493,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C3": 2,
+        "C6": 1,
+        "C7": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-102",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 8271,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C5": 2,
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-103",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 6594,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-104",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 5279,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-105",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 5000,
+      "timed": 8,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C5": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-106",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 1961,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C4": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-107",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 2056,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C5": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-108",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 5674,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C5": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-109",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 1039,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-110",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 2566,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-111",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 2174,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "PROP-112",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 73872,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 1,
+        "C3": 1,
+        "C5": 1,
+        "C6": 2,
+        "C7": 1,
+        "C9": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-113",
+      "type": "proposal",
+      "stages": 26,
+      "duration_s": 134646,
+      "timed": 26,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 5,
+        "spec-review": 5,
+        "tester": 7,
+        "implementer": 6,
+        "reviewer": 3
+      },
+      "blocked": 4,
+      "reopened": 2,
+      "refusals": 4,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C2": 5,
+        "C3": 13,
+        "C4": 3,
+        "C5": 4,
+        "C6": 5,
+        "C7": 19,
+        "C9": 7
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-114",
+      "type": "proposal",
+      "stages": 23,
+      "duration_s": 55668,
+      "timed": 23,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 6,
+        "spec-review": 6,
+        "tester": 5,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve",
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 1,
+        "C3": 11,
+        "C4": 3,
+        "C5": 5,
+        "C6": 7,
+        "C7": 5,
+        "C9": 12,
+        "other": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-115",
+      "type": "proposal",
+      "stages": 18,
+      "duration_s": 11682,
+      "timed": 18,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 4,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 5,
+        "C4": 2,
+        "C5": 8,
+        "C6": 2,
+        "C7": 1,
+        "C8": 1,
+        "C9": 8,
+        "other": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-116",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 6316,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C3": 2,
+        "C4": 2,
+        "C7": 4,
+        "C9": 4,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-117",
+      "type": "proposal",
+      "stages": 15,
+      "duration_s": 12510,
+      "timed": 15,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 5,
+        "spec-review": 4,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 3,
+        "C4": 1,
+        "C5": 5,
+        "C6": 3,
+        "C7": 4,
+        "C8": 5,
+        "C9": 11,
+        "other": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-118",
+      "type": "proposal",
+      "stages": 14,
+      "duration_s": 7438,
+      "timed": 14,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 3,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 1,
+      "refusals": 1,
+      "answered": 4,
+      "flaky": 0,
+      "specReview": [
+        "approve",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C8": 4,
+        "C9": 7,
+        "other": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-119",
+      "type": "proposal",
+      "stages": 15,
+      "duration_s": 8454,
+      "timed": 15,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 5,
+        "C4": 4,
+        "C5": 2,
+        "C7": 4,
+        "C8": 3,
+        "C9": 12,
+        "other": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-121",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 3741,
+      "timed": 8,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C2": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-122",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 1503,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-123",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 33547,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-125",
+      "type": "proposal",
+      "stages": 13,
+      "duration_s": 6704,
+      "timed": 13,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C6": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-127",
+      "type": "proposal",
+      "stages": 20,
+      "duration_s": 107647,
+      "timed": 20,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 5,
+        "spec-review": 5,
+        "tester": 4,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 4,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 19,
+        "C3": 10,
+        "C4": 2,
+        "C5": 7,
+        "C6": 1,
+        "C7": 9,
+        "C9": 30,
+        "other": 5
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-130",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 6811,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C5": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-131",
+      "type": "proposal",
+      "stages": 16,
+      "duration_s": 7592,
+      "timed": 16,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 4,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 6,
+        "C3": 2,
+        "C4": 2,
+        "C5": 2,
+        "C6": 1,
+        "C7": 7,
+        "C8": 2,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-132",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 6027,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C4": 5,
+        "C5": 3,
+        "C7": 4,
+        "C8": 3,
+        "C9": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-134",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 7146,
+      "timed": 12,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve",
+        "approve"
+      ],
+      "findings": {
+        "C1": 3,
+        "C2": 1,
+        "C5": 8,
+        "C7": 1,
+        "C8": 5,
+        "C9": 8,
+        "other": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-135",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 10287,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 2,
+      "reopened": 1,
+      "refusals": 1,
+      "answered": 7,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 1,
+        "C3": 6,
+        "C4": 3,
+        "C5": 1,
+        "C7": 1,
+        "C8": 1,
+        "C9": 7
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-136",
+      "type": "proposal",
+      "stages": 32,
+      "duration_s": 392087,
+      "timed": 32,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 10,
+        "spec-review": 10,
+        "tester": 5,
+        "implementer": 4,
+        "reviewer": 3
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 6,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "changes",
+        "changes",
+        "approve",
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 14,
+        "C2": 5,
+        "C3": 6,
+        "C4": 6,
+        "C5": 3,
+        "C6": 1,
+        "C7": 1,
+        "C8": 2,
+        "C9": 2,
+        "other": 25
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-137",
+      "type": "proposal",
+      "stages": 17,
+      "duration_s": 12484,
+      "timed": 17,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 4,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C2": 3,
+        "C3": 10,
+        "C4": 2,
+        "C5": 7,
+        "C7": 5,
+        "C8": 6,
+        "C9": 6
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-138",
+      "type": "proposal",
+      "stages": 16,
+      "duration_s": 8622,
+      "timed": 16,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 5,
+        "spec-review": 5,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C3": 2,
+        "C4": 1,
+        "C5": 4,
+        "C6": 3,
+        "C7": 2,
+        "C8": 1,
+        "C9": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-139",
+      "type": "proposal",
+      "stages": 18,
+      "duration_s": 13725,
+      "timed": 18,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 4,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 4,
+        "C2": 4,
+        "C3": 8,
+        "C4": 3,
+        "C5": 2,
+        "C6": 1,
+        "C7": 2,
+        "C9": 11,
+        "other": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-140",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 11456,
+      "timed": 12,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 2,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 5,
+        "C2": 2,
+        "C3": 1,
+        "C4": 4,
+        "C5": 10,
+        "C7": 1,
+        "C8": 3,
+        "C9": 9,
+        "other": 6
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-141",
+      "type": "proposal",
+      "stages": 20,
+      "duration_s": 15759,
+      "timed": 20,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 5,
+        "implementer": 4,
+        "reviewer": 3
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 5,
+        "C2": 4,
+        "C3": 11,
+        "C4": 2,
+        "C5": 8,
+        "C6": 2,
+        "C8": 1,
+        "C9": 11,
+        "other": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-142",
+      "type": "proposal",
+      "stages": 9,
+      "duration_s": 8632,
+      "timed": 9,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C5": 2,
+        "C9": 6,
+        "other": 5
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-148",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 1953,
+      "timed": 8,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [],
+      "findings": {
+        "C1": 3,
+        "C3": 1,
+        "C6": 3,
+        "C7": 1,
+        "C8": 1,
+        "C9": 5,
+        "other": 1
+      },
+      "running": {
+        "role": "tester",
+        "attempts": 0,
+        "limit": 3
+      }
+    },
+    {
+      "id": "PROP-149",
+      "type": "proposal",
+      "stages": 13,
+      "duration_s": 10588,
+      "timed": 13,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 2,
+        "C5": 2,
+        "C7": 4,
+        "C8": 6,
+        "C9": 4,
+        "other": 2
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-152",
+      "type": "proposal",
+      "stages": 15,
+      "duration_s": 12008,
+      "timed": 15,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 3,
+        "spec-review": 3,
+        "tester": 3,
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 3,
+        "C2": 2,
+        "C4": 2,
+        "C5": 4,
+        "C6": 5,
+        "C7": 4,
+        "C9": 10
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-154",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 26169,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 3,
+        "C3": 4,
+        "C4": 4,
+        "C5": 3,
+        "C7": 2,
+        "C8": 1,
+        "C9": 8
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-164",
+      "type": "proposal",
+      "stages": 8,
+      "duration_s": 4119,
+      "timed": 8,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C7": 1,
+        "C9": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-167",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 4968,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C4": 1,
+        "C5": 2,
+        "C6": 1,
+        "C7": 1,
+        "C9": 5
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-170",
+      "type": "proposal",
+      "stages": 14,
+      "duration_s": 14634,
+      "timed": 14,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 3,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 2,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C3": 5,
+        "C4": 1,
+        "C5": 7,
+        "C7": 1,
+        "C8": 3,
+        "C9": 12,
+        "other": 8
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-173",
+      "type": "proposal",
+      "stages": 12,
+      "duration_s": 107814,
+      "timed": 12,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 3,
+        "implementer": 4,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 3,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 6,
+        "C3": 5,
+        "C6": 1,
+        "C7": 3,
+        "C9": 5,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-175",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 83964,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 1,
+        "C3": 5,
+        "C4": 4,
+        "C5": 2,
+        "C6": 2,
+        "C7": 1,
+        "C9": 7,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-176",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 6166,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C4": 3,
+        "C9": 11,
+        "other": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-180",
+      "type": "proposal",
+      "stages": 11,
+      "duration_s": 9109,
+      "timed": 11,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 2,
+        "implementer": 3,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 5,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve",
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C2": 1,
+        "C5": 4,
+        "C6": 3,
+        "C7": 2,
+        "C8": 2,
+        "C9": 8,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-181",
+      "type": "proposal",
+      "stages": 3,
+      "duration_s": 1373,
+      "timed": 3,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes"
+      ],
+      "review": [],
+      "findings": {
+        "C1": 2,
+        "C3": 1
+      },
+      "running": {
+        "role": "spec-review",
+        "attempts": 0,
+        "limit": 3
+      }
+    },
+    {
+      "id": "PROP-182",
+      "type": "proposal",
+      "stages": 19,
+      "duration_s": 12782,
+      "timed": 19,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 4,
+        "spec-review": 4,
+        "tester": 4,
+        "implementer": 4,
+        "reviewer": 3
+      },
+      "blocked": 1,
+      "reopened": 1,
+      "refusals": 0,
+      "answered": 1,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 4,
+        "C4": 2,
+        "C5": 7,
+        "C7": 7,
+        "C8": 3,
+        "C9": 8,
+        "other": 6
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-186",
+      "type": "proposal",
+      "stages": 2,
+      "duration_s": 1271,
+      "timed": 2,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes"
+      ],
+      "review": [],
+      "findings": {
+        "C1": 1,
+        "C2": 1,
+        "C3": 1,
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-187",
+      "type": "proposal",
+      "stages": 7,
+      "duration_s": 5202,
+      "timed": 7,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C3": 1,
+        "C6": 1,
+        "C8": 1,
+        "C9": 2,
+        "other": 4
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-189",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 6301,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C5": 1,
+        "C6": 2,
+        "C7": 2,
+        "C8": 2,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-193",
+      "type": "proposal",
+      "stages": 19,
+      "duration_s": 10283,
+      "timed": 19,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 6,
+        "spec-review": 6,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 1,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 2,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "changes",
+        "changes",
+        "changes",
+        "approve",
+        "approve"
+      ],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C1": 5,
+        "C2": 2,
+        "C3": 1,
+        "C4": 4,
+        "C5": 2,
+        "C6": 2,
+        "C7": 2,
+        "C9": 7,
+        "other": 3
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-194",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 3255,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 2,
+        "C2": 1,
+        "C4": 1,
+        "C5": 1,
+        "C7": 1,
+        "C8": 2,
+        "C9": 3,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-210",
+      "type": "proposal",
+      "stages": 10,
+      "duration_s": 3381,
+      "timed": 10,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 2,
+        "spec-review": 2,
+        "tester": 3,
+        "implementer": 2,
+        "reviewer": 1
+      },
+      "blocked": 2,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "changes",
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C1": 1,
+        "C3": 2,
+        "C6": 1,
+        "C7": 1,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "PROP-212",
+      "type": "proposal",
+      "stages": 5,
+      "duration_s": 2013,
+      "timed": 5,
+      "minimum": 5,
+      "rounds": {
+        "spec-writer": 1,
+        "spec-review": 1,
+        "tester": 1,
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [
+        "approve"
+      ],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C9": 2,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-001",
+      "type": "task",
+      "stages": 4,
+      "duration_s": 4922,
+      "timed": 4,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-002",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 2775,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {},
+      "running": null
+    },
+    {
+      "id": "TASK-003",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 13192,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C7": 1,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-004",
+      "type": "task",
+      "stages": 4,
+      "duration_s": 10487,
+      "timed": 4,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C5": 1,
+        "C6": 4,
+        "C7": 2
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-005",
+      "type": "task",
+      "stages": 6,
+      "duration_s": 71392,
+      "timed": 6,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 3,
+        "reviewer": 3
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C8": 4,
+        "C9": 9
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-006",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 3517,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 1,
+        "C6": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-007",
+      "type": "task",
+      "stages": 4,
+      "duration_s": 6077,
+      "timed": 4,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 2,
+        "reviewer": 2
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "changes",
+        "approve"
+      ],
+      "findings": {
+        "C2": 2,
+        "C5": 1,
+        "C6": 3,
+        "C7": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-008",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 2110,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C7": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-009",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 778,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 1,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C9": 2
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-010",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 3351,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C7": 2
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-011",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 3244,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C2": 1,
+        "C7": 1,
+        "other": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-013",
+      "type": "task",
+      "stages": 2,
+      "duration_s": 11770,
+      "timed": 2,
+      "minimum": 2,
+      "rounds": {
+        "implementer": 1,
+        "reviewer": 1
+      },
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [
+        "approve"
+      ],
+      "findings": {
+        "C3": 2,
+        "C9": 1
+      },
+      "running": null
+    },
+    {
+      "id": "TASK-014",
+      "type": "task",
+      "stages": 0,
+      "duration_s": null,
+      "timed": 0,
+      "minimum": 2,
+      "rounds": {},
+      "blocked": 0,
+      "reopened": 0,
+      "refusals": 0,
+      "answered": 0,
+      "flaky": 0,
+      "specReview": [],
+      "review": [],
+      "findings": {},
+      "running": {
+        "role": "implementer",
+        "attempts": 0,
+        "limit": 3
+      }
+    }
+  ],
+  "totals": {
+    "tickets": 172,
+    "stages": 1374,
+    "minimum": 739,
+    "blocked": 101,
+    "reopened": 53,
+    "refusals": 57,
+    "answered": 125,
+    "specReview": {
+      "approved": 83,
+      "meanRounds": 2.36144578313253,
+      "firstRound": 0.3253012048192771
+    },
+    "review": {
+      "approved": 166,
+      "meanRounds": 1.5783132530120483,
+      "firstRound": 0.5843373493975904
+    },
+    "findings": {
+      "C1": 110,
+      "C2": 67,
+      "C3": 139,
+      "C4": 83,
+      "C5": 137,
+      "C6": 75,
+      "C7": 119,
+      "C8": 62,
+      "C9": 299,
+      "other": 102,
+      "unclassified": 68
+    }
+  },
+  "roles": [
+    {
+      "role": "spec-writer",
+      "stages": 292,
+      "duration_s": 133430,
+      "median_s": 298,
+      "timed": 276,
+      "cost_usd": null,
+      "costed": 0
+    },
+    {
+      "role": "spec-review",
+      "stages": 198,
+      "duration_s": 55632,
+      "median_s": 204,
+      "timed": 198,
+      "cost_usd": null,
+      "costed": 0
+    },
+    {
+      "role": "tester",
+      "stages": 298,
+      "duration_s": 578719,
+      "median_s": 864,
+      "timed": 279,
+      "cost_usd": null,
+      "costed": 0
+    },
+    {
+      "role": "implementer",
+      "stages": 323,
+      "duration_s": 1139727,
+      "median_s": 912,
+      "timed": 295,
+      "cost_usd": null,
+      "costed": 0
+    },
+    {
+      "role": "reviewer",
+      "stages": 263,
+      "duration_s": 156910,
+      "median_s": 411,
+      "timed": 246,
+      "cost_usd": null,
+      "costed": 0
+    }
+  ],
+  "flakyTests": {}
+}

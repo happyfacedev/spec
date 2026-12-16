@@ -24,7 +24,7 @@ questions:
     raised_by: null
 ---
 ## Intent
-A stage begins only when the ticket may start and the role is the one its pipeline runs next. Starting puts the working tree on the ticket's own branch, `ticket/<ID>`, brings that branch up to the base branch, gives the stage back any work it set aside when it last blocked, and marks the ticket as running that stage, so `check-report` and `ticket advance` know which stage they check. The tree holds nothing else uncommitted, so every change at the end of the stage is the stage's own. Every check runs before anything changes, so a refused start leaves the tree as it was; only a sync or a stash that needs a person also blocks the ticket on a question.
+A stage begins only when the ticket may start and the role is the one its pipeline runs next. Starting puts the working tree on the ticket's own branch, `ticket/<ID>`, brings that branch up to the base branch, marks the ticket as running at admission, then gives the stage back any work it set aside when it last blocked. The running mark tells `check-report` and `ticket advance` which stage they check. The tree holds nothing else uncommitted, so every change at the end of the stage is the stage's own. The start rechecks admission after the sync. A refusal at admission undoes that sync when safe and leaves saved stage work in its stash. Only a sync or a stash that needs a person also blocks the ticket on a question.
 
 ## Behaviour
 ### S1: Start the first stage of a new ticket
@@ -88,7 +88,7 @@ Then it fails with tickets.UnknownTicket: stderr starts "Unknown TASK-109." foll
 ### S11: Wrong number of arguments
 Given any spec
 When the developer runs `spec ticket start TASK-101` through pipeline.StartStage
-Then it fails with cli.UsageError: stderr starts "usage: spec ticket new < ticket.json | spec ticket start <TICKET> <role> | spec ticket advance <TICKET> | spec ticket answer <TICKET> <Q> <answer>" and the exit code is 2
+Then it fails with cli.UsageError: the first stderr line is the ticket usage line of CLI-001/S17 and the exit code is 2
 
 ### S12: Not a git repository
 Given the project root is not a git repository
@@ -106,9 +106,10 @@ When the developer runs `spec ticket start TASK-101 implementer` through pipelin
 Then it fails with pipeline.StageRefused and stderr "PROP-201 has its spec-writer stage running in this tree; wait for it to finish and run spec ticket advance PROP-201 first, or give TASK-101 its own worktree (spec worktree add TASK-101)" (R2)
 
 ### S15: A conflicting ticket is running elsewhere
-Given "PROP-201" is in progress in its own worktree and changes a contract that "PROP-202" works on
+Given "PROP-201" is in progress in its own worktree after a recorded spec stage that edits the contract's own text, and "PROP-202" works on that contract
 When the developer runs `spec ticket start PROP-202 spec-writer` through pipeline.StartStage
 Then it fails with pipeline.StageRefused and stderr starts "PROP-202 must wait for PROP-201, which is running: " and ends "Start PROP-202 once PROP-201 is done and merged." (R2)
+And the same overlap is reported as a wait by "spec next PROP-202" (R2, CLI-009/S2)
 
 ### S16: Uncommitted work outside the tickets folder
 Given the tree is on another branch and "src/scratch.ts" is uncommitted
@@ -122,9 +123,9 @@ When the developer runs `spec ticket start TASK-101 implementer` through pipelin
 Then the exit code is 0 and the current branch is "ticket/TASK-101" (R3)
 
 ### S18: A stage that blocked gets its work back
-Given "TASK-101" has its "implementer" stage blocked and answered, and "git stash list" holds "TASK-101 implementer: blocked", which holds the change to "src/app.ts" and a new file "src/extra.ts"
+Given "TASK-101" has its "implementer" stage blocked and answered, its checkout has no uncommitted changes outside the tickets folder, and "git stash list" holds "TASK-101 implementer: blocked", which holds the change to "src/app.ts" and a new file "src/extra.ts"
 When the developer runs `spec ticket start TASK-101 implementer` through pipeline.StartStage
-Then the exit code is 0, the current branch is "ticket/TASK-101", and "src/app.ts" and the new "src/extra.ts" are uncommitted in the tree as they were stashed (R4)
+Then the exit code is 0, the current branch is "ticket/TASK-101", and after admission "src/app.ts" and the new "src/extra.ts" are uncommitted in the tree as they were stashed (R4, R7)
 And "git stash list" no longer holds "TASK-101 implementer: blocked"
 And when format.Config.generated has a format.GeneratedConfig.command, it ran once after the stash was applied, and what it wrote is uncommitted with them (R4)
 
@@ -147,21 +148,22 @@ Then it fails with pipeline.StageRefused and stderr "cannot start the implemente
 And the ticket file and "src/scratch.ts" are as they were
 
 ### S22: A stash that does not apply blocks the ticket
-Given "git stash list" holds "TASK-101 implementer: blocked", which changes a line of "src/app.ts" that "ticket/TASK-101" has since changed too, and holds the new file "src/extra.ts"
+Given "TASK-101" has an answered implementer blocker and "git stash list" holds "TASK-101 implementer: blocked", which changes a line of "src/app.ts" that "ticket/TASK-101" has since changed too, and holds the new file "src/extra.ts"
 When the developer runs `spec ticket start TASK-101 implementer` through pipeline.StartStage
 Then it fails with pipeline.StageRefused, and stderr starts "git stash ''TASK-101 implementer: blocked'' does not apply to ticket/TASK-101: it conflicts in src/app.ts. It also holds new files that only git stash show --include-untracked lists: src/extra.ts." (R5)
 And "git stash list" still holds "TASK-101 implementer: blocked", with "src/app.ts" and "src/extra.ts" both in it (R5)
 And "src/app.ts" is as the branch has it, "src/extra.ts" is not in the tree, and nothing outside the tickets folder is uncommitted
-And tickets.Ticket.status is "blocked", tickets.Ticket.stage is null, the history is unchanged, and the new tickets.Question is a blocker raised by "implementer" whose text starts as stderr does (R5)
+And the start withdraws its running mark and start record: tickets.Ticket.status is "blocked", tickets.Ticket.stage is null, the history is unchanged, and the new tickets.Question is a blocker raised by "implementer" whose text starts as stderr does (R5)
 But a stash with no new files gives the question and stderr no "It also holds" sentence (R5)
 
 ### S23: A branch behind the base is synced before the stage starts
-Given "ticket/TASK-101" does not hold the tip of "main", and the two changed different files
+Given "ticket/TASK-101" is clean and ready for implementer, does not hold the tip of "main", and the two branches changed different files
 When the developer runs `spec ticket start TASK-101 implementer` through pipeline.StartStage
-Then the exit code is 0 and the newest commit of "ticket/TASK-101" is "TASK-101: sync with main", which holds the tip of "main" (R6)
+Then the stage is admitted after the sync, the exit code is 0, and the newest commit of "ticket/TASK-101" is "TASK-101: sync with main", which holds the tip of "main" (R6, R7)
 And that commit's message ends in the one trailer line "Spec-Ticket: TASK-101", whether or not spec's git hooks are installed (R6)
 And only the ticket file is uncommitted
 But a second start, on a branch that holds the tip of "main", adds no commit
+And in a separate start with a proposal whose new ID collides with one on the base, a start that passes admission sees the original base unit and the replacement ID after the separate CLI commit; a start refused at admission instead keeps neither commit on the ticket branch (R6, PIP-035/S1, PIP-035/S5)
 
 ### S24: Generated files that conflict in the sync are rebuilt
 Given "ticket/TASK-101" and "main" both changed "spec/index.md", and nothing else conflicts
@@ -175,14 +177,15 @@ Given "ticket/TASK-101" and "main" both changed one line of "src/conversation/ex
 When the developer runs `spec ticket start TASK-101 implementer` through pipeline.StartStage
 Then it fails with pipeline.StageRefused and stderr "syncing ticket/TASK-101 with main conflicts in src/conversation/export.ts; a person must merge. TASK-101 is blocked; ticket/TASK-101 is as it was." (R6)
 And "ticket/TASK-101" is at the commit it had, no merge is in progress, and only the ticket file is uncommitted
-And tickets.Ticket.status is "blocked" and the new tickets.Question is a blocker raised by "implementer" with the text "syncing ticket/TASK-101 with main conflicts in src/conversation/export.ts; a person must merge"
+And tickets.Ticket.status is "blocked" and the new tickets.Question is a blocker raised by "implementer" with the text "syncing ticket/TASK-101 with main conflicts in src/conversation/export.ts; a person must merge" (R6)
+But when the start is requested through "spec next TASK-101" from the original state, it reports the sync wait and manual merge steps, with tickets.Ticket.status and tickets.Ticket.stage unchanged and no new tickets.Question (R6, CLI-009/S8)
 
 ### S26: Two starts of one ticket at once
 Given "TASK-101" is open, and two runs of `spec ticket start TASK-101 implementer` have both read it before either changed anything
 When both go on through pipeline.StartStage
-Then exactly one exits 0, and the other fails with pipeline.StageRefused and stderr "TASK-101 already has its implementer stage running; it started after this command read the ticket" (R7)
+Then exactly one exits 0. If the other finds the per-ticket start lock held, it fails at once with pipeline.StageRefused and stderr "another start of TASK-101 (pid <n>) holds <path>; try again once it ends". If it acquires the lock after the winner has started, it fails with stderr "TASK-101 already has its implementer stage running; it started after this command read the ticket" (R7)
 And tickets.Ticket.status is "in_progress" with tickets.Ticket.stage "implementer", set once
-But a lock left by a process that has ended is taken over, and the start goes on
+But the per-ticket start lock left by a process that has ended is taken over, and the start goes on
 And when many processes find that lock at once, they take it over one at a time: no two ever hold it together (R7, ADR-002)
 
 ### S27: The stage's own stash is dropped, though another entry was pushed meanwhile
@@ -209,12 +212,12 @@ When the developer runs `spec ticket start PROP-201 tester` through pipeline.Sta
 Then it fails with pipeline.StageRefused and stderr "the next stage of PROP-201 is spec-review, not tester" (R1)
 And tickets.Ticket.stage is still "spec-review"
 
-### S32: A running ticket is never held back by a ticket that started after it
-Given "TASK-101", which works on "PRV-001", started its first stage and has a recorded "implementer" stage and no stage running
-And "PROP-201", whose touches reach "PRV-001", started its first stage after that, while no stage of "TASK-101" was running, and is running its "spec-writer" stage
+### S32: A review starts, but a conflicting file-changing stage still waits
+Given "TASK-101" and "PROP-201" both touch "providers.ProviderId", and "TASK-101" started first and has a recorded "implementer" stage with a usable start time and no stage running
+And "PROP-201" started its "spec-writer" stage later, in its own worktree while "TASK-101" was idle
 When the developer runs `spec ticket start TASK-101 reviewer` through pipeline.StartStage
 Then the exit code is 0 and pipeline.StageStarted.stage is "reviewer" (R2)
-But once the spec-writer stage of "PROP-201" is recorded, while "TASK-101" is running its "reviewer" stage, `spec ticket start PROP-201 spec-review` fails with pipeline.StageRefused and stderr starts "PROP-201 must wait for TASK-101, which is running: " (R2)
+But once "PROP-201" records its spec-writer stage with "providers.ProviderId" in tickets.Ticket.changed and its spec review approves, while "TASK-101" is still running its "reviewer" stage, `spec ticket start PROP-201 tester` fails with pipeline.StageRefused naming "TASK-101" as the overlapping running ticket (R2)
 
 ### S33: Before its spec stage, a ticket's footprint is what it touches
 Given "TASK-102", which works on "CNV-002" and "conversation.Message.meta", is running its "implementer" stage
@@ -222,16 +225,16 @@ And the proposal "PROP-205", with no recorded stage, touches only "CNV-001", whi
 When the developer runs `spec ticket start PROP-205 spec-writer` through pipeline.StartStage
 Then the exit code is 0 and pipeline.StageStarted.stage is "spec-writer" (R2, TKT-011/R9)
 And `spec next PROP-205`, run instead, does not refuse it with "PROP-205 must wait for TASK-102" (R2)
-But when "PROP-202", which touches "SET-001", is running, a proposal with no recorded stage that touches "SET-001" too is refused with stderr starting "<ID> must wait for PROP-202, which is running: both add to SET-001, so their new scenario and rule numbers would collide" (R2, TKT-011/R3)
+And when "PROP-202", which touches only "SET-001", is running its first spec-writer stage, a second proposal with no recorded stage that touches only "SET-001" starts its spec-writer in its own worktree through either command; the first stage keeps running (R2, TKT-011/R3)
 
 ## Rules
 - R1: The gate runs again at every start, and the role must be the next stage of the ticket's pipeline; a start of the stage already running succeeds and changes nothing.
-- R2: One working tree runs one ticket at a time; a ticket's stages run in the tree that has its branch checked out. A stage is refused, in any tree, while a ticket it conflicts with (TKT-011, by the footprints of TKT-011/R9) is running and started its first stage before this ticket did; a ticket starting its first stage started after every running ticket. So two tickets that conflict never start together, and a running ticket is never refused a later stage because of a ticket that started after it.
+- R2: One working tree runs one ticket at a time; a ticket's stages run in the tree that has its branch checked out. Only a stage that may change files (spec-writer, tester or implementer, including build) waits on an overlap. It is refused while a conflicting ticket runs a file-changing stage, or while an earlier-started conflicting ticket runs any stage. The start and `spec next` compare the same member, scenario and rule scope as `spec plan`, with the same feature fallback (TKT-011/R2, TKT-011/R3, TKT-011/R9). Order by first stage start, then by ticket ID when tied; a ticket starting its first stage comes after every running ticket. For a running ticket with no recorded stage yet, use its stage start record (PIP-025/R2). Otherwise use the first recorded stage's time less its duration (INV-017); if that entry has no duration, use its recorded time as the start. A missing stage start record does not hold a ticket once that first stage has a usable recorded time (PIP-027/S17). If no usable first-start evidence remains for either started ticket in the conflicting pair, refuse the file-changing start with "<ID>: first-stage start evidence is unavailable", naming the ticket whose evidence is unavailable (PIP-027/S8). Concurrent starts of overlapping file-changing stages cannot both succeed (R7). A spec-review or reviewer skips only the overlap check (PIP-027); all other start checks still apply. `spec next` reports an overlap refusal with reason kind "overlap" (CLI-009/R1).
 - R3: A stage starts only on a tree with no uncommitted change outside the tickets folder and the paths its worktree's setup made, whether or not the start switches branches; ticket files may be uncommitted, as a person answering a question leaves them. So every change at the end of the stage is the stage's own.
-- R4: `spec ticket advance` stashes a blocked stage's uncommitted changes, new files included, as "<ID> <role>: blocked" (PIP-008). When that role's stage on that ticket begins, after the checks, the switch and the sync, the stash with that name is applied to the tree, its new files included, and dropped, and the project's own generated files are rebuilt as WSP-009/R6 says; no other stash is touched. A build stage's stash has its own name, and only a build stage restores it (PIP-021/R11). Every change spec makes to the stash list (stashing a blocked stage, restoring it, the stash of `--restart`) runs under one repository-wide lock, and an entry is dropped only once its position is checked to still hold it, so an entry pushed meanwhile by anything else is never dropped in its place.
-- R5: A stash that does not apply is kept whole, its new files included: every path it touched is put back as the branch has it, the ticket is blocked with a blocker question raised by the role that names the stash and the files that conflict, and the start is refused. When the stash holds new files, which `git stash show` does not list, the question also names each of them, so a person who applies it by hand loses none.
-- R6: When the ticket's branch does not hold the tip of the base branch, the start merges the base into it as "<ID>: sync with <base>", with exactly one trailer line "Spec-Ticket: <ID>" (INS-016/R12), before the stage begins, so the stage runs with the base's role prompts, config and pinned CLI. Conflicts only in generated files (the spec's `index.md` and `_generated/`, the project-pinned `.spec/bin/` CLI, the legacy skill bundle, and the project's own that format.Config.generated names, an old `generatedGlobs` among them) take the base's side and are rebuilt from the merged source, the project's own as WSP-009 says; any other conflict aborts the merge, blocks the ticket with the blocker question "syncing ticket/<ID> with <base> conflicts in <files>; a person must merge", and refuses the start. The sync commit holds only the merge: an unstaged edit stays uncommitted, and a staged change refuses the sync, naming the files, with nothing changed.
-- R7: One start of a ticket runs at a time, in any tree, under a lock in the repository's git directory; a lock whose process has ended is taken over, atomically: of the processes that find it, only the one holding the lock's takeover guard removes it, so no two ever hold the lock at once (ADR-002). A start that waited reads the ticket again, and is refused when the ticket's stage started after it first read it.
+- R4: `spec ticket advance` stashes a blocked stage's uncommitted changes, new files included, as "<ID> <role>: blocked" (PIP-008). After the branch is checked out, synced and admitted under the repository start lock (R7), that role's stash on that ticket is applied to the tree, its new files included, and dropped on success, and the project's own generated files are rebuilt as WSP-009/R6 says; no other stash is touched. A restore conflict after admission follows R5, not the admission undo in R6. A build stage's stash has its own name, and only a build stage restores it (PIP-021/R11). A start refused at admission leaves the blocked stage's saved work in its stash. Every change spec makes to the stash list (stashing a blocked stage, restoring it, the stash of `--restart`) runs under one repository-wide lock, and an entry is dropped only once its position is checked to still hold it, so an entry pushed meanwhile by anything else is never dropped in its place.
+- R5: A stash that does not apply is kept whole, its new files included: every path it touched is put back as the branch has it, the ticket is blocked with a blocker question raised by the role that names the stash and the files that conflict, and the start is refused. Withdraw the running mark and the start record from this attempt: the ticket ends blocked with no running stage, the history is unchanged, any sync commit from this attempt is kept, and the first recorded stage gives its timing under R2 (PIP-027/S13). When the stash holds new files, which `git stash show` does not list, the question also names each of them, so a person who applies it by hand loses none.
+- R6: When the ticket's branch does not hold the tip of the base branch, the start merges the base into it as "<ID>: sync with <base>", with exactly one trailer line "Spec-Ticket: <ID>" (INS-016/R12), before the stage begins, so the stage runs with the base's role prompts, config and pinned CLI. Colliding additions are renumbered in a separate CLI commit under PIP-035. An ambiguous reference follows the conflict path below and the diagnostic names the ID (PIP-035/R2). Conflicts only in generated files (the spec's `index.md` and `_generated/`, the project-pinned `.spec/bin/` CLI, the legacy skill bundle, and the project's own that format.Config.generated names, an old `generatedGlobs` among them) take the base's side and are rebuilt from the merged source, the project's own as WSP-009 says; any other conflict aborts the automatic merge and refuses the start. A direct `spec ticket start` blocks the ticket with the blocker question "syncing ticket/<ID> with <base> conflicts in <files>; a person must merge". A start through `spec next` (including a Claude Code stage request) reports the manual sync wait instead, without writing a blocker question or changing the ticket status or stage (CLI-009/R4, CLI-009/R5). The sync commit holds only the merge: an unstaged edit stays uncommitted, and a staged change refuses the sync, naming the files, with nothing changed. If admission refuses after a sync, an ambiguous reference prevents renumbering after a clean sync merge (PIP-035/R2), or the base moves between this start's merge and renumber commit, undo only this start's work. Do so only while the ticket branch is still checked out in its worktree and at this attempt's sync commit, or its renumber commit if one was made. Run `git reset --keep <pre-sync commit>` there (ADR-002) to return the branch and working files to their pre-sync state, dropping both this attempt's sync and renumber commits when both exist (PIP-035/R3). An otherwise clean tree is clean again; unrelated uncommitted changes are kept. Uncommitted edits made after the sync to files it changed prevent the undo rather than being overwritten. If the undo cannot run, keep the work and append "Could not undo the sync of <branch>; its work was kept." to the admission refusal (PIP-027/S12).
+- R7: One start of a ticket runs at a time, in any tree, under "spec/start/<ID>.lock" in the common Git directory; a lock whose process has ended is taken over, atomically: of the processes that find it, only the one holding the lock's takeover guard removes it, so no two ever hold the lock at once (ADR-002). If the per-ticket lock is busy, refuse at once, as close does (TKT-012/R13), with "another start of <ID> (pid <n>) holds <path>; try again once it ends", naming the absolute lock path and using "?" if the holder's PID is unknown. After acquiring it, read the ticket again and refuse if the stage started since the first read. Every stage start takes the per-ticket lock first, then the single repository-wide "spec/start.lock" in the common Git directory, with the same dead-owner takeover rule. Wait up to 60 seconds for the repository lock. Any process may set `SPEC_START_LOCK_TIMEOUT_MS` to a positive whole number of milliseconds below 60,000. It only lowers the wait limit, never bypasses the lock; other values are ignored. On timeout, refuse with "another stage start (pid <n>) holds <path>; try again once it ends", using the absolute lock path and "?" if the holder's PID is unknown; no stage starts, the ticket, checkout, stash and start record are left as they were, and any sync is undone as in R6 (PIP-027/S11, PIP-027/S16). A `spec next` request refused by a busy per-ticket lock or a repository-lock timeout reports a "running" wait with that diagnostic (CLI-009/R1). Hold the repository lock only for admission, not during sync, stash restoration or the stage itself: verify the ticket branch is still checked out in its tree, check the live overlap again, and, if admitted, mark the stage running (PIP-027/S7). If the branch is no longer checked out there, refuse with "<branch> is no longer checked out in this tree; try again" (PIP-027/S12).
 - R8: A start is refused as blocked when the reviewer's "changes" count in the history exceeds 2 plus the number of answered blocker questions whose `raised_by` value is "overseer" and that ask about the review rounds ("the reviewer asked for changes <n> times; a person must decide…"). So answering that question grants exactly one more review round (the implementer, then the reviewer), and a further "changes" blocks the ticket on a new question that needs its own answer. The spec review's rounds are held the same way, apart: its "changes" count against the answered "overseer" blocker questions that start "the spec-review asked for changes ", and one answer grants one more spec round (the spec-writer, then the spec review).
 
 ## Out of scope

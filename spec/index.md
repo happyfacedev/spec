@@ -23,7 +23,7 @@ What the files under `spec/` mean: the layout, the units and their IDs, statuses
 - FMT-005 Write a feature as scenarios and rules
 - FMT-006 Define contracts and their members
 - FMT-007 Write types in one portable notation
-- FMT-008 Derive a feature's links from its steps
+- FMT-008 Derive links from feature steps and decision citations
 - FMT-009 State invariants and what they apply to
 - FMT-010 Record decisions
 - FMT-011 Describe screens
@@ -56,7 +56,7 @@ Checks a spec and its tickets and reports each problem with a stable code and it
 - LNT-003 Check generated index, code pointers and legacy config in CI
 - LNT-004 Report broken frontmatter and config (L001)
 - LNT-005 Report malformed units and format 1 leftovers (L001)
-- LNT-006 Report malformed IDs and misplaced units (L002, L019)
+- LNT-006 Report malformed IDs and misplaced units (L002, L019, L038)
 - LNT-007 Report reused IDs and unregistered prefixes (L003, L014)
 - LNT-008 Report links that do not resolve or do not fit (L004)
 - LNT-009 Report links to retired units and broken replacements (L005, L016)
@@ -84,6 +84,7 @@ How every `spec` command is invoked and answers: finding the spec root, global o
 - CLI-006 spec brief always exits 0
 - CLI-007 Prepare a pipeline stage for the main session to delegate
 - CLI-008 Detect the current project and set its config
+- CLI-009 Report and resume stage waits
 
 ### install · INS
 Putting spec into a repository and keeping the Claude Code plugin in step with it: the pinned project CLI, stage role prompts, plugin skills, hooks, manifest and the happyface marketplace registration.
@@ -108,6 +109,7 @@ Putting spec into a repository and keeping the Claude Code plugin in step with i
 - INS-018 Keep Git hooks that serve another project
 - INS-019 Install spec from the happyface marketplace
 - INS-020 Delegate and record a ticket stage through Claude Code hooks
+- INS-021 Verify a ticket close from its committed evidence
 
 ## work
 
@@ -139,6 +141,18 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-023 Hold the implementer to tests for the scenarios it delivers
 - PIP-024 Hold a build stage to test first
 - PIP-025 Record which model ran a stage and what it cost
+- PIP-026 Run the project's selected tests for a stage check
+- PIP-027 Start a review during an overlap
+- PIP-029 Give stage roles the repository's working rules
+- PIP-030 Scope stage lint to the spec and the running ticket
+- PIP-031 Compare overlaps at member, scenario and rule level
+- PIP-032 Rerun the failing tests of a stage check once
+- PIP-033 Verify claims of existing behaviour
+- PIP-034 Set test time limits and report how long tests took
+- PIP-035 Renumber colliding spec additions on sync
+- PIP-036 Tell a role which executable models its ticket touches
+- PIP-037 Order stage checks and reuse successful commands
+- PIP-038 Refuse a spec-writer report whose changed list or neighbour answer the stage contradicts
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.
@@ -155,6 +169,7 @@ Tickets, where they live, and whether each may start: the unit of work that chan
 - TKT-010 See every ticket with spec queue
 - TKT-011 Plan parallel work with spec plan
 - TKT-012 Combine tickets, or close one that another made redundant
+- TKT-013 Retire a running ticket or one resolved outside the pipeline
 
 ### workspace · WSP
 Where tickets run and how they land: one git worktree and branch per ticket, listing startable work for the session, and merging done tickets.
@@ -168,3 +183,5 @@ Where tickets run and how they land: one git worktree and branch per ticket, lis
 - WSP-007 What merge refuses before it merges
 - WSP-008 Orchestrate waves of dispatch and merge (removed → CLI-007)
 - WSP-009 Rebuild a project's own generated files when they conflict
+- WSP-010 Run the full suite at merge and return test failures to the implementer
+- WSP-011 Check a merge before moving the base and show its progress

@@ -1,6 +1,6 @@
 // PIP-012/S22 and R11: the spec review's brief holds the spec delta from real git and the
 // spec-writer's checklist, on a throwaway copy of chat-mini whose ticket branch changed the spec.
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { gitFixture } from '../helpers';
@@ -58,6 +58,21 @@ const group = (text: string, name: string) => new RegExp(`(?:^|\\n)## ${name}\\n
 const groupsOf = (text: string) => text.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.slice(3));
 
 describe('PIP-012 the spec review gets the spec delta and the checklist', () => {
+  it('PIP-012/S22 Additional spec paths are part of the committed spec-review delta', async () => {
+    const fx = fresh();
+    const path = join(fx.repo, 'spec/config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...config, specGlobs: ['models/**/*.invariants.ts'] }));
+    mkdirSync(join(fx.repo, 'models'));
+    writeFileSync(join(fx.repo, 'models/order.invariants.ts'), 'intent marker\n');
+    writeFileSync(join(fx.repo, 'models/order.explore.ts'), 'harness marker\n');
+    expect(fx.git('add', '.').code).toBe(0);
+    expect(fx.git('commit', '-m', 'Add executable spec and harness').code).toBe(0);
+    const delta = group((await fx.spec('', 'brief', 'spec-review', 'PROP-201')).stdout, 'Spec delta');
+    expect(delta).toContain('+intent marker');
+    expect(delta).not.toContain('harness marker');
+  });
+
   it("PIP-012/S22 The spec review gets the spec delta and the spec-writer's checklist", async () => {
     const fx = fresh();
     const out = await fx.spec('', 'brief', 'spec-review', 'PROP-201');

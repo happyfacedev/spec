@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { git } from './git';
+import { parseConfig } from '../core/parse/tickets';
 import { z } from 'zod';
 
 export interface RootInputs {
@@ -10,6 +11,8 @@ export interface RootInputs {
   /** Path of the running script (process.argv[1]). */
   readonly scriptPath: string | undefined;
   readonly cwd: string;
+  /** A shared config set must find and refuse the link even when it is dangling. */
+  readonly includeSymlinkedConfig?: boolean;
 }
 
 /** cli.InvalidSkillPointer: the skill.json that root resolution reads is not valid JSON. */
@@ -71,8 +74,27 @@ function projectOfProjectLauncher(path: string): string | null {
   return dirname(dirname(bin));
 }
 
+function explicitSpecRoot(dir: string, includeSymlinkedConfig: boolean | undefined): string {
+  const nested = resolve(dir, 'spec');
+  try {
+    // When there is no competing root, leave the config read to the command (under its lock for config set).
+    if (!statSync(resolve(nested, 'config.json'), { throwIfNoEntry: false })?.isFile()) return dir;
+  } catch {
+    return dir;
+  }
+  const config = resolve(dir, 'config.json');
+  try {
+    if (includeSymlinkedConfig && lstatSync(config, { throwIfNoEntry: false })?.isSymbolicLink()) return dir;
+    if (statSync(config, { throwIfNoEntry: false })?.isFile()
+      && parseConfig('config.json', readFileSync(config, 'utf8')).config !== null) return dir;
+  } catch {
+    // An unreadable checkout config does not establish that the checkout itself is the spec.
+  }
+  return nested;
+}
+
 export function resolveSpecRoot(i: RootInputs): string | null {
-  if (i.flag) return resolve(i.cwd, i.flag);
+  if (i.flag) return explicitSpecRoot(resolve(i.cwd, i.flag), i.includeSymlinkedConfig);
   if (i.env) return resolve(i.cwd, i.env);
 
   if (i.scriptPath) {
@@ -112,7 +134,8 @@ export function resolveSpecRoot(i: RootInputs): string | null {
   let dir = start;
   while (boundary === null || insideOrAt(dir, boundary)) {
     const spec = resolve(dir, 'spec');
-    if (existsSync(resolve(spec, 'config.json'))) return spec;
+    const config = resolve(spec, 'config.json');
+    if (existsSync(config) || (i.includeSymlinkedConfig && lstatSync(config, { throwIfNoEntry: false })?.isSymbolicLink())) return spec;
     if (boundary !== null && dir === boundary) return null;
     const parent = dirname(dir);
     if (parent === dir) return null;

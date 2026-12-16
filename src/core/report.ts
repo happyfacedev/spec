@@ -3,24 +3,31 @@
 import { parse as parseYaml } from 'yaml';
 import { type Finding, countErrors } from './findings';
 import { scopeQuestions } from './gate';
-import { matchesAny } from './glob';
+import { isSpecPath, matchesAny } from './glob';
 import type { Spec, Ticket } from './model';
 import { parseMarkdown } from './markdown';
-import { MAX_HANDOFFS, implementerRan, isBuildRecord, isBuildStage, isHandoff, pipelineOf, testerOwnsTests } from './pipeline';
+import { MAX_HANDOFFS, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
 import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role } from './schemas';
 import { classifyId, sortIds } from './ids';
 import { owningFeature, ticketScope } from './scope';
-import { type TestRun, claimedScenario, coversScenario } from './test-report';
+import { type TestCase, type TestRun, claimedScenario, coversScenario, failedFileDiagnostic, terminalLine, testRunPassed } from './test-report';
 import { scenariosShowing } from './impact';
+import { ledgerProblem, neighbourProblem, reachedFeatures, unbackedChanges } from './stage-claims';
 import { type UnitIndex, statusOf } from './units';
+
+export const SPEC_FINDING_FOLLOW_UP = 'a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal';
+export const BLOCKED_REVIEW_JUDGES = 'a blocked review sets no verdict and no findings: the stage did not finish, so nothing is judged; drop them, or report done with a verdict';
 
 export interface ReportCheck {
   ok: boolean;
   problems: string[];
+  /** The same problems, each with its kind and class (PIP-037/R1); `problems` holds their texts in the same order. */
+  found?: readonly Problem[];
   report: Report | null;
   /** Set by `ticket advance` for a done tester stage that follows a hand-off (PIP-008/R14). */
   passed?: boolean;
+  flakyTests?: string[];
 }
 
 /**
@@ -71,7 +78,9 @@ export function extractReport(message: string): { report: Report | null; problem
       if (head === 'mutations' && rest.length > 1) return `report mutations.${rest[0]}: ${rest.slice(1).join('.')}: ${msg}`;
       return `report ${i.path.map(String).join('.') || '(root)'}: ${msg}`;
     };
-    return { report: null, problems: r.error.issues.map(problem) };
+    // PIP-003/R2: an unreadable report gives one problem, the first schema issue in zod's deterministic order.
+    const [first] = r.error.issues;
+    return { report: null, problems: first === undefined ? [] : [problem(first)] };
   }
   return { report: r.data, problems: [] };
 }
@@ -90,6 +99,7 @@ export interface StageContext {
   readonly changedPaths: readonly string[];
   /** Spec root relative to the project root, e.g. `spec`. */
   readonly specPrefix: string;
+  readonly specGlobs?: readonly string[];
   readonly ticketsPrefix: string;
   readonly codeGlobs: readonly string[];
   readonly testGlobs: readonly string[];
@@ -98,8 +108,17 @@ export interface StageContext {
   readonly lint: readonly Finding[];
   /** The test command's results; required for implementer and tester stages that finish. */
   readonly tests: TestRun | null;
+  /** When both commands ran, tests is the full evidence and selectedTests is the additional selected run. */
+  readonly selectedTests?: TestRun;
+  /** The original full result still decides the tester's inventory and test-first checks. */
+  readonly testerPassingResult?: TestRun;
+  readonly testerRetryProblems?: readonly string[];
+  /** A stage test selection that could not be configured before any test started (PIP-026/R5). */
+  readonly selectionProblem?: string;
   /** Scenarios the ticket's branch added or changed in the spec (see delta.ts); empty when none. */
   readonly newScenarios: readonly string[];
+  /** Changed steps, excluding newly added scenarios, for the per-test proof requirement. */
+  readonly changedScenarios?: readonly string[];
   /** Build stages: the spec could not be compared with the merge base, so what the branch added or changed is not known. */
   readonly deltaUnknown?: boolean;
   /** Units the ticket's branch removed from the spec (see delta.ts); empty when none. */
@@ -108,10 +127,10 @@ export interface StageContext {
   readonly unretired: readonly string[];
   /** Spec-writer stages: units the ticket's branch added or changed (see delta.ts). */
   readonly specChanged: readonly string[];
+  /** Spec-writer stages: every unit the branch added, changed, reworded or removed (see delta.ts); absent when the spec could not be compared. */
+  readonly specEdited?: readonly string[];
   /** Spec-writer stages: the numbers another ticket in flight also added with different text (PIP-007/R10), one problem each, already worded. */
   readonly takenNumbers?: readonly string[];
-  /** Spec-writer stages: units the ticket's branch added, compared with the merge base (PIP-006/R11). */
-  readonly specAdded?: readonly string[];
   /** Tester stages: this stage's changes to code files, hunk by hunk (see stubs.ts). */
   readonly codeChanges: readonly FileHunks[];
   /** Implementer stages: code files where a SPEC-STUB marker the ticket's branch added is still there. */
@@ -128,12 +147,25 @@ export const APPROVAL_GAP_WORDS: readonly string[] = ['does not', "doesn't", 'no
 
 /**
  * The first gap word in an approving report's summary or findings, or null.
- * A finding whose text starts with "Follow-up:" is optional by definition and is not checked (PIP-004/R5).
+ * A finding whose text starts with "Follow-up:" (leading whitespace ignored) is optional by definition and is not checked (PIP-004/R5).
+ * The words match as whole words: "does nothing" is not "does not", "dismissing" is not "missing" (PIP-004/R5).
  */
 export function approvalGap(report: Pick<Report, 'summary' | 'findings'>): string | null {
   const findings = report.findings.map((f) => f.text).filter((t) => !t.trimStart().startsWith('Follow-up:'));
   const text = [report.summary, ...findings].join('\n').toLowerCase();
-  return APPROVAL_GAP_WORDS.find((w) => text.includes(w.toLowerCase())) ?? null;
+  return APPROVAL_GAP_WORDS.find((w) => holdsWord(text, w.toLowerCase())) ?? null;
+}
+
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+
+/** True when `word` occurs in `text` as whole words: not inside a longer word ("does nothing", "dismissing"). */
+function holdsWord(text: string, word: string): boolean {
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    const before = text.slice(0, at).at(-1);
+    const after = text.at(at + word.length);
+    if ((before === undefined || !WORD_CHAR.test(before)) && (after === undefined || !WORD_CHAR.test(after))) return true;
+  }
+  return false;
 }
 
 const under = (path: string, prefix: string) => prefix !== '' && (path === prefix || path.startsWith(`${prefix}/`));
@@ -144,131 +176,230 @@ export const needsTests = (role: Role): boolean => role === 'implementer' || rol
 /** PIP-021/R10: a build stage's report that asks for the full lane gives up the stage, done or blocked: no test or check command runs. */
 export const givesUpBuild = (ticket: Ticket, role: Role, report: Pick<Report, 'lane'>): boolean => report.lane === 'full' && isBuildStage(ticket.data, role);
 
+/**
+ * PIP-037/R1: how a problem found in a stage report is classed. A structural problem is about the
+ * report's own fields, so running the stage's commands would only repeat it: the check stops before
+ * any command. Every other problem is about the stage's work and is reported together with the
+ * results of the commands, so one refusal holds everything wrong with the stage.
+ * An unlisted kind cannot be added: `Problem.kind` is checked against this table.
+ */
+export const PROBLEM_CLASSES = {
+  // Structural: the report cannot be read, or its own fields are wrong for the role and ticket.
+  unreadable: 'structural',
+  identity: 'structural', // role, ticket and the ticket's current stage
+  result: 'structural', // blockers against done and blocked; a blocked review that judges
+  blocker: 'structural', // a blocker's tests mark
+  cites: 'structural', // changed, blockers, findings and assumed name something that exists and is in scope
+  verdictOwner: 'structural', // verdict and findings on a role that sets none
+  findingShape: 'structural', // a spec-review finding's cites and marks; a reviewer finding's spec and tests marks
+  findingClass: 'structural', // a review finding without its class
+  verdict: 'structural', // a review's verdict, its findings and the approval gap words
+  fieldOwner: 'structural', // a checklist or mutations list on a role that gives none
+  checklist: 'structural', // the spec-writer's checklist is complete and cites what fits
+  // Work: about what the stage did, so the commands still run.
+  documents: 'work',
+  lint: 'work',
+  paths: 'work', // changed paths against the role's ownership, including the tester's test files and stubs
+  protected: 'work',
+  stubs: 'work',
+  specChange: 'work', // a spec change on a ticket that may not make one
+  removal: 'work',
+  ruleShown: 'work',
+  ledger: 'work', // PIP-038: the report's changed list against the branch's edits
+  neighbours: 'work', // PIP-038: a C1 na against the features spec impact reaches
+  takenNumbers: 'work',
+  mutations: 'work',
+  tests: 'work', // the test run's results and coverage
+  checkCommands: 'work',
+  generated: 'work',
+  proof: 'work',
+} as const satisfies Record<string, 'structural' | 'work'>;
+
+export type ProblemKind = keyof typeof PROBLEM_CLASSES;
+export type ProblemClass = (typeof PROBLEM_CLASSES)[ProblemKind];
+
+export interface Problem {
+  readonly kind: ProblemKind;
+  readonly class: ProblemClass;
+  readonly text: string;
+}
+
+const problem = (kind: ProblemKind, text: string): Problem => ({ kind, class: PROBLEM_CLASSES[kind], text });
+
+/** True when the check found a structural problem: no command of the stage's work can change the verdict. */
+export const hasStructuralProblem = (check: Pick<ReportCheck, 'found'>): boolean => (check.found ?? []).some((p) => p.class === 'structural');
+
+/** The check with its problems replaced by `texts` of one kind, for a caller that refuses on its own evidence. */
+export function refuseWith(check: ReportCheck, kind: ProblemKind, texts: readonly string[], keep = false): ReportCheck {
+  const found = [...(keep ? check.found ?? [] : []), ...texts.map((text) => problem(kind, text))];
+  return { ...check, ok: false, problems: found.map((p) => p.text), found };
+}
+
 export function checkReport(message: string, ctx: StageContext): ReportCheck {
-  const { report, problems } = extractReport(message);
-  if (!report) return { ok: false, problems, report: null };
-  const p: string[] = [];
+  return checkReportEvidence(checkReportStructure(extractReport(message), ctx), ctx);
+}
+
+/**
+ * Everything decidable from the report and the working tree, before any project command runs (PIP-037/R1).
+ * Its problems are structural or work (PROBLEM_CLASSES); the caller stops here only for a structural one.
+ */
+export function checkReportStructure({ report, problems }: ReturnType<typeof extractReport>, ctx: StageContext): ReportCheck {
+  if (!report) {
+    const found = problems.map((text) => problem('unreadable', text));
+    return { ok: false, problems, found, report: null };
+  }
+  const found: Problem[] = [];
+  const add = (kind: ProblemKind, ...texts: readonly string[]) => { for (const text of texts) found.push(problem(kind, text)); };
   const { ticket, role } = ctx;
   const build = isBuildStage(ticket.data, role);
 
   // 1. Role and ticket match the ticket's current stage.
-  if (report.role !== role) p.push(`the report says role ${report.role}, but this stage is ${role}`);
-  if (report.ticket !== ticket.id) p.push(`the report is for ${report.ticket}, but this stage is for ${ticket.id}`);
+  if (report.role !== role) add('identity', `the report says role ${report.role}, but this stage is ${role}`);
+  if (report.ticket !== ticket.id) add('identity', `the report is for ${report.ticket}, but this stage is for ${ticket.id}`);
   if (ticket.data.stage !== role || ticket.data.status !== 'in_progress') {
-    p.push(`${ticket.id} is not in stage ${role} (status ${ticket.data.status}, stage ${ticket.data.stage ?? 'none'}); stages begin with spec ticket start`);
+    add('identity', `${ticket.id} is not in stage ${role} (status ${ticket.data.status}, stage ${ticket.data.stage ?? 'none'}); stages begin with spec ticket start`);
   }
 
   // Ticket files are written by ticket start and advance, so path checks ignore them.
-  const paths = ctx.changedPaths.filter((x) => !under(x, ctx.ticketsPrefix));
+  const paths = stagePaths(ctx);
 
   // 2. blocked has a blocker; done has none. A blocked stage's changes are ticket advance's to keep.
   if (report.result === 'blocked') {
-    if (report.blockers.length === 0) p.push('result blocked needs at least one blocker: { text, cites }');
+    if (report.blockers.length === 0) add('result', 'result blocked needs at least one blocker: { text, cites }');
   } else if (report.blockers.length > 0) {
-    p.push('result done cannot list blockers; report blocked, or move them to assumed if they have a safe default');
+    add('result', 'result done cannot list blockers; report blocked, or move them to assumed if they have a safe default');
   }
+
+  // PIP-004/R14: a blocked review did not judge anything, so it sets no verdict and no findings.
+  if (report.result === 'blocked' && (role === 'reviewer' || role === 'spec-review') && (report.verdict !== null || report.findings.length > 0)) add('result', BLOCKED_REVIEW_JUDGES);
 
   // PIP-004/R9: only an implementer on a proposal or a bug marks a blocker tests, and never with external.
   for (const b of report.blockers) {
     if (b.tests !== true) continue;
-    if (role !== 'implementer') p.push('only the implementer marks a blocker tests: true');
-    else if (ticket.data.type === 'task') p.push('a task has no tester stage: fix the test in this stage, and drop tests: true from the blocker');
-    else if (build) p.push('the build lane has no tester stage: fix the test in this stage, and drop tests: true from the blocker');
-    else if (b.external === true) p.push('a blocker is marked tests or external, not both');
+    if (role !== 'implementer') add('blocker', 'only the implementer marks a blocker tests: true');
+    else if (ticket.data.type === 'task') add('blocker', 'a task has no tester stage: fix the test in this stage, and drop tests: true from the blocker');
+    else if (build) add('blocker', 'the build lane has no tester stage: fix the test in this stage, and drop tests: true from the blocker');
+    else if (b.external === true) add('blocker', 'a blocker is marked tests or external, not both');
   }
 
   // 3. Every ID resolves; every assumed question is an open preference in scope.
   // The ticket itself and its questions are fair to cite (a live trial was bounced for citing TASK-102).
-  const resolves = (id: string) => ctx.index.byId.has(id) || ctx.spec.terms.some((t) => t.term === id) || id === ticket.id || id.startsWith(`${ticket.id}#Q`);
-  for (const id of report.changed) if (!resolves(id)) p.push(`changed lists ${id}, which does not exist`);
-  for (const b of report.blockers) for (const id of b.cites) if (!resolves(id)) p.push(`a blocker cites ${id}, which does not exist`);
-  if (role !== 'spec-review') for (const f of report.findings) for (const id of f.cites) if (!resolves(id)) p.push(`a finding cites ${id}, which does not exist`);
+  // A question of its own ticket resolves when the ticket has it, or when it is one this report's blockers will raise
+  // (PIP-004/S11: a blocker may cite the question it becomes), numbered after the highest existing one.
+  const highestQuestion = Math.max(0, ...ctx.ticket.questions.map((q) => Number(q.id.slice(1))));
+  const raisedByThisReport = (id: string) => {
+    const n = /^[^#\s]+#Q(\d+)$/.exec(id)?.[1];
+    return n !== undefined && Number(n) > highestQuestion && Number(n) <= highestQuestion + report.blockers.length;
+  };
+  const resolves = (id: string) => ctx.index.byId.has(id) || ctx.spec.terms.some((t) => t.term === id) || id === ticket.id
+    || (id.startsWith(`${ticket.id}#`) && (findQuestion(id, ctx) !== null || raisedByThisReport(id)));
+  for (const id of report.changed) if (!resolves(id)) add('cites', `changed lists ${id}, which does not exist`);
+  for (const b of report.blockers) for (const id of b.cites) if (!resolves(id)) add('cites', `a blocker cites ${id}, which does not exist`);
+  if (role !== 'spec-review') for (const f of report.findings) for (const id of f.cites) if (!resolves(id)) add('cites', `a finding cites ${id}, which does not exist`);
   const prefs = new Set(scopeQuestions(ctx.index, ticket).filter((q) => q.kind === 'preference').map((q) => `${q.owner}#${q.id}`));
-  for (const a of report.assumed) if ('question' in a && !prefs.has(a.question)) p.push(`assumed ${a.question} is not an open preference of ${ticket.id}`);
+  for (const a of report.assumed) if ('question' in a && !prefs.has(a.question)) add('cites', `assumed ${a.question} is not an open preference of ${ticket.id}`);
 
-  if (role !== 'reviewer' && role !== 'spec-review' && (report.verdict !== null || report.findings.length > 0)) p.push('only the reviewer and the spec review set verdict and findings');
+  if (role !== 'reviewer' && role !== 'spec-review' && (report.verdict !== null || report.findings.length > 0)) add('verdictOwner', 'only the reviewer and the spec review set verdict and findings');
   if (role === 'spec-review') {
     // PIP-007/R9: every finding goes back to the spec-writer, so each cites a unit or question that exists and carries no mark.
-    if (report.findings.some((f) => f.cites.length === 0)) p.push('each spec-review finding cites at least one ID');
-    for (const f of report.findings) for (const id of f.cites) if (!unitOrQuestionExists(id, ctx)) p.push(`spec-review finding cites ${id}, which does not exist`);
-    if (report.findings.some((f) => f.spec === true || f.tests === true)) p.push('spec-review findings take no spec or tests mark: every one goes back to the spec-writer');
+    if (report.findings.some((f) => f.cites.length === 0)) add('findingShape', 'each spec-review finding cites at least one ID');
+    for (const f of report.findings) for (const id of f.cites) if (!unitOrQuestionExists(id, ctx)) add('findingShape', `spec-review finding cites ${id}, which does not exist`);
+    if (report.findings.some((f) => f.spec === true || f.tests === true)) add('findingShape', 'spec-review findings take no spec or tests mark: every one goes back to the spec-writer');
     // INV-003: the spec review changes nothing, whether it finishes or blocks.
-    if (paths.length > 0) p.push(`the spec-review edits no files; revert ${paths.join(', ')}`);
+    if (paths.length > 0) add('paths', `the spec-review edits no files; revert ${paths.join(', ')}`);
   }
-  // PIP-004/R6: an approval, or a stage with no verdict, names no gap in the spec, done or blocked.
-  if (role === 'reviewer' && report.verdict !== 'changes' && report.findings.some((f) => f.spec === true)) p.push('a finding marked spec: true needs verdict changes');
-  if (role === 'reviewer' && report.verdict !== 'changes' && report.findings.some((f) => f.tests === true)) p.push('a finding marked tests: true needs verdict changes');
+  // PIP-004/R15: a blocked reviewer, like a blocked spec review, leaves nothing to keep (a done one is refused with the path rules below).
+  if (role === 'reviewer' && report.result === 'blocked' && paths.length > 0) add('paths', `the reviewer edits no files; revert ${paths.join(', ')}`);
+  if (role === 'reviewer' && report.findings.some((f) => f.spec === true)) {
+    // PIP-004/R6, R13: only proposals can send a spec finding back, and only with verdict changes.
+    if (report.verdict !== 'changes') add('findingShape', 'a finding marked spec: true needs verdict changes');
+    if (ticket.data.type !== 'proposal') add('findingShape', SPEC_FINDING_FOLLOW_UP);
+  }
+  if (role === 'reviewer' && report.verdict !== 'changes' && report.findings.some((f) => f.tests === true)) add('findingShape', 'a finding marked tests: true needs verdict changes');
   // PIP-004/R8: every finding of a review names its class, whatever the verdict.
   if (role === 'reviewer' || role === 'spec-review') {
-    for (const f of report.findings) if (f.class === undefined) p.push(`finding "${f.text.slice(0, 60)}" has no class; add class: one of C1 to C9, or other`);
+    for (const f of report.findings) if (f.class === undefined) add('findingClass', `finding "${f.text.slice(0, 60)}" has no class; add class: one of C1 to C9, or other`);
   }
-  if (role !== 'spec-writer' && (report.checklist?.length ?? 0) > 0) p.push(`only the spec-writer gives a checklist; leave it out of the ${role}'s report`);
+  add('documents', ...documentProblems(report, ctx));
+  if (role !== 'spec-writer' && (report.checklist?.length ?? 0) > 0) add('fieldOwner', `only the spec-writer gives a checklist; leave it out of the ${role}'s report`);
   // PIP-019/R1, R5: only the tester, and a build stage, lists mutations, whatever the result.
   const mutations = report.mutations ?? [];
-  if (role !== 'tester' && !build && mutations.length > 0) p.push(`only the tester lists mutations; leave them out of the ${role}'s report`);
+  if (role !== 'tester' && !build && mutations.length > 0) add('fieldOwner', `only the tester lists mutations; leave them out of the ${role}'s report`);
 
   if (report.result === 'done' && !givesUpBuild(ticket, role, report)) {
     // 4. Lint is clean, and the changed paths fit the role.
     // A spec review that left files changed is refused for them alone (PIP-007/S21); on a clean tree lint must be clean (PIP-004/R4).
     const errors = role === 'spec-review' && paths.length > 0 ? [] : ctx.lint.filter((f) => f.severity === 'error');
-    if (countErrors(errors) > 0) p.push(`lint is not clean: ${errors.slice(0, 5).map((f) => `${f.file}:${f.line} ${f.rule} ${f.message}`).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
-    const spec = paths.filter((x) => under(x, ctx.specPrefix));
-    const tests = paths.filter((x) => matchesAny(x, ctx.testGlobs));
-    if (role === 'implementer') p.push(...implementerPathProblems(ctx, paths));
+    if (countErrors(errors) > 0) add('lint', `lint is not clean: ${errors.slice(0, 5).map((f) => `${f.file}:${f.line} ${f.rule} ${f.message}`).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
+    const spec = paths.filter((x) => isSpecPath(x, ctx.specPrefix, ctx.specGlobs));
+    if (role === 'implementer') add('paths', ...implementerPathProblems(ctx, paths));
     if (role === 'spec-writer') {
-      const other = paths.filter((x) => !under(x, ctx.specPrefix));
-      if (other.length > 0) p.push(`the spec-writer changes spec files only; revert ${other.join(', ')}`);
+      const other = paths.filter((x) => !spec.includes(x));
+      if (other.length > 0) add('paths', `the spec-writer changes spec files only; revert ${other.join(', ')}`);
     }
     if (role === 'tester') {
       // On a proposal, code may change only by stubs, so tests against new code can compile.
       const stubbable = ticket.data.type === 'proposal';
-      const code = stubbable ? paths.filter((x) => !tests.includes(x) && matchesAny(x, ctx.codeGlobs)) : [];
+      const tests = paths.filter((x) => !spec.includes(x) && matchesAny(x, ctx.testGlobs));
+      const code = stubbable ? paths.filter((x) => !spec.includes(x) && !tests.includes(x) && matchesAny(x, ctx.codeGlobs)) : [];
       const other = paths.filter((x) => !tests.includes(x) && !code.includes(x));
-      if (other.length > 0) p.push(`the tester changes test files only${stubbable ? `, and code only to add stubs marked ${STUB_MARKER}` : ''}; revert ${other.join(', ')}`);
+      if (other.length > 0) add('paths', `the tester changes test files only${stubbable ? `, and code only to add stubs marked ${STUB_MARKER}` : ''}; revert ${other.join(', ')}`);
       for (const u of unmarkedChanges(ctx.codeChanges.filter((f) => code.includes(f.path)))) {
-        p.push(`${u.path} changes code without the ${STUB_MARKER} marker ("${u.line.slice(0, 80)}"); the tester adds only stubs that throw, each marked ${STUB_MARKER} — revert anything else`);
+        add('stubs', `${u.path} changes code without the ${STUB_MARKER} marker ("${u.line.slice(0, 80)}"); the tester adds only stubs that throw, each marked ${STUB_MARKER} — revert anything else`);
       }
     }
-    if (role === 'reviewer' && paths.length > 0) p.push(`the reviewer edits no files; revert ${paths.join(', ')}`);
-    if (ticket.data.type === 'task' && spec.length > 0 && role !== 'implementer') p.push(`a task changes no spec file in any stage; revert ${spec.join(', ')}`);
-    p.push(...protectedProblems(ctx, paths));
-    if (role === 'spec-writer' && ticket.data.type !== 'proposal') p.push(`only proposals change the spec; ${ticket.id} is a ${ticket.data.type}`);
-    if (role === 'spec-writer') p.push(...removalProblems(ctx), ...ruleProblems(ctx), ...(ctx.takenNumbers ?? []));
-    // PIP-006/R11: only a spec-writer lists documents, and only scenarios its branch added.
-    const documents = report.documents ?? [];
-    if (role !== 'spec-writer' && documents.length > 0) p.push(`only the spec-writer lists documents; leave it out of the ${role}'s report`);
+    if (role === 'reviewer' && paths.length > 0) add('paths', `the reviewer edits no files; revert ${paths.join(', ')}`);
+    if (ticket.data.type === 'task' && spec.length > 0 && role !== 'implementer') add('paths', `a task changes no spec file in any stage; revert ${spec.join(', ')}`);
+    add('protected', ...protectedProblems(ctx, paths));
+    if (role === 'spec-writer' && ticket.data.type !== 'proposal') add('specChange', `only proposals change the spec; ${ticket.id} is a ${ticket.data.type}`);
     if (role === 'spec-writer') {
-      for (const id of documents) {
-        if (!(ctx.specAdded ?? []).includes(id)) p.push(`documents lists ${id}, which this branch did not add; list only new scenarios whose behaviour the current build already has`);
-      }
-      if (ticket.data.type !== 'task') p.push(...checklistProblems(report.checklist ?? [], ctx));
+      add('removal', ...removalProblems(ctx));
+      add('ruleShown', ...ruleProblems(ctx));
+      add('takenNumbers', ...(ctx.takenNumbers ?? []));
+    }
+    if (role === 'spec-writer' && ticket.data.type !== 'task') add('checklist', ...checklistProblems(report.checklist ?? [], ctx));
+    if (role === 'spec-writer' && ticket.data.type === 'proposal' && ctx.specEdited !== undefined) {
+      add('ledger', ...ledgerProblem(unbackedChanges(report.changed, ctx.specEdited, ctx.index)));
+      add('neighbours', ...neighbourProblem((report.checklist ?? []).find((c) => c.item === 'C1')?.outcome, reachedFeatures(ctx.spec, ctx.index, ticket, ctx.specEdited)));
     }
 
-    // 5. Tests.
-    if (needsTests(role)) p.push(...testProblems(ctx, role), ...(ctx.checkProblems ?? []));
-    if (role === 'tester' || build) p.push(...mutationProblems(mutations, ctx));
+    if (role === 'tester' || build) add('mutations', ...mutationProblems(mutations, ctx));
 
-    // 6. Reviewer verdict.
+    // 5. Reviewer verdict.
     if (role === 'reviewer') {
-      if (report.verdict === null) p.push('the reviewer sets verdict: approve or changes');
-      if (report.verdict === 'changes' && report.findings.length === 0) p.push('verdict changes needs at least one finding: { cites, text }');
-      for (const f of report.findings) if (f.cites.length === 0) p.push(`finding "${f.text.slice(0, 60)}" cites no ID`);
-      if (report.verdict === 'approve' && approvalGap(report) !== null) p.push('an approval names a gap; give changes, or reword if it is not one');
+      if (report.verdict === null) add('verdict', 'the reviewer sets verdict: approve or changes');
+      if (report.verdict === 'changes' && report.findings.length === 0) add('verdict', 'verdict changes needs at least one finding: { cites, text }');
+      for (const f of report.findings) if (f.cites.length === 0) add('verdict', `finding "${f.text.slice(0, 60)}" cites no ID`);
+      if (report.verdict === 'approve' && approvalGap(report) !== null) add('verdict', 'an approval names a gap; give changes, or reword if it is not one');
     }
-    // 6b. Spec review verdict: no gap-word check, that stays the reviewer's (PIP-004/R5).
+    // Spec review verdict: no gap-word check, that stays the reviewer's (PIP-004/R5).
     if (role === 'spec-review') {
-      if (report.verdict === null) p.push('the spec-review sets verdict: approve or changes');
-      if (report.verdict === 'changes' && report.findings.length === 0) p.push('verdict changes needs at least one finding: { cites, text }');
+      if (report.verdict === null) add('verdict', 'the spec-review sets verdict: approve or changes');
+      if (report.verdict === 'changes' && report.findings.length === 0) add('verdict', 'verdict changes needs at least one finding: { cites, text }');
     }
   }
-  return { ok: p.length === 0, problems: p, report };
+  return { ok: found.length === 0, problems: found.map((x) => x.text), found, report };
+}
+
+/** Applies the evidence from the required commands to the already parsed report. */
+export function checkReportEvidence(check: ReportCheck, ctx: StageContext): ReportCheck {
+  const { report } = check;
+  const { ticket, role } = ctx;
+  if (report?.result !== 'done' || givesUpBuild(ticket, role, report)) return check;
+  const found = [...(check.found ?? [])];
+  found.push(...(ctx.checkProblems ?? []).map((text) => problem('checkCommands', text)));
+  if (needsTests(role)) {
+    found.unshift(...earlyEndProblems(ctx).map((text) => problem('tests', text)));
+    found.push(...testProblems(ctx, role, role === 'tester' ? testerClaims(ticket, report, ctx.newScenarios) : new Map()).map((text) => problem('tests', text)));
+  }
+  return { ok: found.length === 0, problems: found.map((x) => x.text), found, report };
 }
 
 /** The paths of a done implementer stage that break PIP-005's rules: spec files, tests on a ticket with a tester, and a SPEC-STUB left in code. */
 function implementerPathProblems(ctx: StageContext, paths: readonly string[]): string[] {
   const out: string[] = [];
-  const spec = paths.filter((x) => under(x, ctx.specPrefix));
-  const tests = paths.filter((x) => matchesAny(x, ctx.testGlobs));
+  const spec = paths.filter((x) => isSpecPath(x, ctx.specPrefix, ctx.specGlobs));
+  const tests = paths.filter((x) => !spec.includes(x) && matchesAny(x, ctx.testGlobs));
   if (spec.length > 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
   if (testerOwnsTests(ctx.ticket.data.type) && !isBuildStage(ctx.ticket.data, 'implementer') && tests.length > 0) {
     out.push(`on a ${ctx.ticket.data.type} the tests are the tester's and the implementer changes code only; revert ${tests.join(', ')}, or report a blocker that cites the scenario whose test is wrong`);
@@ -283,7 +414,7 @@ function protectedProblems(ctx: StageContext, paths: readonly string[]): string[
 }
 
 /** Ticket files are written by the CLI, so path checks ignore them. */
-const stagePaths = (ctx: StageContext): string[] => ctx.changedPaths.filter((x) => !under(x, ctx.ticketsPrefix));
+export const stagePaths = (ctx: StageContext): string[] => ctx.changedPaths.filter((x) => !under(x, ctx.ticketsPrefix));
 
 /**
  * PIP-008/R13: a blocked implementer report on a proposal or bug is a candidate for a hand-off to the tester
@@ -316,8 +447,7 @@ export function followsHandoff(history: readonly HistoryEntry[]): boolean {
  * apply: the tester's own changes are tests.
  */
 export function treePasses(run: TestRun | null, stubsLeft: readonly string[], checkProblems: readonly string[]): boolean {
-  const testsPass = run !== null && run.error === null && run.exitCode === 0 && !run.tests.some((t) => t.status === 'failed');
-  return testsPass && stubsLeft.length === 0 && checkProblems.length === 0;
+  return testRunPassed(run) && stubsLeft.length === 0 && checkProblems.length === 0;
 }
 
 /** A question of the ticket or of a spec unit, by its `<owner>#Q<n>` ID. */
@@ -428,17 +558,45 @@ export function inScopeScenarios(spec: Spec, ticket: Ticket): string[] {
 const NO_RESULTS = 'the test command gave no results: ';
 
 /**
- * PIP-022/R1: why the check could not run, or null. It could not when the test run gave no results and that is the
- * report's only problem; `hasTestCommand` is false when the project sets no testCommand, which is refused as ever.
+ * PIP-022/R1: no required run can give results in place of another. The stage stays unchecked
+ * only if no other problem would refuse it and the project set a test command.
  */
-export function couldNotRun(check: ReportCheck, hasTestCommand: boolean): string | null {
-  const [only] = check.problems;
-  if (check.ok || !hasTestCommand || check.problems.length !== 1 || only === undefined || !only.startsWith(NO_RESULTS)) return null;
-  return only.slice(NO_RESULTS.length);
+export function couldNotRun(check: ReportCheck, hasTestCommand: boolean): boolean {
+  return !check.ok && hasTestCommand && check.problems.length > 0 && check.problems.every((problem) => problem.startsWith(NO_RESULTS));
 }
 
-/** PIP-006/R10: the scenarios the latest done spec-writer stage documented as today's behaviour. */
-const documentedScenarios = (ticket: Ticket): ReadonlySet<string> => new Set(ticket.data.history.findLast((h) => h.role === 'spec-writer' && h.result === 'done')?.documents ?? []);
+export const uncheckedDiagnostic = (problems: readonly string[]): string =>
+  problems.map((problem) => `the check could not run: ${problem}`).join('\n');
+
+type Claims = ReadonlyMap<string, 'spec-writer' | 'tester'>;
+
+/** PIP-006/R11: check eligibility before any claim can be verified. */
+function documentProblems(report: Report, ctx: StageContext): string[] {
+  const documents = report.documents ?? [];
+  if (documents.length === 0) return [];
+  const { type, history } = ctx.ticket.data;
+  if (report.result !== 'done' || type !== 'proposal' || (ctx.role !== 'spec-writer' && ctx.role !== 'tester')) {
+    return [`only a done spec-writer or tester on a proposal can list documents; leave it out of this ${ctx.role} report`];
+  }
+  if (ctx.role === 'tester' && hasImplementerRecord(history)) return ['the tester cannot list documents after an implementer stage'];
+  const scope = ctx.role === 'spec-writer' ? ctx.specChanged : ctx.newScenarios;
+  return [...new Set(documents)].filter((id) => !scope.includes(id)).map((id) =>
+    `documents lists ${id}, which this branch did not add or change; list only added or changed scenarios whose behaviour the current build already has`);
+}
+
+export const writerClaims = (ticket: Ticket): Claims =>
+  new Map(writerDocuments(ticket.data.history).map((id) => [id, 'spec-writer']));
+
+/** Keep the source of each claim for diagnostics. Earlier tester reports never count here. */
+export function testerClaims(ticket: Ticket, report: Report, newScenarios: readonly string[]): Claims {
+  const { type, history } = ticket.data;
+  if (type !== 'proposal' || implementerRan(type, history)) return new Map();
+  const claims = new Map(writerClaims(ticket));
+  if (report.role === 'tester' && report.result === 'done' && !hasImplementerRecord(history)) {
+    for (const id of report.documents ?? []) if (newScenarios.includes(id) && !claims.has(id)) claims.set(id, 'tester');
+  }
+  return claims;
+}
 
 /** PIP-006/R1, R4: a test for every scenario in scope, and none named after a scenario the spec does not have. */
 function testNameProblems(ctx: StageContext, run: TestRun): string[] {
@@ -464,20 +622,23 @@ export const noResults = (reason: string): string => `${NO_RESULTS}${reason}`;
  * PIP-024/R3: what a build stage's proof run, its test files on the code before the build, does not show: each scenario the
  * branch added or changed fails there, on an assertion alone, and each documented one passes. No other test's result counts.
  */
-export function proofProblems(ticket: Ticket, newScenarios: readonly string[], run: TestRun): string[] {
+export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, changedTest: (test: TestCase) => boolean): string[] {
   const out: string[] = [];
-  const documented = documentedScenarios(ticket);
   const files = (run.failedFiles ?? []).slice(0, 5).map((f) => `${f.name}: ${f.message}`).join('; ');
   const where = files === '' ? '' : ` (${files})`;
-  for (const s of sortIds(new Set(newScenarios))) {
+  for (const s of sortIds(new Set([...newScenarios, ...claims.keys()]))) {
     const own = run.tests.filter((t) => coversScenario(t.name, s));
     const failed = own.filter((t) => t.status === 'failed');
-    if (documented.has(s)) {
+    const claimant = claims.get(s);
+    if (claimant) {
+      const passing = own.filter((t) => t.status === 'passed');
       for (const t of failed) {
-        out.push(`the test "${t.name}" fails on the code before the build, but the spec-writer listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
+        out.push(`the test "${t.name}" fails on the code before the build, but the ${claimant} listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
       }
-      if (failed.length === 0 && !own.some((t) => t.status === 'passed')) {
-        out.push(`no test of ${s} passes on the code before the build${own.length === 0 ? where : ''}, but the spec-writer listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
+      if (failed.length === 0 && passing.length === 0) {
+        out.push(`no test of ${s} passes on the code before the build${own.length === 0 ? where : ''}, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
+      } else if (failed.length === 0 && changedScenarios.includes(s) && !passing.some(changedTest)) {
+        out.push(`the documentation claim for ${s} needs a passing test on the code before the build that the branch added or changed`);
       }
       continue;
     }
@@ -495,24 +656,32 @@ export function proofProblems(ticket: Ticket, newScenarios: readonly string[], r
   return [...new Set(out)];
 }
 
-function testProblems(ctx: StageContext, role: Role): string[] {
+export function failedRunProblem(run: TestRun): string[] {
+  if (testRunPassed(run)) return [];
+  const names = [...(run.failedFiles ?? []).map(failedFileDiagnostic), ...run.tests.filter((t) => t.status === 'failed').map((t) => t.name),
+    ...(run.newFailures ?? []).map((t) => t.name)].slice(0, 5).map(terminalLine);
+  const tail = (run.outputTail ?? []).map(terminalLine);
+  const detail = names.length > 0 ? names.join('; ')
+    : tail.length > 0 ? 'the test report names no failed test or file; the test output ends: ' + tail.join(' | ')
+    : 'the test report names no failed test or file, and the test command printed nothing';
+  return [`tests fail (exit ${run.exitCode ?? '?'}): ${detail}`];
+}
+
+function earlyEndProblems(ctx: StageContext): string[] {
+  return [ctx.selectedTests, ctx.tests].flatMap((run) => run?.endedEarly && run.error !== null ? [noResults(run.error)] : []);
+}
+
+function testProblems(ctx: StageContext, role: Role, documented: Claims): string[] {
+  if (ctx.selectionProblem !== undefined) return [ctx.selectionProblem];
   const run = ctx.tests;
   if (!run) return ['the test command was not run'];
-  if (run.error !== null) return [noResults(run.error)];
-  const failed = run.tests.filter((t) => t.status === 'failed');
+  const selected = ctx.selectedTests;
+  const unavailable = [...new Set([selected, run].flatMap((r) => r && !r.endedEarly && r.error !== null ? [r.error] : []))];
+  const extra = unavailable.length === 0 ? [] : [noResults(unavailable.join('; '))];
+  if (role === 'implementer' && selected?.error === null) extra.push(...failedRunProblem(selected));
+  if (run.error !== null) return extra;
   if (role === 'implementer') {
-    const out: string[] = [];
-    if (run.exitCode !== 0 || failed.length > 0) {
-      const names = [...failed.map((t) => t.name), ...(run.failedFiles ?? []).map((f) => `${f.name}: ${f.message}`)].slice(0, 5);
-      const tail = run.outputTail ?? [];
-      const detail =
-        names.length > 0
-          ? names.join('; ')
-          : tail.length > 0
-            ? `the test report names no failed test or file; the test output ends: ${tail.join(' | ')}`
-            : 'the test report names no failed test or file, and the test command printed nothing';
-      out.push(`tests fail (exit ${run.exitCode ?? '?'}): ${detail}`);
-    }
+    const out = [...extra, ...failedRunProblem(run)];
     // PIP-024/R1: a build stage wrote the tests, so they are held as a tester's are; its scenarios include PIP-023's.
     if (isBuildStage(ctx.ticket.data, role)) return [...out, ...testNameProblems(ctx, run)];
     // PIP-023/R1: a proposal or a bug needs a test, of any status, for each scenario it violates, adds or changes.
@@ -537,19 +706,17 @@ function testProblems(ctx: StageContext, role: Role): string[] {
       if (covering.length > 0 && !covering.some((t) => t.status === 'failed')) out.push(`the test for ${s} passes on the current code; a bug's test must fail before the fix`);
     }
   }
-  // PIP-006/R10: scenarios a done spec-writer stage documented as today's behaviour must pass, before or after the implementer.
-  // Only the latest done spec-writer stage's list counts.
-  const documented = documentedScenarios(ctx.ticket);
-  for (const s of documented) {
-    const own = run.tests.filter((x) => coversScenario(x.name, s));
-    // PIP-006/R9, R10: once an implementer stage exists the scenario is checked like any test-first one.
-    if (!testFirst) continue;
+  // PIP-006/R10: before the implementer, tests of scenarios documented as today's behaviour must pass.
+  let documentedFailure = false;
+  for (const [s, claimant] of documented) {
+    const own = (ctx.testerPassingResult ?? run).tests.filter((x) => coversScenario(x.name, s));
     for (const t of own.filter((x) => x.status === 'failed')) {
-      out.push(`the test "${t.name}" fails, but the spec-writer listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
+      documentedFailure = true;
+      out.push(`the test "${t.name}" fails, but the ${claimant} listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
     }
     // A documented scenario with tests needs one that ran and passed; a failure is reported above.
     if (own.length > 0 && !own.some((x) => x.status === 'passed' || x.status === 'failed')) {
-      out.push(`no test of ${s} passes, but the spec-writer listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
+      out.push(`no test of ${s} passes, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
     }
   }
   if (ctx.ticket.data.type === 'proposal' && ctx.newScenarios.length > 0) {
@@ -557,7 +724,8 @@ function testProblems(ctx: StageContext, role: Role): string[] {
     // PIP-006/R3: documented scenarios are left out of those that must start red.
     const undocumented = ctx.newScenarios.filter((s) => !documented.has(s));
     const redCovering = run.tests.filter((t) => undocumented.some((s) => coversScenario(t.name, s)));
-    if (testFirst && undocumented.length > 0 && redCovering.length > 0 && !covering.some((t) => t.status === 'failed')) {
+    // S32 reports the unresolved documented failure first, without a redundant missing-red problem.
+    if (testFirst && !documentedFailure && redCovering.length > 0 && !redCovering.some((t) => t.status === 'failed')) {
       out.push(`every test of the new or changed scenarios (${undocumented.join(', ')}) passes on the current code; tests come before the code, so at least one must fail until the implementer's change`);
     }
     // PIP-006/R8: a new test fails on what it asserts; a stub's error is the stub's.
@@ -567,27 +735,30 @@ function testProblems(ctx: StageContext, role: Role): string[] {
       }
     }
   }
-  return out;
+  out.push(...(ctx.testerRetryProblems ?? []));
+  const fileResult = run.suiteExecutionFailed ? run : ctx.testerPassingResult ?? run;
+  const fileProblems = (fileResult.failedFiles ?? []).map((file) => terminalLine(failedFileDiagnostic(file)));
+  if (run.suiteExecutionFailed && fileProblems.length === 0) fileProblems.push(...failedRunProblem(run));
+  // An assertion summary is diagnostic, but does not by itself refuse a tester's red run.
+  return [...extra, ...(run.suiteExecutionFailed || out.length > 0 ? fileProblems : []), ...out];
 }
 
-/**
- * PIP-019/R1: a done tester report on a proposal or a bug names a wrong implementation for every scenario
- * the ticket changes (a proposal's added or changed ones, a bug's violated ones), and none for a scenario
- * the spec lacks. A scenario the branch just added counts as in the spec, as in PIP-006/R4.
- */
+/** The scenarios for which this round must supply a mutation (PIP-019/R1). */
+export function requiredMutations(ticket: Ticket, newScenarios: readonly string[]): string[] {
+  const { type, violates, history } = ticket.data;
+  if (type === 'task') return [];
+  const changed = type === 'bug' ? violates : newScenarios;
+  // An earlier round counts until another spec-writer round changes what the tests should prove.
+  const reset = type === 'proposal' ? history.findLastIndex((h) => h.role === 'spec-writer' && h.result === 'done') : -1;
+  const earlier = new Set(history.filter((h, i) => i > reset && h.result === 'done' && (h.role === 'tester' || (isBuildRecord(type, history, i) && h.lane !== 'full'))).flatMap((h) => (h.mutations ?? []).map((m) => m.scenario)));
+  return sortIds(new Set(changed.filter((id) => !earlier.has(id))));
+}
+
 function mutationProblems(mutations: readonly Mutation[], ctx: StageContext): string[] {
   const out: string[] = [];
-  const type = ctx.ticket.data.type;
-  if (type !== 'task') {
-    const changed = type === 'bug' ? ctx.ticket.data.violates : ctx.newScenarios;
-    // An earlier round names one when a done tester or build stage holds it, and, on a proposal, no done spec-writer stage came after it.
-    const history = ctx.ticket.data.history;
-    const reset = type === 'proposal' ? history.findLastIndex((h) => h.role === 'spec-writer' && h.result === 'done') : -1;
-    const earlier = new Set(history.filter((h, i) => i > reset && h.result === 'done' && (h.role === 'tester' || (isBuildRecord(type, history, i) && h.lane !== 'full'))).flatMap((h) => (h.mutations ?? []).map((m) => m.scenario)));
-    for (const id of sortIds(new Set(changed))) {
-      if (!earlier.has(id) && !mutations.some((m) => m.scenario === id)) {
-        out.push(`the report names no wrong implementation for ${id}; add { scenario: ${id}, wrong: "<a plausible wrong implementation its test fails against>" } under mutations`);
-      }
+  for (const id of requiredMutations(ctx.ticket, ctx.newScenarios)) {
+    if (!mutations.some((m) => m.scenario === id)) {
+      out.push(`the report names no wrong implementation for ${id}; add { scenario: ${id}, wrong: "<a plausible wrong implementation its test fails against>" } under mutations`);
     }
   }
   for (const id of new Set(mutations.map((m) => m.scenario))) {

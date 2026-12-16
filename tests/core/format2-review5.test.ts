@@ -59,14 +59,15 @@ describe('X125 an invariant no scenario can show says how it is checked', () => 
   });
 });
 
-describe('X127 two proposals on one feature run one after the other', () => {
-  it('their new scenario numbers would collide', () => {
+describe('Parallel proposals on one feature', () => {
+  it('TKT-011/S3 Two proposals sharing a feature or a new invariant ID', () => {
     const { spec, index } = baseWith();
     const a = syntheticTicket('id: PROP-901\ntype: proposal\ntitle: a\nstatus: open\ntouches: [BET-001]');
     const b = syntheticTicket('id: PROP-902\ntype: proposal\ntitle: b\nstatus: open\ntouches: [BET-001]');
     const plan = buildPlan(spec, index, { tickets: [a, b], findings: [] }, dependencies([a, b], new Set(), new Set()));
-    expect(plan.later.map((p) => `${p.id} after ${p.after.map((x) => `${x.id}: ${x.reason}`).join('; ')}`)).toEqual([
-      'PROP-902 after PROP-901: both add to BET-001, so their new scenario and rule numbers would collide',
+    expect(plan.now.map(({ id, wave, after }) => ({ id, wave, after }))).toEqual([
+      { id: a.id, wave: 1, after: [] }, { id: b.id, wave: 1, after: [] },
     ]);
+    expect(plan.later).toEqual([]);
   });
 });

@@ -1,0 +1,75 @@
+# Concurrent tickets model
+
+`concurrency.qnt` is an executable Quint model of spec's concurrent-ticket core, in the style of
+`models/pipeline/stage_order.qnt`. Written from the rules text first (workspace WSP-001/002/004/006/007/010/011,
+cli CLI-007/009, tickets TKT-011/012/013, pipeline PIP-002/025/027/031), then compared with the code (see
+`models/FINDINGS.md`, section "concurrency.qnt").
+
+## What is modelled
+
+- 3 tickets, 3 process slots. A command is a process with a program counter; every durable write is its own pc, so a crash
+  (`crash`) can land between any two. Dead processes keep their lock files; a lock whose owner is dead is taken over (PIP-002/R7).
+- Commands: `spec next` (wave, by ID, direct `ticket start` in the main tree), `ticket advance`, `spec merge`, `worktree add`,
+  `worktree remove`, `ticket close`, `spec next --restart`. Environment: a subagent finishes, blocks or dies, writes into its tree;
+  the base branch moves; a person checks out another branch; a slot is reused after a crash.
+- Locks: per-ticket start lock, repo-wide start lock, merge lock, per-ticket worktree lock. Waits end by `giveUp` (the 60 s,
+  15 min and 30 min limits are abstracted to "any time").
+- Order relations: start admission (PIP-002/R2), the plan's in-flight hold in priority order (TKT-011/R5, R8), merge order by
+  first start (PIP-027/R1), start evidence (PIP-025/R2, PIP-027/S8), merge reopening (WSP-010).
+
+## Abstractions and bounds
+
+- A pipeline of 3 stages: spec-writer (writes), spec-review (read only), implementer (writes). No tester, no reviewer rounds,
+  lanes, hand-offs or stashes (stage_order.qnt covers the order).
+- Footprints are a symmetric conflict relation chosen at init from 5 shapes; there is no `depends_on`, no gate question except a blocked stage.
+- The test gate is a coin flip; the base branch is a counter (max 2); a sync conflict and a dirty tree are coin flips.
+- Time is not modelled. A timeout is an action that can fire whenever a process waits.
+- Stages that merge are not rebased; merged work is only flagged `merged`.
+
+## How to check (simulation commands)
+
+Run from the repository root. `blind` is the model as written from the rules; `code_now`, `prefix_*` and `fixed_*` are variants (`code_now` includes the C3, C4, C2 and C9 fixes, WSP-001/R7, WSP-002/R4 and CLI-009/S22 (PROP-210, `BUSY_REPORT`; PROP-212, `BUSY_ADVANCE`); `prefix_c3c4` is the code before the first two, `prefix_prop210` the code before PROP-210, `prefix_prop212` the code before PROP-212)
+(switches at the bottom of `concurrency.qnt`).
+
+```sh
+# one property: run.sh <name> <samples> <steps> <seed> <module> <profile: step | stepSafe>
+models/workspace/run.sh inv_mutexMerge 2500 120 1 blind step
+models/workspace/run.sh inv_noWaitCycleWave 6000 200 1 blind stepSafe      # violated: C1
+models/workspace/run.sh w_mergeLanded 3000 200 1 blind stepSafe            # witness: a violation means reached
+models/workspace/check.sh              # each invariant and simulation witness in the diagnostic profile, one line each
+models/workspace/bench.sh              # the historical defects (BUG-005, PROP-136, BUG-009, C3, C4, C2): pre-fix variants violate, fixed ones hold
+npx quint test models/workspace/scenarios.qnt   # six scripted runs (C1 to C5 and a reopened-then-merged ticket), deterministic
+models/repro/*.sh                      # C3, C4, C5 against the real CLI in a temporary repository (exit 0 = bug reproduced; C3 and C4 exit 1 since their fixes)
+```
+
+Profiles: `stepSafe` (no process dies, no wait times out; deep runs for the order and merge properties) and `step` (faults).
+An invariant that holds is not proved: the numbers are samples (traces x steps, seed 1). `quint verify` (Apalache) is too slow past a few
+steps on this state and is not used.
+
+The `code_now` gate requires four reachability witnesses in the default fault profile (`step`, seed 1,
+3,000 traces of 150 steps): `w_pendingRerun`, `w_removeRefusedRunning`, `w_raceReportsBusy`, and
+`w_raceReportsBusyAdvance`. Each runs separately so one reached witness cannot stop the search for another.
+The scripted suite checks `w_mergeLandedAfterReopen` with `mergeReopenedThenLandedTest`.
+
+`npm run models` runs the full suite. `npm run models -- --guard <base>` skips Quint for a diff with no
+modelled feature or `models/` change and still runs the explorer and intent guard. Add `--all` to force Quint.
+The gate lists required checks that lack a result. Both the gate and `check.sh` report `TIMEOUT` when a
+Quint command runs past `QUINT_TIMEOUT_MS` (180,000 ms by default) and `ERROR` for a tool failure.
+
+## What could not be modelled
+
+- Time and real timeouts; test output; the content of specs, diffs and footprints (a fixed conflict relation stands in, so the PIP-031/TKT-011 reach rules are not checked).
+- `depends_on`, gate questions other than a blocked stage, lanes, review rounds, stashes and their restore conflicts, renumbering at sync (PIP-035), `afterMerge`.
+- Merge taking the ticket's start lock during its candidate sync (C8, found only by reading the code); the temporary merge worktree; the Git index lock.
+- Real process identity: pid reuse and a dead-owner check that races with a live process are assumed away (a lock is open if its owner is dead).
+- A person confirming that no subagent runs before `--restart`: modelled as always possible when the subagent is dead or absent.
+- A person pulling the main tree off the branch of a ticket whose stage runs there: the environment does it (`checkout`), records `("person-left", t)`, and `inv_runningHasWorktree` does not blame spec for that ticket afterwards; a restart of such a ticket makes its worktree in one step.
+- The pending-setup marker and the worktree being made are one step in the model (`wt: "pending"`); a kill between writing the marker and git making the directory leaves a marker with no worktree, which the code ignores.
+
+## Keeping the model current
+
+A model that no longer describes the code, or a known finding that the code has fixed, is a stale check. Three things keep that from going unnoticed:
+
+- **Variants follow the code.** `code_now` is the code as it is on the branch. A change to a modelled feature adds or flips a variant parameter (a `const` at the top of `concurrency.qnt`, set in `code_now` and, as the old value, in the older variants), keeps the older variant that shows the defect (`prefix_*`), and adds a `bench.sh` row. PROP-210 is the example: `BUSY_REPORT`, `prefix_prop210`, `inv_busyNotRunning`, `w_raceReportsBusy`; PROP-212 is the second: `BUSY_ADVANCE`, `prefix_prop212`, `w_raceReportsBusyAdvance`, and `inv_runningReportTrue` moved from `known` into the gated run (C9 resolved). The tester makes this change (the Quint model and the gate manifest are test-owned), the spec-writer the invariant files.
+- **A fixed finding leaves `known`.** `concurrency.gate.json` lists open findings under `known`. `npm run models` re-checks each of them in a cheap profile (300 traces of 120 steps, seed `0x5902`, run in parallel) and prints `KNOWN-NOW-HOLDS` for one that is no longer violated, in the table and in a last `WARNING` line. It is a warning, not a failure. Move such an invariant into a gated run of the gate manifest and remove its `known` entry (a removed `known` entry needs no approval; it is listed under "Review" by the guard, see [APPROVALS.md](../APPROVALS.md)). The cheap profile can miss a rare violation, so confirm with the gate's `full` command (`check.sh code_now`) before moving it.
+- **Briefs name the models.** `models/_generated/impact.json` maps each spec unit a model cites (a rule ID in a `//` comment of a `.qnt` file, the `rule` of an invariant or witness in `*.invariants.ts`) to the model files. `models/impact.ts` generates it, and `npm run models -- --write-impact` rewrites it when it differs. Commit the change. Every role's brief then holds "## Executable models" for a ticket that touches a cited feature (PIP-036), naming the files and saying what that role does about them (the spec-writer updates the invariants, the tester the variant, gate and witnesses, the implementer keeps `npm run models` green, the reviewers check the change against the spec). So cite the rule IDs a model is written from in its comments.

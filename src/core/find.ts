@@ -1,6 +1,6 @@
 // `spec find <words>`: search IDs, titles and glossary terms; ranked, deterministic.
 import { compareIds } from './ids';
-import type { Spec } from './model';
+import type { Spec, Ticket } from './model';
 import { type UnitIndex, titleOf } from './units';
 
 export interface FindHit {
@@ -15,12 +15,13 @@ export const FIND_LIMIT = 20;
 // A whole word, plurals included: "rate-limit" matches "rate-limits".
 const wordIn = (w: string, text: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:e?s)?(?![\\p{L}\\p{N}])`, 'iu').test(text);
 
-export function findUnits(spec: Spec, index: UnitIndex, query: readonly string[]): FindHit[] {
+export function findUnits(spec: Spec, index: UnitIndex, query: readonly string[], tickets: readonly Ticket[] = []): FindHit[] {
   const words = query.map((w) => w.toLowerCase()).filter((w) => w !== '');
   if (words.length === 0) return [];
   const phrase = words.length >= 2 ? words.join(' ') : null;
   const candidates: { id: string; type: string; title: string; names: string[] }[] = [];
   for (const u of index.byId.values()) candidates.push({ id: u.id, type: u.type, title: titleOf(u), names: [] });
+  for (const t of tickets) candidates.push({ id: t.id, type: 'ticket', title: t.data.title, names: [] });
   for (const t of spec.terms) {
     const def = t.text.split('\n').slice(1).find((l) => l.trim() !== '' && !l.startsWith('Aliases:'))?.trim() ?? '';
     candidates.push({ id: t.term, type: 'term', title: def, names: [t.term, ...t.aliases] });

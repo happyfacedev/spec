@@ -35,7 +35,7 @@ The process exit code: 0 on success, 1 when the command ran and found a failure,
 
 ### cli.Next
 Kind: entity · Status: active
-One `spec next` result: the action, and for delegation, the role's task and its execution context.
+One `spec next` result: the action, with the role's task and execution context for delegation or recovery of a running stage (CLI-009/R2).
 
 #### cli.Next.ticket
 The ticket this result is about. Type: string
@@ -43,8 +43,11 @@ The ticket this result is about. Type: string
 #### cli.Next.action
 What the main session can do next. Type: "delegate" | "merge" | "waiting" | "done" | "error"
 
+#### cli.Next.reason
+Present on every waiting result and absent for other actions. Type: cli.NextReason?
+
 #### cli.Next.role
-The stage role to delegate. Type: format.StageRole?
+The stage role to delegate, or the live role when known on a "running" wait, even if no task can be rebuilt. Type: format.StageRole?
 
 #### cli.Next.worktree
 The absolute ticket worktree, created when starting or planned when listing. Type: string?
@@ -53,10 +56,10 @@ The absolute ticket worktree, created when starting or planned when listing. Typ
 The ticket branch. Type: string?
 
 #### cli.Next.model
-The selected harness model, or null when no model is configured. For the spec review, the harness's reviewer model when it has no spec-review model (PIP-017/R8). Type: (string | null)?
+The model selected for delegation, or null when not configured. For the spec review, the harness's reviewer model when it has no spec-review model (PIP-017/R8). On a "running" wait, the bounded model recorded for that start, or null (CLI-009/R2). Type: (string | null)?
 
 #### cli.Next.effort
-The selected model's reasoning effort, or null when its entry sets none, no model is selected, or Claude Code is not known to take one (CLI-007/R19). Type: (format.Effort | null)?
+The selected model's reasoning effort, or null when its entry sets none, no model is selected, or Claude Code is not known to take one (CLI-007/R19). Always null on a "running" wait (CLI-009/R2). Type: (format.Effort | null)?
 
 #### cli.Next.skipped
 The entries of the role's list before the selected one, in order, with why each was skipped. Empty when there are none. Type: cli.SkippedModel[]?
@@ -76,13 +79,41 @@ Status: removed · Superseded by: cli.Next.advance
 The worktree cwd field, removed because the main session runs the relative advance command from the project root. Type: string?
 
 #### cli.Next.task
-The self-contained task for the generic subagent. It does not include the main session's advance command. Type: string?
+The self-contained task for a delegate. On a "running" wait, it is the rebuilt current task, for information only (CLI-009/R2). It does not include the main session's advance command. Type: string?
 
 #### cli.Next.questions
 Open questions for a person, with their question IDs. Type: cli.NextQuestion[]?
 
 #### cli.Next.blockers
-Other gate or start blockers. Type: cli.NextBlocker[]?
+Gate or start diagnostics, including the diagnostic on a failure. Type: cli.NextBlocker[]?
+
+### cli.NextReason
+Kind: type · Status: active
+Why a stage cannot start or restart now, or a done ticket cannot merge yet. Only the members relevant to this wait are present.
+
+#### cli.NextReason.kind
+The kind of wait (CLI-009/R1). Type: "question" | "depends_on" | "overlap" | "sync-conflict" | "running" | "busy" | "models-unavailable"
+
+#### cli.NextReason.questions
+The fully qualified IDs of any open questions this wait reports. Type: string[]?
+
+#### cli.NextReason.tickets
+The ticket IDs this wait is on: dependencies not yet landed, the conflicting ticket, the ticket already starting or running, or the ticket a remove or a close is busy with (CLI-009/S22). Type: string[]?
+
+#### cli.NextReason.paths
+The affected paths, relative to the Git checkout; for a sync conflict, all conflicting paths, including generated ones. For a Git operation already in progress these are the paths still unmerged, possibly empty. Type: string[]?
+
+#### cli.NextReason.generatedPaths
+The subset of sync conflicts that are generated rather than hand-merged (CLI-009/R5). Present when that subset is nonempty. Type: string[]?
+
+#### cli.NextReason.worktree
+For a sync conflict, the absolute path to the ticket's Git checkout. Type: string?
+
+#### cli.NextReason.commands
+For a sync conflict, the shell commands for resuming in order. A merge has source resolution before staging and any required rebuilds before the commit. For a stopped rebase, cherry-pick, revert or am, the continue and abort commands are alternatives before rerunning the original request (CLI-009/R4, CLI-009/R5). Type: string[]?
+
+#### cli.NextReason.models
+The supported model names marked unavailable for the requested stage, in their selection order. Type: string[]?
 
 ### cli.SkippedModel
 Kind: type · Status: active
@@ -118,7 +149,10 @@ The compact listing of safe work from `spec next --summary`; it omits the task a
 The ticket to start. Type: string
 
 #### cli.NextSummary.action
-The action the main session can take; "waiting" when every model of the stage's role is marked unavailable (CLI-007/R18). Type: "delegate" | "waiting"
+The action the main session can take. Type: "delegate" | "waiting"
+
+#### cli.NextSummary.reason
+The same reason object as in the full listing; present only on waiting entries. Type: cli.NextReason?
 
 #### cli.NextSummary.role
 The role to delegate. Type: format.StageRole?
@@ -157,7 +191,7 @@ Kind: type · Status: active
 The options every command accepts, before or after the command name. A value is given as `--root dir` or `--root=dir`; when an option is given twice, the last one wins.
 
 #### cli.Options.root
-`--root <dir>`: the spec root. Type: string?
+`--root <dir>`: the spec directory or its repository or worktree root (CLI-002/R4). Type: string?
 
 #### cli.Options.tickets
 `--tickets <dir>`: a folder of ticket files to use instead of the store `config.json` names. Type: string?
@@ -188,6 +222,10 @@ The first word that is not an option names no command.
 
 #### cli.UnknownCommand.command
 The word as given. Type: string
+
+### cli.UnknownTicketCommand
+Kind: error · Status: active
+The word after `spec ticket` is not a supported subcommand. Stderr is the diagnostic line, a blank line and the ticket usage once; stdout is empty and the exit code is 2.
 
 ### cli.UnknownOption
 Kind: error · Status: active
@@ -311,13 +349,13 @@ The session environment used to identify Astro or Claude Code. Type: map<string,
 
 ### cli.ConfigSet
 Kind: operation · Status: active
-Sets one supported project configuration value while preserving unrelated JSON text and validating the result. Output: cli.ConfigWrite
+Sets one configuration value while preserving its layout and validating the result (CLI-008/R4, CLI-008/R6). Every shared set on the base needs a valid bypass, regardless of edit enforcement. Local sets and sets off the base do not need a bypass (INS-016/R20). Output: cli.ConfigWrite
 
 #### cli.ConfigSet.key
-The supported configuration key, `delegation.<harness>.<role>`, or with `--local` `unavailableModels.<model>`. Type: string
+A key of format.Config or `delegation.<harness>.<role>` for a shared edit; only `delegation.<harness>.<role>` or `unavailableModels.<model>` with `--local`. Type: string
 
 #### cli.ConfigSet.value
-The new config value; arrays are supplied as JSON text. Type: string
+The new config value: plain text for a string, JSON text for a number, boolean, array or object. Type: string
 
 #### cli.ConfigSet.local
 Whether a delegation model or an unavailable model is stored in ignored local configuration. Type: bool
@@ -336,7 +374,7 @@ The config file changed, relative to the project root. Type: string
 The configuration key that was set. Type: string
 
 #### cli.ConfigWrite.value
-The validated value that was saved. Type: string | bool | string[] | format.ModelChoice[]
+The validated value that was saved. Type: string | int | bool | string[] | format.ModelChoice[] | format.GeneratedConfig | format.EnforceConfig | format.TicketsConfig | format.ModelsConfig | map<string, int> | map<string, map<format.StageRole, string | format.ModelChoice[]>>
 
 #### cli.ConfigWrite.local
 Whether the write targets ignored local configuration. Type: bool

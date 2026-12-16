@@ -40,7 +40,7 @@ interface Gen {
   runs: () => number;
 }
 /** A command that logs a run and rewrites assets.ts from the templates; `failWith` prints lines, then exits 1. */
-function generator(failWith?: string[]): Gen {
+function generator(failWith?: string[]): Gen & { locations: () => string[] } {
   const dir = join(scratch, String(++counter));
   mkdirSync(dir);
   const log = join(dir, 'log');
@@ -48,14 +48,15 @@ function generator(failWith?: string[]): Gen {
   writeFileSync(
     script,
     [
-      `echo run >> '${log}'`,
+      `pwd -P >> '${log}'`,
       ...(failWith ? [...failWith.map((l) => `echo '${l}'`), 'exit 1'] : []),
       'mkdir -p src/generated',
       `{ printf 'export const assets = \`'; cat ${TEMPLATE}; printf '\`;\\n'; } > ${ASSETS}`,
       '',
     ].join('\n'),
   );
-  return { command: `sh '${script}'`, runs: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0) };
+  const locations = () => existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+  return { command: `sh '${script}'`, runs: () => locations().length, locations };
 }
 
 const OTHER = 'src/generated/other.ts';
@@ -212,6 +213,10 @@ describe('WSP-009: rebuild a project\'s generated files when they conflict', () 
     const out = await fx.spec('', 'merge', 'TASK-101');
     expect(out.stdout).toBe('TASK-101: not merged, the generated files do not rebuild: build b | build c | build d\n');
     expect(out.code).toBe(1);
+    const candidate = `${realpathSync(fx.repo)}.worktrees/.spec-merge-TASK-101-${process.pid}`;
+    expect(gen.locations()).toEqual([candidate]);
+    expect(existsSync(candidate)).toBe(false);
+    expect(fx.git('for-each-ref', '--format=%(refname)', 'refs/spec/merge/').stdout).toBe('');
     expect(head(fx)).toBe(before);
     expect(noMerge(fx)).toBe(true);
     expect(fx.git('status', '--porcelain').stdout).toBe('');

@@ -1,0 +1,9 @@
+[
+  { "change": "0e3099bfd93b0358d00216e991f2820a08d907a6012af01c049de8be4462e390", "decision": "ADR-076" },
+  { "change": "03869eae24db4e1e5c6d5167f5fa85772213af24d58ef3390ecd936c51b6bfdc", "decision": "ADR-076" },
+  { "change": "0f959094af1314c3a4b79d63948c78d4680e49b83364400699013bb87f2b189b", "decision": "ADR-076" },
+  { "change": "21c51c452afd300da3ac06167e796f737ae2073ebdb12c3ae34a98d0a3ce219d", "decision": "ADR-077" },
+  { "change": "0f75dad42636039c1ab8d7cb3fb4fb2760eadcc4225f7b50df0124e9fc245e45", "decision": "ADR-077" },
+  { "change": "e08fa3d1659f53d49f782233e3e0527f3baf7b916e12def840c3f97b756affed", "decision": "ADR-077" },
+  { "change": "76739f31efb2d7686dd6a9101d12dd8302caf91c3d639410b5627fb1862d5d89", "decision": "ADR-077" }
+]

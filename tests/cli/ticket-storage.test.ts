@@ -1,0 +1,245 @@
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { run } from '../../src/cli/run';
+import type { HistoryEntry } from '../../src/core/schemas';
+import { eventPath, hasInlineHistory, readStageLines, stageLines } from '../../src/core/ticket-events';
+import { installGitHooks } from '../../src/cli/enforcement';
+import { BYPASS_LOG } from '../../src/io/bypass-log';
+import { loadWorkspace } from '../../src/io/workspace';
+import { REPO, gitFixture, report, tempDir } from '../helpers';
+
+const definition = (id: string, status = 'open', extra = '') =>
+  `---\nid: ${id}\ntype: task\ntitle: Audit ${id}\nstatus: ${status}\nstage: null\ntouches: [PRV-002]\n${extra}---\nTicket body for ${id}.\n`;
+const record: HistoryEntry = {
+  at: '2026-12-16T08:30:00Z', role: 'implementer', result: 'done', summary: 'First stage\nUnicode: café',
+  assumed: [], verdict: null,
+};
+const md = (id: string) => `tickets/${id}.md`;
+const load = (repo: string) => loadWorkspace(join(repo, 'spec'), null, repo);
+const writeConfig = (repo: string, edit: Record<string, unknown>) => {
+  const path = join(repo, 'spec/config.json');
+  const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...config, ...edit }) + '\n');
+};
+const cmd = (repo: string, args: string[]) => run({
+  argv: args, cwd: repo, env: {}, scriptPath: undefined, now: () => '2026-12-17T00:00:00Z',
+});
+function passed(out: { code: number; stderr: string; stdout: string }): void {
+  expect(out.code, out.stderr + out.stdout).toBe(0);
+}
+
+it('TKT-003/S10 records a stage through advance and preserves the earlier event bytes', async () => {
+  const id = 'TASK-103';
+  const fx = gitFixture('spec-events-advance', { setup(repo) {
+    writeConfig(repo, { formatVersion: 3 });
+    writeFileSync(join(repo, md(id)), definition(id));
+  } });
+  // An old, blocked implementer record keeps the implementer as the next stage.
+  const prior = stageLines([{ ...record, result: 'blocked', summary: 'Previously blocked', futureKey: { a: 2 } }]);
+  passed(fx.git('checkout', '-b', `ticket/${id}`));
+  writeFileSync(join(fx.repo, eventPath(md(id))), prior);
+  passed(fx.git('add', 'tickets'));
+  passed(fx.git('commit', '-m', 'Earlier stage'));
+  passed(await fx.spec('', 'ticket', 'start', id, 'implementer'));
+  const advanced = await fx.spec(report(`role: implementer\nticket: ${id}\nresult: done\nsummary: No change needed`), 'ticket', 'advance', id);
+  passed(advanced);
+  const bytes = readFileSync(join(fx.repo, eventPath(md(id))), 'utf8');
+  expect(bytes.startsWith(prior)).toBe(true);
+  expect(JSON.parse(bytes.slice(prior.length))).toMatchObject({ kind: 'stage', summary: 'No change needed' });
+  expect(readFileSync(join(fx.repo, md(id)), 'utf8')).not.toContain('history:');
+  expect(fx.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').stdout).toContain(eventPath(md(id)));
+  passed(fx.git('checkout', 'main'));
+  const fromBranch = await (await load(fx.repo)).store.get(id);
+  expect(fromBranch?.data.history.map((entry) => entry.summary)).toEqual(['Previously blocked', 'No change needed']);
+  expect(fromBranch?.data.history[0]?.futureKey).toEqual({ a: 2 });
+  const findings = (await load(fx.repo)).tickets.findings;
+  const unknown = findings.find((finding) => finding.file === eventPath(md(id)));
+  expect(unknown).toMatchObject({ rule: 'L020', line: 1, severity: 'warning' });
+  expect(unknown?.message).toContain('history[0].futureKey');
+  const result = await (await load(fx.repo)).store.update(id, { history: [] });
+  expect(result.ok).toBe(false);
+  expect(result.ok ? '' : result.error).toContain('rewrite');
+});
+
+it('TKT-003/S10 a renumber event maps only the earlier records', () => {
+  const prior = stageLines([{ ...record, documents: ['PRV-002/S3'] }]);
+  const renumber = '{"kind":"renumber","ids":{"PRV-002":"PRV-003"}}\n';
+  const after = stageLines([{ ...record, documents: ['PRV-002/S3'] }]);
+  const parsed = readStageLines(prior + renumber + after);
+  expect(parsed.issues).toEqual([]);
+  expect(parsed.values).toMatchObject([{ documents: ['PRV-003/S3'] }, { documents: ['PRV-002/S3'] }]);
+});
+
+it('TKT-003/S11 archives both files, keeps the ID reserved, and leaves history and dependencies readable', async () => {
+  const closed = 'TASK-900';
+  const absorbed = 'TASK-899';
+  const open = 'TASK-901';
+  const fx = gitFixture('spec-events-archive', { setup(repo) {
+    writeConfig(repo, { formatVersion: 3 });
+    writeFileSync(join(repo, md(closed)), definition(closed, 'done'));
+    writeFileSync(join(repo, eventPath(md(closed))), stageLines([record]));
+    writeFileSync(join(repo, md(absorbed)), definition(absorbed, 'absorbed', `absorbed_into: ${closed}\n`));
+    writeFileSync(join(repo, eventPath(md(absorbed))), stageLines([record]));
+    writeFileSync(join(repo, md(open)), definition(open, 'open', `depends_on: [${absorbed}]\n`));
+  } });
+  installGitHooks(fx.repo);
+  const since = fx.git('rev-parse', 'HEAD').stdout.trim();
+  passed(await cmd(fx.repo, ['ticket', 'archive', '--before', '2026-12-16']));
+  expect(existsSync(join(fx.repo, md(closed)))).toBe(true);
+  const archived = await cmd(fx.repo, ['ticket', 'archive', '--before', '2026-12-17', '--format', 'json']);
+  passed(archived);
+  expect(JSON.parse(archived.stdout)).toEqual({ archived: [absorbed, closed] });
+  const moved = `tickets/archive/2026/${closed}.md`;
+  expect(existsSync(join(fx.repo, md(closed)))).toBe(false);
+  expect(readFileSync(join(fx.repo, moved), 'utf8')).toBe(definition(closed, 'done'));
+  expect(readFileSync(join(fx.repo, eventPath(moved)), 'utf8')).toBe(stageLines([record]));
+  expect((await load(fx.repo)).tickets.tickets.map((ticket) => ticket.id)).not.toContain(closed);
+  const oldDependency = await fx.spec('', 'gate', open);
+  expect(oldDependency.code).toBe(1);
+  expect(oldDependency.stdout).toContain(`was absorbed into ${closed}: depend on ${closed} instead`);
+  writeFileSync(join(fx.repo, md(open)), definition(open, 'open', `depends_on: [${closed}]\n`));
+  passed(await fx.spec('', 'gate', open));
+  expect((await fx.spec('', 'gate', closed)).code).not.toBe(0);
+  expect((await fx.spec('', 'show', closed, '--format', 'json')).stdout).toContain(closed);
+  expect((await fx.spec('', 'find', closed, '--format', 'json')).stdout).toContain(closed);
+  const stats = await fx.spec('', 'stats', closed, '--format', 'json');
+  passed(stats);
+  expect(stats.stdout).toContain(closed);
+  const ws = await load(fx.repo);
+  expect(ws.store.taken(ws.tickets, ws.ticketGit)).toContain(closed);
+  expect(await ws.store.create(closed, definition(closed))).toMatchObject({ ok: false });
+  passed(await fx.spec('', 'verify-history', '--since', since));
+});
+
+it.each([undefined, false])('TKT-003/S12 merge honors archiveOnMerge=%s', async (archiveOnMerge) => {
+  const id = 'TASK-900';
+  const fx = gitFixture('spec-events-merge', { setup(repo) {
+    writeConfig(repo, { formatVersion: 3, tickets: { adapter: 'files', dir: 'tickets', archiveOnMerge },
+      testCommand: `printf '%s' '{"testResults":[]}' > "{report}"`,
+    });
+    writeFileSync(join(repo, md(id)), definition(id));
+    writeFileSync(join(repo, md('TASK-899')), definition('TASK-899', 'absorbed', `absorbed_into: ${id}\n`));
+  } });
+  installGitHooks(fx.repo);
+  const since = fx.git('rev-parse', 'HEAD').stdout.trim();
+  passed(fx.git('checkout', '-b', `ticket/${id}`));
+  writeFileSync(join(fx.repo, md(id)), definition(id, 'done'));
+  writeFileSync(join(fx.repo, eventPath(md(id))), stageLines([record]));
+  passed(fx.git('add', 'tickets'));
+  passed(fx.git('commit', '-m', 'complete ticket'));
+  passed(fx.git('checkout', 'main'));
+  passed(await fx.spec('', 'merge', id));
+  expect(existsSync(join(fx.repo, md(id)))).toBe(archiveOnMerge === false);
+  expect(existsSync(join(fx.repo, md('TASK-899')))).toBe(archiveOnMerge === false);
+  expect(existsSync(join(fx.repo, 'tickets/archive/2026', `${id}.events.jsonl`))).toBe(archiveOnMerge !== false);
+  passed(await fx.spec('', 'verify-history', '--since', since));
+}, 120_000);
+
+it('TKT-003/S12 verifies a completion merge that unions independent stage appends', async () => {
+  const id = 'TASK-900';
+  const fx = gitFixture('spec-events-union', { setup(repo) {
+    writeConfig(repo, { formatVersion: 3, testCommand: `printf '%s' '{"testResults":[]}' > "{report}"` });
+    writeFileSync(join(repo, '.gitattributes'), '*.events.jsonl merge=union\n');
+    writeFileSync(join(repo, md(id)), definition(id));
+    writeFileSync(join(repo, eventPath(md(id))), stageLines([record]));
+  } });
+  installGitHooks(fx.repo);
+  const since = fx.git('rev-parse', 'HEAD').stdout.trim();
+  passed(fx.git('checkout', '-b', `ticket/${id}`));
+  writeFileSync(join(fx.repo, md(id)), definition(id, 'done'));
+  appendFileSync(join(fx.repo, eventPath(md(id))), stageLines([{ ...record, summary: 'Ticket branch stage' }]));
+  passed(fx.git('add', 'tickets'));
+  passed(fx.git('commit', '-m', 'complete ticket'));
+  passed(fx.git('checkout', 'main'));
+  const opened = spawnSync(join(fx.repo, '.spec/bin/spec'), ['bypass', '--approved-by-person', 'Record the base stage'], { cwd: fx.repo, encoding: 'utf8' });
+  expect(opened.status, opened.stderr).toBe(0);
+  appendFileSync(join(fx.repo, eventPath(md(id))), stageLines([{ ...record, summary: 'Base branch stage' }]));
+  passed(fx.git('add', 'tickets'));
+  passed(fx.git('commit', '-m', 'record the base stage'));
+
+  passed(await fx.spec('', 'merge', id));
+  const merged = await (await load(fx.repo)).store.get(id);
+  expect(merged?.data.history.map((entry) => entry.summary)).toEqual([record.summary, 'Base branch stage', 'Ticket branch stage']);
+  passed(await fx.spec('', 'verify-history', '--since', since));
+}, 120_000);
+
+it('TKT-003/S13 round-trips the repository’s real ticket data and keeps migration idempotent', async () => {
+  let repo = tempDir('ticket-migration-real-');
+  mkdirSync(join(repo, 'spec'));
+  cpSync(join(REPO, 'spec/config.json'), join(repo, 'spec/config.json'));
+  cpSync(join(REPO, 'tickets'), join(repo, 'tickets'), { recursive: true });
+  const real = (await load(repo)).allTickets().tickets;
+  const inline = real.filter((ticket) => hasInlineHistory(ticket.text)).length;
+  if (inline === 0) {
+    // Once this repository migrates, exercise the converter against the same real values in
+    // a legacy checkout assembled from its definitions and stage records.
+    const legacy = tempDir('ticket-migration-legacy-');
+    mkdirSync(join(legacy, 'spec'));
+    mkdirSync(join(legacy, 'tickets'));
+    cpSync(join(repo, 'spec/config.json'), join(legacy, 'spec/config.json'));
+    writeConfig(legacy, { formatVersion: 2 });
+    for (const ticket of real) {
+      const legacyText = ticket.text.replace(/^(---\r?\n[\s\S]*?)^---(?=\r?$)/m,
+        (_line, definition: string) => definition + `history: ${JSON.stringify(ticket.data.history)}\n---`);
+      writeFileSync(join(legacy, md(ticket.id)), legacyText);
+    }
+    repo = legacy;
+  }
+  const expectedEdits = inline || real.length;
+  const values = async () => {
+    const ws = await load(repo);
+    return ws.allTickets().tickets.map(({ id, data, body, questions }) =>
+      ({ id, data, body, questions: questions.map((owned) => ({ ...owned, file: undefined, line: undefined })) }));
+  };
+  const initial = await values();
+  expect(initial.length).toBeGreaterThan(200);
+  expect(initial.some((ticket) => ticket.data.history.length > 10)).toBe(true);
+  expect((await cmd(repo, ['lint', '--format', 'json'])).stdout).toContain('L039');
+  const dryRun = await cmd(repo, ['migrate', 'tickets', '--format', 'json']);
+  passed(dryRun);
+  expect(JSON.parse(dryRun.stdout)).toMatchObject({ dryRun: true, definitions: expectedEdits });
+  expect(existsSync(join(repo, '.gitattributes'))).toBe(false);
+  const applied = await cmd(repo, ['migrate', 'tickets', '--write', '--format', 'json']);
+  passed(applied);
+  expect(JSON.parse(applied.stdout)).toMatchObject({ dryRun: false, definitions: expectedEdits });
+  expect(await values()).toEqual(initial);
+  passed(await cmd(repo, ['migrate', 'tickets', '--write']));
+  expect(JSON.parse((await cmd(repo, ['migrate', 'tickets', '--format', 'json'])).stdout)).toEqual({
+    dryRun: true, definitions: 0, events: 0, archived: 0, configChanged: false, attributesChanged: false,
+  });
+}, 90_000);
+
+it('TKT-003/S14 reports malformed events at their line and refuses the ticket gate', async () => {
+  const id = 'TASK-900';
+  const fx = gitFixture('spec-events-invalid', { setup(repo) {
+    writeFileSync(join(repo, md(id)), definition(id));
+    writeFileSync(join(repo, eventPath(md(id))), stageLines([record]));
+    appendFileSync(join(repo, eventPath(md(id))), '{broken}\n');
+  } });
+  const lint = await fx.spec('', 'lint', '--format', 'json');
+  expect(lint.code).toBe(1);
+  const { findings } = JSON.parse(lint.stdout) as { findings: { file: string; line: number; severity: string }[] };
+  expect(findings.find((finding) => finding.file === eventPath(md(id)))).toMatchObject({ line: 2, severity: 'error' });
+  const gate = await fx.spec('', 'gate', id);
+  expect(gate.code).toBe(1);
+  expect(gate.stdout).toContain('expected one JSON object per event line');
+});
+
+it('INS-015/S12 verifies the audit record against the actual commit scope', async () => {
+  const fx = gitFixture('spec-bypass-scope');
+  const since = fx.git('rev-parse', 'HEAD').stdout.trim();
+  const id = 'BYPASS-0123456789abcdef0123456789abcdef';
+  mkdirSync(join(fx.repo, '.spec'), { recursive: true });
+  writeFileSync(join(fx.repo, BYPASS_LOG), JSON.stringify({
+    id, who: { user: 'test', agent: null, approvedByPerson: true }, when: record.at, reason: 'emergency',
+    scope: { parent: since, paths: ['src/other.ts'] },
+  }) + '\n');
+  writeFileSync(join(fx.repo, 'src/actual.ts'), 'export const actual = true;\n');
+  passed(fx.git('add', BYPASS_LOG, 'src/actual.ts'));
+  passed(fx.git('commit', '-m', 'mismatched bypass record', '-m', `Spec-Bypass: ${id}`));
+  const checked = await fx.spec('', 'verify-history', '--since', since);
+  expect(checked.code).toBe(1);
+  expect(checked.stdout).toContain("does not match the commit's parent and paths");
+});

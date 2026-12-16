@@ -2,7 +2,7 @@
 // writes the ticket, runs build and commits.
 import { compareIds } from './ids';
 import type { Ticket } from './model';
-import { isBuildStage, laneOf, nextStage } from './pipeline';
+import { hasSpecFinding, isBuildStage, laneOf, nextStage } from './pipeline';
 import type { HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
 import type { TicketPatch } from './ticket-edit';
 
@@ -30,6 +30,7 @@ export interface AdvanceOptions {
   readonly notHanded?: readonly string[];
   /** A done tester stage that follows a hand-off: whether the combined tree passes every done-implementer check (PIP-008/R14). */
   readonly passed?: boolean;
+  readonly flakyTests?: readonly string[];
   /** The CLI found, from git and its own test run, that the ticket needs a stage its light lane skips (PIP-021/R5 to R7). */
   readonly widen?: boolean;
 }
@@ -43,7 +44,7 @@ function recordedLane(ticket: Ticket, report: Report, widen: boolean): Lane | un
   const d = ticket.data;
   const before = laneOf(d.type, d.lane, d.history);
   if (before === 'full') return undefined;
-  const marked = report.role === 'reviewer' && report.result === 'done' && report.verdict === 'changes' && report.findings.some((f) => f.spec === true || f.tests === true);
+  const marked = report.role === 'reviewer' && report.result === 'done' && report.verdict === 'changes' && (hasSpecFinding(d.type, d.history, report.findings) || report.findings.some((f) => f.tests === true));
   if (report.lane === 'full' || widen || marked) return 'full';
   return d.history.length === 0 ? before : undefined;
 }
@@ -84,7 +85,8 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   const build = isBuildStage(d, report.role);
   // A done build stage that stays in its lane keeps its mutations as a tester's are (PIP-021/R9, R10).
   const namesMutations = report.role === 'tester' || (build && lane !== 'full');
-  const entry: HistoryEntry = { at, role: report.role, result: report.result, summary: oneLine(report.summary), verdict: report.verdict, ...((report.role === 'reviewer' || report.role === 'spec-review') && report.findings.length > 0 ? { findings: report.findings } : {}), ...(report.role === 'spec-writer' && report.result === 'done' && report.checklist !== undefined && report.checklist.length > 0 ? { checklist: report.checklist } : {}), ...(report.role === 'spec-writer' && report.result === 'done' && report.documents !== undefined && report.documents.length > 0 ? { documents: report.documents } : {}), ...(namesMutations && report.result === 'done' && report.mutations !== undefined && report.mutations.length > 0 ? { mutations: report.mutations } : {}), ...(handoff ? { blockers: report.blockers } : {}), ...(report.role === 'tester' && report.result === 'done' && options.passed !== undefined ? { passed: options.passed } : {}), ...(lane === undefined ? {} : { lane }), assumed: report.assumed, ...measured };
+  const entry: HistoryEntry = { at, role: report.role, result: report.result, summary: oneLine(report.summary), verdict: report.verdict, ...((report.role === 'reviewer' || report.role === 'spec-review') && report.findings.length > 0 ? { findings: report.findings } : {}), ...(report.role === 'spec-writer' && report.result === 'done' && report.checklist !== undefined && report.checklist.length > 0 ? { checklist: report.checklist } : {}), ...((report.role === 'spec-writer' || report.role === 'tester') && report.result === 'done' && report.documents !== undefined && report.documents.length > 0 ? { documents: report.documents } : {}), ...(namesMutations && report.result === 'done' && report.mutations !== undefined && report.mutations.length > 0 ? { mutations: report.mutations } : {}), ...(handoff ? { blockers: report.blockers } : {}), ...(report.role === 'tester' && report.result === 'done' && options.passed !== undefined ? { passed: options.passed } : {}), ...(lane === undefined ? {} : { lane }), assumed: report.assumed, ...measured };
+  if (report.result === 'done' && options.flakyTests?.length) entry.flakyTests = [...options.flakyTests];
   const history = [...d.history, entry];
   const questions = [...d.questions];
   let n = nextQuestionNumber(questions);

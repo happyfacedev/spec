@@ -3,6 +3,7 @@
 // tool use.
 //   npx tsx evals/runner.ts [--harness claude|codex] [--model m] [--effort e] [--case <substring>]
 //                           [--trials n] [--parallel n] [--max-run-tokens n]
+import { gitEnvironment } from '../src/io/git-environment';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -128,12 +129,12 @@ type Case = z.infer<typeof CaseSchema>;
 // ---------------------------------------------------------------- trial repo
 
 const sh = (cwd: string, cmd: string, args: string[], input = '', timeout = 120_000, env: Record<string, string> = {}) =>
-  spawnSync(cmd, args, { cwd, encoding: 'utf8', input, timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...IDENTITY, ...env } });
+  spawnSync(cmd, args, { cwd, encoding: 'utf8', input, timeout, maxBuffer: 256 * 1024 * 1024, env: { ...gitEnvironment('target'), ...IDENTITY, ...env } });
 
 /** The slow commands (model sessions, test runs) run async, so trials can run side by side. */
 function shAsync(cwd: string, cmd: string, args: string[], timeout: number, env: Record<string, string> = {}): Promise<{ status: number | null; stdout: string; error: string | null }> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...IDENTITY, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { cwd, env: { ...gitEnvironment('target'), ...IDENTITY, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];
     child.stdout.on('data', (c: Buffer) => chunks.push(c));
     child.stderr.on('data', () => undefined);

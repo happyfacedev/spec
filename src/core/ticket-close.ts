@@ -1,8 +1,11 @@
-// `spec ticket close <ID> --superseded-by <ID>` (TKT-012/R9, R12): which tickets may be closed, and what the close
-// says it kept. Pure: the caller reads the tickets and git, and saves the file.
+// Close eligibility, the exact ticket edit, and what the close reports it kept.
+import { isMap, isScalar, parseDocument, stringify } from 'yaml';
 import type { Ticket } from './model';
+import { absorptionEnd } from './ticket-absorption';
 
-/** A blocked stage's stash that the close kept. */
+export type CloseReason = { key: 'absorbed_into' | 'resolved_by'; value: string };
+
+/** A stash that the close kept or made. */
 export interface KeptStash {
   name: string;
   /** Its place in `git stash list` when the close ran, such as "stash@{0}". */
@@ -14,7 +17,10 @@ export interface KeptStash {
 /** What `spec ticket close --format json` prints. */
 export interface CloseResult {
   ticket: string;
-  absorbedInto: string;
+  absorbedInto?: string;
+  resolvedBy?: string;
+  hadAbsorbedTickets?: true;
+  warning?: string;
   worktree: string | null;
   branch: string | null;
   tip: string | null;
@@ -34,46 +40,109 @@ export interface CloseFacts {
   readonly tickets: readonly Ticket[];
 }
 
-const ONLY = 'only open or blocked tickets are closed';
+const ONLY = 'only open, blocked or in-progress tickets are closed';
 
-const running = (t: Ticket): boolean => t.data.status === 'in_progress' || t.data.stage !== null;
+/** A close can clear a running role, but never turn an inconsistent or final ticket into a close record. */
+export function canClose({ data }: Ticket): boolean {
+  if (data.absorbed_into !== undefined || data.resolved_by !== undefined) return false;
+  return data.status === 'in_progress' ? data.stage !== null : (data.status === 'open' || data.status === 'blocked') && data.stage === null;
+}
 
-/** Every reason this ticket may not be closed as superseded by `by`, one line each (TKT-012/R9); empty when it may. */
-export function closeProblems(ticket: Ticket, by: Ticket, facts: CloseFacts): string[] {
+/** Close eligibility problems (TKT-012/R9) and whether the close would leave absorbed tickets (R12). */
+export function checkClose(ticket: Ticket, by: Ticket | null, facts: CloseFacts): { problems: string[]; hadAbsorbedTickets: boolean } {
   const problems: string[] = [];
   const id = ticket.id;
-  let refused = false;
-  if (running(ticket)) {
-    problems.push(`${id} has its ${ticket.data.stage ?? 'current'} stage running: ${ONLY}`);
-    refused = true;
-  } else if (ticket.data.status === 'done' || ticket.data.status === 'absorbed') {
-    problems.push(`${id} is ${ticket.data.status}: ${ONLY}`);
-    refused = true;
-  }
-  for (const a of facts.tickets) {
-    if (a.data.status === 'absorbed' && a.data.absorbed_into === id) problems.push(`${id} has absorbed ${a.id}: only a ticket nothing was absorbed into is closed`);
-  }
+  const final = ticket.data.status === 'done' || ticket.data.status === 'absorbed';
+  if (final) problems.push(`${id} is ${ticket.data.status}: ${ONLY}`);
+  else if (!canClose(ticket)) problems.push(`${id} does not have a valid stage or close state: ${ONLY}`);
+  const hadAbsorbedTickets = facts.tickets.some((t) => t.data.status === 'absorbed' && t.data.absorbed_into === id);
+  if (hadAbsorbedTickets && ticket.data.stage !== null) problems.push(`${id} has a live ${ticket.data.stage} stage: a ticket that has absorbed others cannot be closed while a stage is running`);
   if (facts.uncommitted) {
-    problems.push(`${ticket.file} has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file with its ADR, then close ${id}; an approved agent must use --approved-by-person`);
-  } else if (!refused) {
-    // The live copy may be open while the copy the close rewrites is not.
+    problems.push(`${ticket.file} has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file under the bypass, then close ${id}; an approved agent must use --approved-by-person`);
+  } else if (!final) {
     const base = facts.baseCopy;
     if (base === null) problems.push(`${id} has no valid file on ${facts.base}: ${ONLY}`);
-    else if (base.data.status !== 'open' && base.data.status !== 'blocked') problems.push(`${id} is ${base.data.status.replace('_', ' ')} on ${facts.base}: ${ONLY}`);
-    else if (base.data.stage !== null) problems.push(`${id} has its ${base.data.stage} stage running on ${facts.base}: ${ONLY}`);
+    else if (!canClose(base)) {
+      problems.push(base.data.status === 'done' || base.data.status === 'absorbed'
+        ? `${id} is ${base.data.status} on ${facts.base}: ${ONLY}`
+        : `${id} has no valid close state on ${facts.base}: ${ONLY}`);
+    }
   }
-  if (by.id === id) problems.push(`${id} cannot be superseded by itself`);
-  else if (by.data.status === 'absorbed') {
-    const into = by.data.absorbed_into ?? '?';
-    problems.push(`${by.id} is absorbed into ${into}: close ${id} as superseded by ${into} instead`);
+  if (by?.id === id) problems.push(`${id} cannot be superseded by itself`);
+  else if (by?.data.status === 'absorbed') {
+    const tickets = new Map(facts.tickets.map((t) => [t.id, t.data]));
+    tickets.set(by.id, by.data);
+    const end = absorptionEnd(by.id, (other) => tickets.get(other));
+    if (end.kind === 'resolution') problems.push(`${by.id} was closed as resolved by ${end.id} and cannot supersede ${id}`);
+    else if (end.kind === 'ticket') problems.push(`${by.id} is absorbed into ${end.id}: close ${id} as superseded by ${end.id} instead`);
+    else problems.push(`${by.id} is absorbed and cannot supersede ${id}`);
   }
-  return problems;
+  return { problems, hadAbsorbedTickets };
+}
+
+const frontmatter = (text: string) => /^(---(\r?\n))([\s\S]*?\r?\n)---(?:\r?\n|$)/.exec(text);
+
+/** Edit only the scalar source ranges, with no YAML reserialization. */
+function closedScalars(before: Ticket): { text: string; insertAt: number; lineEnd: string; indent: string; flow: boolean } | null {
+  if (!canClose(before)) return null;
+  const fm = frontmatter(before.text);
+  const [, opening, lineEnd, yaml] = fm ?? [];
+  if (opening === undefined || lineEnd === undefined || yaml === undefined) return null;
+  const doc = parseDocument(yaml);
+  if (!isMap(doc.contents)) return null;
+  const statusPair = doc.contents.items.find(({ key }) => isScalar(key) && key.value === 'status');
+  const status = statusPair?.value;
+  if (!isScalar(status) || !isScalar(statusPair?.key)) return null;
+  const [start, end] = status.range;
+  const scalar = yaml.slice(start, end);
+  if (scalar.includes('\n')) return null;
+  const value = status.type === 'QUOTE_SINGLE' ? "'absorbed'" : status.type === 'QUOTE_DOUBLE' ? '"absorbed"' : 'absorbed';
+  const afterStatus = yaml.indexOf('\n', end) + 1;
+  if (afterStatus === 0) return null;
+  let insertAt = afterStatus + value.length - scalar.length;
+  let changed = yaml.slice(0, start) + value + yaml.slice(end);
+  if (before.data.stage !== null) {
+    const stage = doc.get('stage', true);
+    if (!isScalar(stage) || !stage.range) return null;
+    const [stageStart, stageEnd] = stage.range;
+    if (yaml.slice(stageStart, stageEnd).includes('\n')) return null;
+    const shift = stageStart > start ? value.length - scalar.length : 0;
+    changed = changed.slice(0, stageStart + shift) + 'null' + changed.slice(stageEnd + shift);
+    if (stageStart < start) insertAt += 'null'.length - (stageEnd - stageStart);
+  }
+  const keyStart = statusPair.key.range[0];
+  const indent = /^[ \t]*/.exec(yaml.slice(yaml.lastIndexOf('\n', keyStart - 1) + 1, keyStart))?.[0] ?? '';
+  return { text: opening + changed + before.text.slice(opening.length + yaml.length), insertAt: opening.length + insertAt, lineEnd, indent, flow: doc.contents.flow === true };
+}
+
+const reasonLine = (reason: CloseReason): string => `${reason.key}: ${stringify(reason.value).trimEnd()}`;
+
+export function closedTicketText(before: Ticket, reason: CloseReason): string | null {
+  const edit = closedScalars(before);
+  if (edit === null || edit.flow) return null;
+  return edit.text.slice(0, edit.insertAt) + edit.indent + reasonLine(reason) + edit.lineEnd + edit.text.slice(edit.insertAt);
+}
+
+/** Old superseded closes are valid with the reason line anywhere in the frontmatter. */
+export function exactClose(before: Ticket, after: Ticket, reason: CloseReason): boolean {
+  const written = after.data;
+  if (before.id !== after.id || written.status !== 'absorbed' || written.stage !== null || written[reason.key] !== reason.value
+    || written[reason.key === 'absorbed_into' ? 'resolved_by' : 'absorbed_into'] !== undefined) return false;
+  const edit = closedScalars(before);
+  const [, opening, , yaml] = frontmatter(after.text) ?? [];
+  if (edit === null || opening === undefined || yaml === undefined) return false;
+  const lines = yaml.split(edit.lineEnd);
+  const tail = after.text.slice(opening.length + yaml.length);
+  const added = (edit.flow ? '' : edit.indent) + reasonLine(reason);
+  return lines.some((line, at) => line === added
+    && opening + [...lines.slice(0, at), ...lines.slice(at + 1)].join(edit.lineEnd) + tail === edit.text);
 }
 
 /** The text output: the first line, then one line for each of the worktree, branch and stashes that were kept (TKT-012/R12). */
 export function renderClose(result: CloseResult, base: string, recorded: number): string {
   const id = result.ticket;
-  const lines = [`${id} absorbed into ${result.absorbedInto} (closed; nothing was removed)`];
+  const how = result.resolvedBy === undefined ? `absorbed into ${result.absorbedInto ?? '?'}` : `resolved by ${result.resolvedBy}`;
+  const lines = [`${id} ${how} (closed; nothing was removed)`];
   if (result.worktree !== null) lines.push(`kept worktree ${result.worktree}: spec worktree remove ${id} removes it`);
   if (result.branch !== null) {
     const advice = result.unmerged > 0
@@ -84,6 +153,7 @@ export function renderClose(result: CloseResult, base: string, recorded: number)
   for (const s of result.stashes) {
     lines.push(`kept stash "${s.name}" at ${s.ref} (${s.commit}): when git rev-parse --short ${s.ref} still prints ${s.commit}, git stash drop ${s.ref} discards it`);
   }
+  if (result.hadAbsorbedTickets) lines.push(`${id} had absorbed tickets`);
   return `${lines.join('\n')}\n`;
 }
 

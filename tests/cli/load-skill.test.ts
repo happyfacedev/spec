@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { FIXTURE_SPEC, REPO, tempDir as makeTempDir } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const tempDir = (): string => makeTempDir('spec-ins012-');
 const cli = (cwd: string, stdin: string | undefined, ...argv: string[]) =>
@@ -44,10 +45,10 @@ function loadSkill(args: string, file = 'plugin/skills/brief/SKILL.md', shell = 
   const seen = stubCli(repo);
   const skill = readFileSync(join(REPO, file), 'utf8');
   const command = fill(injectedCommand(skill), args);
-  const sh = spawnSync(shell, ['-c', command], { cwd: repo, encoding: 'utf8' });
+  const sh = spawnSync(shell, ['-c', command], { env: testGitEnv(), cwd: repo, encoding: 'utf8' });
   return { sh, repo, args: seen.args(), stdin: seen.stdin() };
 }
-const SHELLS = ['sh', 'bash', 'zsh'].filter((shell) => spawnSync(shell, ['-c', 'true']).status === 0);
+const SHELLS = ['sh', 'bash', 'zsh'].filter((shell) => spawnSync(shell, ['-c', 'true'], { env: testGitEnv() }).status === 0);
 /** What was sent, without the here-document's closing newline. */
 const sent = (stdin: string | null): string | null => (stdin === null ? null : stdin.replace(/\n$/, ''));
 const TRICKY = 'what\'s "the" gate $HOME `ls` back\\slash (paren) {brace} ${X} $(echo hi)';

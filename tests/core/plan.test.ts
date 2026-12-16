@@ -5,6 +5,8 @@ import type { TicketSet } from '../../src/core/model';
 import { buildPlan, conflict, footprint, renderPlan } from '../../src/core/plan';
 import { buildQueue } from '../../src/core/queue';
 import { loadFixture, syntheticTicket, ticketOf } from '../helpers';
+import { expectedChatMiniPlan } from './expected-chat-mini-plan';
+import { fixtureStartOf } from './plan-start-evidence';
 
 const fx = loadFixture();
 const none = dependencies(fx.tickets.tickets, new Set(), new Set());
@@ -17,14 +19,13 @@ const specced = (set: TicketSet, ...ids: string[]): TicketSet => ({
 const printAfterSpec = (id: string) => footprint(fx.spec, fx.index, ticketOf(specced(fx.tickets, id), id));
 
 describe('conflicts: dependent tickets never run together; shared files are fine', () => {
-  it('a proposal that changes a contract reaches every feature that uses it, through the types it shapes', () => {
+  it('TKT-011/S1 The whole plan: reasons follow actual reach', () => {
     // PROP-201 changes the type providers.ProviderId; PRV-002 emits an event with a member of that type.
     expect(conflict(print('PROP-201'), print('BUG-301'))).toBe(
       'BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)',
     );
-    // Both proposals add to SET-001 (each adds an S4 in the reference patches), so they never run
-    // together; SET-001 also writes a contract typed by what PROP-201 changes.
-    expect(conflict(print('PROP-202'), print('PROP-201'))).toBe('both add to SET-001, so their new scenario and rule numbers would collide');
+    // The conflict is reach through ProviderConfig, not sharing the feature's next number.
+    expect(conflict(print('PROP-202'), print('PROP-201'))).toBe('PROP-202 works on SET-001, which PROP-201 reaches (reads providers.ProviderConfig (whole) (uses providers.ProviderId) ← providers.ProviderId)');
   });
 
   it('bugs and tasks change no spec, so two of them on the same feature may run together', () => {
@@ -47,7 +48,7 @@ describe('conflicts: dependent tickets never run together; shared files are fine
 });
 
 describe('plan', () => {
-  it('the fixture: what starts now, what waits for what, and what needs a person', async () => {
+  it('TKT-011/S1 The whole plan: waves and waits', () => {
     const p = buildPlan(fx.spec, fx.index, fx.tickets, none);
     // PROP-201 changes providers.ProviderId, which types what every ready bug's and task's feature uses.
     // None of the proposals has had its spec stage, so each one's footprint is what it touches (TKT-011/R9):
@@ -59,7 +60,7 @@ describe('plan', () => {
     ]);
     expect(renderPlan(p)).not.toContain('may reach');
     expect(p.blocked.map((b) => b.id)).toEqual(['BUG-302', 'PROP-206']);
-    await expect(renderPlan(p)).toMatchFileSnapshot('./__snapshots__/chat-mini.plan.txt');
+    expect(renderPlan(p)).toBe(expectedChatMiniPlan);
   });
 
   it('independent tickets start together; the asked order decides who goes first', () => {
@@ -71,11 +72,21 @@ describe('plan', () => {
 
   const runningSet = (id: string): TicketSet => ({
     ...fx.tickets,
-    tickets: specced(fx.tickets, 'PROP-201', 'PROP-205').tickets.map((x) => (x.id === id ? { ...x, data: { ...x.data, status: 'in_progress' as const, stage: 'tester' as const } } : x)),
+    tickets: specced(fx.tickets, 'PROP-201', 'PROP-205').tickets.map((x) => {
+      // Both proposals have passed spec review and are at tester, a file-changing stage.
+      const data = x.id === 'PROP-201' || x.id === 'PROP-205' ? {
+        ...x.data,
+        history: [...x.data.history, {
+          at: '2026-10-27T13:00:00.000Z', role: 'spec-review' as const, result: 'done' as const,
+          summary: 'reviewed', verdict: 'approve' as const, assumed: [],
+        }],
+      } : x.data;
+      return { ...x, data: x.id === id ? { ...data, status: 'in_progress', stage: 'tester' } : data };
+    }),
   });
 
-  it('a running ticket holds its place: whatever conflicts with it waits', () => {
-    const p = buildPlan(fx.spec, fx.index, runningSet('PROP-201'), none, ['BUG-301', 'PROP-205']);
+  it('a running ticket holds its place: conflicting writers wait', () => {
+    const p = buildPlan(fx.spec, fx.index, runningSet('PROP-201'), none, ['BUG-301', 'PROP-205'], fixtureStartOf);
     expect(p.running.map((e) => [e.id, e.stage])).toEqual([['PROP-201', 'tester']]);
     expect(p.now).toEqual([]);
     expect(p.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([
@@ -85,10 +96,10 @@ describe('plan', () => {
   });
 
   it('first fit: work that is free now starts, even behind a ticket that has to wait', () => {
-    // PROP-201 and PROP-205 have a recorded spec-writer stage and their branches are merged, so neither is in flight (TKT-011/R8, S11).
+    // Both proposals are ready for tester and their branches are merged, so neither is in flight (TKT-011/R8, S11).
     const set = runningSet('BUG-301');
     const merged = new Set(['PROP-201', 'PROP-205']);
-    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103']);
+    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
     expect(p.now.map((e) => e.id)).toEqual(['PROP-205', 'TASK-103']);
     expect(p.later.map((e) => [e.id, e.after.map((a) => a.id)])).toEqual([['PROP-201', ['BUG-301', 'PROP-205', 'TASK-103']]]);
   });

@@ -12,6 +12,7 @@ import { parseTicket, parseTickets } from '../src/core/parse/tickets';
 import { buildIndex } from '../src/core/units';
 import { loadDir } from '../src/io/fs';
 import { removeFolder, tempDir } from './tmp';
+import { testGitEnv } from './git-environment';
 
 // Every test's temp folder comes from tempDir and every child process it starts goes through
 // trackChild: both are cleaned up when the test or its file ends, on failure too (SPEC_KEEP_TMP=1 keeps the folders).
@@ -23,7 +24,7 @@ export const REPO = join(import.meta.dirname, '..');
 export function buildForTests(): void {
   const output = tempDir('spec-plugin-build-');
   try {
-    execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts', '--out', output], { cwd: REPO });
+    execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts', '--out', output], { env: testGitEnv(), cwd: REPO });
   } finally {
     rmSync(output, { recursive: true, force: true });
   }
@@ -104,8 +105,8 @@ function fixtureTemplate(fixture: string): string {
 
   const g = (...args: string[]) => git(template, args);
   g('init', '-q', '-b', 'main');
-  g('config', 'user.name', 'test');
-  g('config', 'user.email', 'test@example.com');
+  g('config', '--local', 'user.name', 'test');
+  g('config', '--local', 'user.email', 'test@example.com');
   g('add', '-A');
   g('commit', '-q', '-m', 'fixture');
   fixtureTemplates.set(fixture, template);
@@ -232,7 +233,7 @@ export function runCliLimited(repo: string, ...argv: string[]): { code: number |
   delete env['SPEC_CLI_DELEGATED'];
   const r = spawnSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), join(REPO, 'src/cli/main.ts'), ...argv, '--root', join(repo, 'spec')], {
     cwd: repo,
-    env,
+    env: testGitEnv(env),
     encoding: 'utf8',
     timeout: 120_000,
     maxBuffer: 64 * 1024 * 1024,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { matchesAny, matchesGlob } from '../../src/core/glob';
-import { coversScenario, parseTestReport } from '../../src/core/test-report';
+import { coversScenario, parseTestReport, scenarioOfTest } from '../../src/core/test-report';
 
 describe('test reports from any stack', () => {
   it('reads vitest/jest JSON', () => {
@@ -34,7 +34,12 @@ describe('test reports from any stack', () => {
       ],
     });
     // A test file that does not compile: the runner's own loading test fails, and nothing else runs.
-    const broken = [ev({ protocolVersion: '0.1.1', type: 'start' }), ev({ test: { id: 1, name: 'loading test/x_test.dart' }, type: 'testStart' }), ev({ testID: 1, result: 'error', hidden: true, type: 'testDone' })].join('\n');
+    const broken = [
+      ev({ protocolVersion: '0.1.1', type: 'start' }),
+      ev({ test: { id: 1, name: 'loading test/x_test.dart' }, type: 'testStart' }),
+      ev({ testID: 1, result: 'error', hidden: true, type: 'testDone' }),
+      ev({ type: 'done', success: false }),
+    ].join('\n');
     expect(parseTestReport(broken)).toMatchObject({ tests: [{ name: 'loading test/x_test.dart', status: 'failed' }] });
     // flutter test runs pub get first and prints its progress to stdout, ahead of the events
     // (seen with Flutter 3.38 in a fresh checkout).
@@ -75,6 +80,19 @@ describe('test reports from any stack', () => {
     ['fallback PRV-002/S1', 'PRV-002/S1', false],
   ])('coversScenario case %#', (name, id, want) => {
     expect(coversScenario(name, id)).toBe(want);
+  });
+});
+
+describe('PIP-011/R4 a test names a scenario only before a space or the end', () => {
+  it.each([
+    ['PRV-001/S9\tRemoved', null],
+    ['PRV-001 S9\tRemoved', null],
+    ['PRV-001/S9 Removed', 'PRV-001/S9'],
+    ['PRV-001 S9 Removed', 'PRV-001/S9'],
+    ['PRV-001/S9', 'PRV-001/S9'],
+    ['PRV-001 S9', 'PRV-001/S9'],
+  ])('scenarioOfTest %j', (name, want) => {
+    expect(scenarioOfTest(name)).toBe(want);
   });
 });
 

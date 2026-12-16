@@ -2,10 +2,11 @@
 import { rmSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
+import { TICKET_USAGE } from './ticket-usage-fixture';
 import { FIXTURE_SPEC, REPO, tempDir } from '../helpers';
 
 // CLI-001/S1 quotes the usage text in full; the test holds the same text, not the code's copy of it.
-const USAGE = `usage: spec <command> [options]
+const FULL_USAGE = `usage: spec <command> [options]
 
 commands:
   detect [--format json]             inspect the current repository (no spec needed)
@@ -15,9 +16,10 @@ commands:
   upgrade [<repo>] [--from <dir>] [--force]  update the project's pinned .spec/bin CLI
   build                               write index.md and _generated/graph.json
   lint [--files <paths>] [--ci] [--base <ref>]  validate the spec and every ticket
-  show <ID>                           one unit as stored, plus its backlinks
+  show <ID>                           one unit as stored with backlinks, or a ticket summary
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  split <feature> <scenario or rule IDs...> --into <new feature title>  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
   check-report <role> <TICKET> [--report-file <path>] validate a finished stage (report on stdin or in the file)
@@ -31,9 +33,12 @@ commands:
   ticket advance <TICKET> [--report-file <path>|--report -] record a stage
   ticket answer <TICKET> <Q> <text>   answer one of a ticket's questions
   ticket combine <INTO> <FROM>...     fold open tickets into one; each FROM keeps its file, marked absorbed
-  ticket close <TICKET> --superseded-by <ID> retire a ticket another one made redundant; deletes nothing
+  ticket close <TICKET> (--superseded-by <ID> | --resolved-by <ADR-ID | commit>) retire a ticket without deleting work
+  ticket archive [--before <date>|--all-done] move closed tickets to the archive
+  migrate tickets [--write]           preview or apply the format-3 ticket migration
   worktree add|remove <TICKET>        a ticket's own git worktree; worktree list
-  merge <TICKET>...                   merge done tickets when tests and lint still pass
+  merge <TICKET>...                   merge done tickets when the merged result passes
+  merge --status                     show the running merge, if any
   bypass "<reason>" [--approved-by-person] | --status | --cancel create or inspect a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
@@ -46,7 +51,7 @@ options:
   --accept-edits       init: set personal .claude/settings.local.json permissions.defaultMode to acceptEdits
   --local              config set: save the delegation model in ignored config.local.json
   --force              config set: allow an unknown harness; upgrade: allow downgrades
-  --root <dir>         spec root (else SPEC_ROOT, launcher location, or nearest spec/config.json)
+  --root <dir>         spec, repository or worktree root (else SPEC_ROOT, launcher location, or nearest spec/config.json)
   --tickets <dir>      ticket store (else config.json tickets.dir)
   --format text|json   output format (default text)
   --harness <name>     delegation model key (else detected from the session)
@@ -56,6 +61,7 @@ options:
   --report-file <path> ticket advance, check-report: read a subagent final message from a file
   --report -           ticket advance: read a subagent final message from stdin
   --superseded-by <ID> ticket close: the ticket whose work made it redundant
+  --resolved-by <ADR-ID | commit> ticket close: the base-branch decision or commit that resolved it
   -h, --help           print the usage
   -v, --version        print the version
 `;
@@ -75,39 +81,53 @@ describe('CLI-001 Run a command, or print the usage', () => {
     const out = await go();
     expect(out.code).toBe(0);
     expect(out.stderr).toBe('');
-    expect(out.stdout).toBe(USAGE);
+    expect(out.stdout).toBe(FULL_USAGE);
   });
 
   it('CLI-001/S2 --help prints the usage and runs no command', async () => {
     const out = await go('--help', 'lint', '--root', FIXTURE_SPEC);
-    expect(out.stdout).toBe(USAGE);
+    expect(out.stdout).toBe(FULL_USAGE);
     expect(out.code).toBe(0);
   });
 
   it('CLI-001/S3 -h is the same as --help', async () => {
     const out = await go('-h');
-    expect(out.stdout).toBe(USAGE);
+    expect(out.stdout).toBe(FULL_USAGE);
     expect(out.code).toBe(0);
+  });
+
+  it('CLI-001/S3 Short help also wins where an option would take a value (R1)', async () => {
+    for (const argv of [['lint', '--root'], ['lint', '--files'], ['lint', '--files', 'some-path'], ['impact', '--depth'], ['ticket', 'answer', '--back']]) {
+      expect(await go(...argv, '-h'), argv.join(' ')).toEqual({ code: 0, stdout: FULL_USAGE, stderr: '' });
+    }
   });
 
   it('CLI-001/S4 Help wins over a bad option', async () => {
     const out = await go('--help', '--bogus');
-    expect(out.stdout).toBe(USAGE);
+    expect(out.stdout).toBe(FULL_USAGE);
     expect(out.code).toBe(0);
   });
 
   it('CLI-001/S5 Options alone print the usage', async () => {
     const out = await go('--format', 'xml');
-    expect(out.stdout).toBe(USAGE);
+    expect(out.stdout).toBe(FULL_USAGE);
     expect(out.code).toBe(0);
     expect(out.stderr).toBe('');
   });
 
   it('CLI-001/S6 An unknown command is refused with the usage', async () => {
     const out = await go('nope');
-    expect(out.stderr).toBe(`unknown command nope\n\n${USAGE}`);
+    expect(out.stderr).toBe(`unknown command nope\n\n${FULL_USAGE}`);
     expect(out.stdout).toBe('');
     expect(out.code).toBe(2);
+  });
+
+  it('CLI-001/S6 An unknown command is refused before checking options (R3)', async () => {
+    for (const argv of [['nope', '--bogus'], ['--bogus', 'nope'], ['nope', '--format', 'xml'], ['nope', '--root']]) {
+      expect(await go(...argv), argv.join(' ')).toEqual({
+        code: 2, stdout: '', stderr: `unknown command nope\n\n${FULL_USAGE}`,
+      });
+    }
   });
 
   it('CLI-001/S7 An unknown command is refused before the root is looked for', async () => {
@@ -116,6 +136,25 @@ describe('CLI-001 Run a command, or print the usage', () => {
     // The usage that follows names the --root option's spec root; the message ahead of it must not.
     expect(out.stderr.split('\n\n')[0]).toBe('unknown command nope');
     expect(out.code).toBe(2);
+  });
+
+  it('CLI-001/S17 An unknown ticket subcommand prints only ticket usage', async () => {
+    const cases = [
+      { args: ['show', 'PROP-180'], word: 'show', suggestion: 'spec show PROP-180' },
+      { args: ['strt', 'PROP-180', 'reviewer', '--format', 'json'], word: 'strt', suggestion: 'spec ticket start PROP-180 reviewer' },
+      { args: ['shoW', 'PROP-180'], word: 'shoW', suggestion: 'spec ticket close PROP-180' },
+      { args: ['st', 'quoted"word'], word: 'st', suggestion: 'spec ticket new quoted"word' },
+      { args: ['STRT'], word: 'STRT', suggestion: 'spec ticket new' },
+    ];
+    for (const { args, word, suggestion } of cases) {
+      for (const root of [FIXTURE_SPEC, '/nonexistent', null]) {
+        const out = await go('ticket', ...args, ...(root === null ? [] : ['--root', root]));
+        const diagnostic = `unknown ticket command ${JSON.stringify(word)}; did you mean ${JSON.stringify(suggestion)}?`;
+        expect.soft(out.stderr.replace(/\n$/, ''), `${word}, root=${root}`).toBe(`${diagnostic}\n\n${TICKET_USAGE}`);
+        expect.soft(out.stdout).toBe('');
+        expect.soft(out.code).toBe(2);
+      }
+    }
   });
 
   it('CLI-001/S8 A single-dash word is taken as the command', async () => {

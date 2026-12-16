@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { USAGE } from '../../src/cli/args';
 import { run } from '../../src/cli/run';
-import { FIXTURE, FIXTURE_SPEC, REPO, tempDir } from '../helpers';
+import { FIXTURE, FIXTURE_SPEC, REPO, gitFixture, tempDir } from '../helpers';
 
 /** A command line through cli.Run in `cwd`, with the environment given. */
 const cli = (argv: string[], cwd: string = REPO, env: Record<string, string> = {}) => run({ argv, env, cwd, scriptPath: undefined });
@@ -77,6 +77,33 @@ describe('CLI-003 Read the global options', () => {
   it('CLI-003/S7 An unknown option', async () => {
     const out = await onFixture('lint', '--bogus');
     expect(out.stderr).toBe(`unknown option --bogus\n\n${USAGE}`);
+    expectRefused(out);
+  });
+
+  it('CLI-003/S7 An unknown option: next refuses --dry-run before starting a stage', async () => {
+    const fx = gitFixture('cli-003-next-dry-run');
+    const worktrees = fx.git('worktree', 'list', '--porcelain').stdout;
+
+    const out = await fx.spec('', 'next', 'TASK-101', '--dry-run');
+
+    expect(existsSync(join(fx.repo, '.git/spec/stages/TASK-101.json')), 'next recorded a stage start').toBe(false);
+    expect(fx.git('worktree', 'list', '--porcelain').stdout).toBe(worktrees);
+    expect(fx.git('status', '--porcelain', '--untracked-files=all', '--', 'tickets').stdout).toBe('');
+    expect(out.stderr).toBe(`unknown option --dry-run\n\n${USAGE}`);
+    expectRefused(out);
+  });
+
+  it('CLI-003/S7 An unknown option: ticket new accepts --dry-run but lint refuses it', async () => {
+    const fx = gitFixture('cli-003-dry-run-scope');
+    const input = JSON.stringify({ type: 'task', title: 'Tidy the export', touches: ['CNV-003'], body: 'Tidy it.' });
+
+    const preview = await fx.spec(input, 'ticket', 'new', '--dry-run');
+    expect(preview.code, preview.stderr).toBe(0);
+    expect(preview.stdout).toMatch(/^TASK-104 would be created \(dry run; nothing saved\)/);
+    expect(existsSync(join(fx.repo, 'tickets/TASK-104.md'))).toBe(false);
+
+    const out = await fx.spec('', 'lint', '--dry-run');
+    expect(out.stderr).toBe(`unknown option --dry-run\n\n${USAGE}`);
     expectRefused(out);
   });
 

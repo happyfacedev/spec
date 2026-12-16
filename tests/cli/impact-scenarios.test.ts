@@ -63,6 +63,84 @@ async function impactOf(fx: Fx, id: string): Promise<{ mustChange: Item[]; rever
 const ring = (items: Item[]) => Object.fromEntries(items.map((i) => [i.id, i.scenarios]));
 const item = (items: Item[], id: string) => items.find((i) => i.id === id);
 
+const ALPHA_CONTRACTS = 'spec/modules/alpha/contracts.md';
+const BET_001 = 'spec/modules/beta/features/BET-001-order-a-widget.md';
+const WIDGET_CARD = 'spec/ui/UI-001-widget-card.md';
+const ids = (items: Item[]) => items.map((i) => i.id);
+const routes = (items: Item[]) => items.map(({ id, via }) => ({ id, via }));
+
+describe('GRF-008: Reach of a change to a contract or member', () => {
+  it('GRF-008/S6 An invariant that applies to it re-verifies, with the scenarios that show it', async () => {
+    const r = await impactOf(copyOf(), 'providers.ProviderConfig');
+    expect(item(r.reverify, 'INV-001')).toEqual({
+      id: 'INV-001', via: ['INV-001 applies to providers.ProviderConfig.enabled'],
+      scenarios: ['CNV-001/S2', 'PRV-002/S4', 'SET-001/S2'],
+    });
+  }, 60_000);
+
+  it('GRF-008/S7 A type reaches every contract typed by it', async () => {
+    const r = await impactOf(copyOf(), 'conversation.DeliveryMeta');
+    expect(routes(r.mustChange)).toEqual(['CNV-002', 'PRV-002'].map((id) => ({
+      id, via: ['writes conversation.Message.meta (uses conversation.DeliveryMeta)'],
+    })));
+    expect(routes(r.reverify)).toEqual([{ id: 'CNV-003', via: ['reads conversation.Message (whole) (uses conversation.DeliveryMeta)'] }]);
+  }, 60_000);
+
+  it('GRF-008/S8 A type reached through a whole contract', async () => {
+    const fx = copyOf((dir) => {
+      patch(dir, ALPHA_CONTRACTS, "The widget's size. Type: number", "The widget's size. Type: alpha.Size");
+      const file = join(dir, ALPHA_CONTRACTS);
+      writeFileSync(file, readFileSync(file, 'utf8') + '\n\n### alpha.Size\nKind: type · Status: active\nSize of a widget. Type: number\n');
+    }, LINT_BASE);
+    const r = await impactOf(fx, 'alpha.Size');
+    expect(routes(r.mustChange)).toEqual([{ id: 'ALP-001', via: ['writes alpha.Widget (whole) (uses alpha.Size)'] }]);
+    expect(routes(r.reverify)).toEqual([{ id: 'BET-001', via: ['reads alpha.Widget.size (uses alpha.Size)'] }]);
+  }, 60_000);
+
+  it("GRF-008/S9 An operation's provider must change, its callers re-verify", async () => {
+    const fx = copyOf((dir) => {
+      const file = join(dir, ALPHA_CONTRACTS);
+      writeFileSync(file, readFileSync(file, 'utf8') + '\n\n### alpha.MakeWidget\nKind: operation · Status: active\nMakes a widget.\nOutput: null\n');
+      patch(dir, ALP_001, 'writes: [alpha.Widget]', 'writes: [alpha.Widget]\nprovides: [alpha.MakeWidget]');
+      patch(dir, ALP_001, 'When the user makes a widget of size 2', 'When the user invokes alpha.MakeWidget');
+      patch(dir, BET_001, 'When the user orders it', 'When the user calls alpha.MakeWidget while ordering it');
+    }, LINT_BASE);
+    const r = await impactOf(fx, 'alpha.MakeWidget');
+    expect(ids(r.mustChange)).toEqual(['ALP-001']);
+    expect(ids(r.reverify)).toEqual(['BET-001']);
+  }, 60_000);
+
+  it('GRF-008/S10 An observer re-verifies', async () => {
+    const fx = copyOf((dir) => {
+      patch(dir, BET_001, 'writes: [beta.Order.total]', 'writes: [beta.Order.total]\nobserves: [alpha.Widget.size, alpha.WidgetMade]');
+    }, LINT_BASE);
+    const r = await impactOf(fx, 'alpha.Widget.size');
+    expect(r.reverify).toEqual([{ id: 'BET-001', via: ['observes alpha.Widget.size'], scenarios: ['BET-001/S1'] }]);
+  }, 60_000);
+
+  it('GRF-008/S11 A screen that shows it re-verifies, with no scenarios', async () => {
+    const fx = copyOf((dir) => {
+      patch(dir, WIDGET_CARD, 'status: active', 'status: active\nshows: [alpha.Widget.size]');
+    }, LINT_BASE);
+    const r = await impactOf(fx, 'alpha.Widget.size');
+    expect(r.reverify).toContainEqual({ id: 'UI-001', via: ['UI-001 shows alpha.Widget.size'], scenarios: [] });
+  }, 60_000);
+
+  it('GRF-008/S12 A deprecated feature is still reached', async () => {
+    const fx = copyOf((dir) => {
+      patch(dir, BET_001, 'status: active', 'status: deprecated');
+    }, LINT_BASE);
+    expect(ids((await impactOf(fx, 'alpha.Widget.size')).reverify)).toEqual(['BET-001']);
+  }, 60_000);
+
+  it('GRF-008/S13 A removed feature is not reached', async () => {
+    const fx = copyOf((dir) => {
+      patch(dir, BET_001, 'status: active', 'status: removed');
+    }, LINT_BASE);
+    expect(ids((await impactOf(fx, 'alpha.Widget.size')).reverify)).not.toContain('BET-001');
+  }, 60_000);
+});
+
 describe('GRF-010: Reach of a change to an invariant, decision or screen', () => {
   it('GRF-010/S1 An invariant reaches the scenarios that cite it', async () => {
     const r = await impactOf(copyOf(), 'INV-001');

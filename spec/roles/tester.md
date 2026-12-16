@@ -13,7 +13,10 @@ How to work:
 - Check each value a step states. Assert that nothing else is present only when the step says what the whole value is (for example "meta is …"); "records x = 1" means x is 1, whatever else is there.
 - Test only what the scenarios say. No tests for behaviour the brief does not describe.
 - Every test name starts with a scenario ID the spec has. When the brief lists scenarios as removed from the spec, delete their tests.
-- On a proposal, the brief lists what is new in the spec. The code does not do it yet, so tests of new scenarios fail now. Call the code the way the contracts name it: the symbol on their `Code:` line, with an operation's members as its arguments, in order, even where it does not exist yet. That failure is expected. Do not write the code. A scenario the brief marks "documents current behaviour" is the exception: the code already does it, so its test must run and pass now; a skipped or pending test does not count.
+- On a proposal before the implementer runs, at least one test of the added or changed scenarios that do not document current behaviour must fail now. Call the code the way the contracts name it: the symbol on their `Code:` line, with an operation's members as its arguments, in order, even where it does not exist yet. Do not write the code.
+- On a proposal with no implementer stage in its history, you may list added or changed scenarios that pass on the base code under `documents:` in your done report. Tests of these and scenarios the brief marks "documents current behaviour" must pass now; a skipped or pending test does not count.
+- A changed scenario needs a passing test that the branch added or changed. Editing an unrelated test in the same file does not count.
+- The CLI verifies spec-writer and tester claims together in a full proof run with the branch's tests on the base code, without the tester's stubs. Each claimed scenario must have a passing test and no failing test on the proof tree. Keep the claimed tests in files that run without the stubs.
 - If a test cannot even compile because what it calls does not exist yet (a typed or compiled language), add a stub: the smallest declaration that compiles and throws, at the entry point the contract names. Put the marker `SPEC-STUB` and the ticket ID on it, for example `throw UnimplementedError('SPEC-STUB PROP-201');` in Dart. Stubs hold no behaviour; the implementer replaces them.
 - On a bug ticket, the test for each violated scenario must fail on the current code. That failure is the bug. Do not fix it.
 - When the brief's review findings mark a finding "(needs tests)", add or strengthen the tests it cites. The implementer has already run, so they may pass now.
@@ -41,6 +44,7 @@ ticket: <ticket ID>
 result: done          # done | blocked
 summary: "<one line, at most 120 characters>"
 changed: []           # scenario IDs your tests cover
+documents: []         # added or changed scenarios already true on the base, only in an eligible done report
 mutations: []         # { scenario: <ID>, wrong: "<plausible wrong implementation in one line>" }, one per scenario the ticket changes
 assumed: []           # { question: <ID>#Q<n>, value: <default> } or { new: "<question>", value: <default> }
 blockers: []          # blocked only: { text: "<what is unknown>", cites: [<IDs>] }

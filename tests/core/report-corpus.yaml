@@ -216,6 +216,89 @@
       - { cites: [PRV-001/S3], text: "Follow-up: this unusual DTD case does not block approval.", class: C9, spec: true }
     ```
   expect: ["a finding marked spec: true needs verdict changes"]
+  allows_extra_problems: true
+
+- name: PIP-004/S18 Gap words inside other words are not gaps
+  ticket: TASK-101
+  stage: reviewer
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-101
+    result: done
+    summary: "The retry does nothing wrong; dismissing the idea was right, and TODOs stay out of scope"
+    verdict: approve
+    ```
+  expect: []
+
+- name: PIP-004/S18 Whole gap words are refused (does not)
+  ticket: TASK-101
+  stage: reviewer
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-101
+    result: done
+    summary: "The retry does not hold"
+    verdict: approve
+    ```
+  expect: ["an approval names a gap; give changes, or reword if it is not one"]
+
+- name: PIP-004/S18 Whole gap words are refused (missing)
+  ticket: TASK-101
+  stage: reviewer
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-101
+    result: done
+    summary: "Nothing is missing."
+    verdict: approve
+    ```
+  expect: ["an approval names a gap; give changes, or reword if it is not one"]
+
+- name: PIP-004/S18 Whole gap words are refused (not implemented)
+  ticket: TASK-101
+  stage: reviewer
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-101
+    result: done
+    summary: "Not implemented."
+    verdict: approve
+    ```
+  expect: ["an approval names a gap; give changes, or reword if it is not one"]
+
+- name: PIP-004/S29 A padded Follow-up finding is not checked for gap words
+  ticket: TASK-101
+  stage: reviewer
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-101
+    result: done
+    summary: Clean refactor, every checklist item holds
+    verdict: approve
+    findings:
+      - { cites: [PRV-001/S3], text: "  Follow-up: the retry path is missing a test", class: C9 }
+    ```
+  expect: []
+
+- name: PIP-004/S29 Follow-up inside a finding does not exempt it
+  ticket: TASK-101
+  stage: reviewer
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-101
+    result: done
+    summary: Clean refactor, every checklist item holds
+    verdict: approve
+    findings:
+      - { cites: [PRV-001/S3], text: "Note: Follow-up: the retry path is missing a test", class: C9 }
+    ```
+  expect: ["an approval names a gap; give changes, or reword if it is not one"]
 
 - name: implementer applies the ticket's preference and reports it
   ticket: PROP-202
@@ -405,6 +488,62 @@
     blockers: [{ text: needs a field, cites: [conversation.Message.meta] }]
     ```
   expect: []
+
+- name: PIP-004/S32 A blocked reviewer leaves no changed file
+  ticket: TASK-102
+  stage: reviewer
+  paths: [src/conversation/message.ts]
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-102
+    result: blocked
+    summary: stuck
+    blockers: [{ text: needs a ruling, cites: [TASK-102] }]
+    ```
+  expect: ["the reviewer edits no files; revert src/conversation/message.ts"]
+
+- name: PIP-004/S32 A blocked reviewer may leave its ticket file changed
+  ticket: TASK-102
+  stage: reviewer
+  paths: [tickets/TASK-102.md]
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-102
+    result: blocked
+    summary: stuck
+    blockers: [{ text: needs a ruling, cites: [TASK-102] }]
+    ```
+  expect: []
+
+- name: PIP-004/S32 A blocked reviewer with a clean tree is accepted
+  ticket: TASK-102
+  stage: reviewer
+  paths: []
+  message: |
+    ```report
+    role: reviewer
+    ticket: TASK-102
+    result: blocked
+    summary: stuck
+    blockers: [{ text: needs a ruling, cites: [TASK-102] }]
+    ```
+  expect: []
+
+- name: PIP-004/S32 A blocked spec-review is refused the same way
+  ticket: PROP-201
+  stage: spec-review
+  paths: [src/conversation/message.ts]
+  message: |
+    ```report
+    role: spec-review
+    ticket: PROP-201
+    result: blocked
+    summary: stuck
+    blockers: [{ text: needs a ruling, cites: [PROP-201] }]
+    ```
+  expect: ["the spec-review edits no files; revert src/conversation/message.ts"]
 
 - name: PIP-004/S9 Done lists no blockers
   ticket: TASK-101
@@ -607,7 +746,7 @@
       - { scenario: PRV-001/S4, wrong: "streams from the first enabled provider, not the active one" }
       - { scenario: SET-001/S4, wrong: "enables gemini without saving its key" }
     ```
-  expect: [no test covers SET-001/S4]
+  expect: ['no test covers SET-001/S4; name it "SET-001/S4 <scenario title>"']
 
 - name: implementer on a proposal edits the tester's test
   ticket: PROP-201
@@ -952,3 +1091,29 @@
       - { scenario: CNV-001/S3, wrong: "copies the oldest message instead of the chosen one" }
     ```
   expect: []
+
+- name: PIP-006/S13 A hunk that removes a line needs the marker even if it adds only blank lines
+  ticket: PROP-205
+  stage: tester
+  paths: [tests/CNV-001.test.ts, src/app.ts]
+  new_scenarios: [CNV-001/S3]
+  code_changes:
+    - path: src/app.ts
+      hunks:
+        - removed: ["const a = 1;"]
+          added: [""]
+  tests:
+    - { name: CNV-001/S1 a, status: passed }
+    - { name: CNV-001/S2 a, status: passed }
+    - { name: CNV-001/S3 Copy a message, status: failed }
+  message: |
+    ```report
+    role: tester
+    ticket: PROP-205
+    result: done
+    summary: x
+    mutations:
+      - { scenario: CNV-001/S3, wrong: "copies the oldest message instead of the chosen one" }
+    ```
+  expect: ["src/app.ts changes code without the SPEC-STUB marker"]
+  allows_extra_problems: true

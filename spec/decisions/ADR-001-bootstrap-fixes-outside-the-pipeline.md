@@ -4,6 +4,8 @@ title: Fix the checks that block spec's own pipeline by hand, outside a ticket
 status: accepted
 ---
 ## Decision
+Historical note: X139 retired `spec dispatch`, `spec orchestrate` and the compiled agents described by this workflow.
+
 A fix to a check that stops spec's own pipeline from running is made by hand on the base branch, not through a ticket: a bootstrap change. The first one fixes six problems found in the first pilot on this repository, which ran PROP-008:
 
 - `check-report` counts a `SPEC-STUB` marker only where the ticket's branch added it (PIP-006).

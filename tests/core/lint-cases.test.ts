@@ -28,6 +28,7 @@ const PENDING: Partial<Record<string, string>> = {
   L035: 'CLI level: tests/cli/lint-base.test.ts',
   L036: 'CLI level: tests/cli/lint-scenarios.test.ts',
   L037: 'CLI level: tests/cli/lint-unreadable-scenarios.test.ts',
+  L039: 'CLI level: tests/cli/ticket-storage.test.ts',
 };
 
 const CaseFile = z.strictObject({
@@ -66,11 +67,24 @@ describe('lint cases', () => {
       });
       continue;
     }
-    it(`${rule} ${RULES[rule]}`, async () => {
+    it(rule === 'L002' ? 'LNT-006/S1 A feature file not named after its ID' : rule === 'L006' ? 'LNT-010/S1 Sections out of order; LNT-010/S2 empty section that may say None' : `${rule} ${RULES[rule]}`, async () => {
       expect(existsSync(join(dir, 'case.json')), `missing lint case for ${rule}`).toBe(true);
       const { findings } = loadCase(dir);
       expect(findings.some((f) => f.rule === rule), `no ${rule} finding`).toBe(true);
       await expect(toJson(findings)).toMatchFileSnapshot(join(dir, 'expected.json'));
     });
   }
+
+  it('LNT-010/S2 An empty section that may say None', () => {
+    const { findings } = loadCase(join(DIR, 'L006'));
+    expect(findings).toContainEqual({
+      rule: 'L006',
+      severity: 'error',
+      file: 'modules/alpha/features/ALP-001-make-a-widget.md',
+      line: 25,
+      id: 'ALP-001',
+      message: 'section "## Out of scope" is empty',
+      fix: 'write None under it',
+    });
+  });
 });

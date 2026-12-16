@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { PATTERNS, classifyId, isFeatureId } from './ids';
 import { isRecordedCost, isRecordedModel } from './transcript';
 import { isProjectRelativeGlob } from './glob';
+import { stageCommandSlots } from './stage-command';
 
 export const ID_FORMAT = 'id-format:';
 
@@ -24,7 +25,8 @@ export const questionId = idOf('question', (s) => PATTERNS.question.test(s));
 export const retiredNumber = idOf('retired scenario or rule number (S<n> or R<n>)', (s) => PATTERNS.retired.test(s));
 
 /** The spec format this CLI reads and writes. A spec names its format in config.json `formatVersion`. */
-export const FORMAT_VERSION = 2;
+export const TICKET_EVENTS_FORMAT = 3;
+export const FORMAT_VERSION = TICKET_EVENTS_FORMAT;
 
 const UNIT_KINDS = new Set(['feature', 'scenario', 'rule', 'contract', 'field', 'invariant', 'decision', 'screen']);
 /** Any spec unit a ticket or question may point at. */
@@ -118,7 +120,8 @@ export type Question = z.infer<typeof QuestionSchema>;
  * its cites may name a ticket, which the ticket check limits to the question's own (TKT-001/R6).
  */
 const ticketQuestionRef = idOf('ticket question (<ticket>#Q<n>)', (s) => /^[^#\s]+#Q\d+$/.test(s) && PATTERNS.ticket.test(s.slice(0, s.indexOf('#'))));
-export const TicketQuestionSchema = z.looseObject({ ...questionShape, cites: list(z.union([unitId, ticketId, ticketQuestionRef])) });
+export const ticketQuestionCite = z.union([unitId, ticketId, ticketQuestionRef]);
+export const TicketQuestionSchema = z.looseObject({ ...questionShape, cites: list(ticketQuestionCite) });
 
 /**
  * A unit drafted from evidence (code, docs) and not yet confirmed by a person, with where it came
@@ -132,7 +135,7 @@ const draftFields = {
 export const FeatureFrontmatter = z.strictObject({
   ...draftFields,
   id: featureId,
-  title: z.string().min(1).max(80),
+  title: z.string().min(1),
   module: moduleId,
   status,
   superseded_by: nullable(featureId),
@@ -149,6 +152,7 @@ export const FeatureFrontmatter = z.strictObject({
   ui: list(screenId),
   /** Scenario and rule numbers this feature removed: never used again, so tests and tickets stay unambiguous. */
   retired: list(retiredNumber),
+  moved: z.record(retiredNumber, z.string()).optional(),
   questions: list(QuestionSchema),
 });
 export type FeatureFrontmatter = z.infer<typeof FeatureFrontmatter>;
@@ -170,7 +174,7 @@ export type ModuleFrontmatter = z.infer<typeof ModuleFrontmatter>;
 export const DecisionFrontmatter = z.strictObject({
   ...draftFields,
   id: decisionId,
-  title: z.string().min(1).max(80),
+  title: z.string().min(1),
   status: z.enum(['accepted', 'superseded']),
   /** Marks emergency bypass records, which history verification treats as one-use evidence. */
   kind: z.literal('bypass').optional(),
@@ -180,6 +184,10 @@ export const DecisionFrontmatter = z.strictObject({
     .transform((v) => (v == null ? [] : typeof v === 'string' ? [v] : v)),
   superseded_by: nullable(decisionId),
   questions: list(QuestionSchema),
+}).superRefine(({ kind, title }, ctx) => {
+  if ((kind === 'bypass' ? Array.from(title).length : title.length) > 80) {
+    ctx.addIssue({ code: 'too_big', origin: 'string', maximum: 80, inclusive: true, path: ['title'] });
+  }
 });
 export type DecisionFrontmatter = z.infer<typeof DecisionFrontmatter>;
 
@@ -219,6 +227,10 @@ export const HistoryEntry = z.looseObject({
   /** "reopened" is added by `spec ticket answer --back`: that role's stage runs again. */
   result: z.enum(['done', 'blocked', 'reopened']),
   summary: z.string(),
+  /** Merge reopenings only: unresolved and new named failures from the gate (WSP-010/R2). */
+  mergeFailures: z.array(z.string()).optional(),
+  /** Stats ignores malformed values without discarding the historical record. */
+  flakyTests: z.unknown().optional(),
   /** Reviewer and spec-review stages only: the verdict decides whether the ticket loops back. */
   verdict: nullable(z.enum(['approve', 'changes'])),
   /** Reviewer and spec-review stages only: what the review found, kept whole for the stages that follow. */
@@ -333,6 +345,10 @@ export const TicketFrontmatter = z.looseObject({
   status: z.enum(['open', 'in_progress', 'blocked', 'done', 'absorbed']),
   /** Absorbed tickets only: the ticket they were combined into (TKT-001/R12). */
   absorbed_into: ticketId.optional(),
+  /** Absorbed tickets only: the committed decision or commit that resolved them (TKT-013/R7). */
+  resolved_by: z.string().refine((value) => PATTERNS.decision.test(value) || PATTERNS.objectId.test(value), {
+    error: 'resolved_by must be a decision ID or a complete Git object ID',
+  }).optional(),
   stage: nullable(z.enum(ROLES)),
   touches: list(unitId),
   violates: list(scenarioId),
@@ -361,6 +377,29 @@ const HISTORY_KEYS = new Set(Object.keys(HistoryEntry.shape));
 const FINDING_KEYS = new Set(['cites', 'text', 'spec', 'tests', 'class']);
 const ASSUMED_KEYS = new Set(['question', 'new', 'value']);
 const BLOCKER_KEYS = new Set(['text', 'cites', 'external', 'tests']);
+const NESTED_HISTORY_KEYS = new Map([
+  ['findings', FINDING_KEYS], ['assumed', ASSUMED_KEYS], ['blockers', BLOCKER_KEYS],
+]);
+
+/** Unknown keys in one JSON stage record, written relative to the record. */
+export function unknownEventKeys(entry: Record<string, unknown>): string[] {
+  const unknown: string[] = [];
+  for (const [key, value] of Object.entries(entry)) {
+    if (!HISTORY_KEYS.has(key)) unknown.push(key);
+    else {
+      const known = NESTED_HISTORY_KEYS.get(key);
+      if (!known || !Array.isArray(value)) continue;
+      for (const [i, record] of (value as unknown[]).entries()) {
+        if (record === null || typeof record !== 'object' || Array.isArray(record)) continue;
+        for (const field of Object.keys(record)) {
+          if (!known.has(field)) unknown.push(`${key}[${i}].${field}`);
+        }
+      }
+    }
+  }
+  return unknown;
+}
+
 
 /** A key this spec does not know: its path as `lineOf` takes it, and as the warning writes it. */
 export interface UnknownKey {
@@ -376,7 +415,7 @@ export function unknownTicketKeys(contents: unknown): UnknownKey[] {
   const out: UnknownKey[] = [];
   // Ticket keys are strings (TKT-001/R11): a ticket with another kind is refused before this runs.
   const keyOf = (pair: { key: unknown }): string => String(isScalar(pair.key) ? pair.key.value : pair.key);
-  const records = (node: unknown, path: (string | number)[], text: string, known: Set<string>, nested: Record<string, Set<string>> = {}): void => {
+  const records = (node: unknown, path: (string | number)[], text: string, known: Set<string>, nested: ReadonlyMap<string, Set<string>> = new Map()): void => {
     if (!isSeq(node)) return;
     node.items.forEach((rec, i) => {
       if (!isMap(rec)) return;
@@ -385,7 +424,10 @@ export function unknownTicketKeys(contents: unknown): UnknownKey[] {
         const at = [...path, i, k];
         const atText = `${text}[${i}].${k}`;
         if (!known.has(k)) out.push({ path: at, text: atText });
-        else if (nested[k]) records(pair.value, at, atText, nested[k]);
+        else {
+          const keys = nested.get(k);
+          if (keys) records(pair.value, at, atText, keys);
+        }
       }
     });
   };
@@ -394,12 +436,17 @@ export function unknownTicketKeys(contents: unknown): UnknownKey[] {
     const k = keyOf(pair);
     if (!TICKET_KEYS.has(k)) out.push({ path: [k], text: k });
     else if (k === 'questions') records(pair.value, [k], k, QUESTION_KEYS);
-    else if (k === 'history') records(pair.value, [k], k, HISTORY_KEYS, { findings: FINDING_KEYS, assumed: ASSUMED_KEYS, blockers: BLOCKER_KEYS });
+    else if (k === 'history') records(pair.value, [k], k, HISTORY_KEYS, NESTED_HISTORY_KEYS);
   }
   return out;
 }
 
 const TICKET_PREFIX: Record<TicketType, string> = { proposal: 'PROP', bug: 'BUG', task: 'TASK' };
+
+export const BUG_NEEDS_VIOLATES = {
+  message: 'a bug must name the scenario it violates; without one the behaviour is unspecified',
+  fix: 'add the violated scenario IDs to violates, or turn the ticket into a proposal',
+};
 
 /**
  * The type's required fields. Shared by L020 and the gate. Each problem is a message plus its fix.
@@ -410,10 +457,7 @@ export function ticketTypeProblems(t: TicketFrontmatter): { message: string; fix
     out.push({ message: `a ${t.type} ticket must have a ${TICKET_PREFIX[t.type]}- ID`, fix: `rename the ticket or set type to match ${t.id}` });
   }
   if (t.type === 'bug' && t.violates.length === 0) {
-    out.push({
-      message: 'a bug must name the scenario it violates; without one the behaviour is unspecified',
-      fix: 'add the violated scenario IDs to violates, or turn the ticket into a proposal',
-    });
+    out.push(BUG_NEEDS_VIOLATES);
   }
   if (t.type !== 'bug' && t.touches.length === 0) {
     out.push({ message: `a ${t.type} must touch at least one unit`, fix: 'add the units it changes to touches' });
@@ -430,6 +474,11 @@ export function ticketTypeProblems(t: TicketFrontmatter): { message: string; fix
 /** A glob naming project files: non-empty, POSIX, relative, with no `.` or `..` segment. */
 const ProjectGlob = z.string().refine(isProjectRelativeGlob, { error: 'must be a non-empty project-relative POSIX glob without "." or ".." path segments' });
 
+const testTimeout = z.number({ error: 'expected a whole number of seconds from 60 to 7200' })
+  .refine((value) => Number.isInteger(value) && value >= 60 && value <= 7200, {
+    error: 'expected a whole number of seconds from 60 to 7200',
+  });
+
 export const ConfigSchema = z.strictObject({
   /** The spec format the files are written in; lint (L001) compares it with FORMAT_VERSION. */
   formatVersion: z.number().int().positive().optional(),
@@ -443,7 +492,7 @@ export const ConfigSchema = z.strictObject({
    */
   tickets: z
     .union([
-      z.strictObject({ adapter: z.literal('files'), dir: z.string().min(1) }),
+      z.strictObject({ adapter: z.literal('files'), dir: z.string().min(1), archiveOnMerge: z.boolean().optional() }),
       z.strictObject({ adapter: z.literal('command'), command: z.string().min(1) }),
     ])
     .default({ adapter: 'files', dir: 'tickets' }),
@@ -465,6 +514,8 @@ export const ConfigSchema = z.strictObject({
   maxParallel: z.number().int().positive().optional(),
   /** The most runs of the test command allowed at once across a repository's checkouts. */
   maxTestRuns: z.number().int().positive().optional(),
+  /** Whether a confirmed rerun pass can clear a gate failure. Omitted means enabled. */
+  flakyRerun: z.boolean().optional(),
   /** Accepted for compatibility with old dispatch configs, but ignored since X139. */
   models: z.strictObject({ small: z.string().min(1), large: z.string().min(1), threshold: z.number().int().nonnegative() }).optional(),
   /** Models selected by harness and stage role for session-driven delegation. */
@@ -479,8 +530,21 @@ export const ConfigSchema = z.strictObject({
   /** First base-branch commit checked by `spec verify-history`; omitted means all history. */
   enforceSince: z.string().min(1).optional(),
   testCommand: z.string().min(1),
-  /** Shell commands check-report runs when a tester or implementer stage reports done. */
-  checkCommands: z.array(z.string().min(1)).optional(),
+  /** Seconds per invocation; defaults to 600. Merge uses its base config and falls back to testTimeout. */
+  testTimeout: testTimeout.optional(),
+  mergeTestTimeout: testTimeout.optional(),
+  stageTestCommand: z.string().refine((s) => stageCommandSlots(s) !== null, { error: 'must have {report}; use only {report}, {base} and {files} as whole unquoted shell words' }).optional(),
+  checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
+  /** Strings run for testers and implementers; explicit all-stage checks apply to every role. */
+  checkCommands: z.array(z.union([
+    z.string().min(1),
+    z.strictObject({ command: z.string().min(1), stages: z.literal('all') }),
+  ], {
+    // Preserve the string diagnostic for values that cannot be the object form.
+    error: (issue) => issue.input === null || typeof issue.input !== 'object' || Array.isArray(issue.input)
+      ? issue.errors[0]?.[0]?.message : undefined,
+  })).optional(),
+  specGlobs: z.array(ProjectGlob).default([]),
   codeGlobs: z.array(z.string()).default([]),
   testGlobs: z.array(z.string()).default([]),
   protectedGlobs: z.array(z.string()).default([]),

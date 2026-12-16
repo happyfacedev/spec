@@ -3,12 +3,13 @@
 // radius reaches what the other works on, or both change the same unit. Touching the same
 // feature, and so the same files, is fine: merging resolves that.
 import { type Dependencies, gateTicket } from './gate';
-import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } from './ids';
+import { classifyId, compareIds, compareStrings, idsInText, parseContractRef, refsMatch } from './ids';
 import { computeImpact } from './impact';
+import { allocationScope } from './spec-additions';
 import type { Feature, Spec, Ticket, TicketSet } from './model';
-import { nextStage } from './pipeline';
+import { changesFiles, compareStarts, missingStartEvidence, nextStage } from './pipeline';
 import type { Role } from './schemas';
-import { isContractRef, ticketScope } from './scope';
+import { isContractRef, owningFeature, ticketScope } from './scope';
 import type { UnitIndex } from './units';
 
 interface Footprint {
@@ -19,12 +20,29 @@ interface Footprint {
   readonly units: readonly string[];
   /** Proposals only: everything their change reaches beyond themselves, with how. */
   readonly radius: ReadonlyMap<string, string>;
+  /** Numbered units edited in each feature when a proposal's committed diff is readable. */
+  readonly numbered: ReadonlyMap<string, ReadonlySet<string>> | null;
+  readonly added: ReadonlySet<string> | undefined;
+  readonly radiusNumbered: ReadonlyMap<string, ReadonlySet<string> | null>;
+  readonly edits: ReadonlySet<string>;
+  readonly featureEdits: ReadonlySet<string>;
+  readonly unitTexts: ReadonlyMap<string, string> | null;
+  /** Existing contracts or members that also reach new uses in another branch's numbered edits. */
+  readonly editedRefs: readonly string[];
+}
+
+export interface RecordedScope {
+  readonly units: readonly string[];
+  readonly added: ReadonlySet<string>;
+  readonly texts: ReadonlyMap<string, string>;
+  readonly numbered: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly memberOnlyContracts?: ReadonlySet<string>;
 }
 
 /** Units that other features see: a change to one reaches whatever uses it. */
 const SHARED = new Set(['contract', 'field', 'invariant', 'decision', 'screen']);
 
-export function footprint(spec: Spec, index: UnitIndex, ticket: Ticket): Footprint {
+export function footprint(spec: Spec, index: UnitIndex, ticket: Ticket, recorded?: RecordedScope | null): Footprint {
   // R9: until a proposal's spec-writer stage is recorded, its footprint is what it touches and
   // violates, with no widening through the contracts its features read or write; `changed` joins
   // once that stage is recorded.
@@ -32,19 +50,100 @@ export function footprint(spec: Spec, index: UnitIndex, ticket: Ticket): Footpri
   const scope = ticketScope(unspecced ? { ...ticket.data, changed: [] } : ticket.data);
   const features = new Set(scope.features);
   const radius = new Map<string, string>();
+  const declaredNumbers = new Map<string, Set<string>>();
+  if (ticket.data.type !== 'proposal') {
+    for (const id of [...ticket.data.touches, ...ticket.data.violates]) {
+      const kind = classifyId(id);
+      if (kind === 'scenario' || kind === 'rule') {
+        const feature = id.split('/')[0] ?? '';
+        if (!declaredNumbers.has(feature)) declaredNumbers.set(feature, new Set());
+        declaredNumbers.get(feature)?.add(id);
+      }
+    }
+  }
+  const numbered = recorded ? new Map<string, ReadonlySet<string>>([
+    ...ticket.data.changed.filter((id) => classifyId(id) === 'feature' && ![...ticket.data.touches, ...ticket.data.violates]
+      .some((declared) => owningFeature(declared) === id)).map((id) => [id, new Set<string>()] as const),
+    ...recorded.numbered,
+  ]) : ticket.data.type === 'proposal' ? null : declaredNumbers;
+  if (recorded && numbered) {
+    for (const id of recorded.numbered.keys()) features.add(id);
+    for (const id of features) {
+      const declared = [...ticket.data.touches, ...ticket.data.violates].filter((unit) => owningFeature(unit) === id && unit !== id);
+      if (declared.length > 0) numbered.set(id, new Set([...(numbered.get(id) ?? []), ...declared]));
+    }
+  }
+  const radiusNumbered = new Map<string, Set<string> | null>();
+  const editedRefs: string[] = [];
+  const units = recorded
+    ? [...new Set([
+      ...recorded.units,
+      ...ticket.data.touches.filter(isContractRef).map((ref) => {
+        const entity = parseContractRef(ref).entity;
+        return recorded.units.some((u) => isContractRef(u) && parseContractRef(u).entity === entity) ? null : entity;
+      }).filter((u): u is string => u !== null),
+      ...ticket.data.violates.filter(isContractRef).map((ref) => {
+        const entity = parseContractRef(ref).entity;
+        return recorded.units.some((u) => isContractRef(u) && parseContractRef(u).entity === entity) ? null : entity;
+      }).filter((u): u is string => u !== null),
+      ...ticket.data.touches.filter((u) => !isContractRef(u) && classifyId(u) !== 'feature'),
+      ...ticket.data.violates.filter((u) => !isContractRef(u) && classifyId(u) !== 'feature'),
+    ])]
+    : [...scope.units];
+  const featureEdits = new Set(recorded === null && ticket.data.type === 'proposal' && !unspecced
+    ? features : (recorded?.units ?? []).filter((u) => classifyId(u) === 'feature'));
+  for (const id of featureEdits) features.add(id);
+  // Without a readable proposal diff, member scope from either declarations or changed is whole-contract.
+  const workUnits = recorded && ticket.data.type === 'proposal'
+    ? units
+    : [...new Set(units.map((u) => classifyId(u) === 'field' ? parseContractRef(u).entity : u))];
   // Bugs and tasks do not change what the spec says, so they reach nothing another ticket reads.
   // A proposal reaches other features only through the shared units it changes: features connect
   // through contracts, so a change inside a feature stops at its contracts (impact.ts, D7). Its
   // reach includes its own features that produce what it changes: another ticket working on one
   // of them builds on the shape that is changing.
   if (ticket.data.type === 'proposal') {
-    for (const u of scope.units) {
-      if (!SHARED.has(classifyId(u) ?? '')) continue;
-      const impact = computeImpact(spec, index, u, null);
-      for (const item of [...impact.mustChange, ...impact.reverify]) if (!radius.has(item.id)) radius.set(item.id, `${item.via[0] ?? ''} ← ${u}`);
+    for (const u of workUnits) {
+      const kind = classifyId(u);
+      if (!SHARED.has(kind ?? '')) continue;
+      const addition = recorded?.added.has(u) === true;
+      if (addition && (kind === 'invariant' || kind === 'decision')) continue;
+      const addedMember = kind === 'field' && addition;
+      const contract = kind === 'field' || kind === 'contract';
+      if (contract && !addedMember && (recorded ? recorded.units.includes(u) : !unspecced)) editedRefs.push(u);
+      const impactRef = addedMember ? parseContractRef(u).entity : u;
+      const impact = computeImpact(spec, index, impactRef, null);
+      const wholeUsers = addedMember ? new Set(index.links.filter((link) => link.to === impactRef)
+        .map((link) => owningFeature(link.from) ?? link.from)) : null;
+      for (const item of [...impact.mustChange, ...impact.reverify]) {
+        if (wholeUsers && !wholeUsers.has(item.id)) continue;
+        const target = index.byId.get(item.id);
+        const feature = target?.type === 'feature' ? target : undefined;
+        if (!radius.has(item.id)) radius.set(item.id, `${item.via[0] ?? ''} ← ${u}`);
+        if (!feature) continue;
+        const prior = radiusNumbered.get(item.id);
+        if (!contract) {
+          radiusNumbered.set(item.id, null);
+          continue;
+        }
+        if (prior === null) continue;
+        const reached = prior ?? new Set<string>();
+        const citesRef = (id: string) => addedMember ? id === impactRef : same(u, id);
+        const mentions = (text: string) => idsInText(text).some(citesRef);
+        const matchingScenarios = feature.scenarios.filter((scenario) => scenario.cites.some((cite) => citesRef(cite.id))
+          || scenario.steps.some((step) => mentions(step.text)));
+        for (const scenario of matchingScenarios.length > 0 ? matchingScenarios : feature.scenarios) {
+          reached.add(scenario.id);
+          for (const cite of scenario.cites) if (classifyId(cite.id) === 'rule') reached.add(cite.id);
+        }
+        for (const rule of feature.rules) {
+          if (rule.cites.some((cite) => citesRef(cite.id)) || mentions(rule.text)) reached.add(rule.id);
+        }
+        radiusNumbered.set(item.id, reached);
+      }
     }
   }
-  return { ticket, features, units: scope.units.filter((u) => classifyId(u) !== 'feature'), radius };
+  return { ticket, features, units: workUnits.filter((u) => classifyId(u) !== 'feature'), radius, numbered, added: recorded?.added, radiusNumbered, edits: new Set(recorded?.units ?? (!unspecced && ticket.data.type === 'proposal' ? workUnits.filter(isContractRef) : [])), featureEdits, unitTexts: recorded?.texts ?? null, editedRefs };
 }
 
 /** The contract refs a feature reads or writes. */
@@ -67,18 +166,43 @@ function widelyUsed(spec: Spec, ref: string): boolean {
 
 const same = (a: string, b: string): boolean => (isContractRef(a) && isContractRef(b) ? refsMatch(a, b) : a === b);
 
+const independent = (a: Footprint, b: Footprint, id: string): boolean =>
+  allocationScope(id) !== null && a.added?.has(id) === true && b.added?.has(id) === true;
+
+function matchWork(a: Footprint, b: Footprint, u: string, v: string): boolean {
+  return same(u, v) && (u !== v || !independent(a, b, u))
+    && (SHARED.has(classifyId(u) ?? '') || a.edits.has(u) || b.edits.has(v));
+}
+
+function proposalConflict(a: Footprint, b: Footprint): string | null {
+  if (a.ticket.data.type !== 'proposal' || b.ticket.data.type !== 'proposal') return null;
+  const direct = a.units.flatMap((u) => b.units.filter((v) => matchWork(a, b, u, v)).map((v) => ({ u, v })))
+    .sort((x, y) => Number(parseContractRef(x.u).field === null) - Number(parseContractRef(y.u).field === null))[0];
+  if (direct) {
+    const ref = parseContractRef(direct.u).field !== null ? direct.u : direct.v;
+    if (!a.edits.has(direct.u) && !b.edits.has(direct.v)) return `both name ${ref}`;
+    return `both change ${ref}`;
+  }
+  for (const feature of a.features) {
+    if (!b.features.has(feature) || independent(a, b, feature)) continue;
+    if (a.featureEdits.has(feature) || b.featureEdits.has(feature)) return `both change ${feature}`;
+    const ae = a.numbered?.get(feature);
+    const be = b.numbered?.get(feature);
+    if (!ae || !be) continue;
+    const edited = [...ae].find((id) => be.has(id) && !independent(a, b, id) && (a.edits.has(id) || b.edits.has(id)));
+    if (edited !== undefined) return `both change ${edited}`;
+  }
+  return null;
+}
+
 /** Why `a` and `b` must not run at the same time, or null when they may. */
 export function conflict(a: Footprint, b: Footprint): string | null {
   const ad = a.ticket.data;
   const bd = b.ticket.data;
   if (ad.depends_on.includes(b.ticket.id)) return `${a.ticket.id} depends on ${b.ticket.id}`;
   if (bd.depends_on.includes(a.ticket.id)) return `${b.ticket.id} depends on ${a.ticket.id}`;
-  // Scenario and rule numbers are allocated per feature: two proposals adding to one feature would
-  // both take the next number (X127). Bugs and tasks add none, so they share features freely.
-  if (ad.type === 'proposal' && bd.type === 'proposal') {
-    const shared = [...a.features].find((f) => b.features.has(f));
-    if (shared) return `both add to ${shared}, so their new scenario and rule numbers would collide`;
-  }
+  const proposal = proposalConflict(a, b);
+  if (proposal !== null) return proposal;
   for (const [x, y] of [
     [a, b],
     [b, a],
@@ -86,15 +210,119 @@ export function conflict(a: Footprint, b: Footprint): string | null {
     if (x.ticket.data.type !== 'proposal') continue;
     const reaches = (unit: string, via: string) => `${y.ticket.id} works on ${unit}, which ${x.ticket.id} reaches (${via})`;
     for (const f of y.features) {
+      if (x.featureEdits.has(f) && !independent(x, y, f)) return reaches(f, `${f} was edited as a whole feature`);
       const via = x.radius.get(f);
-      if (via !== undefined) return reaches(f, via);
+      const reached = x.radiusNumbered.get(f);
+      const otherEdits = y.numbered?.get(f);
+      if (via !== undefined && (!reached?.size || otherEdits === undefined || [...otherEdits].some((id) => reached.has(id)))) {
+        return reaches(f, via);
+      }
+      // A branch can introduce the feature's first use of an edited member.
+      for (const id of otherEdits ?? []) {
+        const kind = classifyId(id);
+        if ((kind !== 'scenario' && kind !== 'rule') || x.editedRefs.length === 0) continue;
+        const cites = idsInText(y.unitTexts?.get(id) ?? '');
+        const ref = x.editedRefs.find((ref) => cites.some((cite) => same(ref, cite)));
+        if (ref !== undefined) return reaches(f, `${id} reads ${ref}`);
+      }
     }
     for (const u of y.units) {
-      for (const [r, via] of x.radius) if (same(r, u)) return reaches(u, via);
-      if (x.units.some((v) => same(u, v))) return `both change ${u}`;
+      for (const [r, via] of x.radius) if (same(r, u) && (r !== u || !independent(x, y, u))) return reaches(u, via);
+      const direct = x.units.find((v) => matchWork(x, y, v, u));
+      if (direct !== undefined) {
+        const ref = parseContractRef(direct).field !== null ? direct : parseContractRef(u).field !== null ? u : direct;
+        return x.edits.has(direct) || y.edits.has(u) ? `both change ${ref}` : `both name ${ref}`;
+      }
     }
   }
   return null;
+}
+
+type StartOf = (ticket: Ticket) => number | null;
+type StageOverlap = { kind: 'writer' | 'review' | 'evidence'; reason: string };
+
+function dependencyCheck(tickets: readonly Ticket[]): (from: Ticket, target: string) => boolean {
+  const byId = new Map(tickets.map((t) => [t.id, t]));
+  return (from, target) => {
+    const seen = new Set<string>();
+    const pending = [...from.data.depends_on];
+    for (const id of pending) {
+      if (id === target) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      pending.push(...(byId.get(id)?.data.depends_on ?? []));
+    }
+    return false;
+  };
+}
+
+/** Live overlaps shared by start and plan admission. */
+export function stageOverlaps(
+  tickets: readonly Ticket[], startOf: StartOf, print: (ticket: Ticket) => Footprint,
+) {
+  const contenders = tickets.filter((t) => t.data.status === 'in_progress');
+  return (ticket: Ticket, role: Role): ReadonlyMap<string, StageOverlap> => {
+    const waits = new Map<string, StageOverlap>();
+    if (!changesFiles(role)) return waits;
+    let mine: Footprint | undefined;
+    for (const other of contenders) {
+      if (other.id === ticket.id) continue;
+      mine ??= print(ticket);
+      const reason = conflict(mine, print(other));
+      if (reason === null) continue;
+      const myStart = startOf(ticket);
+      const theirStart = startOf(other);
+      if (myStart === null || theirStart === null) {
+        waits.set(other.id, { kind: 'evidence', reason: missingStartEvidence(theirStart === null ? other.id : ticket.id) });
+        continue;
+      }
+      const order = compareStarts(theirStart, other.id, myStart, ticket.id);
+      if (changesFiles(other.data.stage)) waits.set(other.id, { kind: 'writer', reason });
+      else if (order < 0) waits.set(other.id, { kind: 'review', reason });
+    }
+    return waits;
+  };
+}
+
+/** Missing evidence overrides an overlap wait; otherwise admission names the first blocker. */
+export function admissionOverlap(waits: ReadonlyMap<string, StageOverlap>) {
+  return [...waits].find(([, wait]) => wait.kind === 'evidence') ?? waits.entries().next().value;
+}
+
+/** PIP-027/R1: merge order uses the same footprints as stage admission, but all unmerged work. */
+export function mergeOrder(
+  spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies,
+  ticket: Ticket, startOf: StartOf, scopeFor?: (ticket: Ticket) => RecordedScope | null,
+): MergeOrder {
+  return mergeOrderByFootprint(
+    [...set.tickets, ...(set.unreadableTiming ?? [])], deps.unmerged, ticket, startOf,
+    (t) => footprint(spec, index, t, scopeFor?.(t)),
+  );
+}
+
+type MergeOrder = { after: readonly string[] } | { error: string };
+
+function mergeOrderByFootprint(
+  tickets: readonly Ticket[], unmerged: ReadonlySet<string>, ticket: Ticket,
+  startOf: StartOf, print: (ticket: Ticket) => Footprint,
+): MergeOrder {
+  if (!unmerged.has(ticket.id)) return { after: [] };
+  const mine = print(ticket);
+  const dependsOn = dependencyCheck(tickets);
+  const predecessors: { id: string; started: number }[] = [];
+  for (const other of tickets) {
+    if (other.id === ticket.id || !unmerged.has(other.id) || other.data.status === 'absorbed') continue;
+    const theirs = print(other);
+    if (conflict(mine, theirs) === null || dependsOn(other, ticket.id)) continue;
+    const started = startOf(other);
+    if (started === Number.POSITIVE_INFINITY) continue; // No stage of this ticket has started.
+    const myStart = startOf(ticket);
+    if (started === null || myStart === null) return { error: missingStartEvidence(started === null ? other.id : ticket.id) };
+    if (!dependsOn(ticket, other.id) && compareStarts(started, other.id, myStart, ticket.id) >= 0) continue;
+    predecessors.push({ id: other.id, started });
+  }
+  predecessors.sort((a, b) => compareStarts(a.started, a.id, b.started, b.id));
+  return { after: predecessors.map(({ id }) => id) };
 }
 
 export interface PlanEntry {
@@ -103,8 +331,8 @@ export interface PlanEntry {
   readonly title: string;
   /** Running: the stage in progress. Otherwise the next stage. */
   readonly stage: Role | null;
-  /** 1 is now: running, or free to start. Each later wave starts once the earlier ones land. */
-  readonly wave: number;
+  /** 1 is now; null is a wait with no start wave yet. */
+  readonly wave: number | null;
   /** The tickets it waits for, each with the reason. */
   readonly after: readonly { readonly id: string; readonly reason: string }[];
 }
@@ -204,29 +432,67 @@ function groupTogether(spec: Spec, index: UnitIndex, tickets: readonly Ticket[],
 }
 
 /**
- * `only`: the tickets to plan, in the order asked (default: every ticket not done, by ID).
- * Running tickets are always in the plan, since they hold their place in the first wave.
+ * `only`: the tickets to plan, in the order asked (default: all tickets, by ID).
+ * Running tickets are always shown; done tickets appear when held by merge order or missing evidence.
  */
-export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies, only: readonly string[] | null = null): Plan {
+export function buildPlan(
+  spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies,
+  only: readonly string[] | null = null, startOf: StartOf = () => null,
+  scopeFor?: (ticket: Ticket) => RecordedScope | null,
+): Plan {
   const byId = new Map(set.tickets.map((t) => [t.id, t]));
   const blocked: { id: string; reason: string }[] = [];
-  const asked = only ?? set.tickets.filter((t) => t.data.status !== 'done' && t.data.status !== 'absorbed').map((t) => t.id);
-  for (const id of asked) if (!byId.has(id)) blocked.push({ id, reason: `${id} is not a ticket` });
+  const asked = only ?? set.tickets.map((t) => t.id);
+  const mergeWaits = new Map<string, readonly string[]>();
+  const mergeTickets = [...set.tickets, ...(set.unreadableTiming ?? [])];
+  const recordedScopes = new Map<Ticket, RecordedScope | null>();
+  const recorded = (t: Ticket) => {
+    const existing = recordedScopes.get(t);
+    if (existing !== undefined) return existing;
+    const scope = scopeFor?.(t) ?? null;
+    recordedScopes.set(t, scope);
+    return scope;
+  };
+  const footprints = new Map<Ticket, Footprint>();
+  const print = (t: Ticket): Footprint => {
+    const existing = footprints.get(t);
+    if (existing) return existing;
+    const made = footprint(spec, index, t, recorded(t));
+    footprints.set(t, made);
+    return made;
+  };
+  const gateFor = (t: Ticket) => gateTicket(spec, index, t.id, t, set.findings.filter((f) => f.file === t.file), deps, (other) => recorded(other)?.memberOnlyContracts);
+  for (const id of asked) {
+    const t = byId.get(id);
+    if (!t) blocked.push({ id, reason: `${id} is not a ticket` });
+    if (t?.data.status !== 'done') continue;
+    const order = mergeOrderByFootprint(mergeTickets, deps.unmerged, t, startOf, print);
+    if ('error' in order) blocked.push({ id, reason: order.error });
+    else if (order.after.length > 0) mergeWaits.set(id, order.after);
+  }
 
-  const running = set.tickets.filter((t) => t.data.status === 'in_progress');
+  const running = mergeTickets.filter((t) => t.data.status === 'in_progress');
+  const overlaps = stageOverlaps(mergeTickets, startOf, print);
+  const liveWaits = new Map<string, ReadonlyMap<string, StageOverlap>>();
   const candidates: Ticket[] = [];
   const stageOf = new Map<string, Role | null>();
   for (const id of asked) {
     const t = byId.get(id);
     if (!t || t.data.status === 'done' || t.data.status === 'absorbed' || t.data.status === 'in_progress') continue;
-    const gate = gateTicket(spec, index, t.id, t, set.findings.filter((f) => f.file === t.file), deps);
+    const gate = gateFor(t);
     const human = gate.blockers.find((b) => b.kind !== 'dependency');
     const next = nextStage(t.data.type, t.data.history, t.data.questions, t.data.lane);
     if (human) blocked.push({ id, reason: `${human.kind} ${human.id}: ${human.text}` });
     else if ('blocked' in next) blocked.push({ id, reason: next.blocked });
     else if ('stage' in next) {
-      candidates.push(t);
-      stageOf.set(t.id, next.stage);
+      const waits = overlaps(t, next.stage);
+      const hold = admissionOverlap(waits)?.[1];
+      if (gate.ready && hold?.kind === 'evidence') blocked.push({ id, reason: hold.reason });
+      else {
+        liveWaits.set(id, waits);
+        candidates.push(t);
+        stageOf.set(id, next.stage);
+      }
     }
   }
 
@@ -239,9 +505,10 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
   // Order: running first, then explicit dependencies before their dependents, then tickets in
   // flight, then as asked.
   const order: Ticket[] = [...running];
-  const pending = [...held, ...candidates.filter(inFlight), ...candidates.filter((t) => !inFlight(t))];
+  const heldMerges = set.tickets.filter((t) => mergeWaits.has(t.id));
+  const pending = [...held, ...candidates.filter(inFlight), ...heldMerges, ...candidates.filter((t) => !inFlight(t))];
   while (pending.length > 0) {
-    const i = pending.findIndex((t) => t.data.depends_on.every((d) => !pending.some((p) => p.id === d)));
+    const i = pending.findIndex((t) => (mergeWaits.get(t.id) ?? t.data.depends_on).every((d) => !pending.some((p) => p.id === d)));
     // A dependency cycle: lint reports it; the plan keeps the asked order.
     const [t] = pending.splice(i < 0 ? 0 : i, 1);
     if (t) order.push(t);
@@ -250,8 +517,16 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
   // First fit, in priority order: each ticket takes the earliest wave in which nothing it conflicts
   // with runs, and comes after every ticket it explicitly depends on. Independent work starts at
   // once; when two tickets conflict, the one asked first (or with the lower ID) goes first.
-  const prints = new Map(order.map((t) => [t.id, footprint(spec, index, t)]));
-  const wave = new Map<string, number>();
+  const waitFor = (t: Ticket, other: Ticket): string | null => {
+    if (t.data.depends_on.includes(other.id) && !deps.landed.has(other.id)) return `${t.id} depends on ${other.id}`;
+    if (other.data.status === 'done' || !changesFiles(stageOf.get(t.id) ?? t.data.stage)) return null;
+    if (other.data.status === 'in_progress') {
+      const wait = liveWaits.get(t.id)?.get(other.id);
+      return wait?.kind === 'writer' || wait?.kind === 'review' ? wait.reason : null;
+    }
+    return other.data.depends_on.includes(t.id) ? null : conflict(print(t), print(other));
+  };
+  const wave = new Map<string, number | null>();
   const outside = new Map<string, { id: string; reason: string }[]>();
   const blockedIds = new Set(blocked.map((b) => b.id));
   /** Tickets that wait for a person through a dependency (R7). */
@@ -261,28 +536,34 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
       wave.set(t.id, 1);
       continue;
     }
-    const me = prints.get(t.id);
-    if (!me) continue;
+    const predecessors = mergeWaits.get(t.id);
+    if (predecessors) {
+      // A held merge occupies a later wave but is never a stage candidate.
+      const listed = predecessors.map((id) => wave.get(id) ?? 1).filter(Number.isFinite);
+      wave.set(t.id, Math.max(2, ...listed.map((w) => w + 1)));
+      outside.set(t.id, predecessors.map((id) => ({ id, reason: `merge after ${id}` })));
+      continue;
+    }
     let min = 1;
     const ext: { id: string; reason: string }[] = [];
+    const indefinite: { id: string; reason: string }[] = [];
     for (const dep of t.data.depends_on) {
+      if (deps.landed.has(dep)) continue;
       const placed = wave.get(dep);
-      if (placed !== undefined) {
+      const st = byId.get(dep)?.data.status;
+      if (blockedIds.has(dep) || (placed === undefined && st === 'blocked')) {
+        // An in-flight ticket can hold a wave for overlaps even though its dependencies still wait.
+        blocked.push({ id: t.id, reason: `waits for ${dep}, which needs a person` });
+        viaDependency.add(t.id);
+        min = Number.POSITIVE_INFINITY;
+      } else if (placed === null) {
+        indefinite.push({ id: dep, reason: `${t.id} depends on ${dep}` });
+      } else if (placed !== undefined) {
         if (!Number.isFinite(placed)) {
-          // R7: the dependency waits for a person, so this ticket does too, and so are its dependents.
           blocked.push({ id: t.id, reason: `waits for ${dep}, which waits for a person` });
           viaDependency.add(t.id);
         }
         min = Math.max(min, placed + 1);
-        continue;
-      }
-      // A dependency outside this plan: landed, done but not merged, blocked, or not asked for.
-      if (deps.landed.has(dep)) continue;
-      const st = byId.get(dep)?.data.status;
-      if (blockedIds.has(dep) || st === 'blocked') {
-        blocked.push({ id: t.id, reason: `waits for ${dep}, which needs a person` });
-        viaDependency.add(t.id);
-        min = Number.POSITIVE_INFINITY;
       } else if (st !== undefined) {
         ext.push({ id: dep, reason: st === 'done' ? `${dep} is done; merge ticket/${dep} first` : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})` });
         min = Math.max(min, 2);
@@ -291,9 +572,12 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
     const mine: { id: string; reason: string }[] = [];
     for (const other of order) {
       if (other.id === t.id || !wave.has(other.id)) continue;
-      const them = prints.get(other.id);
-      const why = them ? conflict(me, them) : null;
-      if (why !== null) mine.push({ id: other.id, reason: why });
+      const why = waitFor(t, other);
+      if (why !== null) {
+        const wait = { id: other.id, reason: why };
+        mine.push(wait);
+        if (liveWaits.get(t.id)?.get(other.id)?.kind === 'review' || (wave.get(other.id) === null && inFlight(other))) indefinite.push(wait);
+      }
     }
     // R8: a ticket with no recorded stage takes a wave later than a conflicting ticket in flight, even
     // when a running ticket or a dependency holds that one back from wave 1; a dependency of the one in
@@ -302,7 +586,7 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
       for (const c of mine) {
         const other = byId.get(c.id);
         const placed = wave.get(c.id);
-        if (!other || placed === undefined || !Number.isFinite(placed) || !inFlight(other) || other.data.depends_on.includes(t.id)) continue;
+        if (!other || placed == null || !Number.isFinite(placed) || !inFlight(other) || other.data.depends_on.includes(t.id)) continue;
         min = Math.max(min, placed + 1);
       }
     }
@@ -314,20 +598,23 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
       blocked.push({ id: t.id, reason: `waits for ${stuck.id}, which waits for a person` });
       w = Number.POSITIVE_INFINITY;
     }
-    wave.set(t.id, w);
-    outside.set(t.id, ext);
+    wave.set(t.id, Number.isFinite(w) && indefinite.length > 0 ? null : w);
+    outside.set(t.id, [...new Map([...ext, ...indefinite].map((item) => [item.id, item])).values()]);
   }
   // Each ticket waits for what it conflicts with in an earlier wave, whichever was placed first.
   const after = new Map<string, { id: string; reason: string }[]>();
   for (const t of order) {
-    const w = wave.get(t.id) ?? 1;
-    const earlier = order.filter((o) => o.id !== t.id && (wave.get(o.id) ?? 1) < w).flatMap((o) => {
-      const a = prints.get(t.id);
-      const b = prints.get(o.id);
-      const why = a && b ? conflict(a, b) : null;
+    const ext = outside.get(t.id) ?? [];
+    if (mergeWaits.has(t.id)) {
+      after.set(t.id, ext);
+      continue;
+    }
+    const w = wave.get(t.id) ?? Number.POSITIVE_INFINITY;
+    const earlier = order.filter((o) => o.id !== t.id && (wave.get(o.id) ?? Number.POSITIVE_INFINITY) < w).flatMap((o) => {
+      const why = waitFor(t, o);
       return why === null ? [] : [{ id: o.id, reason: why }];
     });
-    after.set(t.id, [...(outside.get(t.id) ?? []), ...earlier]);
+    after.set(t.id, [...ext, ...earlier.filter((item) => !ext.some((e) => e.id === item.id))]);
   }
 
   const entry = (t: Ticket): PlanEntry => ({
@@ -335,18 +622,19 @@ export function buildPlan(spec: Spec, index: UnitIndex, set: TicketSet, deps: De
     type: t.data.type,
     title: t.data.title,
     stage: t.data.status === 'in_progress' ? t.data.stage : (stageOf.get(t.id) ?? null),
-    wave: wave.get(t.id) ?? 1,
+    wave: wave.get(t.id) === null ? null : (wave.get(t.id) ?? 1),
     after: after.get(t.id) ?? [],
   });
-  const finite = (t: Ticket) => Number.isFinite(wave.get(t.id) ?? 1);
-  const byWave = (a: PlanEntry, b: PlanEntry) => a.wave - b.wave || compareIds(a.id, b.id);
-  const waiting = candidates.filter(finite);
-  const together = groupTogether(spec, index, waiting.filter((t) => t.data.status === 'open' && t.data.history.length === 0), prints);
+  const byWave = (a: PlanEntry, b: PlanEntry) =>
+    (a.wave ?? Number.POSITIVE_INFINITY) - (b.wave ?? Number.POSITIVE_INFINITY) || compareIds(a.id, b.id);
+  const waiting = candidates.filter((t) => wave.get(t.id) !== Number.POSITIVE_INFINITY);
+  const unstarted = waiting.filter((t) => t.data.status === 'open' && t.data.history.length === 0);
+  const together = groupTogether(spec, index, unstarted, new Map(unstarted.map((t) => [t.id, print(t)])));
   return {
     spec: spec.version,
     running: running.map(entry).sort(byWave),
-    now: candidates.filter((t) => finite(t) && (wave.get(t.id) ?? 1) === 1).map(entry).sort(byWave),
-    later: candidates.filter((t) => finite(t) && (wave.get(t.id) ?? 1) > 1).map(entry).sort(byWave),
+    now: waiting.filter((t) => wave.get(t.id) === 1).map(entry).sort(byWave),
+    later: [...waiting.filter((t) => wave.get(t.id) !== 1), ...heldMerges].map(entry).sort(byWave),
     blocked: [...new Map(blocked.reverse().map((b) => [b.id, b])).values()].sort((a, b) => compareIds(a.id, b.id)),
     together,
   };
@@ -360,7 +648,8 @@ export function renderPlan(p: Plan): string {
   out.push(`## Later (${p.later.length})`);
   if (p.later.length === 0) out.push('None');
   for (const e of p.later) {
-    out.push(line(e, `wave ${e.wave}, next ${e.stage ?? '?'}`));
+    const when = e.wave === null ? 'waiting' : `wave ${e.wave}`;
+    out.push(line(e, e.stage === null ? when : `${when}, next ${e.stage}`));
     for (const a of e.after) out.push(`  after ${a.id}: ${a.reason}`);
   }
   out.push('', `## Could run together (${p.together.length})`);

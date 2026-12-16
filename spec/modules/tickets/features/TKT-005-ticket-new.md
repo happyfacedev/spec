@@ -208,13 +208,25 @@ Given the store holds the open task "TASK-103" and "tickets/TASK-104.md", whose 
 When the developer runs `spec ticket new --dry-run ticket.json` through tickets.TicketNew for a task that touches "CNV-003"
 Then cli.CommandResult.stdout starts "TASK-105 would be created (dry run; nothing saved)" (R1)
 
+### S28: A bug without violated scenarios is not filed
+Given otherwise valid bug input with tickets.NewTicket.violates empty or omitted
+When the developer runs `spec ticket new` through tickets.TicketNew with that input on stdin or from a file, with or without `--dry-run`
+Then the command fails with tickets.InvalidTicket, exit code 1, and cli.CommandResult.stderr is the blocker text of TKT-001/S2 (R6)
+And unlike the gate blocker in S8, this refusal saves no ticket in either store, writes no ticket file and makes no commit (R4, R6)
+
+### S29: A bug without violated scenarios reports its other input problems too
+Given bug input with tickets.NewTicket.violates empty and no body key, otherwise valid
+When the developer runs `spec ticket new` through tickets.TicketNew with that input
+Then it fails with tickets.InvalidTicket and exits 1 without saving anything (R6)
+And cli.CommandResult.stderr has exactly two lines, in either order: the blocker text of TKT-001/S2 and "body: Invalid input: expected string, received undefined" (R6)
+
 ## Rules
 - R1: A new ID is the type's prefix (PROP, BUG or TASK), a dash, and one more than the highest number of that type, written with at least three digits. With the files store, the highest number counts every ticket in the store, absorbed ones included, every `.md` file under the ticket folder named `<prefix>-<n>.md`, and every ticket whose live copy is on a ticket branch or in another worktree (WSP-004), whether or not that file or copy parses, so the ID picked is never taken here nor when that branch merges. With the command store, it counts the tickets of the list the command read first; no later list changes the ID
 - R2: The new ticket is open, with no stage, nothing changed and no history; lists of IDs are on one line, questions are a block numbered from Q1, each unanswered and raised by no role; the body is the input's body, trimmed, with one newline after it
 - R3: In a git repository, a ticket saved as a file is committed alone, with the subject "<ID>: new <type>, <title>"
-- R4: The ticket is saved whatever the gate says; the gate tells the person what to fix, and the command still exits 0
+- R4: Once the input passes R6, the ticket is saved whatever the gate says; the gate tells the person what to fix, and the command still exits 0
 - R5: `--dry-run` picks the ID and gates the ticket, and saves and commits nothing
-- R6: Input that does not make a valid ticket (a missing or unknown key, a malformed ID, an empty title or body, a title over 120 characters) is refused with each problem, and nothing is saved
+- R6: Input that does not make a valid ticket (a missing or unknown key, a malformed ID, an empty title or body, a title over 120 characters) is refused with each problem, and nothing is saved. A bug with an empty or omitted violates list is also refused before any write, even on a dry run, with the gate's own blocker text (TKT-001/S2, TKT-001/R2). In this case stderr prints every problem on its own line, including that blocker text, without a shared prefix
 - R7: A title of 1 to 120 characters is written on one line, never folded onto a second line, so the file is valid and the ticket is created
 - R8: With the files store in a git repository, tickets are filed only on format.Config.baseBranch: on any other branch, a ticket's branch included, nothing is written, and the refusal names the tree to run it in. A dry run is not refused
 - R9: When git refuses to stage or commit the new file, the file is removed and unstaged, and nothing is saved

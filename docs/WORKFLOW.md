@@ -11,7 +11,7 @@ The happyface marketplace (happyfacedev/happyface-plugins) lists spec as `spec@h
 /plugin install spec@happyface
 ```
 
-A project whose `.claude/settings.json` registers the happyface marketplace (init and upgrade add it to `extraKnownMarketplaces`) offers it once you trust the project; then `claude plugin install spec@happyface --scope project` installs spec for that project. Claude Code leaves auto-update off for this marketplace: turn on auto-update once under /plugin > Marketplaces > happyface, or ask an admin to set `autoUpdate` in managed settings. The plugin has no version, so each push is a new version.
+A project whose `.claude/settings.json` registers the happyface marketplace (init and upgrade add it to `extraKnownMarketplaces`) offers it once you trust the project; then `claude plugin install spec@happyface --scope project` installs spec for that project. Claude Code leaves auto-update off for this marketplace: turn on auto-update once under /plugin > Marketplaces > happyface, or ask an admin to set `autoUpdate` in managed settings. The plugin has no version, so each push is a new version. These private repositories need stored git credentials: run `gh auth login` and then `gh auth setup-git`.
 
 Then ask Claude to set up spec in the project. The plugin provides the skills and hooks. In Claude Code, setup reads `~/.claude/plugins/installed_plugins.json`, keeps `spec@happyface` entries scoped to the user or whose `projectPath` resolves to this repository (or `spec@spec` entries when no `spec@happyface` entry is eligible), chooses the eligible entry with the latest `lastUpdated` (falling back to `installedAt`), and runs `"<installPath>/scripts/spec" init . --name <slug> --stack <stack>` in the current repository. This is the same registry selection used by `spec upgrade`. On Astro without a Claude Code plugin install, ask for the spec CLI path. Init and upgrade install common-directory Git hooks without replacing existing hooks, and add the workflow rules to `CLAUDE.md` and `AGENTS.md`. If setup writes governed files on an existing Git branch, init reports that the first setup commit needs an explicit `spec bypass "initial spec setup"`; it never pre-opens a bypass.
 
@@ -37,6 +37,9 @@ to `generated.globs`; a conflict takes the ticket branch's copy. Add `generated.
 older `generatedGlobs` key still works, read as `generated.globs` without a command, and lint warns
 L036 about it. Upgrade the pinned CLI before adding either key: older pinned versions reject unknown
 config keys. Do not list hand-written files or paths containing `.` or `..` segments.
+When a stage changes code, its report check runs `generated.command` before the test and check
+commands. If generated files are stale, the check restores the previous copies and gives the exact
+rebuild command. Run it in the stage worktree before submitting the report again.
 
 ## The spec, in one minute
 
@@ -169,9 +172,9 @@ complete adapter to copy.
   accepted but lint warns that the session now drives stages with `spec next`.
 - `spec lint --base <ref>` (and `--ci`, against the configured base branch) compares the spec with the spec at the base and at the merge base of HEAD and the base (L035). An ID that your branch and the base each added after they parted, with different meanings, is an error: give yours a new ID. So is a unit your branch dropped without listing its number in `retired:` or keeping a tombstone. A `--base` git cannot resolve exits 2; `--ci` outside git, or without the base branch, compares nothing.
 - The before-edit hook denies governed edits on the base branch, including an unborn project base and the interval after init before its setup commit. Use `/spec:feature`, `/spec:change` or `/spec:bug` to make a ticket; work in that ticket's worktree. The guard covers `codeGlobs`, `testGlobs`, `protectedGlobs`, the spec root and the tickets directory. It identifies nested projects from common-directory spec hook/bypass state, a resolvable `enforceSince`, or a working config under a project path the parent already tracks; a copied child whose parent tracks no project files remains unrelated. On a check failure it denies a governed edit and asks for spec to be fixed or the person asked about a bypass. It does not parse shell writes (including filesystem writes allowed by Claude Code `acceptEdits`); installed commit/merge hooks and `spec verify-history` are the guard.
-- Init and upgrade install `pre-commit`, `pre-merge-commit` and `commit-msg` using Git's resolved hooksPath. A base-branch commit touching governed paths needs a purpose-bound, short-lived spec-owned marker or an active bypass with its ADR staged in the commit. Spec-owned commits use `<git-common>/spec/commit-token` (0600, under 60 seconds); they do not use an environment marker. These markers and person-only settings are not security boundaries; CI history verification and review are the enforcement. Ticket-branch commits are allowed.
-- A bypass records a `kind: bypass` ADR: a person can open one at a terminal; an agent needs `--approved-by-person` only after the person approved in-session. `enforce.bypass: "person"` refuses agent requests. Bypasses cannot be opened from a ticket worktree, and their ADR must be staged with governed base changes; they last one commit or one hour. Inspect with `spec bypass --status`, cancel with `spec bypass --cancel`.
-- `spec verify-history [--since <ref>] [--base <ref>]` checks first-parent base commits since `enforceSince`, validating ticket files/status and every governed second-parent side commit. Governed merge changes must match `git merge-tree` except generated paths; all enforcement, reviewer and added-line diff readers disable rename/copy detection so a rename out of governed globs still checks its old path. Git before 2.38 uses a conservative parent-tree fallback. A valid one-use bypass ADR added in the merge commit can authorize hand resolutions or extra content. Bypass trailers require an ADR added in the same commit and not cited earlier. Pull hooks validate only incoming history, so older offenders do not block an otherwise valid pull; `spec verify-history` still reports them. Squash, rebase and fast-forward delivery of ticket branches is refused: use `spec merge`. Without `--base`, spec resolves the configured base, `origin/<base>`, then HEAD; shallow clones need full history. Set `enforce.edits`, `enforce.commits` or `enforce.history` to `false` to disable that layer.
+- Init and upgrade install `pre-commit`, `pre-merge-commit` and `commit-msg` using Git's resolved hooksPath. A base-branch commit touching governed paths needs a purpose-bound, short-lived spec-owned marker or an active bypass whose audit record is staged with the commit. Spec-owned commits use `<git-common>/spec/commit-token` (0600, under 60 seconds); they do not use an environment marker. These markers and person-only settings are not security boundaries; CI history verification and review are the enforcement. Ticket-branch commits are allowed.
+- A bypass authorizes one governed base commit. a person can open one at a terminal; an agent needs `--approved-by-person` only after the person approved in-session. `enforce.bypass: "person"` refuses agent requests. Bypasses cannot be opened from a ticket worktree, and they last one commit or one hour. The hooks append and stage a record in `.spec/bypasses.jsonl` with the governed change and add the matching commit trailer. Inspect with `spec bypass --status`, cancel with `spec bypass --cancel`.
+- `spec verify-history [--since <ref>] [--base <ref>]` checks first-parent base commits since `enforceSince`, validating ticket files/status and every governed second-parent side commit. Governed merge changes must match `git merge-tree` except generated paths; all enforcement, reviewer and added-line diff readers disable rename/copy detection so a rename out of governed globs still checks its old path. Git before 2.38 uses a conservative parent-tree fallback. A valid one-use bypass record added in the merge commit can authorize hand resolutions or extra content. Its recorded parent and changed paths must match that commit. History verification also accepts historical bypass ADRs added in their original commits. Pull hooks validate only incoming history, so older offenders do not block an otherwise valid pull; `spec verify-history` still reports them. Squash, rebase and fast-forward delivery of ticket branches is refused: use `spec merge`. Without `--base`, spec resolves the configured base, `origin/<base>`, then HEAD; shallow clones need full history. Set `enforce.edits`, `enforce.commits` or `enforce.history` to `false` to disable that layer.
 - `spec show <ID>` prints a unit with what uses it. `spec find <words>` searches.
 - In Claude Code, `/spec:brief` loads the project brief through the plugin skill: with no arguments the
   module map and queue; with an ID, that unit; with a role and an ID, the role's brief; with the
@@ -179,6 +182,42 @@ complete adapter to copy.
 - `spec impact <contract>` before changing a contract: field-level references keep the reach
   narrow.
 - A behaviour no scenario describes is not a bug: write a proposal for it.
+
+## Executable checks
+
+In this repository, every done stage and the merge gate run the model intent guard and the
+explorer. Stage checks compare against the ticket's merge base. The merge gate uses the base
+commit it is about to update. To run locally:
+
+```sh
+npm run models
+npm run models -- --guard "$(git merge-base HEAD main)"
+npm run models -- --diff <base-ref> [<head-ref>]
+```
+
+The spec-writer owns `models/**/*.invariants.ts`, the known gaps and the approval files.
+Spec review receives those patches with the prose spec. The tester owns the rest of `models/`
+as test code. Keep the ordinary run under 60 seconds. Stage order explores breadth-first to
+depth 5, runs pinned traces, and uses 96 fixed seeds to depth 32. The gate requires every
+witness and fails on unexpected invariant violations. The model still recognizes the
+listed F3 merge recovery. [Mutation coverage](../models/MUTATION.md) records the last
+measurement and `--mutation` reruns it separately.
+
+Establish the model baseline before enabling the guard on tickets from that base. Existing
+gap entries count as additions on a base that predates the models.
+
+The guard reads the base and the current working tree, including new files. It prints, next to each
+removal, invariant predicate edit or new known gap, the approving ADR or `approval required` with the
+change digest. A person approves the exact change by accepting an ADR in `spec/decisions/` whose body
+lists the digest on a line of its own (`approves: <64-hex>`); the spec-writer cites it from
+`models/approvals.json` (`{ "change": "<digest>", "decision": "ADR-NNN" }`). The ADR is spec-owned, so
+the spec review reads it with the change; no key or signature is involved.
+[Approval format](../models/APPROVALS.md).
+
+The behaviour diff runs the stage-order explorer and replays its samples against both
+committed revisions, then shows the shortest examples where the next stage, status,
+refusal or lane differs. The second revision defaults to HEAD.
+[Example before and after the test-first fix](../models/DIFF-EXAMPLE.md).
 
 ## CI
 

@@ -9,7 +9,7 @@ observes: [lint.Finding.file]
 retired: [S6, S7, S8, S10, S11, R4, R6]
 ---
 ## Intent
-A unit is current, still served but not for new use, or removed. Removing never deletes: a removed scenario or rule leaves its number in its feature's retired list, and every other removed unit stays as a tombstone, so no ID is ever reused and old tests, tickets and history keep pointing at what they meant.
+A unit is current, still served but not for new use, or removed. Removing never deletes: a removed scenario or rule's number remains in its feature's retired list. A moved scenario or rule's number is retired in the same way, and its old ID is also a tombstone pointing to its new ID through `moved:`. Every other removed unit stays as a tombstone, so no ID is ever reused and old tests, tickets and history keep pointing at what they meant.
 
 ## Behaviour
 ### S1: A feature's status is its frontmatter status
@@ -45,11 +45,16 @@ Given "INV-002" has the line "Status: removed · Superseded by: INV-003"
 When `spec build` writes "_generated/graph.json"
 Then its "edges" hold a format.Link from "INV-002" to "INV-003" of kind "superseded_by" (R5)
 
+### S12: A moved scenario keeps its old ID as a tombstone
+Given active feature "FMT-006" has frontmatter "retired: [S3]" and "moved: {S3: FMT-016/S1}"
+When `spec build` writes "_generated/graph.json"
+Then format.Unit.status of "FMT-006/S3" is "removed", its source feature's `moved:` entry names "FMT-016/S1", and the edges hold a format.Link from "FMT-006/S3" to "FMT-016/S1" of kind "superseded_by" (R2, R5) (INV-001)
+And "FMT-016/S1" is active
 ## Rules
 - R1: A status is active (current), deprecated (still served and tested, not for new use) or removed (a tombstone that keeps its ID).
-- R2: A scenario or rule has its feature's status. A member has its own status line's status, else its contract's.
+- R2: A scenario or rule has its feature's status unless its local number is in that feature's `retired:` list and `moved:` maps it to a replacement, in which case it is removed. A member has its own status line's status, else its contract's.
 - R3: A removed feature holds no scenarios: their numbers are all retired, and Behaviour may say None.
-- R5: A tombstone keeps superseded_by (or a Superseded by: part) naming what replaced it.
+- R5: A tombstone keeps superseded_by (or a Superseded by: part) naming what replaced it; a moved scenario or rule tombstone is named by its source feature's `moved:` entry.
 
 ## Out of scope
 - Refusing a spec stage that deletes a unit, takes a number off retired, or revives a removed unit: pipeline

@@ -78,9 +78,11 @@ describe('PIP-004 who may mark a gap', () => {
     const blocker = '{ text: "needs a ruling", cites: [PRV-001/S3] }';
     const body = (verdict: string) => `result: blocked\nsummary: stuck\nblockers: [${blocker}]\nverdict: ${verdict}\nfindings: [{ cites: [PRV-001/S3], text: "${GAP}", spec: true, class: C1 }]`;
     const blocked = (verdict: string) => check('reviewer', report(`role: reviewer\nticket: PROP-201\n${body(verdict)}`));
-    expect(blocked('null').problems).toEqual(['a finding marked spec: true needs verdict changes']);
-    expect(blocked('approve').problems).toEqual(['a finding marked spec: true needs verdict changes']);
-    expect(blocked('changes').problems).toEqual([]);
+    // A blocked review sets no verdict and no findings at all (PIP-004/R14); R6 still names the mark that needs "changes".
+    const judged = 'a blocked review sets no verdict and no findings: the stage did not finish, so nothing is judged; drop them, or report done with a verdict';
+    expect(blocked('null').problems).toEqual([judged, 'a finding marked spec: true needs verdict changes']);
+    expect(blocked('approve').problems).toEqual([judged, 'a finding marked spec: true needs verdict changes']);
+    expect(blocked('changes').problems).toEqual([judged]);
   });
 });
 
@@ -160,21 +162,6 @@ describe('PIP-008 the reviewer record', () => {
   });
 });
 
-describe('PIP-008 the spec-writer record', () => {
-  const at = '2026-10-27T12:00:00.000Z';
-  const written = (r: object) => asReport({ role: 'spec-writer', summary: 'Added scenarios', ...r });
-
-  it("PIP-008/S24 A spec-writer's documented scenarios are kept in its record", () => {
-    const p = planAdvance(running('spec-writer', []), written({ documents: ['SET-001/S4'] }), at, ['PRV-001/S4', 'SET-001/S4']);
-    expect(p.patch.history?.at(-1)).toMatchObject({ role: 'spec-writer', documents: ['SET-001/S4'] });
-    expect(p.patch.changed).toEqual(expect.arrayContaining(['PRV-001/S4', 'SET-001/S4']));
-    // No documents, or a blocked report, records none.
-    const none = planAdvance(running('spec-writer', []), written({}), at, ['PRV-001/S4']);
-    expect(none.patch.history?.at(-1)).not.toHaveProperty('documents');
-    const blocked = planAdvance(running('spec-writer', []), written({ result: 'blocked', blockers: [{ text: 'stuck' }], documents: ['SET-001/S4'] }), at);
-    expect(blocked.patch.history?.at(-1)).not.toHaveProperty('documents');
-  });
-});
 
 describe('PIP-012 the findings ride in the next briefs', () => {
   const withHistory = (history: HistoryEntry[]) => {

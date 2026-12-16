@@ -90,12 +90,16 @@ describe('INS-020 a stage request carries the chosen model and effort', () => {
     const denied = await ask(fx, claude, request());
     expect(denied.decision).toBe('deny');
     expect(denied.reason).toContain(RUNNING);
-    expect(denied.reason).toContain('opus');
+    expect(denied.updated).toEqual({});
+    expect(denied.reason).toContain('.spec/bin/spec ticket advance TASK-101 --report-file');
+    expect(denied.reason).toContain('The stage was started on opus');
     expect(denied.reason).toContain('.spec/bin/spec config set unavailableModels.opus true --local');
     expect(denied.reason).toContain('.spec/bin/spec next TASK-101 --restart');
     expect(denied.reason).toMatch(/confirm/i);
     expect(denied.reason).toMatch(/usage limit/i);
     expect(denied.reason).toMatch(/outage/i);
+    expect(denied.reason).toMatch(/another model or none[\s\S]*mark nothing/i);
+    expect(denied.reason).toContain(unmarkCommand('opus'));
 
     // Following it: the model is marked, the stage restarts on the next model, and nothing is recorded.
     const marked = await cli(fx, { claude }, 'config', 'set', 'unavailableModels.opus', 'true', '--local', '--format', 'json');
@@ -122,6 +126,7 @@ describe('INS-020 a stage request carries the chosen model and effort', () => {
       }],
       ['not an alias', (record) => ({ ...record, model: 'claude-opus-5-5' })],
       ['another stage\'s', (record) => ({ ...record, stage: 'tester', model: 'opus' })],
+      ['an earlier start of the same role', (record) => ({ ...record, entries: 1, model: 'opus' })],
     ];
     for (const [what, edit] of forged) {
       const fx = project('prop131-s26-record', withImplementer(IMPLEMENTER_LIST), { only: ['TASK-101'] });

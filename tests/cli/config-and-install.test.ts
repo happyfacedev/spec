@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { parseConfig } from '../../src/core/parse/tickets';
 import { buildForTests, LINT_BASE, REPO, gitFixture, tempDir } from '../helpers';
+import { configCli, ticketCheckout } from './config-set-helpers';
+import { testGitEnv } from '../git-environment';
 
 const BIN = join(REPO, 'dist/spec');
 const made: string[] = [];
@@ -24,6 +26,24 @@ describe('FMT-002: the config', () => {
     expect(config).not.toBeNull();
     expect((config as Record<string, unknown>).generated).toBeUndefined();
     expect(Object.keys(config as Record<string, unknown>)).not.toContain('generated');
+  });
+
+  it('FMT-002/S27 Stage cache scope accepts only the two configured policies', async () => {
+    const fx = gitFixture('spec-cache-config');
+    fixtures.push(fx);
+    const cwd = ticketCheckout(fx);
+    for (const policy of ['strict', 'tickets-excluded']) {
+      const set = await configCli(cwd, ['config', 'set', 'checkCache', policy]);
+      expect(set.code, set.stdout + set.stderr).toBe(0);
+      const parsed = parseConfig('config.json', readFileSync(join(cwd, 'spec/config.json'), 'utf8'));
+      expect(parsed.config?.checkCache).toBe(policy);
+    }
+    const refused = await configCli(cwd, ['config', 'set', 'checkCache', 'anything']);
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toContain('config.json checkCache');
+    const invalid = parseConfig('config.json', '{"formatVersion":2,"testCommand":"npm test","checkCache":"anything"}');
+    expect(invalid.findings.map(({ rule }) => rule)).toEqual(['L001']);
+    expect(invalid.findings[0]?.message).toContain('checkCache');
   });
 
   it('FMT-002/S14 maxParallel is optional and a whole number of 1 or more', async () => {
@@ -182,11 +202,17 @@ describe('FMT-002: the config', () => {
     expect(out.stdout).toContain('lint clean');
   }, 60_000);
 
-  it('FMT-002/S12 The project root defaults to the spec root\'s parent', async () => {
-    const fx = gitFixture('spec-fmt2-s12');
+  const removeTitle = (dir: string) => {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, 'TASK-001.md');
+    writeFileSync(path, '---\nid: TASK-001\ntype: task\nstatus: open\ntouches: [PRV-001]\n---\nFix the provider.\n');
+  };
+
+  it("FMT-002/S12 The project root defaults to the spec root's parent", async () => {
+    const fx = gitFixture('spec-fmt2-s12', { setup: (dir) => { removeTitle(join(dir, 'tickets')); } });
     fixtures.push(fx);
-    const out = await fx.spec('', 'show', 'TASK-101');
-    expect(out.stdout.split('\n')[0]).toBe('tickets/TASK-101.md:1');
+    const out = await fx.spec('', 'lint');
+    expect(out.stdout).toMatch(/^tickets\/TASK-001\.md:1 error L020(?: TASK-001)?: ticket is missing required field title$/m);
   }, 60_000);
 
   it('FMT-002/S13 A configured project root', async () => {
@@ -194,6 +220,7 @@ describe('FMT-002: the config', () => {
       setup: (dir) => {
         mkdirSync(join(dir, 'app'));
         renameSync(join(dir, 'tickets'), join(dir, 'app/tickets'));
+        removeTitle(join(dir, 'app/tickets'));
         const config = join(dir, 'spec/config.json');
         const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
         cfg.projectRoot = '../app';
@@ -201,14 +228,15 @@ describe('FMT-002: the config', () => {
       },
     });
     fixtures.push(fx);
-    const out = await fx.spec('', 'show', 'TASK-101');
-    expect(out.stdout.split('\n')[0]).toBe('tickets/TASK-101.md:1');
+    const out = await fx.spec('', 'lint');
+    expect(out.stdout).toMatch(/^tickets\/TASK-001\.md:1 error L020(?: TASK-001)?: ticket is missing required field title$/m);
   }, 60_000);
 });
 
 const CLI = '.spec/bin';
 const WRITTEN = [
   'spec/config.json',
+  '.gitattributes',
   'spec/.gitignore',
   'spec/core/overview.md',
   'spec/core/conventions.md',
@@ -303,7 +331,7 @@ describe('INS-001: a fresh install', () => {
     const { repo } = await install();
     const cfg = JSON.parse(file(repo, 'spec/config.json')) as Record<string, unknown>;
     expect(cfg).toMatchObject({
-      formatVersion: 2,
+      formatVersion: 3,
       name: 'shop',
       tickets: { adapter: 'files', dir: 'tickets' },
       baseBranch: 'main',
@@ -314,6 +342,7 @@ describe('INS-001: a fresh install', () => {
       testCommand: 'npx vitest run -t "{filter}" --reporter=json --outputFile="{report}"',
     });
     expect(cfg).not.toHaveProperty('dispatchCommand');
+    expect(file(repo, '.gitattributes')).toBe('*.events.jsonl merge=union\n');
   }, 120_000);
 
   it('INS-001/S19 The core files carry the project\'s name', async () => {
@@ -360,7 +389,7 @@ describe('INS-001: a fresh install', () => {
 
   it('INS-001/S24 A new install passes lint --ci', async () => {
     const { repo } = await install();
-    const lint = spawnSync(join(repo, CLI, 'spec'), ['lint', '--ci'], { cwd: repo, encoding: 'utf8' });
+    const lint = spawnSync(join(repo, CLI, 'spec'), ['lint', '--ci'], { env: testGitEnv(), cwd: repo, encoding: 'utf8' });
     expect(lint.status, lint.stdout + lint.stderr).toBe(0);
   }, 120_000);
 

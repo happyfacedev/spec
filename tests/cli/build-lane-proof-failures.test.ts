@@ -1,15 +1,14 @@
 // PROP-116 review findings that need tests: what makes advance run the proof run again (PIP-024/S12, R6), a
 // proof run that gives no results in each of its ways, with no refusal counted and the proof folder gone
 // (PIP-022/S3, PIP-024/S10, R4, R5). The proof tree's setup (`worktreeSetup`) logs its folder to setup-dirs,
-// so every case knows which folder the check made. A test command that cannot start or times out is
-// simulated, as advance-check-could-not-run-suite.ts does it, but for the proof run alone: the child_process
-// module gives the spawn error a real run gives for a test command that names the fixture and runs outside
-// the stage's own tree.
+// so every case knows which folder the check made. The child_process mock models a test command
+// that cannot start in the proof tree. The timeout case uses the actual runner.
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import type * as ChildProcess from 'node:child_process';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { report } from '../helpers';
+import { withRunLimit } from './early-run-fixture';
 import { buildStage, cleanupAll, history, lines, safeJson, snapshot, type Case } from './build-lane-fixture';
 
 const repos = new Map<string, string>();
@@ -26,9 +25,8 @@ beforeAll(() => {
       const mode = dir !== undefined && existsSync(modeFile) ? readFileSync(modeFile, 'utf8').trim() : '';
       const repo = dir === undefined ? undefined : repos.get(dir);
       const inProofTree = repo !== undefined && options?.cwd !== undefined && realpathSync(options.cwd) !== realpathSync(repo);
-      if (dir !== undefined && inProofTree && (mode === 'timeout' || mode === 'nostart')) {
-        const code = mode === 'nostart' ? 'ENOENT' : 'ETIMEDOUT';
-        const error = Object.assign(new Error(`spawnSync /bin/sh ${code}`), { code });
+      if (dir !== undefined && inProofTree && mode === 'nostart') {
+        const error = Object.assign(new Error('spawnSync /bin/sh ENOENT'), { code: 'ENOENT' });
         return { error, status: null, signal: null, stdout: '', stderr: '', pid: 0, output: [null, '', ''] };
       }
       return (mod.spawnSync as (c: string, a?: readonly string[], o?: object) => unknown)(command, args, options);
@@ -76,7 +74,10 @@ const GARBAGE: Way = {
   disarm: (c) => { c.setProof(); },
 };
 const NO_START: Way = { name: 'a test command that fails to start', reason: 'spawnSync /bin/sh ENOENT', arm: (c) => { setProofMode(c, 'nostart'); }, disarm: (c) => { setProofMode(c, null); } };
-const TIMEOUT: Way = { name: 'a test command that times out', reason: 'spawnSync /bin/sh ETIMEDOUT', arm: (c) => { setProofMode(c, 'timeout'); }, disarm: (c) => { setProofMode(c, null); } };
+const TIMEOUT: Way = {
+  name: 'a test command that times out', reason: 'the test command timed out after 2s',
+  arm: (c) => { c.flag('proof-timeout', true); }, disarm: (c) => { c.flag('proof-timeout', false); },
+};
 const SETUP_FAILS: Way = {
   name: 'a worktreeSetup that fails',
   reason: 'worktreeSetup failed: ',
@@ -106,9 +107,18 @@ async function couldNotRun(c: Case, way: Way): Promise<void> {
 
 describe('PIP-022/S3 Every way a run gives no results is a check that could not run', () => {
   it('PIP-022/S3 the proof run of a build stage that gives no results, in each of its four ways, counts no refusal and leaves no folder', async () => {
-    for (const way of [NO_REPORT, GARBAGE, NO_START, TIMEOUT]) {
+    for (const way of [NO_REPORT, GARBAGE, NO_START]) {
       const c = await stage(`failures-s3-${way.reason.length}`);
       await couldNotRun(c, way);
+    }
+    const c = await stage('failures-s3-timeout');
+    const implementation = vi.mocked(process).getBuiltinModule.getMockImplementation();
+    vi.mocked(process).getBuiltinModule.mockRestore();
+    try {
+      await withRunLimit('2000', () => couldNotRun(c, TIMEOUT));
+      expect(c.runCount()).toBe(3); // Full stage run, proof run, proof timeout retry.
+    } finally {
+      if (implementation) vi.spyOn(process, 'getBuiltinModule').mockImplementation(implementation);
     }
   }, 300_000);
 });

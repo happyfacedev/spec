@@ -1,8 +1,8 @@
 // Repository-wide turns for the test commands started by spec.
+import { gitEnvironment } from './git-environment';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -18,9 +18,11 @@ import { StringDecoder } from 'node:string_decoder';
 import { tmpdir, uptime } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
-import { parseTestReport, type TestRun } from '../core/test-report';
+import { slowFileNotices, testTimingLine, type TestRun } from '../core/test-report';
 import { commonDir } from './git';
-import { runTestCommand, TEST_TIMEOUT_MS } from './test-command';
+import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, testTimeoutReason } from './test-command';
+import { signalGroup, stopTimedOutTree } from './test-process-tree';
+import { prepareStageCommand, type StageCommandArguments } from './stage-command';
 
 const builtinSpawnSync = process.getBuiltinModule('node:child_process').spawnSync;
 
@@ -28,6 +30,7 @@ export const TEST_RUN_COMMANDS = ['spec test', 'spec check-report', 'spec ticket
 export type TestRunCommand = (typeof TEST_RUN_COMMANDS)[number];
 
 const MAX_BUFFER = 64 * 1024 * 1024;
+const STOP_GRACE_MS = 150;
 const DEFAULT_NOTICE_INTERVAL_MS = 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
 const GATE = '.turn-gate';
@@ -56,22 +59,36 @@ interface ParentMarker {
   readonly repository: string;
 }
 
+export interface TestRetry {
+  readonly pattern?: string;
+  readonly selection?: StageCommandArguments;
+  readonly targets?: readonly number[];
+}
+
 export interface TestRunTurnOptions {
   readonly command: TestRunCommand;
   readonly maxTestRuns: number;
+  readonly testTimeoutSeconds?: number | undefined;
   readonly ticket: string | null;
   readonly location: 'main' | 'worktree' | 'ticket';
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
+  readonly retry?: (first: TestRun) => TestRetry | undefined;
+  readonly captureIdentity?: boolean;
+  /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
+  readonly beforeRetry?: () => boolean;
+  /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
+  readonly beforeTimeoutRetry?: () => void;
+  readonly selection?: StageCommandArguments;
   /** A run outside the repository (a proof run) takes its turn in the repository of this folder. */
   readonly repositoryRoot?: string;
   /** Called when the run has ended, also when it is interrupted, before the process ends by the signal. */
-  readonly onEnd?: () => void;
+  readonly onEnd?: (signal: NodeJS.Signals | null) => void;
 }
 
 export interface TestRunTurnResult {
   readonly run: TestRun;
-  /** Waiting notices when there was no live stderr writer. */
+  /** Waiting and test diagnostics when there was no live stderr writer. */
   readonly stderr: string;
 }
 
@@ -91,13 +108,6 @@ export function testRunTicket(ticket: string | null): string | null {
 interface Holder {
   readonly pid: number;
   readonly record: TurnRecord | null;
-}
-
-export interface ShellResult {
-  readonly status: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly error: string | null;
 }
 
 const signalCode = (signal: NodeJS.Signals): number => (signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
@@ -384,15 +394,6 @@ function makeTestRun(error: string): TestRun {
   return { exitCode: null, tests: [], error };
 }
 
-function signalGroup(pid: number | undefined, signal: NodeJS.Signals): void {
-  if (pid === undefined) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // The shell group already ended.
-  }
-}
-
 function processGroupAlive(pid: number | undefined): boolean {
   if (pid === undefined) return false;
   try {
@@ -459,14 +460,26 @@ function runShell(
   timeoutMs: number | null,
   setStop: (stop: (signal: NodeJS.Signals) => void) => void,
   interrupted: () => boolean,
+  verifyTimeoutCleanup = false,
 ): Promise<ShellResult> {
   return new Promise((resolveResult) => {
-    const child: ChildProcess = spawn('/bin/sh', ['-c', command], {
-      cwd: projectRoot,
-      env: environment,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const started = performance.now();
+    let child: ChildProcess;
+    try {
+      child = spawn('/bin/sh', ['-c', command], {
+        cwd: projectRoot,
+        env: gitEnvironment('target', environment),
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      if (!verifyTimeoutCleanup) throw error;
+      resolveResult({
+        status: null, signal: null, stdout: '', stderr: '', error: errorMessage(error),
+        elapsedSeconds: (performance.now() - started) / 1000,
+      });
+      return;
+    }
     let stdout = '';
     let stderr = '';
     const sizes = { stdout: 0, stderr: 0 };
@@ -476,16 +489,52 @@ function runShell(
     let timedOut = false;
     let stopped = false;
     let escalation: NodeJS.Timeout | null = null;
+    let cleanupDeadline: NodeJS.Timeout | null = null;
+    let cleanup: ReturnType<typeof stopTimedOutTree> | null = null;
+    let finished = false;
+    let exit: Pick<ShellResult, 'status' | 'signal'> = { status: null, signal: null };
+    const finish = (timeoutCleanupVerified?: boolean) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (escalation) clearTimeout(escalation);
+      if (cleanupDeadline) clearTimeout(cleanupDeadline);
+      if (cleanup) {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+      }
+      resolveResult({
+        ...exit, stdout: stdout + decoders.stdout.end(), stderr: stderr + decoders.stderr.end(),
+        error: spawnError ?? (overflow ? 'spawnSync /bin/sh ENOBUFS' : null),
+        elapsedSeconds: (performance.now() - started) / 1000,
+        ...(timedOut ? { timedOut: true, timeoutCleanupVerified } : {}),
+      });
+    };
     const stop = (signal: NodeJS.Signals) => {
       if (stopped) return;
       stopped = true;
       signalGroup(child.pid, signal);
-      escalation = setTimeout(() => { signalGroup(child.pid, 'SIGKILL'); }, 150);
+      escalation = setTimeout(() => { signalGroup(child.pid, 'SIGKILL'); }, STOP_GRACE_MS);
     };
     setStop(stop);
     const timer = timeoutMs === null ? undefined : setTimeout(() => {
+      if (verifyTimeoutCleanup && (stopped || child.pid === undefined)) return;
       timedOut = true;
-      stop('SIGTERM');
+      if (!verifyTimeoutCleanup || child.pid === undefined) {
+        stop('SIGTERM');
+        return;
+      }
+      stopped = true;
+      const tree = stopTimedOutTree(child.pid);
+      cleanup = tree;
+      // The shell can close before its descendants. Let TERM handlers finish before escalating,
+      // and bound verification even if a survivor keeps the shell's output pipes open.
+      escalation = setTimeout(() => {
+        if (tree.allGone()) { finish(true); return; }
+        tree.kill();
+        cleanupDeadline = setTimeout(() => { finish(tree.allGone()); }, STOP_GRACE_MS);
+      }, STOP_GRACE_MS);
     }, timeoutMs);
     const add = (part: 'stdout' | 'stderr', chunk: Buffer | string) => {
       const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -504,48 +553,39 @@ function runShell(
     child.once('error', (error: NodeJS.ErrnoException) => {
       spawnError = error.code ? `spawnSync /bin/sh ${error.code}` : error.message;
     });
-    child.once('close', (code) => {
+    child.once('exit', (status, signal) => { exit = { status, signal }; });
+    child.once('close', (status, signal) => {
+      if (finished) return;
+      exit = { status, signal };
+      if (cleanup) {
+        if (cleanup.allGone()) finish(true);
+        return;
+      }
       void (async () => {
         clearTimeout(timer);
         if (escalation) clearTimeout(escalation);
-        stdout += decoders.stdout.end();
-        stderr += decoders.stderr.end();
         if (stopped || interrupted()) {
           signalGroup(child.pid, 'SIGKILL');
           await waitForProcessGroupExit(child.pid);
         }
-        resolveResult({
-          status: timedOut || overflow ? null : code,
-          stdout,
-          stderr,
-          error: spawnError ?? (timedOut ? 'spawnSync /bin/sh ETIMEDOUT' : overflow ? 'spawnSync /bin/sh ENOBUFS' : null),
-        });
+        finish();
       })();
     });
   });
 }
 
-function testRunFromOutput(projectRoot: string, report: string, result: ShellResult): TestRun {
-  if (result.error !== null) return makeTestRun(result.error);
-  if (!existsSync(report)) {
-    const tail = `${result.stderr}${result.stdout}`.trim().split('\n').slice(-3).join(' | ');
-    return { exitCode: result.status, tests: [], error: `the test command wrote no report to {report}${tail ? `: ${tail}` : ''}` };
-  }
-  const parsed = parseTestReport(readFileSync(report, 'utf8'));
-  if ('error' in parsed) return { exitCode: result.status, tests: [], error: parsed.error };
-  const prefix = `${projectRoot.replace(/\/+$/, '')}/`;
-  const failedFiles = (parsed.failedFiles ?? []).map((f) => ({ name: f.name.startsWith(prefix) ? f.name.slice(prefix.length) : f.name, message: f.message }));
-  const outputTail = `${result.stderr}${result.stdout}`.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-5);
-  return {
-    exitCode: result.status,
-    tests: parsed.tests,
-    error: null,
-    ...(failedFiles.length > 0 ? { failedFiles } : {}),
-    ...(result.status !== 0 && outputTail.length > 0 ? { outputTail } : {}),
-  };
+/** Expand a runner pattern as shell data, regardless of how the placeholder is quoted. */
+function retryCommand(template: string, report: string, variable: string): string {
+  const expansion = '${' + variable + '}';
+  return template.replace(/\\.|'[^']*'|"(?:[^"\\]|\\.)*"|\{filter\}/gs, (part) => {
+    if (part === '{filter}') return '"' + expansion + '"';
+    if (part.startsWith("'")) return part.replaceAll('{filter}', () => "'\"" + expansion + "\"'");
+    if (part.startsWith('"')) return part.replaceAll('{filter}', () => expansion);
+    return part;
+  }).replaceAll('{report}', report);
 }
 
-/** Runs one spec-started test command under its repository's configured concurrency limit. */
+/** Runs a spec-started command, and any gate retry, under one repository-wide turn. */
 export async function runTestCommandWithTurn(
   projectRoot: string,
   template: string,
@@ -556,11 +596,11 @@ export async function runTestCommandWithTurn(
     return { run: { exitCode: null, tests: [], error: `invalid filter ${filter}` }, stderr: '' };
   }
   const repository = canonicalRepository(options.repositoryRoot ?? projectRoot);
-  const testTimeoutMs = lowerMilliseconds(process.env, TIMEOUT_ENV, TEST_TIMEOUT_MS);
+  const baseTimeoutMs = options.testTimeoutSeconds === undefined ? TEST_TIMEOUT_MS : options.testTimeoutSeconds * 1000;
+  const testTimeoutMs = lowerMilliseconds(process.env, TIMEOUT_ENV, baseTimeoutMs);
+  const retryTimeout = options.command === 'spec test' || options.command === 'spec check-report' || options.command === 'spec ticket advance';
   const noticeIntervalMs = lowerMilliseconds(process.env, NOTICE_INTERVAL_ENV, DEFAULT_NOTICE_INTERVAL_MS);
   const pollIntervalMs = lowerMilliseconds(process.env, POLL_INTERVAL_ENV, DEFAULT_POLL_INTERVAL_MS);
-  const temporary = mkdtempSync(join(tmpdir(), 'spec-tests-'));
-  const report = join(temporary, 'report');
   let interrupted: NodeJS.Signals | null = null;
   let wake: (() => void) | null = null;
   let stopChild: ((signal: NodeJS.Signals) => void) | null = null;
@@ -608,7 +648,7 @@ export async function runTestCommandWithTurn(
   });
 
   try {
-    const environment = { ...process.env };
+    const environment: NodeJS.ProcessEnv = { ...process.env, SPEC_TEST_TIMEOUT_MS: String(testTimeoutMs) };
     let parent: ParentMarker | null = null;
     if (repository !== null) {
       parent = readParentMarker(environment, repository);
@@ -709,35 +749,62 @@ export async function runTestCommandWithTurn(
     } else {
       environment[NESTED_ENV] = undefined;
     }
-    const childProcess = process.getBuiltinModule('node:child_process');
-    // Tests replace spawnSync to model timeout and start errors; production uses the interruptible spawn path.
-    if (childProcess.spawnSync !== builtinSpawnSync) {
-      const previousMarker = process.env[NESTED_ENV];
-      if (repository !== null) process.env[NESTED_ENV] = JSON.stringify(parent ?? { pid: turnProcessId(), repository });
+    const invoke = async (retry?: TestRetry): Promise<{ run: TestRun; outcome?: ShellResult }> => {
+      const selection = retry?.selection ?? options.selection;
+      const temporary = mkdtempSync(join(tmpdir(), 'spec-tests-'));
+      const report = join(temporary, 'report');
       try {
-        options.beforeStart?.();
-        return { run: runTestCommand(projectRoot, template, filter), stderr: notices };
+        let command: string | null;
+        const env = { ...environment };
+        if (retry?.pattern !== undefined) {
+          const variable = '_spec_filter_' + randomUUID().replaceAll('-', '');
+          env[variable] = retry.pattern;
+          command = retryCommand(template, report, variable);
+        } else {
+          command = selection === undefined
+            ? template.replaceAll('{filter}', filter).replaceAll('{report}', report)
+            : prepareStageCommand(template, selection, temporary, report);
+        }
+        if (command === null) return { run: makeTestRun('invalid stageTestCommand') };
+        if (wasInterrupted()) return { run: makeTestRun('test run interrupted') };
+        const childProcess = process.getBuiltinModule('node:child_process');
+        // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
+        const outcome = selection === undefined && retry?.pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
+          ? runShellSync(projectRoot, command, env, testTimeoutMs)
+          : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
+        const run = testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity === true || options.retry !== undefined);
+        write(testTimingLine(run) + slowFileNotices(run));
+        return { run: wasInterrupted() ? makeTestRun('test run interrupted') : run, outcome };
       } finally {
-        if (previousMarker === undefined) process.env[NESTED_ENV] = undefined;
-        else process.env[NESTED_ENV] = previousMarker;
+        stopChild = null;
+        rmSync(temporary, { recursive: true, force: true });
       }
-    }
+    };
+    const execute = async (retry?: TestRetry) => {
+      const first = await invoke(retry);
+      if (!retryTimeout || !first.outcome?.timedOut || !first.outcome.timeoutCleanupVerified || wasInterrupted()) return first;
+      options.beforeTimeoutRetry?.();
+      write(`${testTimeoutReason(testTimeoutMs)}; retrying once\n`);
+      return invoke(retry);
+    };
     options.beforeStart?.();
-    const command = template.replaceAll('{filter}', filter).replaceAll('{report}', report);
-    const result = await runShell(projectRoot, command, environment, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted);
-    stopChild = null;
-    if (wasInterrupted()) return { run: makeTestRun('test run interrupted'), stderr: notices };
-    return { run: testRunFromOutput(projectRoot, report, result), stderr: notices };
+    const first = await execute();
+    const retry = !wasInterrupted() && !first.outcome?.timedOut && (parent !== null || heldRecord !== null)
+      ? options.retry?.(first.run) : undefined;
+    const rerun = retry && options.beforeRetry?.() !== false ? await execute(retry) : undefined;
+    return {
+      run: rerun ? { ...first.run, rerun: rerun.run, ...(retry?.targets === undefined ? {} : { retryTargets: retry.targets }) } : first.run,
+      stderr: notices,
+    };
   } finally {
     if (heldRecord !== null) rmSync(heldRecord, { force: true });
-    rmSync(temporary, { recursive: true, force: true });
     if (ownerMonitor !== null) clearInterval(ownerMonitor);
     process.off('SIGINT', onSigint);
     process.off('SIGTERM', onSigterm);
     process.off('SIGHUP', onSighup);
     if (typeof channel.send === 'function') process.off('disconnect', onDisconnect);
-    options.onEnd?.();
     const signal = signalReceived();
+    options.onEnd?.(signal);
     if (signal !== null) {
       process.kill(process.pid, signal);
       process.exit(signalCode(signal));
@@ -745,14 +812,17 @@ export async function runTestCommandWithTurn(
   }
 }
 
-/** Runs a shell command with no turn and no time limit, its output kept. */
-export type PlainShell = (cwd: string, command: string, environment: NodeJS.ProcessEnv) => Promise<ShellResult>;
+/** Runs a shell command without taking a test-run turn. */
+export type PlainShell = (cwd: string, command: string, environment: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<ShellResult>;
 
 /**
  * Does `work`, whose shell commands an interrupt stops with every process they started; `cleanup` then runs before
  * the process ends by the signal.
  */
-export async function withInterruptCleanup<T>(cleanup: () => void, work: (shell: PlainShell) => Promise<T>): Promise<T> {
+export async function withInterruptCleanup<T>(
+  cleanup: () => void,
+  work: (shell: PlainShell, interrupted: () => Promise<boolean>) => Promise<T>,
+): Promise<T> {
   let interrupted: NodeJS.Signals | null = null;
   let stopChild: ((signal: NodeJS.Signals) => void) | null = null;
   const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((signal) => {
@@ -767,10 +837,18 @@ export async function withInterruptCleanup<T>(cleanup: () => void, work: (shell:
   // A signal that arrived during synchronous work is delivered only once the event loop turns.
   const delivered = () => new Promise<void>((resolveTurn) => { setImmediate(resolveTurn); });
   try {
-    return await work(async (cwd, command, environment) => {
+    return await work(async (cwd, command, environment, timeoutMs) => {
       await delivered();
-      if (received() !== null) return { status: null, stdout: '', stderr: '', error: 'interrupted' };
-      return runShell(cwd, command, environment, null, (stop) => { stopChild = stop; }, () => received() !== null);
+      const signal = received();
+      if (signal !== null) return { status: null, signal, stdout: '', stderr: '', error: 'interrupted' };
+      try {
+        return await runShell(cwd, command, environment, timeoutMs ?? null, (stop) => { stopChild = stop; }, () => received() !== null);
+      } finally {
+        stopChild = null;
+      }
+    }, async () => {
+      await delivered();
+      return received() !== null;
     });
   } finally {
     await delivered();

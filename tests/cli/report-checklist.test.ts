@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { gitFixture, loadFixture, report, validTesterMutations } from '../helpers';
+import { gitFixture, loadFixture, report, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
@@ -316,6 +316,19 @@ describe('PIP-007 checklist coverage', () => {
       }
     }, 60_000);
   });
+
+  it("PIP-007/S28 A bug's spec-writer owes the checklist, a task's does not", async () => {
+    const fx = fixture('pip007-s28', { 'BUG-301': 'spec-writer', 'TASK-101': 'spec-writer' });
+    const stage = 'only proposals change the spec; ';
+    const bug = await check(fx, 'BUG-301', 'spec-writer', done('BUG-301', 'spec-writer'));
+    expect(bug.value.problems).toHaveLength(8);
+    expect(bug.value.problems[0]).toBe(stage + 'BUG-301 is a bug');
+    expect(bug.value.problems.slice(1).map((p) => p.slice(0, 'the checklist has no entry for C1'.length))).toEqual(['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C8'].map((c) => 'the checklist has no entry for ' + c));
+    const task = await check(fx, 'TASK-101', 'spec-writer', done('TASK-101', 'spec-writer'));
+    expect(task.value.problems).toEqual([stage + 'TASK-101 is a task']);
+    const complete_ = await check(fx, 'BUG-301', 'spec-writer', done('BUG-301', 'spec-writer', validSpecWriterChecklist()));
+    expect(complete_.value.problems).toEqual([stage + 'BUG-301 is a bug']);
+  }, 60_000);
 
   it('PIP-007/S18 Other stages are never asked for a checklist', async () => {
     const fx = fixture('prop051-report-s18', {

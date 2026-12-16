@@ -1,6 +1,3 @@
-// PIP-007/S22: a done spec-writer report is refused for a scenario or rule number that the branch of
-// another ticket in flight, with a recorded spec-writer stage, also added with different text (R10).
-// PIP-007/S23-S27: the same for an invariant, decision, feature or screen number, naming the next free ID (R11).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -110,12 +107,22 @@ function scene(other: State, ours: Units, theirUnits: Units = theirs): Fx {
 async function problems(fx: Fx, extra = ''): Promise<string[]> {
   const message = report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Counted the refusals\n' + extra + validSpecWriterChecklist('PRV-001/S1'));
   const out = await fx.spec(message, 'check-report', 'spec-writer', 'PROP-201', '--format', 'json');
-  return (JSON.parse(out.stdout) as { problems: string[] }).problems;
+  const checked = JSON.parse(out.stdout) as { ok: boolean; problems: string[] };
+  expect(checked.ok, out.stdout).toBe(checked.problems.length === 0);
+  expect(out.code, out.stdout).toBe(checked.ok ? 0 : 1);
+  return checked.problems;
 }
-const naming = (found: string[]) => found.filter((p) => /PROP-20[26]/.test(p));
-const taken = (id: string) => `${id} is also new on ticket/PROP-202, whose spec stage is recorded; take numbers after those PROP-202 added to SET-001, or wait for PROP-202 to merge`;
 /** PIP-007/R11: the problem for a top-level ID, naming the next free ID. */
 const takenBy = (id: string, next: string, ticket = 'PROP-202') => `${id} is also new on ticket/${ticket}, whose spec stage is recorded; take ${next}, or wait for ${ticket} to merge`;
+
+const member = (text: string): Edit => (dir) => {
+  const path = join(dir, 'spec/modules/settings/contracts.md');
+  const before = readFileSync(path, 'utf8');
+  const after = before.replace('### settings.MissingApiKey',
+    `#### settings.ApiKey.limit\n${text}. Type: number\n\n### settings.MissingApiKey`);
+  writeFileSync(path, after);
+  expect(readFileSync(path, 'utf8')).toContain(`settings.ApiKey.limit\n${text}`);
+};
 
 const specFile = (dir: string, path: string) => join(dir, 'spec', path);
 
@@ -170,106 +177,72 @@ const all =
     for (const edit of edits) edit(dir);
   };
 
-/** The suggested ID of a problem: "take <ID>, or wait". */
-const suggested = (problem: string): string | undefined => /; take (\S+), or wait/.exec(problem)?.[1];
+function tips(fx: Fx) {
+  return fx.git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads').stdout;
+}
 
-describe('PIP-007 a number another running spec stage already took', () => {
-  it('PIP-007/S22 A number another running spec stage already took', async () => {
-    // PROP-202's recorded spec stage added SET-001/S4 and SET-001/R2; PROP-201's branch adds the same numbers with other text.
-    const fx = scene('recorded', mine);
-    expect(await problems(fx)).toEqual([taken('SET-001/S4'), taken('SET-001/R2')]);
-
-    // Taking later numbers clears it.
-    const later = scene('recorded', { ...mine, scenario: 5, rule: 3 });
-    expect(naming(await problems(later))).toEqual([]);
-
-    // A scenario and a rule both branches added with the same text give no problem.
-    const same = scene('recorded', theirs);
-    expect(naming(await problems(same))).toEqual([]);
-
-    // Only the numbers whose text differs are refused: the same scenario with another rule text names the rule alone.
-    const ruleOnly = scene('recorded', { ...theirs, ruleText: 'A refused report is counted' });
-    expect(await problems(ruleOnly)).toEqual([taken('SET-001/R2')]);
-
-    // A ticket whose spec-writer stage is running but not yet recorded is not compared.
-    const unrecorded = scene('unrecorded', mine);
-    expect(naming(await problems(unrecorded))).toEqual([]);
-
-    // Nor is a ticket whose branch is merged into main.
-    const merged = scene('merged', mine);
-    expect(naming(await problems(merged))).toEqual([]);
+describe('PIP-007 report collision checks', () => {
+  it('PIP-007/S22 A shared new scenario or rule ID does not refuse a report', async () => {
+    for (const state of ['recorded', 'merged'] as const) {
+      const fx = scene(state, mine);
+      const before = tips(fx);
+      const text = readFileSync(join(fx.repo, FEATURE), 'utf8');
+      expect(text).toContain('### S4: ' + mine.title);
+      expect(text).toContain('- R2: ' + mine.ruleText);
+      const found = await problems(fx);
+      expect.soft(found, state).toEqual([]);
+      expect(tips(fx)).toBe(before);
+      expect(readFileSync(join(fx.repo, FEATURE), 'utf8')).toBe(text);
+    }
   }, 180_000);
 
-  // The fixture's highest invariant is INV-002, decision ADR-002, screen UI-001 and settings feature SET-002.
-  it('PIP-007/S23 An invariant number another running spec stage already took', async () => {
-    const theirs3 = invariant(3, 'A light lane only skips stages');
-    const mine3 = invariant(3, 'A report is read once');
-    const fx = build([{ id: 'PROP-202', state: 'recorded', edit: theirs3 }], mine3);
-    expect(await problems(fx)).toEqual([takenBy('INV-003', 'INV-004')]);
-
-    // Taking INV-004 instead clears it.
-    const later = build([{ id: 'PROP-202', state: 'recorded', edit: theirs3 }], invariant(4, 'A report is read once'));
-    expect(naming(await problems(later))).toEqual([]);
-
-    // An invariant both branches added with the same text gives no problem.
-    const same = build([{ id: 'PROP-202', state: 'recorded', edit: theirs3 }], theirs3);
-    expect(naming(await problems(same))).toEqual([]);
-
-    // A ticket whose spec-writer stage is running but not yet recorded is not compared.
-    const unrecorded = build([{ id: 'PROP-202', state: 'unrecorded', edit: theirs3 }], mine3);
-    expect(naming(await problems(unrecorded))).toEqual([]);
-
-    // Nor is a ticket whose branch is merged into main.
-    const merged = build([{ id: 'PROP-202', state: 'merged', edit: theirs3 }], mine3);
-    expect(naming(await problems(merged))).toEqual([]);
+  it('PIP-007/S23 A shared new invariant number does not refuse a report', async () => {
+    for (const [label, theirs, ours] of [
+      ['invariant', invariant(3, 'A light lane only skips stages'), invariant(3, 'A report is read once')],
+      ['decision', decision(3, 'Fallback is shown'), decision(3, 'Fallback is hidden')],
+      ['feature', feature(3, 'Rename keys'), feature(3, 'Delete keys')],
+      ['member', member('An upper bound'), member('A lower bound')],
+    ] as const) {
+      const fx = build([{ id: 'PROP-202', state: 'recorded', edit: theirs }], ours);
+      const before = tips(fx);
+      expect.soft(await problems(fx), label).toEqual([]);
+      expect(tips(fx)).toBe(before);
+    }
   }, 180_000);
 
-  it('PIP-007/S24 A decision, a feature or a screen number another running spec stage took', async () => {
-    const theirsAll = all(decision(3, 'Fallback is shown'), feature(3, 'Rename keys'), screen(2, 'A settings screen'), named('Their words'));
-    const oursAll = all(decision(3, 'Fallback is hidden'), feature(3, 'Delete keys'), screen(2, 'A chat screen'), named('Our words'));
-    const fx = build([{ id: 'PROP-202', state: 'recorded', edit: theirsAll }], oursAll);
-    // A module and a contract both branches added are named, not numbered: no problem names one.
-    expect([...(await problems(fx))].sort()).toEqual([takenBy('ADR-003', 'ADR-004'), takenBy('SET-003', 'SET-004'), takenBy('UI-002', 'UI-003')]);
+  const first: Other = { id: 'PROP-202', state: 'recorded', edit: screen(4, 'A settings screen') };
+  const chat = screen(4, 'A chat screen');
+
+  it('PIP-007/S24 A screen number another running spec stage took is still refused', async () => {
+    const recorded = build([{ ...first, edit: all(first.edit, named('Their words')) }], all(chat, named('Our words')));
+    expect(await problems(recorded)).toEqual([takenBy('UI-004', 'UI-005')]);
+
+    const merged = build([{ ...first, state: 'merged' }], chat);
+    expect(await problems(merged)).not.toContain(takenBy('UI-004', 'UI-005'));
+    const lint = await merged.spec('', 'lint', '--base', 'main');
+    expect(lint.code).toBe(1);
+    expect(lint.stdout + lint.stderr).toMatch(/L035[^\n]*UI-004|UI-004[^\n]*L035/);
   }, 180_000);
 
-  it('PIP-007/S25 The number named is free on every branch compared', async () => {
-    // PROP-202 added INV-003; PROP-206 added INV-003 and INV-004 with other text; this branch adds INV-003 with yet other text.
-    const first: Other = { id: 'PROP-202', state: 'recorded', edit: invariant(3, 'A light lane only skips stages') };
-    const second: Other = { id: 'PROP-206', state: 'recorded', edit: all(invariant(3, 'A report is read once'), invariant(4, 'A stage is counted once')) };
-    const fx = build([first, second], invariant(3, 'A refusal is kept'));
-    // One problem, naming the lowest-numbered ticket; INV-005 is one above the highest on the base (2), this tree (3) and both branches (4).
-    expect(await problems(fx)).toEqual([takenBy('INV-003', 'INV-005')]);
+  it('PIP-007/S25 The suggested screen number is free on every branch compared', async () => {
+    const second: Other = { id: 'PROP-206', state: 'recorded', edit: all(screen(4, 'A history screen'), screen(5, 'A queue screen')) };
+    const clash = build([first, second], chat);
+    expect(await problems(clash)).toEqual([takenBy('UI-004', 'UI-006')]);
 
-    // A report that takes the number the problem names gives no problem about it.
-    const free = build([first, second], invariant(5, 'A refusal is kept'));
-    expect(naming(await problems(free))).toEqual([]);
+    const free = build([first, second], screen(6, 'A chat screen'));
+    expect(await problems(free)).toEqual([]);
 
-    // Taking INV-004, which PROP-206 added too, is refused: the next free number is still INV-005.
-    const clash = build([first, second], invariant(4, 'A refusal is kept'));
-    expect(await problems(clash)).toEqual([takenBy('INV-004', 'INV-005', 'PROP-206')]);
-
-    // Once a branch compared has added INV-005 as well, taking it is refused and INV-006 is free.
-    const third: Other = { id: 'PROP-206', state: 'recorded', edit: all(invariant(3, 'A report is read once'), invariant(4, 'A stage is counted once'), invariant(5, 'A branch is compared once')) };
-    const both = build([first, third], invariant(5, 'A refusal is kept'));
-    expect(await problems(both)).toEqual([takenBy('INV-005', 'INV-006', 'PROP-206')]);
+    const taken = build([first, { ...second, edit: all(second.edit, screen(6, 'A reports screen')) }], screen(6, 'A chat screen'));
+    expect(await problems(taken)).toEqual([takenBy('UI-006', 'UI-007', 'PROP-206')]);
   }, 180_000);
 
-  it('PIP-007/S26 A report cannot hide a top-level ID it added', async () => {
-    const fx = build([{ id: 'PROP-202', state: 'recorded', edit: invariant(3, 'A light lane only skips stages') }], invariant(3, 'A report is read once'));
-    // The report lists a changed unit and not INV-003; the added units are read from the branch.
-    const found = await problems(fx, 'changed: [SET-002/S1]\n');
-    expect(naming(found)).toEqual([takenBy('INV-003', 'INV-004')]);
+  it('PIP-007/S26 A report cannot hide a screen ID it added', async () => {
+    const fx = build([first], chat);
+    expect(await problems(fx, 'changed: [SET-002/S1]\n')).toContain(takenBy('UI-004', 'UI-005'));
   }, 180_000);
 
-  it('PIP-007/S27 Several refused IDs of one prefix are told apart', async () => {
-    const theirsAll = all(invariant(3, 'A light lane only skips stages'), invariant(4, 'A stage is counted once'), decision(3, 'Fallback is shown'));
-    const oursAll = all(invariant(3, 'A report is read once'), invariant(4, 'A refusal is kept'), decision(3, 'Fallback is hidden'));
-    const fx = build([{ id: 'PROP-202', state: 'recorded', edit: theirsAll }], oursAll);
-    const found = await problems(fx);
-    // The refused invariants take INV-005 and INV-006 in ascending order, from one above the highest (4).
-    // The decision is numbered from the decisions alone, so it does not depend on the invariants.
-    expect([...found].sort()).toEqual([takenBy('ADR-003', 'ADR-004'), takenBy('INV-003', 'INV-005'), takenBy('INV-004', 'INV-006')]);
-    const suggestions = found.map(suggested);
-    expect(new Set(suggestions).size).toBe(found.length);
+  it('PIP-007/S27 Several refused screen IDs get distinct suggestions', async () => {
+    const fx = build([{ ...first, edit: all(first.edit, screen(5, 'A history screen')) }], all(chat, screen(5, 'A reports screen')));
+    expect(await problems(fx)).toEqual([takenBy('UI-004', 'UI-006'), takenBy('UI-005', 'UI-007')]);
   }, 180_000);
 });

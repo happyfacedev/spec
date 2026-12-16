@@ -66,7 +66,7 @@ When `spec lint` runs
 Then it does not report warning "L032" for that value (R7)
 
 ### S11: The spec review takes its own model or the reviewer's
-Given config.json has `delegation: { "claude-code": { "spec-writer": "opus", "tester": "sonnet", "implementer": "sonnet", "reviewer": "opus" } }`
+Given a ticket worktree whose config.json has `delegation: { "claude-code": { "spec-writer": "opus", "tester": "sonnet", "implementer": "sonnet", "reviewer": "opus" } }`
 When `spec lint` runs, and `spec next PROP-201 --harness claude-code --format json` prepares the "spec-review" stage
 Then lint reports no L001 and no L030, and cli.Next.model is "opus", the reviewer's (R1, R6)
 And with "spec-review": "sonnet" added under "claude-code", lint still reports no finding for it and cli.Next.model is "sonnet" (R1)
@@ -95,6 +95,26 @@ And under "astro" the setting changes nothing (R9)
 Given the "claude-code" implementer in config.json is [], a list holding a text, an entry with no "model", one with an "effort" of "highest" or 3, one with another key, or a list naming "sonnet" twice; or the "astro" implementer is a list
 When `spec lint` runs
 Then each reports the config schema's L001 finding on config.json, and the same in config.local.json reports it there (R4, R8)
+
+### S15: Setting all delegation refuses a full Claude Code model ID
+Given a ticket worktree with valid config.json
+When the developer runs `spec config set delegation '{"claude-code":{"reviewer":"claude-haiku-4-5"}}'` through cli.ConfigSet
+Then it exits 2, changes no file, and stderr starts "unsupported Claude Code model claude-haiku-4-5; use sonnet, opus, haiku or fable" (CLI-008/R4, CLI-008/R9)
+
+### S16: Setting all delegation refuses inherit
+Given a ticket worktree with valid config.json
+When the developer runs `spec config set delegation '{"claude-code":{"reviewer":"inherit"}}'` through cli.ConfigSet
+Then it exits 2, changes no file, and stderr starts "unsupported Claude Code model inherit; use sonnet, opus, haiku or fable" (CLI-008/R4, CLI-008/R9)
+
+### S17: Setting all delegation refuses an unknown harness without --force
+Given a ticket worktree with valid config.json
+When the developer runs `spec config set delegation '{"custom-harness":{"reviewer":"custom"}}'` through cli.ConfigSet
+Then it exits 2, changes no file, and stderr starts "unsupported delegation harness custom-harness; pass --force to configure a custom harness" (CLI-008/R4, CLI-008/R8)
+
+### S18: Setting all delegation refuses an unsupported model in a Claude Code list
+Given a ticket worktree with valid config.json
+When the developer runs `spec config set delegation '{"claude-code":{"reviewer":[{"model":"sonnet"},{"model":"opus-4"}]}}' --force` through cli.ConfigSet
+Then it exits 2, changes no file, and stderr starts "unsupported Claude Code model opus-4; use sonnet, opus, haiku or fable" (CLI-008/R4, CLI-008/R9)
 
 ## Rules
 - R1: `delegation`, when set, maps any non-empty harness name to stage-role model names; the stage roles are spec-writer, spec-review, tester, implementer and reviewer. The spec review's model, when not set, is the reviewer's of the same harness (PIP-017/R8).

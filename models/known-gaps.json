@@ -1,0 +1,20 @@
+[
+  {
+    "model": "stage order",
+    "invariant": "test first",
+    "shape": "proposal build | widened by reviewer done/approve | merge reopening",
+    "finding": "F3"
+  },
+  {
+    "model": "stage order",
+    "invariant": "test first",
+    "shape": "proposal docs | widened by implementer reopened | merge reopening",
+    "finding": "F3"
+  },
+  {
+    "model": "stage order",
+    "invariant": "test first",
+    "shape": "proposal docs | widened by reviewer done/approve | merge reopening",
+    "finding": "F3"
+  }
+]

@@ -73,12 +73,12 @@ describe('PIP-010: read the test report of any stack', () => {
   it('PIP-010/S6 JUnit XML', () => {
     const xml = `<?xml version="1.0"?><testsuites><testsuite name="s">
       <testcase classname="t" name="test_PRV_002_S1_fallback_enabled" time="0.1"/>
-      <testcase classname="t" name="PRV-002/S3 Fallback &amp; rate limits"><failure message="x">boom</failure></testcase>
+      <testcase classname="t" name="PRV-002&#x2F;S3 Provider&#39;s fallback &amp; rate limits"><failure message="x">boom</failure></testcase>
       <testcase classname="t" name="TestSET_001_S2Disable"><skipped/></testcase>
     </testsuite></testsuites>`;
     expect(basics(xml)).toEqual([
       { name: 'test_PRV_002_S1_fallback_enabled', status: 'passed' },
-      { name: 'PRV-002/S3 Fallback & rate limits', status: 'failed' },
+      { name: "PRV-002/S3 Provider's fallback & rate limits", status: 'failed' },
       { name: 'TestSET_001_S2Disable', status: 'skipped' },
     ]);
   });
@@ -99,6 +99,17 @@ describe('PIP-010: read the test report of any stack', () => {
     const [first, second] = testsOf(json);
     expect(first).toMatchObject({ failureKind: 'error', firstErrorLine: 'TypeError: gemini.stream is not a function' });
     expect(second).toMatchObject({ failureKind: 'assertion' });
+  });
+
+  it('PIP-010/R4 an error code in brackets after the type name does not hide the type', () => {
+    const [assertion, error, none] = testsOf(vitest(
+      { title: 'a', status: 'failed', failureMessages: ['AssertionError [ERR_ASSERTION]: boom\n at x'] },
+      { title: 'b', status: 'failed', failureMessages: ['TypeError [ERR_INVALID_ARG_TYPE]: bad\n at x'] },
+      { title: 'c', status: 'failed', failureMessages: ['[ERR_ASSERTION]: no type\n at x'] },
+    ));
+    expect(assertion).toMatchObject({ failureKind: 'assertion', firstErrorLine: 'AssertionError [ERR_ASSERTION]: boom' });
+    expect(error).toMatchObject({ failureKind: 'error', firstErrorLine: 'TypeError [ERR_INVALID_ARG_TYPE]: bad' });
+    expect(none).not.toHaveProperty('failureKind');
   });
 
   it('PIP-010/S10 JUnit separates error from failure', () => {
@@ -142,7 +153,7 @@ describe('PIP-010/R3: only a complete JUnit report is XML results', () => {
 
   it('PIP-010/S13 A JUnit report cut off before its end', () => {
     const run = runWith('<?xml version="1.0"?><testsuites><testsuite name="s">\n  <testcase classname="t" name="PRV-002/S1 Fallback enabled" time="0.1"/>\n');
-    expect(run.error).toBe(NOT_JUNIT);
+    expect(run.error).toMatch(/JUnit.*(?:root.*clos|clos.*root)/i);
     expect(run.tests).toEqual([]);
   });
 

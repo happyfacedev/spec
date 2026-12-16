@@ -2,7 +2,7 @@
 // command is a script outside the repo that writes a vitest-style report, so each scenario says what
 // the tests did on the merged result (and on the rerun). Tickets are made by hand: the ticket file
 // is on main as open, and its branch flips it to done.
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterAll, expect, vi } from 'vitest';
@@ -10,7 +10,10 @@ import { partitionedDescribe, partitionedIt } from './partitioned-it';
 const describe = partitionedDescribe(3, 'WSP-006: merge a done ticket when the merged result passes');
 const it = partitionedIt(3);
 import { git } from '../../src/io/git';
+import * as locks from '../../src/io/lock';
 import { REPO, gitFixture, tempDir, trackChild } from '../helpers';
+import { cli, config, gitOk, quote, waitFor } from './stage-selection-fixture';
+import { testGitEnv } from '../git-environment';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -25,26 +28,29 @@ afterAll(() => {
 }, 120_000);
 
 const TITLE = 'CNV-003/S1 Copy a message';
-type Tests = 'pass' | 'fail' | 'flaky' | 'exit1';
+type Tests = 'pass' | 'fail' | 'flaky' | 'exit1' | 'mismatch';
 let counter = 0;
 
 /** A test command that writes a report: all pass; the test fails; it fails then passes on the rerun; exit 1 with no failed test. */
-function testCommand(kind: Tests): string {
+function testCommand(kind: Tests, title = TITLE): string {
   const dir = join(scratch, String(++counter));
   mkdirSync(dir);
   const count = join(dir, 'count');
   const script = join(dir, 'tests.sh');
-  const status = { pass: 'passed', fail: 'failed', flaky: '$([ "$n" -ge 2 ] && echo passed || echo failed)', exit1: 'passed' }[kind];
-  const code = { pass: '0', fail: '1', flaky: '$([ "$n" -ge 2 ] && echo 0 || echo 1)', exit1: '1' }[kind];
+  const status = { pass: 'passed', fail: 'failed', flaky: '$([ "$n" -ge 2 ] && echo passed || echo failed)', exit1: 'passed', mismatch: '$([ "$n" -ge 2 ] && echo passed || echo failed)' }[kind];
+  const code = { pass: '0', fail: '1', flaky: '$([ "$n" -ge 2 ] && echo 0 || echo 1)', exit1: '1', mismatch: '$([ "$n" -ge 2 ] && echo 0 || echo 1)' }[kind];
+  const body = (name: string, status: string) => JSON.stringify({ testResults: [{ assertionResults: [{ title: name, status }] }] });
   writeFileSync(
     script,
     [
       `n=$(cat '${count}' 2>/dev/null || echo 0)`,
       'n=$((n+1))',
+      ...(kind === 'flaky' ? [`git rev-parse HEAD >> '${join(dir, 'checked')}'`] : []),
       `echo $n > '${count}'`,
+      `while [ -f '${dir}'/hold-"$n" ]; do sleep 0.05; done`,
       kind === 'exit1'
         ? `echo '{"testResults":[{"assertionResults":[]}]}' > "$1"`
-        : `printf '{"testResults":[{"assertionResults":[{"title":"%s","status":"%s"}]}]}' '${TITLE}' "${status}" > "$1"`,
+        : `if [ "${status}" = passed ]; then printf '%s' ${quote(body(kind === 'mismatch' ? 'Copy a different message' : title, 'passed'))} > "$1"; else printf '%s' ${quote(body(title, 'failed'))} > "$1"; fi`,
       `exit ${code}`,
       '',
     ].join('\n'),
@@ -57,6 +63,7 @@ const ticketMd = (id: string, title: string, extra = '') =>
 
 interface Opts {
   tests?: Tests;
+  testTitle?: string;
   /** New tickets, as [id, title]. */
   tickets?: [string, string][];
   setup?: (dir: string) => void;
@@ -80,7 +87,7 @@ function project(opts: Opts = {}): Fx {
     setup: (dir) => {
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = testCommand(opts.tests ?? 'pass');
+      cfg.testCommand = testCommand(opts.tests ?? 'pass', opts.testTitle);
       if (opts.afterMerge) cfg.afterMerge = opts.afterMerge;
       if (opts.generatedGlobs !== undefined) cfg.generatedGlobs = opts.generatedGlobs;
       if (opts.generated !== undefined) cfg.generated = opts.generated;
@@ -140,7 +147,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-105');
     expect(out.stdout.startsWith('TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1')).toBe(true);
-    expect(out.stdout.endsWith('); ticket/TASK-105 stays unmerged\n')).toBe(true);
+    expect(out.stdout.endsWith('); ticket/TASK-105 stays unmerged; next: implementer\n')).toBe(true);
     expect(head(fx)).toBe(before);
     expect(clean(fx)).toBe('');
     expect(out.code).toBe(1);
@@ -151,6 +158,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     finish(fx, 'TASK-105');
     const out = await fx.spec('', 'merge', 'TASK-105');
     expect(out.stdout).toBe('TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged\n');
+    expect(out.code).toBe(1);
   }, 120_000);
 
   it('WSP-006/S4 Lint errors on the merged result', async () => {
@@ -438,30 +446,111 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     expect(String(result?.error)).toContain('.claude/agents/reviewer.md');
   }, 240_000);
 
-  it('WSP-006/S16 A flaky test still refuses the merge', async () => {
-    const fx = project({ tests: 'flaky', tickets: [['TASK-111', 'Copy things']] });
-    finish(fx, 'TASK-111');
-    const before = head(fx);
-    const out = await fx.spec('', 'merge', 'TASK-111');
-    expect(out.stdout).toBe(`TASK-111: not merged, after merging ticket/TASK-111 tests fail (${TITLE} (flaky: failed, then passed on the rerun)); ticket/TASK-111 stays unmerged\n`);
-    expect(head(fx)).toBe(before);
-    expect(clean(fx)).toBe('');
+  it('WSP-006/S16 Verified flaky tests do not refuse a merge', async () => {
+    for (const [testTitle, jsonMode] of [[TITLE, false], [TITLE + '\r\x1b\x7f\x9b', false], [TITLE + '\r\x1b\x7f\x9b', true]] as const) {
+      const selected = join(scratch, 'flaky-stage-command-ran');
+      const fx = project({ tests: 'flaky', testTitle, tickets: [['TASK-111', 'Copy things']], setup(dir) {
+        config(dir, (cfg) => { cfg.stageTestCommand = `touch '${selected}'; printf x > {report}`; });
+      } });
+      const gate = join(scratch, String(counter));
+      finish(fx, 'TASK-111');
+      const before = head(fx);
+      const ticket = gitOk(fx, 'show', 'ticket/TASK-111:tickets/TASK-111.md');
+      const out = await fx.spec('', 'merge', 'TASK-111', ...(jsonMode ? ['--format', 'json'] : []));
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+      if (jsonMode) expect(JSON.parse(out.stdout)).toMatchObject([{ ticket: 'TASK-111', ok: true }]);
+      else expect(out.stdout).toBe(`TASK-111: merged (${gitOk(fx, 'rev-parse', '--short', 'HEAD')})\n`);
+      const notices = out.stderr.split('\n').filter((line) => line.startsWith('flaky: '));
+      expect(notices).toEqual([testTitle === TITLE
+        ? `flaky: ${TITLE} failed, then passed on the rerun`
+        : expect.stringMatching(/^flaky: CNV-003\/S1 Copy a message(?:\\r|\\x0d|\\u000d|\\u\{d\})(?:\\x1b|\\u001b|\\u\{1b\})(?:\\x7f|\\u007f|\\u\{7f\})(?:\\x9b|\\u009b|\\u\{9b\}) failed, then passed on the rerun$/i)]);
+      expect(existsSync(selected)).toBe(false);
+      expect(head(fx)).not.toBe(before);
+      expect(readFileSync(join(gate, 'checked'), 'utf8').trim().split('\n')).toEqual([head(fx), head(fx)]);
+      expect(gitOk(fx, 'show', 'main:tickets/TASK-111.md')).toBe(ticket);
+      expect(existsSync(join(fx.repo, '.git/spec/test-runs/TASK-111.json'))).toBe(false);
+      expect(gitOk(fx, 'for-each-ref', '--format=%(refname)', 'refs/spec/merge')).toBe('');
+      expect(clean(fx)).toBe('');
+    }
+    const mismatched = project({ tests: 'mismatch', tickets: [['TASK-111', 'Copy things']] });
+    finish(mismatched, 'TASK-111');
+    const before = head(mismatched);
+    const out = await mismatched.spec('', 'merge', 'TASK-111');
+    expect(out.code).toBe(1);
+    expect(out.stdout).toContain(`after merging ticket/TASK-111 tests fail (${TITLE}); ticket/TASK-111 stays unmerged`);
+    expect(out.stderr).not.toContain('flaky:');
+    expect(head(mismatched)).toBe(before);
   }, 120_000);
 
   it('WSP-006/S17 A test that fails again is not flaky', async () => {
     const fx = project({ tests: 'fail', tickets: [['TASK-111', 'Copy things']] });
+    const gate = join(scratch, String(counter));
     finish(fx, 'TASK-111');
-    const out = await fx.spec('', 'merge', 'TASK-111');
-    expect(out.stdout).toBe(`TASK-111: not merged, after merging ticket/TASK-111 tests fail (${TITLE}); ticket/TASK-111 stays unmerged\n`);
+    const tree = join(scratch, 'merge-turn-waiter');
+    gitOk(fx, 'worktree', 'add', '--detach', tree, 'main');
+    const started = join(gate, 'waiter-started');
+    const waiterReport = '{"testResults":[{"assertionResults":[{"title":"waiter","status":"passed"}]}]}';
+    config(tree, (cfg) => { cfg.testCommand = `touch ${quote(started)}; printf '%s' ${quote(waiterReport)} > "{report}"`; });
+    const holds = [join(gate, 'hold-1'), join(gate, 'hold-2')] as const;
+    for (const hold of holds) writeFileSync(hold, '');
+    const count = join(gate, 'count');
+    const reached = (n: string) => existsSync(count) && readFileSync(count, 'utf8').trim() === n;
+    const merged = fx.spec('', 'merge', 'TASK-111');
+    let waiting: typeof merged | undefined;
+    let fd: number | undefined;
+    try {
+      await waitFor(() => reached('1'), merged, 'the candidate starts the first run');
+      const record = join(fx.repo, '.git/spec-test-runs', String(process.pid));
+      fd = openSync(record, 'r');
+      let waitStderr = '';
+      waiting = cli(tree, 'spec', '', ['test'], {}, (chunk) => { waitStderr += chunk; });
+      await waitFor(() => waitStderr.includes('waiting for a test run to finish'), waiting, 'the other worktree waits for merge');
+      rmSync(holds[0]);
+      await waitFor(() => reached('2'), merged, 'the candidate starts the rerun');
+      expect(statSync(record).ino).toBe(fstatSync(fd).ino);
+      expect(existsSync(started)).toBe(false);
+      rmSync(holds[1]);
+      const out = await merged;
+      expect(out.code).toBe(1);
+      expect(out.stdout).toBe(`TASK-111: not merged, after merging ticket/TASK-111 tests fail (${TITLE}); ticket/TASK-111 stays unmerged; next: implementer\n`);
+      expect(out.stderr).not.toContain('flaky:');
+      expect((await waiting).stdout).toContain('PASS waiter');
+      expect(existsSync(started)).toBe(true);
+      expect(reached('2')).toBe(true);
+      expect(existsSync(record)).toBe(false);
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+      for (const hold of holds) rmSync(hold, { force: true });
+      await Promise.allSettled([merged, waiting]);
+    }
   }, 120_000);
 
   const runs = (log: string) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []);
 
   it('WSP-006/S18 afterMerge runs after a merge and its changes are committed', async () => {
-    const after = afterMergeScript(['mkdir -p tools', 'echo built > tools/spec.cjs']);
-    const fx = project({ afterMerge: after.command, tickets: [['TASK-112', 'Ship the CLI']] });
+    const gate = join(scratch, 'after-merge-gate-commit');
+    const gateCwd = join(scratch, 'after-merge-gate-cwd');
+    const builtFrom = join(scratch, 'after-merge-build-commit');
+    const after = afterMergeScript([`git rev-parse HEAD > '${builtFrom}'`, 'mkdir -p dist tools', 'echo built > dist/spec.cjs']);
+    const fx = project({
+      afterMerge: 'npm run build && cp dist/spec.cjs tools/spec.cjs',
+      generatedGlobs: ['tools/spec.cjs'], tickets: [['TASK-112', 'Ship the CLI']],
+      setup(dir) {
+        const manifest = join(dir, 'package.json');
+        const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as { scripts: Record<string, string> };
+        pkg.scripts.build = after.command;
+        writeFileSync(manifest, JSON.stringify(pkg) + '\n');
+        const ignore = join(dir, '.gitignore');
+        writeFileSync(ignore, readFileSync(ignore, 'utf8').trimEnd() + '\ndist/\n');
+        setMergeTests(dir, markedTests(`git rev-parse HEAD >> '${gate}'; pwd -P >> '${gateCwd}'`));
+      },
+    });
     finish(fx, 'TASK-112');
     const out = await fx.spec('', 'merge', 'TASK-112');
+    const candidate = fx.git('rev-parse', 'HEAD^1').stdout.trim();
+    expect(runs(gate)).toEqual([candidate]);
+    expect(runs(builtFrom)).toEqual([candidate]);
+    expect(runs(gateCwd)).toEqual([`${realpathSync(fx.repo)}.worktrees/.spec-merge-TASK-112-${process.pid}`]);
     expect(runs(after.log)).toEqual([`${realpathSync(fx.repo)} main`]);
     expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('TASK-112: after merge');
     expect(fx.git('log', '-1', '--format=%B').stdout).toContain('Spec-Ticket: TASK-112');
@@ -523,17 +612,27 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     expect(runs(after.log)).toEqual([]);
   }, 120_000);
 
-  /** A test command that takes a second, then fails while `fail.mark` is in the tree; `extra` runs first. */
-  function markedTests(extra = ''): string {
+  function setMergeTests(dir: string, command: string) {
+    const file = join(dir, 'spec/config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    cfg.testCommand = command;
+    writeFileSync(file, JSON.stringify(cfg) + '\n');
+  }
+
+  /** Fails while `fail.mark` is in the candidate; `extra` runs first. */
+  function markedTests(extra = '', named = true): string {
     const dir = join(scratch, String(++counter));
     mkdirSync(dir);
     const script = join(dir, 'tests.sh');
-    writeFileSync(script, [extra, 'sleep 1', 'if [ -f fail.mark ]; then s=failed; c=1; else s=passed; c=0; fi', `printf '{"testResults":[{"assertionResults":[{"title":"%s","status":"%s"}]}]}' '${TITLE}' "$s" > "$1"`, 'exit $c', ''].join('\n'));
+    const report = named
+      ? `printf '{"testResults":[{"assertionResults":[{"title":"%s","status":"%s"}]}]}' '${TITLE}' "$s" > "$1"`
+      : `printf '{"testResults":[{"assertionResults":[]}]}' > "$1"`;
+    writeFileSync(script, [extra, 'if [ -f fail.mark ]; then s=failed; c=1; else s=passed; c=0; fi', report, 'exit $c', ''].join('\n'));
     return `sh '${script}' "{report}"`;
   }
   const mergeIn = (fx: Fx, id: string) =>
     new Promise<{ code: number; stdout: string }>((done) => {
-      const child = trackChild(spawn(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), join(REPO, 'src/cli/main.ts'), 'merge', id, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
+      const child = trackChild(spawn(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), join(REPO, 'src/cli/main.ts'), 'merge', id, '--root', join(fx.repo, 'spec')], { env: testGitEnv(), cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
       let stdout = '';
       child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
       child.on('close', (code) => {
@@ -541,60 +640,61 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
       });
     });
 
-  it('WSP-006/S25 Two merges at once: a refused one never undoes the other', async () => {
-    const fx = project({ tickets: [['TASK-201', 'Merge first'], ['TASK-202', 'Fail after the other']], setup: (dir) => {
-      const config = join(dir, 'spec/config.json');
-      const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = markedTests();
-      writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+  it("WSP-006/S25 Two merges at once: a refused one never changes the other's result", async () => {
+    const log = join(scratch, 'competing-gates');
+    const fx = project({ tickets: [['TASK-201', 'Merge first'], ['TASK-202', 'Fail after the other']], setup(dir) {
+      setMergeTests(dir, markedTests(`printf '%s %s\\n' "$(git rev-parse main)" "$(git rev-parse HEAD^1)" >> '${log}'`));
     } });
     finish(fx, 'TASK-201');
     finish(fx, 'TASK-202', () => { write(fx, 'fail.mark', 'x\n'); });
     const [a, b] = await Promise.all([mergeIn(fx, 'TASK-201'), mergeIn(fx, 'TASK-202')]);
     expect(a.stdout).toMatch(/^TASK-201: merged \(/);
     expect(b.stdout).toContain('TASK-202: not merged, after merging ticket/TASK-202 tests fail');
+    expect([a.code, b.code]).toEqual([0, 1]);
+    // Each gate saw the base it was built from, never its own candidate on main.
+    const observed = runs(log).map((entry) => entry.split(' '));
+    expect(observed).toHaveLength(3);
+    for (const [mainDuring, parent] of observed) expect(mainDuring).toBe(parent);
+    expect(fx.git('reflog', 'show', '--format=%gs', 'main').stdout).not.toContain('Merge ticket/TASK-202');
     // Whichever ran first, the successful merge is on main and the refused one left nothing.
-    const log = fx.git('log', '--first-parent', '--format=%s', 'main').stdout.split('\n');
-    expect(log).toContain('Merge ticket/TASK-201: Merge first');
-    expect(log).not.toContain('Merge ticket/TASK-202: Fail after the other');
+    const history = fx.git('log', '--first-parent', '--format=%s', 'main').stdout.split('\n');
+    expect(history).toContain('Merge ticket/TASK-201: Merge first');
+    expect(history).not.toContain('Merge ticket/TASK-202: Fail after the other');
     expect(existsSync(join(fx.repo, 'fail.mark'))).toBe(false);
     expect(clean(fx)).toBe('');
   }, 240_000);
 
   it('WSP-006/S26 A refused merge leaves a base branch that moved on', async () => {
     // Something outside spec commits on main while the merged result is tested.
-    const fx = project({ tickets: [['TASK-203', 'Fail while main moves']], setup: (dir) => {
-      const config = join(dir, 'spec/config.json');
-      const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = markedTests("git commit -q --allow-empty -m 'someone else'");
-      writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+    const fx = project({ tickets: [['TASK-203', 'Fail while main moves']], setup(dir) {
+      const base = realpathSync(dir);
+      const once = join(scratch, 'external-commit-made');
+      setMergeTests(dir, markedTests(`if [ ! -e '${once}' ]; then git -C '${base}' commit -q --allow-empty -m 'someone else' && touch '${once}'; fi`, false));
     } });
     finish(fx, 'TASK-203', () => { write(fx, 'fail.mark', 'x\n'); });
     const out = await fx.spec('', 'merge', 'TASK-203');
-    const moved = fx.git('rev-parse', 'HEAD').stdout.trim();
-    expect(out.stdout).toContain('TASK-203: not merged, after merging ticket/TASK-203 tests fail');
-    expect(out.stdout).toContain(`; main moved to ${moved.slice(0, 7)} during the merge, so spec left it as it is: undo the merge of ticket/TASK-203 by hand\n`);
+    expect(out.stdout).toBe('TASK-203: not merged, after merging ticket/TASK-203 tests fail (exit 1); ticket/TASK-203 stays unmerged\n');
+    expect(fx.git('merge-base', '--is-ancestor', 'ticket/TASK-203', 'main').code).toBe(1);
     expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('someone else');
     expect(out.code).toBe(1);
   }, 240_000);
 
   /** A project whose test command first runs `extra` in the main checkout, then fails while fail.mark is there. */
-  const editingTests = (id: string, title: string, extra: string) =>
-    project({ tickets: [[id, title]], setup: (dir) => {
-      const config = join(dir, 'spec/config.json');
-      const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = markedTests(extra);
-      writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+  const editingTests = (id: string, title: string, path: string, named = true) =>
+    project({ tickets: [[id, title]], setup(dir) {
+      const file = join(realpathSync(dir), path);
+      setMergeTests(dir, markedTests(`echo '// edited while the tests ran' >> '${file}'`, named));
     } });
 
   it('WSP-006/S27 A refused merge keeps what was changed in the checkout meanwhile', async () => {
     // Someone edits a file the merge does not touch while the merged result is tested.
-    const fx = editingTests('TASK-204', 'Fail while a file is edited', "echo '// edited while the tests ran' >> src/state.ts");
+    const fx = editingTests('TASK-204', 'Fail while a file is edited', 'src/state.ts');
     finish(fx, 'TASK-204', () => { write(fx, 'fail.mark', 'x\n'); });
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-204');
-    expect(out.stdout).toBe('TASK-204: not merged, after merging ticket/TASK-204 tests fail (CNV-003/S1 Copy a message); ticket/TASK-204 stays unmerged\n');
+    expect(out.stdout).toBe('TASK-204: not merged, after merging ticket/TASK-204 tests fail (CNV-003/S1 Copy a message); ticket/TASK-204 stays unmerged; next: implementer\n');
     expect(head(fx)).toBe(before);
+    expect(fx.git('reflog', 'show', '--format=%gs', 'main').stdout).not.toContain('Merge ticket/');
     expect(read(fx, 'src/state.ts')).toContain('// edited while the tests ran');
     expect(clean(fx)).toBe(' M src/state.ts\n');
   }, 240_000);
@@ -614,18 +714,19 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     expect(clean(fx)).toBe('');
   }, 120_000);
 
-  it('WSP-006/S28 A refused merge that would overwrite a change leaves the base branch for a person', async () => {
-    // The edit lands in a file the merge changed, so moving main back would overwrite it.
-    const fx = editingTests('TASK-205', 'Fail while the export is edited', `echo '// edited while the tests ran' >> ${EXPORT}`);
+  it('WSP-006/S28 A refused merge preserves an edit to a path the candidate changes', async () => {
+    const fx = editingTests('TASK-205', 'Fail while the export is edited', EXPORT, false);
+    const original = read(fx, EXPORT);
     finish(fx, 'TASK-205', () => {
       write(fx, 'fail.mark', 'x\n');
       replaceIn(fx, EXPORT, "join('\\n\\n')", "join('\\n\\n\\n')");
     });
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-205');
-    expect(out.stdout).toBe(`TASK-205: not merged, after merging ticket/TASK-205 tests fail (CNV-003/S1 Copy a message); spec could not move main back to ${before.slice(0, 7)} without overwriting uncommitted changes in ${EXPORT}, so it left main as it is: undo the merge of ticket/TASK-205 by hand\n`);
-    expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('Merge ticket/TASK-205: Fail while the export is edited');
-    expect(read(fx, EXPORT)).toContain('// edited while the tests ran');
+    expect(out.stdout).toBe('TASK-205: not merged, after merging ticket/TASK-205 tests fail (exit 1); ticket/TASK-205 stays unmerged\n');
+    expect(head(fx)).toBe(before);
+    expect(read(fx, EXPORT)).toBe(original + '// edited while the tests ran\n');
+    expect(clean(fx)).toBe(` M ${EXPORT}\n`);
     expect(out.code).toBe(1);
   }, 240_000);
 
@@ -638,7 +739,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
   /** Runs the CLI as its own process; resolves when it ends. */
   const proc = (fx: Fx, ...args: string[]) =>
     new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
-      const child = trackChild(spawn(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), join(REPO, 'src/cli/main.ts'), ...args, '--root', join(fx.repo, 'spec')], { cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
+      const child = trackChild(spawn(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), join(REPO, 'src/cli/main.ts'), ...args, '--root', join(fx.repo, 'spec')], { env: testGitEnv(), cwd: fx.repo, stdio: ['ignore', 'pipe', 'pipe'] }));
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (c: Buffer) => (stdout += c.toString()));
@@ -682,7 +783,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
   };
   /** A live process holds the ticket's lock; `fx` has its worktree, and a seeded failed marker and setup record. */
   const holdTicketLock = (fx: Fx) => {
-    const holder = trackChild(spawn('sleep', ['600'], { stdio: 'ignore' }));
+    const holder = trackChild(spawn('sleep', ['600'], { env: testGitEnv(), stdio: 'ignore' }));
     mkdirSync(join(common(fx), 'setup'), { recursive: true });
     writeFileSync(ticketLock(fx), `${String(holder.pid)} held\n`);
     writeFileSync(failedMark(fx), 'earlier-token\n');
@@ -745,8 +846,13 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const fx = project({ setup: (dir) => {
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      // Setup always fails; while "hold" exists it first waits inside, until the test makes "release".
-      cfg.worktreeSetup = [`if [ -e '${barrier}/hold' ]; then touch '${barrier}/in'; while [ ! -e '${barrier}/release' ]; do sleep 0.05; done; fi`, 'echo "npm ERR! setup"', 'exit 1'].join('\n');
+      // The ticket add retries its failed setup; the separate merge candidate can set up.
+      cfg.worktreeSetup = [
+        'if [ "$(git branch --show-current)" != ticket/TASK-101 ]; then exit 0; fi',
+        `if [ -e '${barrier}/hold' ]; then touch '${barrier}/in'; while [ ! -e '${barrier}/release' ]; do sleep 0.05; done; fi`,
+        'echo "npm ERR! setup"',
+        'exit 1',
+      ].join('\n');
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
     } });
     const tree = `${realpathSync(fx.repo)}.worktrees/TASK-101`;
@@ -760,25 +866,33 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
 
     writeFileSync(join(barrier, 'hold'), '');
     const add = proc(fx, 'worktree', 'add', 'TASK-101');
-    expect(await until(() => existsSync(join(barrier, 'in')), 60_000)).toBe(true);
-    expect(existsSync(ticketLock(fx))).toBe(true);
+    const lockWait = vi.spyOn(locks, 'waitForLock');
+    let running: ReturnType<Fx['spec']> | undefined;
+    try {
+      expect(await until(() => existsSync(join(barrier, 'in')), 60_000)).toBe(true);
+      expect(existsSync(ticketLock(fx))).toBe(true);
 
-    let ended = false;
-    const merge = proc(fx, 'merge', 'TASK-101').then((x) => {
-      ended = true;
-      return x;
-    });
-    // Observable, not timed: the merge holds merge.lock and then ends, or (when it is held back) the bound passes.
-    expect(await until(() => existsSync(mergeLock(fx)), 60_000)).toBe(true);
-    await until(() => ended, 8_000);
-    expect(ended).toBe(false);
-    expect(existsSync(tree)).toBe(true);
-    expect(existsSync(failedMark(fx))).toBe(true);
-    expect(existsSync(mergeLock(fx))).toBe(true);
-    writeFileSync(join(barrier, 'release'), '');
+      let ended = false;
+      running = fx.spec('', 'merge', 'TASK-101').then((out) => {
+        ended = true;
+        return out;
+      });
+      const attemptedCleanup = () => lockWait.mock.calls.some(([path]) => path === ticketLock(fx));
+      expect(await until(() => ended || attemptedCleanup(), 60_000)).toBe(true);
+      expect(attemptedCleanup()).toBe(true);
+      expect(ended).toBe(false);
+      expect(existsSync(tree)).toBe(true);
+      expect(existsSync(failedMark(fx))).toBe(true);
+      expect(existsSync(ticketLock(fx))).toBe(true);
+      expect(existsSync(mergeLock(fx))).toBe(true);
+    } finally {
+      writeFileSync(join(barrier, 'release'), '');
+      await Promise.all([add, running]);
+      lockWait.mockRestore();
+    }
 
     const a = await add;
-    const m = await merge;
+    const m = await running;
     expect(a.code).toBe(1);
     expect(a.stderr).toMatch(/^worktreeSetup failed in /);
     expect(m.code, m.stderr).toBe(0);
@@ -877,7 +991,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const fx = project({ setup: (dir) => {
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.worktreeSetup = 'echo "npm ERR! setup"; exit 1';
+      cfg.worktreeSetup = 'if [ "$(git branch --show-current)" = ticket/TASK-101 ]; then echo "npm ERR! setup"; exit 1; fi';
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
     } });
     const tree = `${realpathSync(fx.repo)}.worktrees/TASK-101`;
@@ -911,7 +1025,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
 
   it('WSP-006/S32 A ticket lock left by a process that has ended', async () => {
     const { fx, tree } = await withWorktree();
-    const gone = spawn('true', [], { stdio: 'ignore' });
+    const gone = spawn('true', [], { env: testGitEnv(), stdio: 'ignore' });
     await new Promise((done) => gone.on('close', done));
     mkdirSync(common(fx), { recursive: true });
     writeFileSync(ticketLock(fx), `${String(gone.pid)} left\n`);

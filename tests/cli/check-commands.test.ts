@@ -1,10 +1,12 @@
 // PIP-006/R7: check-report runs format.Config.checkCommands for a done tester or implementer stage.
 // Each test builds a throwaway copy of chat-mini whose config holds the commands under test, and
 // whose test command copies a report this file writes (as in test-names.test.ts).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { gitFixture, report, validTesterMutations } from '../helpers';
+import type { Config } from '../../src/core/schemas';
+import { snapshotTree, treeKey } from '../../src/io/test-run-store';
+import { REPO, gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -19,23 +21,36 @@ const TESTER_RESULTS = results(['CNV-001/S1 Send to active provider', 'failed'],
 const IMPLEMENTER_RESULTS = results(['CNV-001/S1 Send to active provider', 'passed'], ['CNV-001/S2 Active provider disabled', 'passed']);
 
 /** A chat-mini copy with the check commands set, `ticket` started in `role`, and the test run's results in place. */
-async function stage(ticket: string, role: string, checkCommands: string[] | undefined, runnerReport: string): Promise<Fx> {
+async function stage(ticket: string, role: string, checkCommands: Config['checkCommands'], runnerReport: string,
+  ticketStore?: { external: string } | { dir: string; checkCache?: Config['checkCache'] },
+): Promise<Fx> {
   const fx = gitFixture('spec-check-commands', {
     setup: (dir) => {
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = 'cp test-report.json "{report}"';
+      cfg.testCommand = 'touch .git/test-command-ran && cp test-report.json "{report}"';
       // `{repo}` in a command is the fixture's root, so a command can print absolute paths.
-      if (checkCommands) cfg.checkCommands = checkCommands.map((command) => command.replaceAll('{repo}', dir));
-      writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+      if (checkCommands) cfg.checkCommands = checkCommands.map((check) =>
+        typeof check === 'string' ? check.replaceAll('{repo}', dir) : check);
+      appendFileSync(join(dir, 'spec/.gitignore'), '\nconfig.local.json\n');
       writeFileSync(join(dir, 'test-report.json'), runnerReport);
-      // A proposal reaches its tester only after its spec-writer and spec-review stages.
-      if (role === 'tester' && ticket.startsWith('PROP-')) {
+      if ((role === 'tester' && ticket.startsWith('PROP-')) || role === 'reviewer') {
         const file = join(dir, 'tickets', `${ticket}.md`);
         const entry = '  - { at: "2026-10-28T10:00:00.000Z", role: spec-writer, result: done, summary: spec, verdict: null, assumed: [] }';
         const review = '  - { at: "2026-10-28T10:05:00.000Z", role: spec-review, result: done, summary: ok, verdict: approve, assumed: [] }';
-        writeFileSync(file, readFileSync(file, 'utf8').replace(/^history: \[\]$/m, `history:\n${entry}\n${review}`));
+        const history = role === 'reviewer' ? entry.replace('spec-writer', 'implementer') : `${entry}\n${review}`;
+        writeFileSync(file, readFileSync(file, 'utf8').replace(/^history: \[\]$/m, `history:\n${history}`));
       }
+      if (ticketStore && 'external' in ticketStore) {
+        const state = join(ticketStore.external, 'state.json');
+        writeFileSync(state, JSON.stringify({ [ticket]: readFileSync(join(dir, 'tickets', `${ticket}.md`), 'utf8') }));
+        cfg.tickets = { adapter: 'command', command: `node '${join(REPO, 'examples/ticket-adapters/json-file.mjs')}' '${state}'` };
+      } else if (ticketStore) {
+        renameSync(join(dir, 'tickets'), join(dir, ticketStore.dir));
+        cfg.tickets = { adapter: 'files', dir: ticketStore.dir };
+        cfg.checkCache = ticketStore.checkCache;
+      }
+      writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
     },
   });
   made.push(fx);
@@ -48,8 +63,181 @@ const check = async (fx: Fx, role: string, ticket: string, message: string) =>
 
 const tester = report('role: tester\nticket: PROP-205\nresult: done\nsummary: Tests for CNV-001\n' + validTesterMutations('CNV-001/S1'));
 const implementer = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Extracted provider selection');
+const reviewerDone = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Checked the extraction\nverdict: approve');
+const countCheck = 'echo "$SPEC_CHECK_BASE" >> .git/check-count';
+const counted = (fx: Fx) => readFileSync(join(fx.repo, '.git/check-count'), 'utf8').trimEnd().split('\n');
+
+describe('PIP-037 stage check command reuse', () => {
+  it('PIP-037/S2 A matching successful check command serves advance and a read-only role', async () => {
+    const external = tempDir('check-command-tickets-');
+    const fx = await stage('TASK-101', 'implementer', [{ command: countCheck, stages: 'all' }], IMPLEMENTER_RESULTS, { external });
+    const before = treeKey(fx.repo);
+    expect(before).not.toBeNull();
+    expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
+    const advanced = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(advanced.code, advanced.stderr).toBe(0);
+    const started = await fx.spec('', 'ticket', 'start', 'TASK-101', 'reviewer');
+    expect(started.code, started.stderr).toBe(0);
+    expect(treeKey(fx.repo)).toBe(before);
+    expect(await check(fx, 'reviewer', 'TASK-101', reviewerDone)).toMatchObject({ ok: true });
+    const reviewed = await fx.spec(reviewerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(reviewed.code, reviewed.stderr).toBe(0);
+    expect(counted(fx)).toHaveLength(1);
+  }, 120_000);
+
+  it.each([undefined, 'strict'] as const)('PIP-037/S5 Stage checks with tracked ticket records (%s)', async (checkCache) => {
+    const fx = await stage('TASK-101', 'implementer', [{ command: countCheck, stages: 'all' }], IMPLEMENTER_RESULTS,
+      { dir: 'ticket records', checkCache });
+    const before = treeKey(fx.repo);
+    expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
+    const advanced = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(advanced.code, advanced.stderr).toBe(0);
+    expect(counted(fx)).toHaveLength(1);
+    expect((await fx.spec('', 'ticket', 'start', 'TASK-101', 'reviewer')).code).toBe(0);
+    expect(treeKey(fx.repo)).not.toBe(before);
+    expect(await check(fx, 'reviewer', 'TASK-101', reviewerDone)).toMatchObject({ ok: true });
+    const reviewed = await fx.spec(reviewerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(reviewed.code, reviewed.stderr).toBe(0);
+    expect(counted(fx)).toHaveLength(checkCache === 'strict' ? 2 : 1);
+    expect(new Set(counted(fx)).size).toBe(1);
+  }, 120_000);
+
+  it('PIP-008/R12 The cache tree removes only the literal subdirectory from the temporary index', () => {
+    const fx = gitFixture('spec-tickets-cache-path', {
+      setup(repo) {
+        for (const dir of ['[tickets]', 't']) {
+          mkdirSync(join(repo, dir));
+          writeFileSync(join(repo, dir, 'data'), 'tracked\n');
+        }
+      },
+    });
+    made.push(fx);
+    const tickets = join(fx.repo, '[tickets]');
+    const before = snapshotTree(fx.repo, tickets);
+    expect(before?.excludedTickets).toBe('[tickets]');
+    writeFileSync(join(tickets, 'other'), 'untracked ticket\n');
+    appendFileSync(join(tickets, 'data'), 'staged ticket change\n');
+    expect(fx.git('add', '--', '[tickets]/data').code).toBe(0);
+    const index = fx.git('ls-files', '--stage').stdout;
+    const after = snapshotTree(fx.repo, tickets);
+    expect(after?.tree).toBe(before?.tree);
+    expect(after?.checkedTree).not.toBe(before?.checkedTree);
+    expect(fx.git('ls-files', '--stage').stdout).toBe(index);
+    appendFileSync(join(fx.repo, 't/data'), 'another folder\n');
+    expect(snapshotTree(fx.repo, tickets)?.tree).not.toBe(before?.tree);
+  }, 120_000);
+
+  it.each(['base', 'tree', 'config', 'command', 'unreadable entry', 'failed run', 'tree changed during command'] as const)(
+    'PIP-037/S3 A command without a reliable matching success runs again (%s)',
+    async (change) => {
+      const command = `${countCheck}; [ ! -f .git/mutate ] || echo '// command edit' >> src/app.ts; [ ! -f .git/fail ]`;
+      const fx = await stage('TASK-101', 'implementer', [{ command, stages: 'all' }], IMPLEMENTER_RESULTS);
+      expect(fx.git('commit', '--allow-empty', '-qm', 'distinct ticket tip').code).toBe(0);
+      const source = join(fx.repo, 'src/app.ts');
+      const originalSource = readFileSync(source, 'utf8');
+      if (change === 'tree changed during command') writeFileSync(join(fx.repo, '.git/mutate'), '');
+      expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
+      if (change === 'base') expect(fx.git('branch', '-f', 'main', 'HEAD').code).toBe(0);
+      if (change === 'tree') writeFileSync(join(fx.repo, 'untracked.txt'), 'new\n');
+      const config = join(fx.repo, 'spec/config.json');
+      if (change === 'config') {
+        const before = treeKey(fx.repo);
+        writeFileSync(join(fx.repo, 'spec/config.local.json'), '{"delegation":{"claude-code":{"implementer":"opus"}}}');
+        expect(treeKey(fx.repo)).toBe(before);
+      }
+      if (change === 'command') {
+        writeFileSync(config, readFileSync(config, 'utf8').replace('check-count', 'check-count-new'));
+        expect(fx.git('add', 'spec/config.json').code).toBe(0);
+        expect(fx.git('commit', '-qm', 'change command').code).toBe(0);
+      }
+      if (change === 'unreadable entry') {
+        const dir = join(fx.repo, '.git/spec/check-runs');
+        for (const file of readdirSync(dir)) writeFileSync(join(dir, file), 'unfinished');
+      }
+      if (change === 'failed run') {
+        const flag = join(fx.repo, '.git/fail');
+        writeFileSync(flag, '');
+        expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: false });
+        rmSync(flag);
+      }
+      if (change === 'tree changed during command') {
+        expect(readFileSync(source, 'utf8')).toContain('// command edit');
+        writeFileSync(source, originalSource);
+        rmSync(join(fx.repo, '.git/mutate'));
+      }
+      const out = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
+      expect(out.code, out.stderr).toBe(0);
+      if (change === 'command') expect(existsSync(join(fx.repo, '.git/check-count-new'))).toBe(true);
+      else expect(counted(fx)).toHaveLength(change === 'failed run' ? 3 : 2);
+      if (change === 'base') expect(new Set(counted(fx)).size).toBe(2);
+    }, 120_000);
+});
 
 describe('PIP-006: check commands', () => {
+  it('PIP-037/S1 A report with a problem known before commands runs none', async () => {
+    const checks: Config['checkCommands'] = ['touch .git/string-check-ran', { command: 'touch .git/all-stage-check-ran', stages: 'all' }];
+    const fx = await stage('TASK-101', 'implementer', checks, IMPLEMENTER_RESULTS);
+    const invalid = implementer.replace('summary: Extracted provider selection', 'summary: Extracted provider selection\nblockers: [{ text: conflict, cites: [TASK-101] }]');
+    expect((await check(fx, 'implementer', 'TASK-101', invalid)).problems).toEqual([
+      'result done cannot list blockers; report blocked, or move them to assumed if they have a safe default',
+    ]);
+    const advance = await fx.spec(invalid, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(advance.code, advance.stderr).toBe(1);
+    expect(advance.stderr).toContain('result done cannot list blockers');
+    for (const marker of ['test-command-ran', 'string-check-ran', 'all-stage-check-ran']) {
+      expect(existsSync(join(fx.repo, '.git', marker)), marker).toBe(false);
+    }
+
+    const reviewer = await stage('TASK-101', 'reviewer', checks, IMPLEMENTER_RESULTS);
+    const missingClass = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Review\nverdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Spelling }]');
+    expect((await check(reviewer, 'reviewer', 'TASK-101', missingClass)).problems).toEqual([
+      'finding "Spelling" has no class; add class: one of C1 to C9, or other',
+    ]);
+    expect(existsSync(join(reviewer.repo, '.git', 'all-stage-check-ran'))).toBe(false);
+  }, 120_000);
+
+  it("PIP-037/S4 A problem of the stage's work is reported with the commands' results", async () => {
+    const fx = gitFixture('spec-fail-fast-work', {
+      setup: (dir) => {
+        const config = join(dir, 'spec/config.json');
+        const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
+        cfg.testCommand = 'test -f .git/string-check-ran && touch .git/test-command-ran && cp test-report.json "{report}"';
+        cfg.checkCommands = ['touch .git/string-check-ran && echo model guard refused && exit 1'];
+        writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+        writeFileSync(join(dir, 'test-report.json'), results(['PRV-001/S1 Streams tokens', 'failed']));
+        const file = join(dir, 'tickets/PROP-205.md');
+        writeFileSync(file, readFileSync(file, 'utf8').replace(/^status: .*$/m, 'status: in_progress').replace(/^stage: .*$/m, 'stage: implementer'));
+      },
+    });
+    made.push(fx);
+    appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
+    const done = report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action');
+    const path = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
+    const checked = await fx.spec(done, 'check-report', 'implementer', 'PROP-205', '--format', 'json');
+    expect(checked.code).toBe(1);
+    expect(JSON.parse(checked.stdout)).toMatchObject({ ok: false, problems: [
+      path, expect.stringContaining('fails (exit 1): model guard refused'), expect.stringMatching(/^tests fail \(exit /),
+    ] });
+    expect(checked.stderr).toMatch(/^checks: .*fails \(exit 1\): model guard refused\ntests: running the test command\n/);
+    for (const marker of ['test-command-ran', 'string-check-ran']) expect(existsSync(join(fx.repo, '.git', marker)), marker).toBe(true);
+
+    const advance = await fx.spec(done, 'ticket', 'advance', 'PROP-205', '--report', '-');
+    expect(advance.code, advance.stderr).toBe(1);
+    expect(advance.stderr).toContain('report refused (attempt 1 of 3):');
+    expect(advance.stderr).toContain(path);
+    expect(advance.stderr).toContain('fails (exit 1): model guard refused');
+    expect(advance.stderr).toContain('tests fail (exit ');
+  }, 120_000);
+
+  it('PIP-037/S6 A reviewer refusal needs only the applicable check commands', async () => {
+    const command = 'echo model guard refused && exit 1';
+    const fx = await stage('TASK-101', 'reviewer', [{ command, stages: 'all' }], IMPLEMENTER_RESULTS);
+    expect(await check(fx, 'reviewer', 'TASK-101', reviewerDone)).toMatchObject({
+      ok: false, problems: [`${command} fails (exit 1): model guard refused`],
+    });
+    expect(existsSync(join(fx.repo, '.git/test-command-ran'))).toBe(false);
+  }, 120_000);
+
   it("PIP-006/S19 A lint error in a tester's own test file is refused", async () => {
     const cmd = "echo 'tests/CNV-001.test.ts:12 no-unused-vars'; exit 1";
     const fx = await stage('PROP-205', 'tester', [cmd], TESTER_RESULTS);
@@ -87,4 +275,18 @@ describe('PIP-006: check commands', () => {
     expect(await check(fx, 'implementer', 'TASK-101', blocked)).toMatchObject({ ok: true, problems: [] });
     expect(existsSync(join(fx.repo, 'ran.marker'))).toBe(false);
   }, 120_000);
+  it('PIP-006/S22 An all-stage command refuses a writer or tester and receives the merge base', async () => {
+    const legacy = 'touch string-check.marker';
+    const command = 'echo "base $SPEC_CHECK_BASE"; exit 1';
+    const checks: Config['checkCommands'] = [legacy, { command, stages: 'all' }];
+    const writer = report('role: spec-writer\nticket: PROP-205\nresult: done\nsummary: Spec\n' + validSpecWriterChecklist());
+    for (const [role, message] of [['spec-writer', writer], ['tester', tester]] as const) {
+      const fx = await stage('PROP-205', role, checks, TESTER_RESULTS);
+      const base = fx.git('rev-parse', 'main').stdout.trim();
+      expect(fx.git('commit', '--allow-empty', '-m', 'ticket tip distinct from base').code).toBe(0);
+      expect((await check(fx, role, 'PROP-205', message)).problems).toContain(`${command} fails (exit 1): base ${base}`);
+      expect(existsSync(join(fx.repo, 'string-check.marker'))).toBe(role === 'tester');
+    }
+  }, 120_000);
+
 });

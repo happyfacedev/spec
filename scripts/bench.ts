@@ -1,6 +1,7 @@
 // Scale benchmark: generates a lint-clean spec of a chosen size and times every stage.
 //   npx tsx scripts/bench.ts [modules=40] [featuresPerModule=50] [--keep]
 // 40 × 50 = 2,000 features, about the size of the handoff's target project (~900k tokens).
+import { gitEnvironment } from '../src/io/git-environment';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -113,7 +114,7 @@ time(`queue (${TICKETS} tickets, gate each)`, () => buildQueue(parsed, index, ti
 const cli = join(import.meta.dirname, '../dist/spec');
 for (const args of [['lint'], ['brief', 'implementer', 'TASK-1'], ['impact', hot]]) {
   const s = process.hrtime.bigint();
-  const r = spawnSync(cli, [...args, '--root', spec], { encoding: 'utf8' });
+  const r = spawnSync(cli, [...args, '--root', spec], { env: gitEnvironment('target'), encoding: 'utf8' });
   console.log(`${`dist/spec ${args.join(' ')}`.padEnd(34)} ${(Number(process.hrtime.bigint() - s) / 1e6).toFixed(0).padStart(6)} ms (exit ${r.status ?? '?'})`);
 }
 if (keep) console.log(`kept: ${spec}`);

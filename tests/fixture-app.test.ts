@@ -11,6 +11,7 @@ import { lintSpec } from '../src/core/lint';
 import { parseSpec } from '../src/core/parse/spec';
 import { loadDir } from '../src/io/fs';
 import { tempDir } from './helpers';
+import { testGitEnv } from './git-environment';
 
 const REPO = join(import.meta.dirname, '..');
 const APP = join(REPO, 'fixtures/chat-mini');
@@ -52,7 +53,7 @@ function copyApp(): string {
 
 function runTests(root: string): Map<string, string> {
   const report = join(root, '.report.json');
-  const r = spawnSync(process.execPath, [VITEST, 'run', '--root', root, '--reporter=json', `--outputFile=${report}`], { cwd: root, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [VITEST, 'run', '--root', root, '--reporter=json', `--outputFile=${report}`], { env: testGitEnv(), cwd: root, encoding: 'utf8' });
   expect(existsSync(report), `vitest wrote no report:\n${r.stderr}`).toBe(true);
   const parsed = Report.parse(JSON.parse(readFileSync(report, 'utf8')));
   return new Map(parsed.testResults.flatMap((f) => f.assertionResults.map((a): [string, string] => [a.title, a.status])));
@@ -91,7 +92,7 @@ describe('chat-mini sample app', () => {
     cpSync(join(HIDDEN, file), join(dir, 'tests', file));
   };
   const applyFrom = (dir: string, patch: string) => {
-    const r = spawnSync('git', ['apply', join(REPO, 'evals', patch)], { cwd: dir, encoding: 'utf8' });
+    const r = spawnSync('git', ['apply', join(REPO, 'evals', patch)], { env: testGitEnv(), cwd: dir, encoding: 'utf8' });
     expect(r.status, `${patch}: ${r.stderr}`).toBe(0);
   };
   const apply = (dir: string, patch: string) => {
@@ -120,7 +121,7 @@ describe('chat-mini sample app', () => {
     expect(patches.length).toBeGreaterThanOrEqual(9);
     for (const p of patches) {
       const dir = copyApp();
-      const r = spawnSync('git', ['apply', '--check', join(REPO, 'evals', p)], { cwd: dir, encoding: 'utf8' });
+      const r = spawnSync('git', ['apply', '--check', join(REPO, 'evals', p)], { env: testGitEnv(), cwd: dir, encoding: 'utf8' });
       expect(r.status, `${p}: ${r.stderr}`).toBe(0);
     }
   }, 60_000);

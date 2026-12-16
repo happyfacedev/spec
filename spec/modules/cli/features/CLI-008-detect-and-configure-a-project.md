@@ -34,7 +34,7 @@ When the developer runs `spec detect --format json` through cli.Detect
 Then cli.Detection.state is "legacy-spec" (R2)
 
 ### S5: Set a shared config value without reformatting other keys
-Given `spec/config.json` has valid configuration and its own spacing and key order
+Given a ticket worktree whose `spec/config.json` has valid configuration and its own spacing and key order
 When the developer runs `spec config set delegation.claude-code.reviewer opus` through cli.ConfigSet
 Then cli.ConfigWrite.path is "spec/config.json", cli.ConfigWrite.key is "delegation.claude-code.reviewer", and cli.ConfigWrite.value is "opus"
 And all existing config text and key order outside the selected value stay unchanged (R4, R6)
@@ -46,10 +46,15 @@ Then cli.ConfigWrite.path is "spec/config.local.json" and cli.ConfigWrite.local 
 And config.local.json contains that delegation model without changing config.json (R5)
 And `spec/.gitignore` keeps its existing lines and includes `config.local.json` (R5)
 
-### S7: Refuse unsupported or schema-invalid config
-Given `spec/config.json` has valid configuration
-When the developer uses cli.ConfigSet with an unknown key, a local key other than delegation and unavailableModels, or an invalid name
-Then the command exits 2 with a config-key or schema error and leaves both files unchanged (R4, R5)
+### S7: Invalid sets report validation errors before the bypass check
+Given a valid `spec/config.json`, once on governed "main" with edit enforcement on and no bypass, and once in a ticket worktree
+When the developer uses cli.ConfigSet with each of the invalid inputs below
+Then each exits 2 before the governed check, with no file changed (R4, R5, INS-016/R20)
+And for `protectedGlob '["src/**"]'` stderr starts "unknown or unsupported config key protectedGlob; did you mean protectedGlobs?"
+And for `delegation.claude-code.reviwer opus` stderr starts "unknown delegation role reviwer; did you mean reviewer?"
+And for `checkCommands '[0]'` stderr starts "config.json checkCommands.0: Invalid input: expected string, received number"
+And for `checkCommands not-json` it exits without waiting even while the lock in INS-016/R22 is held, and stderr starts `checkCommands must be a JSON array, for example ["npm run lint"]`
+And for `name shop --local` stderr starts `--local is allowed only for delegation.<harness>.<role> and unavailableModels.<sonnet|opus|haiku|fable>`
 
 ### S8: Detect Jest from the Node manifest
 Given a Node `package.json` declares jest
@@ -83,7 +88,7 @@ When the developer runs `spec detect --format json` through cli.Detect
 Then cli.Detection.state is "empty" (R1)
 
 ### S14: Set an underscore-containing project name
-Given `spec/config.json` has valid configuration
+Given a ticket worktree whose `spec/config.json` has valid configuration
 When the developer runs `spec config set name chat_app` through cli.ConfigSet
 Then cli.ConfigWrite.key is "name", cli.ConfigWrite.value is "chat_app", and `spec/config.json` has name "chat_app" (R4)
 
@@ -92,11 +97,13 @@ Given a legacy `.claude/skills/chat_app-spec/skill.json` points to a spec contai
 When the developer runs `spec detect --format json` through cli.Detect
 Then cli.Detection.state is "legacy-spec" (R2)
 
-### S16: Set check commands as JSON
-Given `spec/config.json` has valid configuration and its own spacing and key order
-When the developer runs `spec config set checkCommands '["npm run lint"]'` through cli.ConfigSet
-Then cli.ConfigWrite.key is "checkCommands", cli.ConfigWrite.value is ["npm run lint"], and the complete config passes the schema
-And all existing config text and key order outside the selected value stay unchanged (R4, R6)
+### S16: Set schema keys without flattening multi-line values
+Given a ticket worktree with a valid format.Config in a multi-line object, multi-line "checkCommands" and "generated" values, a "generated" command, a "budgets" override for "size.skill", an "enforce" history switch, and no "maxParallel"
+When the developer uses cli.ConfigSet to set `checkCommands '["npm run lint","npm run typecheck"]'`, `protectedGlobs '["src/**"]'`, `budgets '{"size.feature":250}'`, `maxParallel 2`, `maxTestRuns 2`, `generated '{"globs":["out/**"]}'`, `enforce '{"edits":false}'` or `delegation '{"astro":{"reviewer":"reviewer"}}'` independently
+Then cli.ConfigWrite.key is the selected key, cli.ConfigWrite.value and the saved value equal the new input in its schema type, and the complete config passes the same schema as `spec lint` (R4)
+And an object is replaced wholly: the old command, budget override and history switch are absent from their respective replacements (R6)
+And replacing "checkCommands" keeps one element per line, replacing "generated" keeps it multi-line, and both keep the existing indentation and all bytes outside the selected value (R6)
+And a missing "maxParallel" is added last at the object's member indentation, with a comma at the end of the previous member's last line and all other bytes unchanged (R6)
 
 ### S17: Detect lists every missing model for the active harness
 Given the current spec has `delegation: { "claude-code": { "implementer": "opus" } }`
@@ -109,59 +116,52 @@ Given TASK-101 is ready for its implementer stage and `delegation.astro` sets on
 And the active harness is Astro
 When the developer runs `spec next TASK-101 --harness astro --format json`
 Then the delegate entry's `missingModels` contains spec-writer, tester and reviewer but not implementer (R7)
-
 ### S19: Config set refuses a custom harness without --force
-Given `spec/config.json` has valid configuration
-When the developer runs `spec config set delegation.custom-harness.implementer custom`
-Then cli.ConfigSet refuses the unsupported harness and leaves both config files unchanged (R8)
-
+Given a ticket worktree whose `spec/config.json` has valid configuration
+When the developer runs `spec config set delegation.custom-harness.implementer custom` through cli.ConfigSet
+Then it exits 2, leaves both config files unchanged, and stderr starts "unsupported delegation harness custom-harness; pass --force to configure a custom harness" (R8)
+But a whole-object set `spec config set delegation '{"   ":{"implementer":"custom"}}' --force` also exits 2 without changing either file (R8)
 ### S20: Config set allows a custom harness with --force
-Given `spec/config.json` has valid configuration
-When the developer runs `spec config set delegation.custom-harness.implementer custom --force`
-Then cli.ConfigWrite saves the custom-harness model and lint reports the unknown harness warning (R8)
-
+Given a ticket worktree whose `spec/config.json` has valid configuration
+When the developer runs `spec config set delegation.custom-harness.implementer custom --force` or its padded-key form `spec config set 'delegation. custom-harness .implementer' custom --force`, or independently uses cli.ConfigSet with `'delegation. claude-code .reviewer' opus` or `delegation '{" astro ":{"reviewer":"reviewer"}}'` without `--force`
+Then each exits 0 and writes the supplied role value under "custom-harness", "claude-code" or "astro" without writing a padded key; lint reports warning "L029" for "custom-harness" (R8)
 ### S21: Config set accepts Claude Code sonnet
-Given `spec/config.json` has valid configuration
+Given a ticket worktree whose `spec/config.json` has valid configuration
 When the developer runs `spec config set delegation.claude-code.reviewer sonnet`
 Then cli.ConfigWrite saves `sonnet` (R9)
-
 ### S22: Config set accepts Claude Code opus
-Given `spec/config.json` has valid configuration
+Given a ticket worktree whose `spec/config.json` has valid configuration
 When the developer runs `spec config set delegation.claude-code.reviewer opus`
 Then cli.ConfigWrite saves `opus` (R9)
-
 ### S23: Config set refuses inherit
-Given `spec/config.json` has valid configuration
-When the developer runs `spec config set delegation.claude-code.reviewer inherit`
-Then cli.ConfigSet refuses the model and leaves both config files unchanged (R9)
-
+Given a ticket worktree whose `spec/config.json` has valid configuration
+When the developer runs `spec config set delegation.claude-code.reviewer inherit` through cli.ConfigSet
+Then it exits 2, leaves both config files unchanged, and stderr starts "unsupported Claude Code model inherit; use sonnet, opus, haiku or fable" (R9)
 ### S24: Config set refuses a full Claude model ID
-Given `spec/config.json` has valid configuration
-When the developer runs `spec config set delegation.claude-code.reviewer claude-haiku-4-5`
-Then cli.ConfigSet refuses the model and leaves both config files unchanged (R9)
-
+Given a ticket worktree whose `spec/config.json` has valid configuration
+When the developer runs `spec config set delegation.claude-code.reviewer claude-haiku-4-5` through cli.ConfigSet
+Then it exits 2, leaves both config files unchanged, and stderr starts "unsupported Claude Code model claude-haiku-4-5; use sonnet, opus, haiku or fable" (R9)
 ### S25: --force does not bypass Claude Code model validation
-Given `spec/config.json` has valid configuration
-When the developer runs `spec config set delegation.claude-code.reviewer opus-4 --force`
-Then cli.ConfigSet refuses the model and leaves both config files unchanged (R9)
-
+Given a ticket worktree whose `spec/config.json` has valid configuration
+When the developer runs `spec config set delegation.claude-code.reviewer opus-4 --force` through cli.ConfigSet
+Then it exits 2, leaves both config files unchanged, and stderr starts "unsupported Claude Code model opus-4; use sonnet, opus, haiku or fable" (R9)
 ### S26: A pinned current CLI supersedes a leftover legacy skill
-Given the current directory has `spec/config.json`, an old `.claude/skills/shop-spec/skill.json` pointer and `.spec/bin/spec.cjs`
+Given a ticket worktree whose root has `spec/config.json`, an old `.claude/skills/shop-spec/skill.json` pointer and `.spec/bin/spec.cjs`
 When the developer runs `spec detect --format json` through cli.Detect
 Then cli.Detection.state is "spec" (R2)
 
 ### S27: Config set accepts Claude Code haiku
-Given `spec/config.json` has valid configuration
+Given a ticket worktree whose `spec/config.json` has valid configuration
 When the developer runs `spec config set delegation.claude-code.reviewer haiku`
 Then cli.ConfigWrite saves `haiku` (R9)
 
 ### S28: Config set accepts Claude Code fable
-Given `spec/config.json` has valid configuration
+Given a ticket worktree whose `spec/config.json` has valid configuration
 When the developer runs `spec config set delegation.claude-code.reviewer fable`
 Then cli.ConfigWrite saves `fable` (R9)
 
 ### S29: Astro delegation stores free-form delegate role names
-Given `spec/config.json` has valid configuration
+Given a ticket worktree whose `spec/config.json` has valid configuration
 When the developer runs `spec config set delegation.astro.implementer flutter-implementer`
 Then cli.ConfigWrite saves `flutter-implementer` (R9)
 
@@ -185,7 +185,7 @@ Then the delegate entry's `missingModels` includes implementer and its `model` i
 Given `.claude/settings.local.json` has `permissions.defaultMode` "acceptEdits" and `.claude/settings.json` has `permissions.defaultMode` "plan"
 When the developer runs `spec detect --format json` through cli.Detect
 Then cli.Detection.editMode is "acceptEdits" (R11)
-And `spec detect` in text format prints the line "edit mode: acceptEdits"
+And `spec detect` in text format prints the line "edit mode: acceptEdits" (R11)
 And neither settings file changes (INV-008)
 
 ### S34: Detect falls back to the shared edit mode, then to default
@@ -223,10 +223,10 @@ Then `permissions.allow` in `.claude/settings.json` includes "Bash(npx vitest *)
 And "Bash(go test *)" remains in `permissions.allow`
 
 ### S39: Config set saves a model list and detect reports the choices
-Given `CLAUDECODE=1`, Claude Code 2.1.292 or later, and `spec/config.json` has valid configuration with the claude-code reviewer "opus" alone
+Given a ticket worktree with `CLAUDECODE=1`, Claude Code 2.1.292 or later, and valid configuration with the claude-code reviewer "opus" alone
 When the developer runs `spec config set delegation.claude-code.tester '[{"model":"sonnet","effort":"high"},{"model":"haiku","effort":"high"}]'` through cli.ConfigSet
 Then cli.ConfigWrite.value is that list, and cli.Detection.models then gives the tester "sonnet" with "high", the reviewer and spec-review "opus" with null, and spec-writer and implementer null, with no cli.RoleModel.skipped entry (R4, R13)
-And a list naming "opus-4", an unknown effort, an empty list, or a list under "astro" is refused and changes no file, with `--force` too (R4, R9)
+And a Claude Code list naming "opus-4", with an unknown effort, or empty is refused and changes no file, with `--force` too; a list under "astro" is refused in argument checking as in INS-016/S26 (R4, R9)
 And `spec config set unavailableModels.sonnet true --local` saves cli.ConfigWrite.value true in config.local.json only; cli.Detection.models then gives the tester "haiku" with sonnet skipped as "marked unavailable", and "false" undoes it (R5, R13)
 And without `--local`, with "opus-4", or with a value other than true or false, it is refused and changes no file (R4, R5)
 
@@ -234,14 +234,14 @@ And without `--local`, with "opus-4", or with a value other than true or false, 
 - R1: `spec detect` inspects the current directory without resolving or requiring a spec root; empty means no project content beyond Git, README, license, `.gitignore`, `.editorconfig`, `.DS_Store`, `Thumbs.db`, `.claude/`, `.vscode/` or `.idea/`, code means other project content without a spec config.
 - R2: A current spec at `spec/config.json` is distinguished from a legacy spec in an old project skill layout when no pinned `.spec/bin/spec.cjs` exists; the pinned CLI keeps a current spec classified as `spec` even if legacy skill files remain. Git dirty includes untracked files; `baseBranch` and harness are omitted or null when unknown.
 - R3: Each detected stack reports the defaults used by `spec init --stack`, and `spec init` and `spec upgrade` add stack command rules to `.claude/settings.json` only for detected stacks and the stack given with `--stack`; a Node manifest selects vitest or jest from its package manifest.
-- R4: `config set` accepts only name, testCommand, checkCommands, codeGlobs, testGlobs, baseBranch, worktreeSetup, a delegation harness/stage-role model, and unavailableModels.<model> (true or false, for sonnet, opus, haiku or fable); arrays are JSON values and the complete resulting config must pass the config schema. Delegation writes enforce supported harness and model values unless `--force` explicitly permits an unknown harness.
+- R4: Shared `config set` accepts every top-level key in the format.Config schema used by `spec lint`, including keys later accepted by that schema, and still accepts `delegation.<harness>.<role>`. Text values take plain text; numbers, booleans, arrays and objects take JSON. The complete result must pass the config schema for the target file. Unknown keys suggest the nearest valid key; invalid names are unknown keys or unknown delegation roles. Validation failures exit 2 as ordered in INS-016/R23, whatever the checkout. A refused set changes no file. All delegation choices being written, including through the whole `delegation` key, obey R8 and R9.
 - R5: `--local` accepts delegation and unavailableModels only, the second never without it, and writes config.local.json; shared writes target config.json; local writes ensure config.local.json is listed in spec/.gitignore without removing existing lines.
-- R6: A config edit changes only the selected JSON value or appends a missing key, preserving other formatting and key order.
+- R6: A config edit changes only the selected JSON value, replacing an object wholly rather than merging its members. A multi-line value stays multi-line with the same indentation; a multi-line array keeps one element per line. A missing key goes last in its object, using its member indentation when multi-line and adding a comma at the end of the previous member's last line if there is one. Bytes outside the replacement or insertion stay unchanged.
 - R7: `detect` and delegate entries from `next` report `missingModels` for every stage role with no valid model under the active harness resolved by the same priority as `next`; Claude Code models outside sonnet, opus, haiku and fable count as missing, and `next` returns null for that role's `model`; they report an empty array when no active harness is known.
-- R8: `config set delegation.<harness>.<role>` accepts only `claude-code` or `astro` unless `--force` is supplied. `--force` does not bypass model validation.
-- R9: For `claude-code`, `config set` accepts only `sonnet`, `opus`, `haiku` and `fable`; it rejects full model IDs, `inherit` and other values even with `--force`. A value starting with `[` is a JSON list of format.ModelChoice (FMT-015/R8) and every model in it is held to the same four. Other harnesses, including Astro, accept free-form delegate role names.
+- R8: `config set` trims leading and trailing whitespace from each submitted delegation harness name before checking and writing it, including names in a whole `delegation` object. A name that is empty after trimming exits 2 and changes no file, even with `--force`. Otherwise it accepts only `claude-code` or `astro` unless `--force` is supplied. `--force` does not bypass model validation.
+- R9: For `claude-code`, `config set` accepts only `sonnet`, `opus`, `haiku` and `fable`; it rejects full model IDs, `inherit` and other values even with `--force`. A value starting with `[` is a JSON list of format.ModelChoice (FMT-015/R8) and every model in it is held to the same four. Other harnesses, including Astro, accept free-form delegate role names, but a JSON list under any of them is refused during argument checking, before the schema check (INS-016/R23), even with `--force`.
 - R10: `detect` returns a null harness and no missing models unless the resolved harness is `claude-code` or `astro`; an invalid `SPEC_HARNESS` does not fall through to another environment signal.
-- R11: `detect` reports `editMode` as the non-empty string `permissions.defaultMode` from `.claude/settings.local.json` in the current directory, else from `.claude/settings.json` there, else "default", whatever the harness and with or without a spec. A missing or unreadable file, invalid JSON, or a mode that is not a non-empty string sets no mode, and the next source is used; user and managed Claude Code settings are not read. Any string is reported as written; text output prints it as `edit mode: <mode>`.
+- R11: `detect` reports `editMode` as the non-empty string `permissions.defaultMode` from `.claude/settings.local.json` in the current directory, else from `.claude/settings.json` there, else "default", whatever the harness and with or without a spec. A missing or unreadable file, invalid JSON, or a mode that is not a non-empty string sets no mode, and the next source is used; user and managed Claude Code settings are not read. Any non-empty string is reported as written; text output prints it as `edit mode: <mode>`.
 - R12: Stack detection reads manifests in the current directory and the folders below it, but skips every manifest below a folder named `fixtures`, `__fixtures__`, `test`, `tests`, `__tests__`, `testdata`, `example`, `examples`, `sample` or `samples` in any letter case, and every manifest whose path, relative to the current directory, matches a `testGlobs` entry of `spec/config.json` there. A manifest in the current directory itself is always read. A missing, unreadable or invalid `spec/config.json` adds no skipped paths and does not fail `detect`. `spec detect`, the `spec init --stack` defaults and the stack command rules `spec init` and `spec upgrade` add all use this same detection.
 - R13: `detect` reports, per stage role, the model and effort `next` would select now under the active harness and why earlier entries were skipped, from the config and, for an effort, the installed Claude Code's version (CLI-007/R19): it asks no model or service and reads no credential. With no active harness (R10) it reports none.
 

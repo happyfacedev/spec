@@ -6,6 +6,7 @@ import { run } from '../../src/cli/run';
 import { parseConfig } from '../../src/core/parse/tickets';
 import { loadWorkspace } from '../../src/io/workspace';
 import { gitFixture, LINT_BASE, tempDir } from '../helpers';
+import { configCli, configFiles, readConfig, ticketCheckout } from './config-set-helpers';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
 const dirs: string[] = [];
@@ -195,37 +196,69 @@ describe('delegation config', () => {
       const entry = '  - { at: "2026-10-28T10:00:00.000Z", role: spec-writer, result: done, summary: x, verdict: null, assumed: [] }';
       writeFileSync(ticket, readFileSync(ticket, 'utf8').replace(/^history: \[\]$/m, `history:\n${entry}`));
     };
-    const modelOf = async (fx: ReturnType<typeof gitFixture>) => {
-      const out = await fx.spec('', 'next', 'PROP-201', '--harness', 'claude-code', '--format', 'json');
+    const modelOf = async (checkout: string) => {
+      const out = await configCli(checkout, ['next', 'PROP-201', '--harness', 'claude-code', '--format', 'json']);
       expect(out.code, out.stderr).toBe(0);
-      const entry = JSON.parse(out.stdout) as { role: string; model: string | null; worktree: string };
+      const entry = JSON.parse(out.stdout) as { role: string; model: string | null };
       expect(entry.role).toBe('spec-review');
-      fx.git('worktree', 'remove', '--force', entry.worktree);
       return entry.model;
     };
-    const lintRules = async (fx: ReturnType<typeof gitFixture>) => {
-      const out = await fx.spec('', 'lint', '--format', 'json');
+    const lintRules = async (checkout: string) => {
+      const out = await configCli(checkout, ['lint', '--format', 'json']);
       return (JSON.parse(out.stdout) as { findings: { rule: string; message: string }[] }).findings;
     };
 
     const reviewers = gitFixture('spec-review-model-reviewer', { setup: prepare({ 'claude-code': four }) });
     fixtures.push(reviewers);
-    const findings = await lintRules(reviewers);
+    const reviewersCheckout = ticketCheckout(reviewers);
+    const findings = await lintRules(reviewersCheckout);
     expect(findings.filter((item) => item.rule === 'L001' || item.rule === 'L030')).toEqual([]);
-    expect(await modelOf(reviewers)).toBe('opus');
+    expect(await modelOf(reviewersCheckout)).toBe('opus');
 
     const own = gitFixture('spec-review-model-own', { setup: prepare({ 'claude-code': { ...four, 'spec-review': 'sonnet' } }) });
     fixtures.push(own);
-    expect((await lintRules(own)).filter((item) => item.rule === 'L001' || item.rule === 'L030' || item.rule === 'L032')).toEqual([]);
-    expect(await modelOf(own)).toBe('sonnet');
+    const ownCheckout = ticketCheckout(own);
+    expect((await lintRules(ownCheckout)).filter((item) => item.rule === 'L001' || item.rule === 'L030' || item.rule === 'L032')).toEqual([]);
+    expect(await modelOf(ownCheckout)).toBe('sonnet');
 
-    // A spec-review key alone is configured, but the others are still missing.
-    const set = gitFixture('spec-review-model-set');
-    fixtures.push(set);
-    const out = await set.spec('', 'config', 'set', 'delegation.claude-code.spec-review', 'sonnet', '--format', 'json');
+    const key = 'delegation.claude-code.spec-review';
+    const out = await configCli(reviewersCheckout, ['config', 'set', key, 'sonnet', '--format', 'json']);
     expect(out.code, out.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(join(set.repo, 'spec/config.json'), 'utf8')) as { delegation: unknown }).toMatchObject({ delegation: { 'claude-code': { 'spec-review': 'sonnet' } } });
+    expect(JSON.parse(out.stdout)).toMatchObject({ key, value: 'sonnet' });
+    expect(readConfig(reviewersCheckout)).toMatchObject({ delegation: { 'claude-code': { ...four, 'spec-review': 'sonnet' } } });
   }, 120_000);
+
+  async function refuseDelegation(value: object, message: string, ...flags: string[]) {
+    const fx = gitFixture('prop154-whole-delegation', { fixture: LINT_BASE });
+    fixtures.push(fx);
+    const checkout = ticketCheckout(fx);
+    const before = configFiles(checkout);
+    const out = await configCli(checkout, ['config', 'set', 'delegation', JSON.stringify(value), ...flags]);
+    expect(out.code, out.stderr).toBe(2);
+    expect(out.stderr.startsWith(message), out.stderr).toBe(true);
+    expect(configFiles(checkout)).toEqual(before);
+    expect(fx.git('-C', checkout, 'status', '--porcelain', '--untracked-files=all').stdout).toBe('');
+  }
+
+  it('FMT-015/S15 Setting all delegation refuses a full Claude Code model ID', async () => {
+    await refuseDelegation({ 'claude-code': { reviewer: 'claude-haiku-4-5' } },
+      'unsupported Claude Code model claude-haiku-4-5; use sonnet, opus, haiku or fable');
+  });
+
+  it('FMT-015/S16 Setting all delegation refuses inherit', async () => {
+    await refuseDelegation({ 'claude-code': { reviewer: 'inherit' } },
+      'unsupported Claude Code model inherit; use sonnet, opus, haiku or fable');
+  });
+
+  it('FMT-015/S17 Setting all delegation refuses an unknown harness without --force', async () => {
+    await refuseDelegation({ 'custom-harness': { reviewer: 'custom' } },
+      'unsupported delegation harness custom-harness; pass --force to configure a custom harness');
+  });
+
+  it('FMT-015/S18 Setting all delegation refuses an unsupported model in a Claude Code list', async () => {
+    await refuseDelegation({ 'claude-code': { reviewer: [{ model: 'sonnet' }, { model: 'opus-4' }] } },
+      'unsupported Claude Code model opus-4; use sonnet, opus, haiku or fable', '--force');
+  });
 
   it('FMT-015/S7 A partial harness map warns for every missing role: a missing spec-review role is never an L030, a missing reviewer is', async () => {
     const fx = gitFixture('spec-review-never-l030', {

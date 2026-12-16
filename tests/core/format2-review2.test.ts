@@ -181,7 +181,7 @@ describe('X103 graph consumers agree on what a unit needs', () => {
     expect(findGaps(spec, index, null).unusedContracts).toEqual([]);
   });
 
-  it('the gate refuses work on a feature that uses a draft contract', () => {
+  it('TKT-008/S10 A draft a feature in scope uses', () => {
     const contracts = ALPHA(NAME_SIZE).replace('Kind: entity · Status: active', 'Kind: entity · Status: active · Draft: src/widget.ts:3');
     const { spec, index } = baseWith({ 'modules/alpha/contracts.md': contracts });
     const t = syntheticTicket('id: TASK-900\ntype: task\ntitle: x\nstatus: open\ntouches: [BET-001]');

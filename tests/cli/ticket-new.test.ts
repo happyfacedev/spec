@@ -57,6 +57,30 @@ const PROPOSAL = {
   body: 'Under each reply, show how many tokens it used.',
 };
 const TASK = { type: 'task', title: 'Tidy the export', touches: ['CNV-003'], body: 'Tidy it.' };
+const BUG = { type: 'bug', title: 'Export drops the last message' };
+const NO_VIOLATES = 'a bug must name the scenario it violates; without one the behaviour is unspecified: add the violated scenario IDs to violates, or turn the ticket into a proposal';
+const filingState = (fx: Fixture) => ({
+  head: fx.git('rev-parse', 'HEAD').stdout,
+  status: fx.git('status', '--porcelain', '-uall').stdout,
+  tickets: ticketFiles(fx).map((name) => [name, read(fx, `tickets/${name}`)]),
+});
+
+function filingTracker(dir: string) {
+  const config = join(dir, 'spec/config.json');
+  const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
+  cfg.tickets = { adapter: 'command', command: 'node tools/filing-tracker.mjs' };
+  writeFileSync(config, JSON.stringify(cfg));
+  mkdirSync(join(dir, 'tools'), { recursive: true });
+  writeFileSync(join(dir, 'tools/filing-tracker.mjs'), `
+import { readFileSync, writeFileSync } from 'node:fs';
+const [op] = process.argv.slice(2);
+if (op === 'list') process.stdout.write('{"tickets":[]}');
+else if (op === 'put') {
+  writeFileSync('tracker-write.json', readFileSync(0, 'utf8'));
+  process.stdout.write('{"ok":true}');
+} else process.exitCode = 2;
+`);
+}
 
 describe('TKT-005 spec ticket new', () => {
   it('TKT-005/S1 The next ID of each type', async () => {
@@ -134,7 +158,7 @@ Under each reply, show how many tokens it used.
     expect(out.stdout).toMatch(/^TASK-104 created \(tickets\/TASK-104\.md\)\n\nTASK-104: ready/);
   });
 
-  it('TKT-005/S8 A ticket the gate refuses is still created', async () => {
+  it('TKT-005/S8 A ticket the gate refuses is still created (TKT-008/S3)', async () => {
     const fx = mk('tkt-s8');
     const out = await createJson(fx, { type: 'bug', title: 'Export drops the last message', violates: ['CNV-003/S9'], body: 'The last message is missing.' });
     const r = JSON.parse(out.stdout) as NewResult;
@@ -171,7 +195,7 @@ Under each reply, show how many tokens it used.
     expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-104', file: null, dryRun: true });
   });
 
-  it('TKT-005/S12 The gate on a draft', async () => {
+  it('TKT-005/S12 The gate on a draft (TKT-008/S8)', async () => {
     const fx = mk('tkt-s12', (dir) => {
       const path = join(dir, 'spec/modules/conversation/features/CNV-003-export-to-markdown.md');
       writeFileSync(path, readFileSync(path, 'utf8').replace('status: active\n', 'status: active\ndraft: true\nsources: [README.md]\n'));
@@ -375,6 +399,42 @@ Under each reply, show how many tokens it used.
     const out = await fx.spec('', 'ticket', 'new', '--dry-run', 'ticket.json');
     expect(out.stdout).toMatch(/^TASK-105 would be created \(dry run; nothing saved\)/);
     expect(out.code, out.stderr).toBe(0);
+  });
+
+  it('TKT-005/S28 A bug without violated scenarios is not filed', async () => {
+    for (const store of ['files', 'tracker']) {
+      const fx = mk('tkt-s28', store === 'tracker' ? filingTracker : undefined);
+      for (const violates of [{ violates: [] }, {}]) {
+        const input = JSON.stringify({ ...BUG, body: 'The last message is missing.', ...violates });
+        writeFileSync(join(fx.repo, 'ticket.json'), input);
+        const before = filingState(fx);
+        for (const source of ['stdin', 'file']) {
+          for (const dry of [false, true]) {
+            const args = [...(source === 'file' ? ['ticket.json'] : []), ...(dry ? ['--dry-run'] : [])];
+            const out = await fx.spec(source === 'stdin' ? input : '', 'ticket', 'new', ...args);
+            const label = `${store}, ${source}, ${dry ? 'dry run' : 'real write'}, violates ${'violates' in violates ? 'empty' : 'omitted'}`;
+            expect.soft({
+              code: out.code,
+              stderr: out.stderr,
+              unchanged: JSON.stringify(filingState(fx)) === JSON.stringify(before),
+              trackerWritten: existsSync(join(fx.repo, 'tracker-write.json')),
+            }, label).toEqual({ code: 1, stderr: `${NO_VIOLATES}\n`, unchanged: true, trackerWritten: false });
+          }
+        }
+      }
+    }
+  }, 60_000);
+
+  it('TKT-005/S29 A bug without violated scenarios reports its other input problems too', async () => {
+    const fx = mk('tkt-s29');
+    const before = filingState(fx);
+    const out = await create(fx, { ...BUG, violates: [] });
+    expect(out.code).toBe(1);
+    expect(filingState(fx)).toEqual(before);
+    expect(out.stderr.replace(/\n$/, '').split('\n').sort()).toEqual([
+      NO_VIOLATES,
+      'body: Invalid input: expected string, received undefined',
+    ].sort());
   });
 
   it('TKT-005/S23 A broken file past 2^53 on the next ID is skipped, not refused', async () => {

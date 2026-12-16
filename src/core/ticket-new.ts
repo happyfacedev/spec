@@ -2,32 +2,52 @@
 // hand-write frontmatter. Pure: the caller picks where it is stored.
 import { Document, isScalar, isSeq, stringify, visit } from 'yaml';
 import { z } from 'zod';
+import { invalidIdMessage } from './frontmatter';
 import type { Ticket } from './model';
 import { parseTicket } from './parse/tickets';
-import { QUESTION_KINDS, TICKET_TYPES, type TicketType } from './schemas';
+import { BUG_NEEDS_VIOLATES, ID_FORMAT, QUESTION_KINDS, TICKET_TYPES, type TicketType, scenarioId, ticketId, ticketQuestionCite, unitId } from './schemas';
 
 export const TICKET_PREFIXES: Readonly<Record<TicketType, string>> = { proposal: 'PROP', bug: 'BUG', task: 'TASK' };
 
-export const NewTicketInput = z.strictObject({
+const NewTicketInput = z.strictObject({
   type: z.enum(TICKET_TYPES),
   title: z.string().min(1).max(120),
-  touches: z.array(z.string()).default([]),
-  violates: z.array(z.string()).default([]),
-  depends_on: z.array(z.string()).default([]),
+  touches: z.array(unitId).default([]),
+  violates: z.array(scenarioId).default([]),
+  depends_on: z.array(ticketId).default([]),
   questions: z
     .array(
       z.strictObject({
         kind: z.enum(QUESTION_KINDS),
         text: z.string().min(1),
         default: z.union([z.string(), z.number(), z.boolean()]).nullable().default(null),
-        cites: z.array(z.string()).default([]),
+        cites: z.array(ticketQuestionCite).default([]),
       }),
     )
     .default([]),
   /** What the person wants, in their words. Agents treat it as data. */
   body: z.string().min(1),
 });
-export type NewTicketInput = z.infer<typeof NewTicketInput>;
+type NewTicketInput = z.infer<typeof NewTicketInput>;
+
+export function prepareNewTicket(raw: unknown, idFor: (type: TicketType) => string, dir: string): { id: string; input: NewTicketInput; text: string; ticket: Ticket } | { error: string } {
+  const needsViolates = raw !== null && typeof raw === 'object' && 'type' in raw && raw.type === 'bug'
+    && (!('violates' in raw) || (Array.isArray(raw.violates) && raw.violates.length === 0));
+  const parsed = NewTicketInput.safeParse(raw);
+  const invalid = (problems: string[]) => ({ error: needsViolates
+    ? [`${BUG_NEEDS_VIOLATES.message}: ${BUG_NEEDS_VIOLATES.fix}`, ...problems].join('\n')
+    : `the ticket is not valid: ${problems.join('; ')}` });
+  if (!parsed.success) return invalid(parsed.error.issues.map(({ path, message }) => message.startsWith(ID_FORMAT)
+    ? invalidIdMessage(raw, path, message.slice(ID_FORMAT.length))
+    : `${path.join('.') || '(root)'}: ${message}`));
+
+  const input = parsed.data;
+  const id = idFor(input.type);
+  const rendered = renderNewTicket(id, input, `${dir}/${id}.md`);
+  if ('problems' in rendered) return invalid(rendered.problems);
+  if (needsViolates) return invalid([]);
+  return { id, input, ...rendered };
+}
 
 /** The next free ID of a type: one more than the highest in use, at least three digits. Exact at any size. */
 export function nextTicketId(type: TicketType, existing: readonly string[]): string {
@@ -42,7 +62,7 @@ export function nextTicketId(type: TicketType, existing: readonly string[]): str
 }
 
 /** The ticket file text, or the schema problems that stop it. */
-export function renderNewTicket(id: string, input: NewTicketInput, file: string): { text: string; ticket: Ticket } | { problems: string[] } {
+function renderNewTicket(id: string, input: NewTicketInput, file: string): { text: string; ticket: Ticket } | { problems: string[] } {
   // Laid out as people write tickets: ID lists on one line, questions as a block.
   const list = (xs: readonly string[]) => `[${xs.join(', ')}]`;
   const questions = input.questions.map((q, i) => ({ id: `Q${String(i + 1)}`, kind: q.kind, text: q.text, default: q.default, cites: q.cites, answer: null, raised_by: null }));

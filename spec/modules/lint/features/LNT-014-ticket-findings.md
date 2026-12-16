@@ -109,12 +109,38 @@ When lint.Lint runs
 Then lint.Report.findings is exactly: error "L020" at "tickets/TASK-001.md" line 19, message "ticket has a key that is not a string: null", fix "quote the key: ''null''" (R5)
 And cli.CommandResult.exitCode is 1
 
+### S18: An older worktree sees the new ticket a close names
+Given both checkouts carry this version's pinned CLI, and a stage has started or restarted with it in a worktree cut from "main" while "TASK-001" was still open (INS-013, ADR-002)
+And a person files "PROP-202" on "main" with no branch of its own, then closes "TASK-001" into it on "main" as in TKT-013
+And the base copy of "PROP-202" has an unknown field as in S3, while the stage's checkout still has the open copy of "TASK-001" and no file for "PROP-202"
+When lint.Lint runs in each checkout, with and without lint.Lint.ci
+Then lint.Report.findings has no "L020" error on tickets.Ticket.absorbed_into for "TASK-001" in either checkout (R6, WSP-004/R1)
+And in both checkouts lint.Report.findings includes the unknown-field warning for the base copy of "PROP-202" (R6)
+
+### S19: Dependencies can name tickets from both live sources
+Given "TASK-001" in an older worktree depends on "TASK-002" and "TASK-003", neither in that checkout
+And "TASK-002" was added on "main" after that worktree was cut, and "TASK-003" exists only as an uncommitted file in its own live worktree
+When lint.Lint runs in the older worktree, with and without lint.Lint.ci
+Then lint.Report.findings has no "L020" finding that either dependency of "TASK-001" is not a ticket (R6)
+
+### S20: Standalone lint retains all ticket findings
+Given the directory selected by `--tickets` holds "BUG-001" with no violated scenario, "TASK-002" with type "chore" and no title, and a valid "TASK-003" saved as "old-ticket.md"
+When `spec lint` and `spec lint --ci` each run through lint.Lint with that ticket directory
+Then lint.Report.findings in each includes an "L020" warning for "BUG-001", both "L020" errors for "TASK-002", and the "L020" error for "old-ticket.md"
+And cli.CommandResult.exitCode is 1 in each (LNT-001/R1)
+
+### S21: An unclosed flow sequence in a ticket's history
+Given the base spec with the "history" line of "TASK-001" replaced by "history:" on line 18, "  - role: spec-writer" on line 19, "    documents: [ALP-001/S1" on line 20 and "    result: done" on line 21
+When lint.Lint runs
+Then lint.Report.findings holds an error "L020" at "tickets/TASK-001.md" line 20, id null, whose message starts with "invalid YAML: Flow sequence in block collection" and whose fix is "fix the YAML syntax" (R2, LNT-004/R2)
+
 ## Rules
 - R1: A ticket that breaks the schema, is misnamed, or whose dependencies are unknown or loop is an L020 error, and so is a tickets command that fails or prints something other than its ticket list
 - R2: Every finding about a ticket's frontmatter carries L020, not L001 or L002
 - R3: What a ticket type requires is an L020 warning, at the line of violates for a bug and of touches otherwise
 - R4: String keys a ticket has that the ticket schema does not know are one L020 warning per ticket, not an error: a newer spec may have written them
 - R5: Each YAML anchor, alias, and key that is not a string (a bare number, boolean or null) in a ticket is an L020 error at its line, with the fix "write the value out" for an anchor or an alias and "quote the key" for a key; lint reports nothing else about that ticket's frontmatter
+- R6: Lint uses one set of ticket copies both to resolve references and to report findings. It uses the live copies selected by WSP-004 and includes tickets that exist only on the base branch, reading those tickets from the base-branch copy.
 
 ## Out of scope
 - The ticket format and stores: tickets

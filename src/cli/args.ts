@@ -6,6 +6,7 @@ export interface Args {
   readonly root: string | null;
   readonly tickets: string | null;
   readonly format: Format;
+  readonly into: string | null;
   readonly files: readonly string[];
   readonly ci: boolean;
   readonly depth: number | null;
@@ -19,6 +20,9 @@ export interface Args {
   readonly from: string | null;
   /** verify-history: the first-parent range starts after this ref. */
   readonly since: string | null;
+  readonly before: string | null;
+  readonly allDone: boolean;
+  readonly write: boolean;
   readonly bypassStatus: boolean;
   readonly bypassCancel: boolean;
   readonly approvedByPerson: boolean;
@@ -43,6 +47,8 @@ export interface Args {
   readonly back: string | null;
   /** ticket close: the ticket whose work made the closed one redundant. */
   readonly supersededBy: string | null;
+  /** ticket close: the committed decision or commit that resolved it. */
+  readonly resolvedBy: string | null;
   /** init: compare the installed role prompts with this version's, and replace them with --yes. */
   readonly updateRoles: boolean;
   /** init: opt in to project-local background agent edits. */
@@ -59,72 +65,110 @@ export interface Args {
   readonly errors: readonly string[];
 }
 
-const VALUE_OPTS = new Set(['--root', '--tickets', '--format', '--base', '--name', '--stack', '--query', '--transcript', '--from', '--harness', '--report-file', '--report', '--since', '--superseded-by']);
+export const COMMANDS = new Set(['build', 'lint', 'show', 'find', 'impact', 'split', 'gate', 'queue', 'plan', 'stats', 'next', 'ticket', 'worktree', 'merge', 'gaps', 'confirm', 'brief', 'check-report', 'test', 'hook', 'init', 'upgrade', 'detect', 'config', 'bypass', 'verify-history', 'migrate']);
+
+type Option = readonly [kind: 'switch' | 'value' | 'back' | 'depth' | 'files', ...commands: string[]];
+
+// An empty command list means global. CLI-003/R4 accepts --depth everywhere but reads it only on impact.
+const OPTIONS = new Map<string, Option>([
+  ['--root', ['value']],
+  ['--tickets', ['value']],
+  ['--format', ['value']],
+  ['--help', ['switch']],
+  ['-h', ['switch']],
+  ['--version', ['switch']],
+  ['-v', ['switch']],
+  ['--depth', ['depth']],
+  ['--base', ['value', 'lint', 'brief', 'verify-history']],
+  ['--into', ['value', 'split']],
+  ['--files', ['files', 'lint']],
+  ['--ci', ['switch', 'lint', 'find']], // CLI-001/S10: find accepts and ignores it.
+  ['--name', ['value', 'init', 'init --update-roles']],
+  ['--stack', ['value', 'init']],
+  ['--accept-edits', ['switch', 'init']],
+  ['--update-roles', ['switch', 'init --update-roles']],
+  ['--yes', ['switch', 'init --update-roles']],
+  ['--force', ['switch', 'config set', 'upgrade']],
+  ['--local', ['switch', 'config set']],
+  ['--from', ['value', 'upgrade']],
+  ['--query', ['value', 'brief']],
+  ['--stdin', ['switch', 'brief']],
+  ['--harness', ['value', 'next']],
+  ['--start', ['switch', 'next']],
+  ['--summary', ['switch', 'next']],
+  ['--restart', ['switch', 'next']],
+  ['--dry-run', ['switch', 'ticket new']],
+  ['--report-file', ['value', 'ticket advance', 'check-report']],
+  ['--report', ['value', 'ticket advance']],
+  ['--transcript', ['value', 'ticket advance']],
+  ['--back', ['back', 'ticket answer']],
+  ['--resolved-by', ['value', 'ticket close']],
+  ['--superseded-by', ['value', 'ticket close']],
+  ['--since', ['value', 'stats', 'verify-history']],
+  ['--before', ['value', 'ticket archive']],
+  ['--all-done', ['switch', 'ticket archive']],
+  ['--write', ['switch', 'migrate tickets']],
+  ['--status', ['switch', 'bypass', 'merge']],
+  ['--cancel', ['switch', 'bypass']],
+  ['--approved-by-person', ['switch', 'bypass']],
+  ['--no-tests', ['switch', 'gaps']],
+]);
+
+const startsOption = (word: string | undefined): boolean => word === '-h' || word?.startsWith('--') === true;
 
 export function parseArgs(argv: readonly string[]): Args {
   const positionals: string[] = [];
-  const errors: string[] = [];
+  const seen: { word: string; commands: readonly string[]; error: string | null }[] = [];
   const values = new Map<string, string>();
+  const switches = new Set<string>();
   const files: string[] = [];
   let back: string | null = null;
-  let ci = false;
-  let updateRoles = false;
-  let acceptEdits = false;
-  let yes = false;
-  let force = false;
-  let stdin = false;
-  let start = false;
-  let summary = false;
-  let restart = false;
-  let dryRun = false;
-  let noTests = false;
-  let local = false;
-  let version = false;
-  let help = false;
-  let bypassStatus = false;
-  let bypassCancel = false;
-  let approvedByPerson = false;
   let depthValue: string | undefined;
   let depthGiven = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? '';
     const eq = a.indexOf('=');
     const [flag, inline] = a.startsWith('--') && eq > 0 ? [a.slice(0, eq), a.slice(eq + 1)] : [a, null];
-    if (VALUE_OPTS.has(flag)) {
-      const v = inline ?? argv[++i];
-      if (v === undefined || (inline === null && v.startsWith('--')) || (flag === '--report-file' && v === '')) errors.push(`${flag} needs a value`);
+    const option = OPTIONS.get(flag);
+    if (!option) {
+      if (a.startsWith('--')) seen.push({ word: a, commands: [], error: `unknown option ${a}` });
+      else positionals.push(a);
+      continue;
+    }
+    const [kind, ...commands] = option;
+    let error: string | null = null;
+    if (kind === 'value') {
+      const next = argv[i + 1];
+      const closeReason = flag === '--superseded-by' || flag === '--resolved-by';
+      const v = inline ?? (startsOption(next) || (closeReason && next?.startsWith('-')) ? undefined : next);
+      if (inline === null && v !== undefined) i++;
+      if (v === undefined || ((closeReason || flag === '--report-file') && v === '')) error = `${flag} needs a value`;
+      else if ((closeReason || flag === '--into') && values.has(flag)) error = `${flag} may only be given once`;
       else values.set(flag, v);
-    } else if (flag === '--back') {
+    } else if (kind === 'back') {
       // A missing role is a usage error of `ticket answer`, reported there with its own usage line.
       const next = argv[i + 1];
-      back = inline ?? (next !== undefined && !next.startsWith('--') ? argv[++i] ?? '' : '');
-    } else if (flag === '--depth') {
-      // Judged after the loop: only impact takes a depth; any other command ignores it.
+      back = inline ?? (next !== undefined && !startsOption(next) ? argv[++i] ?? '' : '');
+    } else if (kind === 'depth') {
       const next = argv[i + 1];
-      depthValue = inline ?? (next !== undefined && !next.startsWith('--') ? argv[++i] : undefined);
+      depthValue = inline ?? (next !== undefined && !startsOption(next) ? argv[++i] : undefined);
       depthGiven = true;
-    } else if (flag === '--files') {
+    } else if (kind === 'files') {
       if (inline !== null) files.push(...inline.split(',').filter((s) => s !== ''));
-      while (inline === null && i + 1 < argv.length && !(argv[i + 1] ?? '').startsWith('--')) files.push(argv[++i] ?? '');
-    } else if (flag === '--ci') ci = true;
-    else if (flag === '--update-roles') updateRoles = true;
-    else if (flag === '--accept-edits') acceptEdits = true;
-    else if (flag === '--yes') yes = true;
-    else if (flag === '--force') force = true;
-    else if (flag === '--stdin') stdin = true;
-    else if (flag === '--start') start = true;
-    else if (flag === '--summary') summary = true;
-    else if (flag === '--restart') restart = true;
-    else if (flag === '--dry-run') dryRun = true;
-    else if (flag === '--no-tests') noTests = true;
-    else if (flag === '--local') local = true;
-    else if (flag === '--status') bypassStatus = true;
-    else if (flag === '--cancel') bypassCancel = true;
-    else if (flag === '--approved-by-person') approvedByPerson = true;
-    else if (flag === '--version' || flag === '-v') version = true;
-    else if (flag === '--help' || flag === '-h') help = true;
-    else if (a.startsWith('--')) errors.push(`unknown option ${a}`);
-    else positionals.push(a);
+      while (inline === null && i + 1 < argv.length && !startsOption(argv[i + 1])) files.push(argv[++i] ?? '');
+    } else switches.add(flag);
+    seen.push({ word: a, commands, error });
+  }
+  const command = positionals[0] ?? null;
+  const updateRoles = switches.has('--update-roles');
+  const scope = command === 'ticket' || command === 'config' || command === 'migrate' ? `${command} ${positionals[1] ?? ''}`
+    : command === 'init' && updateRoles ? 'init --update-roles' : command;
+  const errors: string[] = [];
+  for (const { word, commands, error } of seen) {
+    // An unregistered command should still be diagnosed as an unknown command.
+    if (command !== null && COMMANDS.has(command) && scope !== null && commands.length > 0 && !commands.includes(scope)) {
+      errors.push(`unknown option ${word}`);
+    } else if (error !== null) errors.push(error);
   }
   const fmt = values.get('--format') ?? 'text';
   if (fmt !== 'text' && fmt !== 'json') errors.push(`--format is text or json, not ${fmt}`);
@@ -137,45 +181,53 @@ export function parseArgs(argv: readonly string[]): Args {
     }
   }
   return {
-    command: positionals[0] ?? null,
+    command,
     positionals: positionals.slice(1),
     root: values.get('--root') ?? null,
     tickets: values.get('--tickets') ?? null,
     format: fmt === 'json' ? 'json' : 'text',
+    into: values.get('--into') ?? null,
     files,
-    ci,
+    ci: switches.has('--ci'),
     depth,
     base: values.get('--base') ?? null,
     name: values.get('--name') ?? null,
     stack: values.get('--stack') ?? null,
-    local,
+    local: switches.has('--local'),
     from: values.get('--from') ?? null,
     since: values.get('--since') ?? null,
-    bypassStatus,
-    bypassCancel,
-    approvedByPerson,
+    before: values.get('--before') ?? null,
+    allDone: switches.has('--all-done'),
+    write: switches.has('--write'),
+    bypassStatus: switches.has('--status'),
+    bypassCancel: switches.has('--cancel'),
+    approvedByPerson: switches.has('--approved-by-person'),
     query: values.get('--query') ?? null,
     harness: values.get('--harness') ?? null,
-    start,
-    summary,
-    restart,
+    start: switches.has('--start'),
+    summary: switches.has('--summary'),
+    restart: switches.has('--restart'),
     reportFile: values.get('--report-file') ?? null,
     report: values.get('--report') ?? null,
     transcript: values.get('--transcript') ?? null,
     supersededBy: values.get('--superseded-by') ?? null,
+    resolvedBy: values.get('--resolved-by') ?? null,
     back,
     updateRoles,
-    acceptEdits,
-    yes,
-    force,
-    stdin,
-    dryRun,
-    noTests,
-    version,
-    help,
+    acceptEdits: switches.has('--accept-edits'),
+    yes: switches.has('--yes'),
+    force: switches.has('--force'),
+    stdin: switches.has('--stdin'),
+    dryRun: switches.has('--dry-run'),
+    noTests: switches.has('--no-tests'),
+    version: switches.has('--version') || switches.has('-v'),
+    help: switches.has('--help') || switches.has('-h'),
     errors,
   };
 }
+
+export const SPLIT_COMMAND = 'spec split <feature> <scenario or rule IDs...> --into <new feature title>';
+export const CLOSE_COMMAND = 'spec ticket close <TICKET> (--superseded-by <ID> | --resolved-by <ADR-ID | commit>)';
 
 export const USAGE = `usage: spec <command> [options]
 
@@ -190,6 +242,7 @@ commands:
   show <ID>                           one unit as stored, plus its backlinks
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  ${SPLIT_COMMAND.slice('spec '.length)}  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
   check-report <role> <TICKET> [--report-file <path>] validate a finished stage (report on stdin or in the file)
@@ -203,9 +256,10 @@ commands:
   ticket advance <TICKET> [--report-file <path>|--report -] record a stage
   ticket answer <TICKET> <Q> <text>   answer one of a ticket's questions
   ticket combine <INTO> <FROM>...     fold open tickets into one; each FROM keeps its file, marked absorbed
-  ticket close <TICKET> --superseded-by <ID> retire a ticket another one made redundant; deletes nothing
+  ${CLOSE_COMMAND.slice('spec '.length)} retire a ticket without deleting work
   worktree add|remove <TICKET>        a ticket's own git worktree; worktree list
-  merge <TICKET>...                   merge done tickets when tests and lint still pass
+  merge <TICKET>...                   merge done tickets when the merged result passes
+  merge --status                     show the running merge, if any
   bypass "<reason>" [--approved-by-person] | --status | --cancel create or inspect a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
@@ -228,6 +282,13 @@ options:
   --report-file <path> ticket advance, check-report: read a subagent final message from a file
   --report -           ticket advance: read a subagent final message from stdin
   --superseded-by <ID> ticket close: the ticket whose work made it redundant
+  --resolved-by <ADR-ID | commit> ticket close: the base-branch decision or commit that resolved it
   -h, --help           print the usage
   -v, --version        print the version
 `;
+
+// Help advertises new forms without changing the UsageError footer.
+export const HELP_USAGE = USAGE
+  .replace('  worktree add|remove', '  ticket archive [--before <date>|--all-done] move closed tickets to the archive\n  migrate tickets [--write]           preview or apply the format-3 ticket migration\n  worktree add|remove')
+  .replace('one unit as stored, plus its backlinks', 'one unit as stored with backlinks, or a ticket summary')
+  .replace('spec root (else SPEC_ROOT,', 'spec, repository or worktree root (else SPEC_ROOT,');

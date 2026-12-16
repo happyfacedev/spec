@@ -15,9 +15,9 @@ describe('PROP-201, test-first', () => {
   it('spec-writer: advance records every unit the stage added, even ones its report left out', async () => {
     expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
     fx.apply('reference/PROP-201.spec-writer.patch');
-    const adv = await json(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [providers.ProviderConfig]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201');
+    const adv = await json(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [PRV-001]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201');
     expect(adv).toMatchObject({ next: 'spec-review', status: 'open', problems: [] });
-    expect(fx.ticket('PROP-201')?.changed).toEqual(expect.arrayContaining(['providers.ProviderConfig', 'PRV-001/S4', 'SET-001/S4']));
+    expect(fx.ticket('PROP-201')?.changed).toEqual(expect.arrayContaining(['PRV-001', 'PRV-001/S4', 'SET-001/S4']));
   }, 60_000);
 
   it('spec-review: approves the spec change, and the tester is next', async () => {

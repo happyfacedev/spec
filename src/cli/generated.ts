@@ -2,20 +2,26 @@
 // the pinned CLI, plus project-configured generated outputs. Merging and syncing take one side of a
 // generated conflict, rebuild the spec index when needed, and run the project's own rebuild command
 // for its `generated` files (WSP-009).
+import { gitEnvironment } from '../io/git-environment';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { matchesAny, matchesGlob } from '../core/glob';
-import { toPosix } from '../io/fs';
-import { changedPaths, git } from '../io/git';
+import { isSpecPath, matchesAny, matchesGlob } from '../core/glob';
+import { type StageContext, stagePaths } from '../core/report';
+import { realPath, toPosix } from '../io/fs';
+import { changedPaths, git, gitWithInput } from '../io/git';
+import { waitForLockSync } from '../io/lock';
 import { putBackAsHead } from '../io/stash';
+import { treeKey } from '../io/test-run-store';
 import { type Workspace, loadWorkspace } from '../io/workspace';
 import { writeGenerated } from './commands';
 
 /** The spec's own generated files, relative to the project root. */
 export const specGenerated = (ws: Workspace): string[] => {
-  const specRel = toPosix(relative(ws.projectRoot, ws.specRoot));
-  return [`${specRel}/_generated/`, `${specRel}/index.md`];
+  const specRel = toPosix(relative(realPath(ws.projectRoot), realPath(ws.specRoot)));
+  const prefix = specRel === '' ? '' : specRel + '/';
+  return [prefix + '_generated/', prefix + 'index.md'];
 };
 
 /** Every generated path: a file, or a folder ending in `/`. */
@@ -89,11 +95,79 @@ function restore(ws: Workspace, root: string, before: Map<string, Buffer>): void
 }
 
 /** Runs the project's rebuild command in `root`: null when it exits 0, else the last three lines of its output. */
-function runGeneratedCommand(command: string, root: string): string | null {
-  const r = spawnSync('/bin/sh', ['-c', command], { cwd: root, encoding: 'utf8', timeout: 10 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
+function runGeneratedCommand(command: string, root: string, index?: string): string | null {
+  const env = gitEnvironment('target');
+  if (index !== undefined) env.GIT_INDEX_FILE = index;
+  const r = spawnSync('/bin/sh', ['-c', command], { cwd: root, env, encoding: 'utf8', timeout: 10 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
   if (!r.error && r.status === 0) return null;
   const lines = `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.trim() !== '');
   return lines.slice(-3).join(' | ') || r.error?.message || `exit ${String(r.status)}`;
+}
+
+/** PIP-005/R8: verify the generator without adding its changes to the report's stage. */
+export function stageGeneratedProblem(ws: Workspace, ctx: StageContext): string | null {
+  const command = ws.config?.generated?.command;
+  const spec = (path: string) => isSpecPath(path, ctx.specPrefix, ctx.specGlobs);
+  const codeChanged = stagePaths(ctx).some((path) => matchesAny(path, ctx.codeGlobs)
+    && !matchesAny(path, ctx.testGlobs) && !spec(path) && !isGenerated(ws, path));
+  if (command === undefined || !codeChanged) return null;
+
+  // Two preflights in one checkout must never compare another command's restored output.
+  const gitDir = git(ws.projectRoot, ['rev-parse', '--absolute-git-dir']);
+  if (gitDir.code !== 0) return `could not check generated files; run ${command}`;
+  const lock = waitForLockSync(join(gitDir.stdout.replace(/\n$/, ''), 'spec', 'generated-stage.lock'), 10 * 60 * 1000);
+  if (!lock.ok) return `could not check generated files: another rebuild is running; run ${command}`;
+  try {
+    return verifyStageGenerated(ws, ctx, command, spec);
+  } catch (error) {
+    return `could not check generated files: ${String(error)}; run ${command}`;
+  } finally {
+    lock.release();
+  }
+}
+
+function verifyStageGenerated(ws: Workspace, ctx: StageContext, command: string, spec: (path: string) => boolean): string | null {
+  const before = treeKey(ws.projectRoot);
+  const root = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
+  const realIndex = git(ws.projectRoot, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  if (before === null || root.code !== 0 || realIndex.code !== 0) return `could not check generated files; run ${command}`;
+
+  const top = root.stdout.replace(/\n$/, '');
+  const prefix = toPosix(relative(realPath(top), realPath(ws.projectRoot)));
+  const projectPath = (path: string) => prefix === '' ? path : path.startsWith(prefix + '/') ? path.slice(prefix.length + 1) : null;
+  const output = (path: string) => {
+    const local = projectPath(path);
+    return local !== null && isGenerated(ws, local);
+  };
+  const temp = mkdtempSync(join(tmpdir(), 'spec-generated-index-'));
+  const index = join(temp, 'index');
+  const env = { GIT_INDEX_FILE: index };
+  try {
+    const source = realIndex.stdout.replace(/\n$/, '');
+    if (lstatSync(source, { throwIfNoEntry: false })) copyFileSync(source, index);
+    const failure = runGeneratedCommand(command, ws.projectRoot, index);
+    const after = treeKey(ws.projectRoot);
+    if (after === null) return `could not compare generated files after running ${command}`;
+    const diff = git(top, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', before, after]);
+    if (diff.code !== 0) return `could not compare generated files after running ${command}: ${diff.stderr.trim()}`;
+    const changed = diff.stdout.split('\0').filter(Boolean);
+    const generated = changed.filter(output);
+    if (generated.length > 0) {
+      const read = git(top, ['read-tree', after], env);
+      const restored = read.code !== 0 ? read : gitWithInput(top,
+        ['--literal-pathspecs', 'restore', `--source=${before}`, '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], generated.join('\0') + '\0', env);
+      if (restored.code !== 0) return `could not restore generated files after running ${command}: ${restored.stderr.trim()}`;
+    }
+    const outside = changed.filter((path) => {
+      const local = projectPath(path);
+      return local === null || !output(path) || spec(local) || matchesAny(local, ctx.protectedGlobs);
+    });
+    if (outside.length > 0) return `generated command ${command} changes paths outside the stage's generated outputs: ${outside.join(', ')}`;
+    if (failure !== null) return `generated command failed: ${failure}; run ${command}`;
+    return generated.length === 0 ? null : `generated files are stale: ${generated.join(', ')}; run ${command}`;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 /** Every glob that names the project's own generated files: `generated.globs` and an old `generatedGlobs` (WSP-009/R5). */
@@ -115,32 +189,75 @@ export function rebuildAfterStash(ws: Workspace, root: string, id: string): stri
 }
 
 /** Paths git left unmerged in the tree at `root`. */
-export const conflictedPaths = (root: string): string[] => git(root, ['diff', '--name-only', '--no-renames', '--diff-filter=U']).stdout.split('\n').filter((p) => p !== '');
+export const unmergedPaths = (root: string) => git(root, ['diff', '--name-only', '--no-renames', '--diff-filter=U', '-z']);
+export const conflictedPaths = (root: string): string[] => unmergedPaths(root).stdout.split('\0').filter(Boolean);
+
+/** On a conflicted path a missing index stage 3 means the incoming side deleted it. */
+export function incomingDeletions(root: string, paths: readonly string[]): { deleted: string[] } | { error: string } {
+  if (paths.length === 0) return { deleted: [] };
+  const listed = git(root, ['--literal-pathspecs', 'ls-files', '--unmerged', '-z', '--', ...paths]);
+  if (listed.code !== 0) return { error: `git could not read the incoming generated files: ${listed.stderr.trim()}` };
+  const incoming = new Set(listed.stdout.split('\0').flatMap((item) => /^\d+ [0-9a-f]+ 3\t([\s\S]*)$/.exec(item)?.[1] ?? []));
+  return { deleted: paths.filter((path) => !incoming.has(path)) };
+}
+
+/** Run the project's rebuild only for a conflict it governs (WSP-009/R2). */
+export async function rebuildProjectGenerated(
+  ws: Workspace, root: string, conflicted: readonly string[],
+  run: (command: string, root: string) => string | null | Promise<string | null> = runGeneratedCommand,
+): Promise<{ ok: true; ran: boolean } | { ok: false; error: string }> {
+  const command = ws.config?.generated?.command;
+  if (command === undefined || !conflicted.some((p) => isProjectGenerated(ws, p))) return { ok: true, ran: false };
+  const before = snapshot(ws, root);
+  const failure = await run(command, root);
+  if (failure !== null) {
+    restore(ws, root, before);
+    return { ok: false, error: `the generated files do not rebuild: ${failure}` };
+  }
+  const changed = [...new Set([...projectFiles(ws, root, ['-m', '-d', '-o']),
+    ...conflicted.filter((path) => isProjectGenerated(ws, path) && lstatSync(join(root, path), { throwIfNoEntry: false }) !== undefined)])];
+  if (changed.length > 0) {
+    const staged = git(root, ['--literal-pathspecs', 'add', '-f', '-A', '--', ...changed]);
+    if (staged.code !== 0) {
+      restore(ws, root, before);
+      return { ok: false, error: `git could not stage the regenerated files: ${staged.stderr.trim()}` };
+    }
+  }
+  return { ok: true, ran: true };
+}
 
 /** Finishes a merge whose only conflicts are generated files; nothing is committed. */
-export async function rebuildGenerated(ws: Workspace, root: string, conflicted: readonly string[]): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (conflicted.length > 0) git(root, ['checkout', '--theirs', '--', ...conflicted]);
+export async function rebuildGenerated(
+  ws: Workspace, root: string, conflicted: readonly string[],
+  run: (command: string, root: string) => string | null | Promise<string | null> = runGeneratedCommand, deferSpecBuild = false,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const incoming = incomingDeletions(root, conflicted);
+  if ('error' in incoming) return { ok: false, error: incoming.error };
   if (conflicted.length > 0) {
-    const fresh = await loadWorkspace(ws.specRoot, null, root);
-    const built = await writeGenerated(fresh);
-    if (!built.ok) return { ok: false, error: `the merged spec does not build: ${built.errors.join('; ')}` };
-  }
-  // WSP-009/R2: the project's own command runs once, only when one of its `generated.globs` files
-  // conflicted, after the above. Without a command, or when only a legacy `generatedGlobs` path
-  // conflicted (R4), the side taken stands.
-  const command = ws.config?.generated?.command;
-  if (command !== undefined && conflicted.some((p) => isProjectGenerated(ws, p))) {
-    const before = snapshot(ws, root);
-    const failure = runGeneratedCommand(command, root);
-    if (failure !== null) {
-      // WSP-009/R3: whatever the command wrote is put back, so the caller's undo finds the tree it made.
-      restore(ws, root, before);
-      return { ok: false, error: `the generated files do not rebuild: ${failure}` };
+    const present = conflicted.filter((p) => !incoming.deleted.includes(p));
+    if (present.length > 0) {
+      const result = git(root, ['--literal-pathspecs', 'checkout', '--theirs', '--', ...present]);
+      if (result.code !== 0) return { ok: false, error: `git could not take the incoming generated files: ${result.stderr.trim()}` };
     }
-    // WSP-009/R2: every change the command made under the globs rides in the commit, and nothing else.
-    const changed = projectFiles(ws, root, ['-m', '-d', '-o']);
-    if (changed.length > 0) git(root, ['add', '-A', '--', ...changed]);
+    if (incoming.deleted.length > 0) {
+      const result = git(root, ['--literal-pathspecs', 'rm', '--', ...incoming.deleted]);
+      if (result.code !== 0) return { ok: false, error: `git could not remove the deleted generated files: ${result.stderr.trim()}` };
+    }
+    if (!deferSpecBuild) {
+      const fresh = await loadWorkspace(ws.specRoot, null, root, root);
+      const built = await writeGenerated(fresh);
+      if (!built.ok) return { ok: false, error: `the merged spec does not build: ${built.errors.join('; ')}` };
+    }
   }
-  if (conflicted.length > 0) git(root, ['add', '-A', '--', ...conflicted]);
+  if (!deferSpecBuild) {
+    const rebuilt = await rebuildProjectGenerated(ws, root, conflicted, run);
+    if (!rebuilt.ok) return rebuilt;
+  }
+  const resolved = conflicted.filter((p) => !incoming.deleted.includes(p) || lstatSync(join(root, p), { throwIfNoEntry: false }) !== undefined);
+  if (resolved.length > 0) {
+    // These were tracked on at least one side, even when the merged ignore rules match them.
+    const result = git(root, ['--literal-pathspecs', 'add', '-f', '-A', '--', ...resolved]);
+    if (result.code !== 0) return { ok: false, error: `git could not stage the generated resolutions: ${result.stderr.trim()}` };
+  }
   return { ok: true };
 }

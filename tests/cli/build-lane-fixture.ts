@@ -49,6 +49,7 @@ const SCRIPT = [
   '  exit 0',
   'fi',
   '[ -f "$dir/proof-noreport" ] && exit 0',
+  '[ ! -f "$dir/proof-timeout" ] || exec sleep 30',
   'if [ -f "$dir/proof-gate" ]; then echo "$$" > "$dir/proof-pid"; touch "$dir/proof-started"; while [ ! -f "$dir/proof-release" ]; do sleep 0.05; done; fi',
   'sed "s#__PWD__#$(pwd)#g" "$dir/proof.json" > "$out"',
   'if grep -q \'"status":"failed"\' "$dir/proof.json"; then exit 1; fi',
@@ -199,7 +200,7 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
   }
   const docs = o.documents === undefined ? '' : `documents: ${JSON.stringify(o.documents)}\n`;
   const neighbour = o.rewordOnly === true ? 'PRV-001/S2' : 'PRV-001/S4';
-  const changed = o.rewordOnly === true ? 'PRV-001' : 'providers.ProviderConfig';
+  const changed = o.rewordOnly === true ? 'PRV-001' : 'PRV-001/S4';
   const written = await adv(report(`role: spec-writer\nticket: ${ID}\nresult: done\nsummary: Added gemini\nchanged: [${changed}]\n${docs}${validSpecWriterChecklist(neighbour, 'PRV-001/S1')}`));
   expect(written?.problems).toEqual([]);
   expect(written?.next).toBe('spec-review');

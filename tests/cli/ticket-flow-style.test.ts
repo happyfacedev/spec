@@ -7,6 +7,29 @@ import { parse as parseYaml } from 'yaml';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { gitFixture, report, validSpecWriterChecklist } from '../helpers';
 
+import { g, read, ticket as liveTicket, ticketPath, write } from './next-waits-fixture';
+import { overlapTicket, start as startStage } from './overlap-fixture';
+import { ALP2, OTHER, RIGHT, TIMEOUT, collision, revise, subject } from './sync-renumber-fixture';
+
+it("TKT-002/S15 A sync rewrites only the ticket's references to its renumbered unit", async () => {
+  const file = ticketPath(RIGHT);
+  const s = collision('ticket-key-renumber', { role: 'tester', baseSetup(dir) {
+    write(dir, ticketPath(OTHER), overlapTicket(OTHER, { status: 'done', touches: ['PRV-002'] }));
+  }, ticket(dir) {
+    revise(dir, file, (text) => text.replace('touches: ["ALP-001",', 'touches: ["ALP-001","PRV-002/S1",')
+      .replace('depends_on: []', `depends_on: [${OTHER}] # Keep this comment`)
+      .replace('Ticket body.', 'Ticket body cites ALP-001/S2 and PRV-002/S1.'));
+  } });
+  const before = read(s.wt, file);
+  expect(liveTicket(s.wt, RIGHT)).toMatchObject({ touches: ['ALP-001', 'PRV-002/S1', ALP2], depends_on: [OTHER] });
+  const started = await startStage(s.wt, RIGHT, 'tester');
+  expect(started.code, started.stderr).toBe(0);
+  expect(g(s.wt, 'log', '-1', '--format=%s')).toBe(subject());
+  const expected = before.replaceAll(ALP2, 'ALP-001/S6').replaceAll('ALP-001/S3', 'ALP-001/S7').replaceAll('ALP-001/R2', 'ALP-001/R3');
+  expect(g(s.wt, 'show', 'HEAD:' + file)).toBe(expected.trimEnd());
+  expect(liveTicket(s.wt, RIGHT)).toMatchObject({ touches: ['ALP-001', 'PRV-002/S1', 'ALP-001/S6'], depends_on: [OTHER] });
+}, TIMEOUT);
+
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
 afterAll(() => {

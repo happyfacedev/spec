@@ -50,7 +50,7 @@ A group of tickets the plan can start together.
 What a ticket works on: its `touches`, `violates` and `changed`, plus the features that own any scenario or rule named there.
 
 ### Cite
-An ID written in a step, its data, or a rule, which makes a link. A quoted string is never a cite.
+An ID written outside literal data in a step, its attachment or a rule. A cite makes a link.
 
 ### Finding
 One problem lint reports, with its rule code, file, line, severity and fix.
@@ -65,7 +65,7 @@ A declaration the tester adds on a proposal so its tests compile, marked `SPEC-S
 The implementer's stage on a proposal in the build lane, which writes the tests and the code together.
 
 ### Proof run
-The run of a build stage's test files on the code as it was before the build, which shows its tests fail first.
+A run of the stage's test files on the proof tree (PIP-024/R2). It checks that a build stage's tests fail first where required and verifies claims made under `documents` (PIP-033/R1).
 
 ### Report block
 The fenced `report` block a role ends its final message with, which `check-report` validates.

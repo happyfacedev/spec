@@ -3,11 +3,13 @@
 // waits on files outside the repository (whole-gate, holder-release, proof-gate), so every step waits for an
 // event with a generous limit and never for a fixed time.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { REPO, trackChild } from '../helpers';
 import { buildStage, cleanupAll, safeJson, snapshot, type Case } from './build-lane-fixture';
+import { documentationStage, PRV, SET, TICKET, UPDATED_ASSERTION } from './documents-fixture';
+import { testGitEnv } from '../git-environment';
 
 afterAll(cleanupAll);
 
@@ -18,14 +20,14 @@ const EVENT_LIMIT_MS = 90_000;
 
 interface Running { child: ReturnType<typeof spawn>; done: Promise<{ code: number | null; stdout: string; stderr: string }>; readonly stdout: string; readonly stderr: string }
 
-function spawnCli(c: Case, env: NodeJS.ProcessEnv, ...argv: string[]): Running {
+function spawnCli(c: Pick<Case, 'fx'>, env: NodeJS.ProcessEnv, ...argv: string[]): Running {
   const e = { ...process.env };
   delete e['SPEC_ROOT'];
   delete e['CLAUDE_PROJECT_DIR'];
   delete e['SPEC_CLI_DELEGATED'];
   delete e['SPEC_PLUGIN_VERSION'];
   Object.assign(e, env);
-  const child = trackChild(spawn(process.execPath, [TSX, MAIN, ...argv, '--root', join(c.fx.repo, 'spec')], { cwd: c.fx.repo, env: e, stdio: ['ignore', 'pipe', 'pipe'] }));
+  const child = trackChild(spawn(process.execPath, [TSX, MAIN, ...argv, '--root', join(c.fx.repo, 'spec')], { cwd: c.fx.repo, env: testGitEnv(e), stdio: ['ignore', 'pipe', 'pipe'] }));
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (part: string) => { stdout += part; });
@@ -116,14 +118,58 @@ describe('PIP-024/S11 The proof run takes its own turn, and two checks do not sh
     const c = await buildStage('turns-two');
     const message = join(c.scratch, 'report.md');
     writeFileSync(message, c.implementer());
-    const a = spawnCli(c, {}, 'check-report', 'implementer', c.id, '--report-file', message, '--format', 'json');
-    const b = spawnCli(c, {}, 'check-report', 'implementer', c.id, '--report-file', message, '--format', 'json');
-    const [first, second] = await Promise.all([a.done, b.done]);
-    for (const out of [first, second]) {
-      expect(safeJson<{ ok: boolean; problems: string[] }>(out.stdout), out.stderr).toMatchObject({ ok: true, problems: [] });
+    const env = { SPEC_TEST_RUN_NOTICE_INTERVAL_MS: '100', SPEC_TEST_RUN_POLL_INTERVAL_MS: '10' };
+    c.flag('proof-gate', true);
+    const a = spawnCli(c, env, 'check-report', 'implementer', c.id, '--report-file', message, '--format', 'json');
+    let b: Running | undefined;
+    try {
+      await waitFor(() => flagged(c, 'proof-started'), 'the check-report proof run did not start', a);
+      b = spawnCli(c, env, 'ticket', 'advance', c.id, '--report-file', message, '--format', 'json');
+      const advancing = b;
+      await waitFor(() => advancing.stderr.includes(WAITING), 'advance did not overlap the check-report proof run', advancing);
+    } finally {
+      c.flag('proof-release', true);
     }
+    const [first, second] = await Promise.all([a.done, b.done]);
+    expect(first.code, first.stderr).toBe(0);
+    expect(safeJson(first.stdout)).toMatchObject({ ok: true, problems: [] });
+    expect(second.code, second.stderr).toBe(0);
+    expect(safeJson(second.stdout)).toMatchObject({ next: 'reviewer', problems: [] });
     const proofs = c.runs().filter((run) => Number(run.files['src/providers/config.ts'] ?? 'absent') === 0).map((run) => run.dir);
     expect(proofs).toHaveLength(2);
     expect(new Set(proofs).size).toBe(2);
+  }, 300_000);
+
+  it('PIP-024/S11 The proof run takes its own turn, and two checks do not share a tree: overlapping testers', async () => {
+    const stage = await documentationStage({ writer: [SET], unchangedTest: true });
+    stage.editTest();
+    stage.addStub();
+    const file = join(stage.scratch, 'report.md');
+    writeFileSync(file, stage.message([PRV]));
+    const gate = join(stage.scratch, 'proof-gate');
+    writeFileSync(gate, '');
+    const cliArgs = ['check-report', 'tester', TICKET, '--report-file', file, '--format', 'json'];
+    const env = { SPEC_TEST_RUN_NOTICE_INTERVAL_MS: '100', SPEC_TEST_RUN_POLL_INTERVAL_MS: '10' };
+    const first = spawnCli(stage, env, ...cliArgs);
+    let second: Running | undefined;
+    try {
+      await waitFor(() => stage.calls().some(({ tree }) => tree === 'proof'), 'the first tester proof did not start', first);
+      second = spawnCli(stage, env, ...cliArgs);
+      const waiting = second;
+      await waitFor(() => waiting.stderr.includes(WAITING), 'the second tester check did not wait for the first proof run', waiting);
+    } finally {
+      rmSync(gate, { force: true });
+    }
+    for (const out of await Promise.all([first.done, second.done])) {
+      expect(out.code, out.stderr).toBe(0);
+      expect(safeJson(out.stdout)).toMatchObject({ ok: true, problems: [] });
+    }
+    const proofs = stage.calls().filter(({ tree }) => tree === 'proof');
+    expect(proofs).toHaveLength(2);
+    expect(new Set(proofs.map(({ cwd }) => cwd)).size).toBe(2);
+    for (const proof of proofs) {
+      expect(proof.stub).toBe(false);
+      expect(proof.provider).toContain(UPDATED_ASSERTION);
+    }
   }, 300_000);
 });

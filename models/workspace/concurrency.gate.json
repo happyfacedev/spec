@@ -1,0 +1,24 @@
+{
+  "main": "code_now",
+  "runs": [
+    { "step": "step", "samples": 300, "steps": 120,
+      "invariants": ["inv_mutexStart", "inv_mutexRepo", "inv_mutexMerge", "inv_mutexWt", "inv_noLeakedLock", "inv_noTwoWriters",
+                     "inv_noDoubleAgent", "inv_startsOnlyWhatItRead", "inv_mergeOrder", "inv_noLockDeadlock", "inv_noLeftCandidate",
+                     "inv_noHalfWorktree", "inv_runningHasWorktree", "inv_busyNotRunning", "inv_runningReportTrue"] },
+    { "step": "stepSafe", "samples": 300, "steps": 150,
+      "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] }
+  ],
+  "known": {
+    "inv_runningReportStrict": "by design (CLI-009/R1): a loser of a start race reports running before the winner marks the ticket",
+    "inv_noHalfStart": "C5: a kill between the running mark and the start record blocks overlapping work until --restart",
+    "inv_runningHasAgent": "C6: a kill after the running mark and before delegation leaves running with no subagent",
+    "inv_noOrphanSync": "C7: a refused direct start keeps its sync commit (PIP-002/R6)"
+  },
+  "witnesses": [
+    { "name": "w_pendingRerun", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_removeRefusedRunning", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_raceReportsBusy", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_raceReportsBusyAdvance", "step": "step", "samples": 3000, "steps": 150, "seed": "1" }
+  ],
+  "full": "models/workspace/check.sh code_now"
+}

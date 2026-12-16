@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { REPO, tempDir } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const HOOKS = ['pre-commit', 'pre-merge-commit', 'commit-msg'] as const;
 type Hook = (typeof HOOKS)[number];
@@ -12,7 +13,7 @@ const scriptPath = join(REPO, 'plugin/scripts/spec');
 const SLOW = 120_000;
 
 const gitIn = (cwd: string, ...args: string[]): string => {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', args, { env: testGitEnv(), cwd, encoding: 'utf8' });
   expect(result.status, `git ${args.join(' ')}: ${result.stderr}`).toBe(0);
   return result.stdout;
 };

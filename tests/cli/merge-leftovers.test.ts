@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { git } from '../../src/io/git';
 import { gitFixture, tempDir, trackChild } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -54,7 +55,7 @@ const treeOf = (fx: Fx) => `${realpathSync(fx.repo)}.worktrees/${ID}`;
 
 /** A process id that has ended. */
 async function deadPid(): Promise<number | undefined> {
-  const gone = spawn('true', [], { stdio: 'ignore' });
+  const gone = spawn('true', [], { env: testGitEnv(), stdio: 'ignore' });
   await new Promise((done) => gone.on('close', done));
   return gone.pid;
 }
@@ -150,7 +151,7 @@ describe('WSP-007/R1: merge of an already merged ticket cleans what an earlier m
 
   it('WSP-007/S15 A leftover worktree behind a busy lock', async () => {
     const { fx, tree } = await merged();
-    const holder = trackChild(spawn('sleep', ['600'], { stdio: 'ignore' }));
+    const holder = trackChild(spawn('sleep', ['600'], { env: testGitEnv(), stdio: 'ignore' }));
     writeFileSync(lockOf(fx), `${String(holder.pid)} held\n`);
     // The 15 minutes are not exposed: after the merge-lock wait's reading and the start of the ticket-lock
     // wait, the clock the waits read moves a minute per reading, so the real wait loop ends in seconds.

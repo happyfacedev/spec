@@ -28,39 +28,16 @@ function meaning(u: Unit): string {
 
 const quoted = (u: Unit): string | null => (u.type === 'scenario' ? u.title : u.type === 'rule' ? u.text : null);
 
-/**
- * PIP-007/R10: the scenarios and rules that both branches added since their own merge bases, with text
- * that differs as L035 compares it. `mine` and `theirs` are the two branches' specs, `myFork` and
- * `theirFork` the specs where each parted from the base. Scenarios come first, each kind in ID order.
- */
-export function numberCollisions(myFork: UnitIndex, mine: UnitIndex, theirFork: UnitIndex, theirs: UnitIndex): { readonly id: string; readonly feature: string }[] {
-  const out: { id: string; feature: string; kind: number }[] = [];
-  for (const [id, unit] of mine.byId) {
-    if ((unit.type !== 'scenario' && unit.type !== 'rule') || myFork.byId.has(id) || theirFork.byId.has(id)) continue;
-    const other = theirs.byId.get(id);
-    if (!other || meaning(unit) === meaning(other)) continue;
-    out.push({ id, feature: unit.feature, kind: unit.type === 'scenario' ? 0 : 1 });
-  }
-  return out.sort((a, b) => a.kind - b.kind || compareIds(a.id, b.id)).map(({ id, feature }) => ({ id, feature }));
+/** PIP-007/R11: distinct screen definitions independently added on both sides. */
+export function screenCollisions(myForks: readonly UnitIndex[], mine: UnitIndex, theirForks: readonly UnitIndex[], theirs: UnitIndex): string[] {
+  return [...mine.byId.values()].filter((unit) => {
+    if (unit.type !== 'screen' || [...myForks, ...theirForks].some((fork) => fork.byId.has(unit.id))) return false;
+    const other = theirs.byId.get(unit.id);
+    return other?.type === 'screen' && meaning(unit) !== meaning(other);
+  }).map((unit) => unit.id).sort(compareIds);
 }
 
 const isTopLevel = (u: Unit): boolean => u.type === 'invariant' || u.type === 'decision' || u.type === 'feature' || u.type === 'screen';
-
-/**
- * PIP-007/R11: the invariants, decisions, features and screens that both branches added since their own
- * merge bases, with text that differs as L035 compares them, in ID order. The arguments are as for
- * `numberCollisions`.
- */
-export function topLevelCollisions(myFork: UnitIndex, mine: UnitIndex, theirFork: UnitIndex, theirs: UnitIndex): string[] {
-  const out: string[] = [];
-  for (const [id, unit] of mine.byId) {
-    if (!isTopLevel(unit) || myFork.byId.has(id) || theirFork.byId.has(id)) continue;
-    const other = theirs.byId.get(id);
-    if (!other || meaning(unit) === meaning(other)) continue;
-    out.push(id);
-  }
-  return out.sort(compareIds);
-}
 
 /**
  * PIP-007/R11: for each refused ID, the ID to take instead. It keeps the prefix and is one more than the

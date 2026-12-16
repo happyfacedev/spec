@@ -7,7 +7,7 @@ invariants: [INV-004]
 decisions: [ADR-001]
 ---
 ## Intent
-Behaviour changes are test first: the tester's tests describe the new or broken behaviour and fail before the implementer starts, and the implementer is done only when every test passes. When a tester or implementer reports done, `check-report` runs the project's test command over every test and checks the result. When the implementer's run fails, the problem says what broke: the failed tests, the test files that failed to load or whose hooks threw, or, when the report names none, the end of the test output. On a proposal in a compiled language, a test against code that does not exist yet does not compile, so the tester may add stubs: the smallest code that compiles and throws, each change marked `SPEC-STUB`. The implementer must replace every one the ticket's branch added; the marker in code and docs that were already on the base branch is not a stub. A test name that starts with another spec's ID, such as a fixture's, names data, not a scenario of this spec. When the project's config lists `checkCommands` (lint, type check), `check-report` also runs them for a done tester or implementer, so a lint error in a test never reaches the implementer. A new test must fail on its assertion: one that fails by an error, such as a missing function, is refused, because it fails for any code. A proposal may also pin behaviour the code already has: the spec-writer lists each such scenario it added under `documents:` in its report, after running the current build on it, and `ticket advance` keeps that list in the spec-writer's record in the ticket's history. The tester's check reads it from the latest done spec-writer record only, so a spec-writer stage that runs again revokes whatever it no longer lists. Until the ticket's first implementer stage, a documented scenario still needs a test that runs and passes, and is still checked for errors, while every other new or changed scenario is still held to test first; once the implementer has run, a documented scenario is checked like any other new scenario, so its test may fail on its assertion. Only the spec-writer may list a scenario, and only one its branch added. On a proposal in the build lane one build stage writes the tests and the code, and PIP-024 holds it to test first.
+Behaviour changes are test first: the tester's tests describe the new or broken behaviour and fail before the implementer starts, and the implementer is done only when the runs the stage requires pass (PIP-026). A run that ended early gives no results and cannot establish coverage (PIP-022). When an implementer's finished run fails, the problem names the files or suites with their own errors first, then failed tests, or, if none are named, the end of the test output. On a proposal in a compiled language, a test against code that does not exist yet does not compile, so the tester may add stubs: the smallest code that compiles and throws, each change marked `SPEC-STUB`. The implementer must replace every one the ticket's branch added; the marker in code and docs that were already on the base branch is not a stub. A test name that starts with another spec's ID, such as a fixture's, names data, not a scenario of this spec. When the project's config lists `checkCommands` (lint, type check), `check-report` also runs each string command for a done tester or implementer, so a lint error in a test never reaches the implementer, and each all-stage entry for every done role (R13). A new test must fail on its assertion: one that fails by an error, such as a missing function, is refused, because it fails for any code. A proposal may also pin behaviour the code already has. Until the ticket's first implementer stage, a documented scenario still needs a test that runs and passes, and is still checked for errors, while every other new or changed scenario is still held to test first; once the implementer has run, a documented scenario is checked like any other new scenario, so its test may fail on its assertion. On a proposal, a done spec-writer, or a done tester with no implementer stage in the ticket's history, may list scenarios the branch added or changed under `documents:` (R11). Each claim stands only once the CLI verifies it in the proof run (PIP-033/R1). On a proposal in the build lane one build stage writes the tests and the code, and PIP-024 holds it to test first.
 
 ## Behaviour
 ### S1: Every in-scope scenario has a test
@@ -36,7 +36,7 @@ When the tester's done report is checked through pipeline.CheckReport
 Then the only problem is "every test of the new or changed scenarios (PRV-001/S4, SET-001/S4) passes on the current code; tests come before the code, so at least one must fail until the implementer's change" (R3, INV-004)
 
 ### S6: A new scenario without a test
-Given the same "PROP-201" whose run has no test named for "SET-001/S4"
+Given the same "PROP-201" whose finished full run has no test named for "SET-001/S4"
 When the tester's done report is checked through pipeline.CheckReport
 Then the only problem is "no test covers SET-001/S4; name it \"SET-001/S4 <scenario title>\"" (R1)
 
@@ -45,8 +45,8 @@ Given the tester's run holds "PRV-001/S9 Removed long ago" and the spec has no "
 When the tester's done report is checked through pipeline.CheckReport
 Then a problem is "test \"PRV-001/S9 Removed long ago\" names PRV-001/S9, which is not in the spec; delete or rename it" (R4)
 
-### S8: The implementer is done when every test passes
-Given "TASK-101" is in its "implementer" stage and the test command exits 1 with "PRV-001/S1 Streams tokens" failing
+### S8: The implementer cannot finish on a failed required run
+Given "TASK-101" is in its "implementer" stage and a required test command, whether selected or full, exits 1 with "PRV-001/S1 Streams tokens" failing on both the original run and the rerun
 When the implementer's done report is checked through pipeline.CheckReport
 Then the only problem is "tests fail (exit 1): PRV-001/S1 Streams tokens" (R5)
 And with more failures it names the first 5, joined by "; "
@@ -56,6 +56,7 @@ Given the test command wrote no report
 When an implementer or tester done report is checked through pipeline.CheckReport
 Then the only test problem starts "the test command gave no results: " followed by the reason (R5)
 And with no config at all the reason is "config.json has no testCommand"
+And when stage selection is enabled, neither a selected run nor any required full run can give no results and still pass the check (R5, PIP-026/R5)
 
 ### S10: Tests run only when they are needed
 Given a done reviewer or spec-writer report, or a blocked report of any role
@@ -74,9 +75,9 @@ Then a problem is "src/app.ts changes code without the SPEC-STUB marker (\"copyM
 And a hunk that only removes lines is named by "(removed) " and its first removed line
 
 ### S13: Blank lines between stubs are not changes
-Given a tester's hunk on a proposal that adds only blank lines and removes nothing
+Given a tester's hunk on a proposal that adds only blank lines and removes nothing, whether or not a stub is added elsewhere in the file
 When the tester's done report is checked through pipeline.CheckReport
-Then that hunk gives no problem (R6)
+Then that hunk gives no problem and needs no line holding "SPEC-STUB", but a hunk that removes a line, even one that adds only blank lines, gives the problem of S12 (R6)
 
 ### S14: A bug's tester adds no stubs
 Given "BUG-301" is in its "tester" stage and "src/providers/fallback.ts" gains the line "// SPEC-STUB BUG-301"
@@ -124,9 +125,9 @@ Then the only problem is "npm run typecheck fails (exit 1): src/app.ts:3 type er
 And the output is cut to its first 5 lines, joined by "; "
 
 ### S22: Without checkCommands nothing changes
-Given format.Config.checkCommands is not set, or the report is a blocked one, or a done reviewer or spec-writer one
+Given format.Config.checkCommands is not set or the report is blocked, or it is a done reviewer or spec-writer report and the configured commands are strings
 When it is checked through pipeline.CheckReport
-Then no check command runs and no problem comes from one (R7)
+Then no check command runs (R7), except that a format.StageCheckCommand runs on these done reports and on the tester, receives the ticket merge base in "SPEC_CHECK_BASE", and a nonzero exit refuses the report even if it names no file (R13)
 
 ### S23: A new test that fails by an error is refused
 Given the spec-writer of "PROP-201" added "PRV-001/S4", and the tester's run fails "PRV-001/S4 Streams from gemini" with pipeline.TestCase.failureKind "error" and pipeline.TestCase.firstErrorLine "TypeError: gemini.stream is not a function", while every other test passes
@@ -152,35 +153,34 @@ And on "BUG-301", whose history holds a done "implementer" stage, a violated sce
 But a test that fails with an error is still refused (R8), and lint and the check commands still apply (R7)
 And before the first implementer stage, as in S3 and S5, passing tests are still refused (R2, R3), as they are when the only "implementer" records are build stages that blocked or have pipeline.StageRecord.lane "full" (R9, PIP-021/R10)
 
-### S27: A proposal whose new scenarios only document today's behaviour passes its tester stage
-Given "PROP-201" is in its "tester" stage with no "implementer" stage in its history, its branch added "PRV-001/S4" and "SET-001/S4", and its done "spec-writer" pipeline.StageRecord has pipeline.StageRecord.documents ["PRV-001/S4", "SET-001/S4"]
-And the tester's run has a test for every scenario in scope, "PRV-001/S4 Streams from gemini" and "SET-001/S4 Enable gemini" included, and every test passes
+### S27: A proposal that only documents today's behaviour passes its tester stage
+Given "PROP-201" is in its "tester" stage with no "implementer" stage in its history, its branch changed "PRV-001/S4" and added "SET-001/S4", and its done "spec-writer" pipeline.StageRecord has pipeline.StageRecord.documents ["PRV-001/S4", "SET-001/S4"]
+And the tester added "PRV-001/S4 Streams from gemini" and "SET-001/S4 Enable gemini", every in-scope test passes, and both claimed scenarios' tests pass in the proof run
 When the tester's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true: no new or changed scenario is left that must start red (R3, R10, INV-004)
 
-### S28: An undocumented new scenario in the same proposal still starts red
-Given the same "PROP-201", but its spec-writer's pipeline.StageRecord.documents is ["PRV-001/S4"] only, and every test passes
+### S28: An undocumented changed scenario still starts red
+Given the same "PROP-201", but its spec-writer's pipeline.StageRecord.documents is ["SET-001/S4"] only, every test passes on the stage tree, and the test of "SET-001/S4" passes in the proof run
 When the tester's done report is checked through pipeline.CheckReport
-Then the only problem is "every test of the new or changed scenarios (SET-001/S4) passes on the current code; tests come before the code, so at least one must fail until the implementer's change" (R3, R10, INV-004)
-And with "SET-001/S4 Enable gemini" failing instead, pipeline.ReportCheck.ok is true (R3)
+Then the only problem is "every test of the new or changed scenarios (PRV-001/S4) passes on the current code; tests come before the code, so at least one must fail until the implementer's change" (R3, R10, INV-004)
+And with "PRV-001/S4 Streams from gemini" failing on its assertion on both trees instead, pipeline.ReportCheck.ok is true (R3, PIP-033/R1)
 
 ### S29: Before the implementer, a documented scenario still needs a passing test
-Given the "PROP-201" of S27, whose run has no test named for "SET-001/S4" and whose "PRV-001/S4 Streams from gemini" fails
+Given the "PROP-201" of S27, whose run has no test named for "SET-001/S4" and whose "PRV-001/S4 Streams from gemini" fails again on the rerun
 When the tester's done report is checked through pipeline.CheckReport
 Then the problems are "no test covers SET-001/S4; name it \"SET-001/S4 <scenario title>\"" and "the test \"PRV-001/S4 Streams from gemini\" fails, but the spec-writer listed PRV-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites PRV-001/S4" (R1, R10)
 
-### S30: A spec-writer may list only scenarios it added
-Given "PROP-201" is in its "spec-writer" stage, the base spec has "PRV-001/S1", and the branch added "PRV-001/S4" and changed the steps of "PRV-001/S1"
-And the report's pipeline.Report.documents is ["PRV-001/S4", "PRV-001/S1", "PRV-001/S9"], and the spec has no "PRV-001/S9"
+### S30: A spec-writer may list only added or changed scenarios
+Given "PROP-201" is in its "spec-writer" stage, and the branch added "PRV-001/S4", changed the steps of "PRV-001/S1" and left "PRV-001/S2" unchanged
 When the spec-writer's done report is checked through pipeline.CheckReport
-Then the problems are "documents lists PRV-001/S1, which this branch did not add; list only new scenarios whose behaviour the current build already has" and "documents lists PRV-001/S9, which this branch did not add; list only new scenarios whose behaviour the current build already has" (R11)
-And the test command does not run (R5)
+Then pipeline.ReportCheck.ok is true with the provisional pipeline.Report.documents ["PRV-001/S4", "PRV-001/S1"] (R11)
+But also listing "PRV-001/S2", which the branch neither added nor changed, and "PRV-001/S9", which is not in the spec, gives one problem per ineligible ID saying the branch did not add or change it (R11); neither check runs the test command (R5)
 
-### S31: Only the spec-writer lists documents
-Given "PROP-201" is in its "tester" stage and the tester's report has pipeline.Report.documents ["PRV-001/S4"]
-When the tester's done report is checked through pipeline.CheckReport
-Then a problem is "only the spec-writer lists documents; leave it out of the tester's report" (R11)
-And "PRV-001/S4" is held to test first as if it were not listed (R3)
+### S31: Ineligible reports cannot list documents
+Given an otherwise valid done report that lists an added scenario in pipeline.Report.documents
+When pipeline.CheckReport checks it on a proposal for a role other than spec-writer or tester, for a proposal's tester whose history holds an implementer record (a blocked build stage included), or for a bug's tester
+Then each check refuses the report and says why that stage cannot list documents (R11)
+And on a proposal's tester before the implementer, an unchanged scenario and a nonexistent scenario give the same per-ID problems as in S30 (R11)
 
 ### S32: A reopened spec-writer stage revokes what it no longer lists
 Given "PROP-201" has no "implementer" stage in its history, and its history holds, in order, a done "spec-writer" stage with pipeline.StageRecord.documents ["PRV-001/S4", "SET-001/S4"], a done "tester" stage, a reviewer "changes" whose finding has pipeline.ReviewFinding.spec true, and a done "spec-writer" stage with no pipeline.StageRecord.documents that changed the steps of "SET-001/S4" to require new behaviour
@@ -201,13 +201,13 @@ Given the "PROP-201" of S27, whose "PRV-001/S4 Streams from gemini" fails with p
 When the tester's done report is checked through pipeline.CheckReport
 Then the problems are, in order, "the test \"PRV-001/S4 Streams from gemini\" fails, but the spec-writer listed PRV-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites PRV-001/S4" and "the test \"PRV-001/S4 Streams from gemini\" fails with an error, not an assertion: TypeError: gemini.stream is not a function; make it fail on what it asserts" (R8, R10)
 
-### S35: A test file that fails to load or a hook that throws is named
-Given "TASK-101" is in its "implementer" stage, the test command exits 1, and its vitest JSON report holds no failed test
-And the report gives "<project>/tests/core/app.test.ts" the status "failed", no tests and the message "Cannot find module './nope' imported from <project>/tests/core/app.test.ts", and gives "<project>/tests/core/db.test.ts" the status "failed" and the message "db is down" from a "beforeAll" hook that throws, with its one test "PRV-001/S2 Saves a draft" skipped
-When the implementer's done report is checked through pipeline.CheckReport
-Then the only problem is "tests fail (exit 1): tests/core/app.test.ts: Cannot find module './nope' imported from <project>/tests/core/app.test.ts; tests/core/db.test.ts: db is down" (R12)
-And a failed file is named by its path relative to the project root, a colon and the first non-blank line of its message, after every failed test, and the first 5 names in all are kept, joined by "; " (R5, R12)
-But a failed file whose message is empty, because only its tests failed, is not named: with "PRV-001/S1 Streams tokens" also failing in such a file, the problem is "tests fail (exit 1): PRV-001/S1 Streams tokens; tests/core/app.test.ts: Cannot find module './nope' imported from <project>/tests/core/app.test.ts; tests/core/db.test.ts: db is down" (R12)
+### S35: A finished run names failed files and suites before failed tests
+Given the implementer's test command exits 1 with complete Jest-format JSON, whose "testResults" marks "<project>/tests/core/app.test.ts" failed with "Cannot find module './nope'" and "assertionResults" [], and "<project>/tests/core/db.test.ts" failed with "db is down\n  at beforeAll" and one skipped assertion
+And a third file "<project>/tests/core/token.test.ts" reports the failed assertion "PRV-001/S1 Streams tokens" in the first report and on the rerun, and the file's "message" repeats that assertion's "AssertionError: expected a token"
+When its done report is checked through pipeline.CheckReport
+Then the only problem is "tests fail (exit 1): tests/core/app.test.ts: Cannot find module './nope'; tests/core/db.test.ts: db is down; tests/core/token.test.ts: AssertionError: expected a token; PRV-001/S1 Streams tokens" (R5, R12)
+And with more unresolved failures the first 5 names in that order are kept, joined by "; " (R12)
+But a failed file with an empty or blank "message" is not named; its failed assertions are still named (R12)
 
 ### S36: A failing run that names nothing keeps the end of the test output
 Given "TASK-101" is in its "implementer" stage, and the test command exits 1 with a report that holds no failed test and no failed file, after printing the non-blank lines "RUN v3", "Error: coverage threshold for lines (80%) not met", "  at check (cov.js:3)", "Tests 12 passed", "Exit 1" and "Done"
@@ -227,21 +227,22 @@ And had the run no test named for "SET-001/S4", the only problem would be "no te
 ### S38: A documented test left failing cannot pass the implementer
 Given the "PROP-201" of S37, in its "implementer" stage, with "PRV-001/S4 Streams from gemini" still failing and the test command exiting 1
 When the implementer's done report is checked through pipeline.CheckReport
-Then the only problem is "tests fail (exit 1): PRV-001/S4 Streams from gemini", as in S8, so the ticket reaches its reviewer only with every test passing, documented ones included (R5, INV-004)
+Then the only problem is "tests fail (exit 1): PRV-001/S4 Streams from gemini", as in S8, so a documented test failing in a required run still keeps the ticket from review (R5, R10, INV-004)
 
 ## Rules
-- R12: When the implementer's test run fails, its problem names the run's failed tests, then each file or suite the report marks failed with a message of its own (a test file that fails to load, a hook that throws), as its path relative to the project root, ": " and the first non-blank line of that message; the first 5 names are kept, joined by "; ". When it names none, the problem keeps the last 5 non-blank lines of the test command's output, stderr then stdout, each trimmed and joined by " | ", or says the command printed nothing. These diagnostics live only in the problem text: `spec test` prints what it printed before, in text and in JSON.
-- R11: Only a done spec-writer stage on a proposal may give pipeline.Report.documents; a done report of any other role that lists any is refused. Each scenario it lists must be one its branch added, compared with the merge base of HEAD and the config's `baseBranch`; one that was already in the base spec, or that the spec does not have, is refused, one problem each.
-- R10: The documented scenarios of a proposal are those in pipeline.StageRecord.documents of the latest done "spec-writer" stage in the ticket's history; an earlier stage's list never counts, so a spec-writer stage that runs again lists every scenario it still vouches for, and leaving one out revokes it. On a proposal only the spec-writer changes spec files (INV-003), so no scenario's steps can change after the stage that last listed it. Documented scenarios are left out of R3's red-test requirement only: R1 and R8 apply to them as to any new scenario, R8's problem included. Only before the ticket's first implementer stage (R9), the tester's stage is refused for each failing test of a documented scenario, and for each documented scenario that has tests but none that passes, whatever the reason (skipped, pending); these problems come before R3's and R8's. Once the implementer has run, a documented scenario is checked like any new scenario: a failing test on its assertion is accepted, since the implementer's own stage is refused until every test passes (R5).
+- R12: In the problems reported for a finished run, a tester or implementer check names unresolved failed files or suites (PIP-032/R3) before any per-test problems, using each path or suite name, ": " and the first non-blank line of its message. An unresolved failed file or suite with a non-blank message is always named, even when that message repeats a failed assertion. File paths are relative to the project root. The implementer's failure detail lists those entries first, then the failed tests, in report order within each group; the first 5 entries are kept, joined by "; ". When the implementer's failure detail names none, it keeps the last 5 non-blank lines of the test command's output, stderr then stdout, each trimmed and joined by " | ", or says the command printed nothing. These diagnostics live only in the problem text: `spec test` prints what it printed before, in text and in JSON.
+- R11: Only a done spec-writer stage or a done tester stage with no implementer stage in the ticket's history, both on a proposal, may list scenarios in pipeline.Report.documents. Each scenario must be one the branch added or changed, compared with the merge base of HEAD and the config's `baseBranch`; a scenario outside that set is refused, one problem per ID.
+- R10: For test first, each claim in the latest done "spec-writer" stage's pipeline.StageRecord.documents or the current eligible tester report is provisional: it is documented only if the CLI verifies it in the proof run under PIP-033/R1. A changed scenario needs a passing test that the branch added or changed. An earlier writer's list never counts, so a spec-writer stage that runs again lists every scenario it still vouches for; an earlier tester report cannot exempt a test in the current tester check. Documented scenarios are left out of R3's red-test requirement only: R1 and R8 apply to them as to any new scenario, R8's problem included. Only before the ticket's first implementer stage (R9), the tester's stage is refused for each failing test on the stage tree of a claimed scenario, and for each claimed scenario that has tests there but none that passes, whatever the reason (skipped, pending); these problems come before R3's and R8's. Once the implementer has run, a documented scenario is checked like any new scenario: a failing test on its assertion is accepted, since a test failure not cleared under PIP-032 still refuses the implementer's own stage (R5).
 - R9: R2 and R3 apply only to a tester stage with no "implementer" stage in the ticket's history, whatever its result, except that a build stage counts only when its record is done without lane "full" (PIP-021/R10): any other left no code on the branch; once the implementer has run, a tester stage may leave every test passing. R10's passing requirement for documented scenarios ends at the same point; every other check on the tester stands, R1, R7 and R8 included.
 - R1: The tester's stage has a test for every scenario of every feature in the ticket's scope (its touches, violates and changed), and for every scenario its branch added or changed.
 - R2: On a bug, before the implementer's first stage, a violated scenario that has tests has at least one failing (R9).
 - R3: On a proposal, before the implementer's first stage, at least one test of the scenarios its branch added or changed fails; a reworded scenario, whose steps are the same, is not among them, nor is a documented scenario (R10). When every added or changed scenario is documented, no test need fail (R9).
 - R4: No test names a scenario the spec does not have, unless the branch just added it. A test name claims a scenario only when its feature ID has the prefix of one of this spec's modules.
-- R5: A done tester or implementer stage needs results from the test command, run over every test; the implementer's needs exit 0 and no failed test.
-- R6: On a proposal, every hunk the tester makes to a file under `codeGlobs` and not under `testGlobs` adds a line holding "SPEC-STUB"; on a bug none may change; the implementer finishes only when no such file holds a "SPEC-STUB" line the ticket's branch added since the merge base with `baseBranch`, committed, uncommitted or untracked. A line that held the marker on the base branch never counts, even when the branch edits it.
-- R7: Each command of format.Config.checkCommands runs, in order, only for a done tester or implementer stage. The implementer is refused when any command exits non-zero. The tester is refused only for a failure on a file under `testGlobs`, which the problem names with the command; a failure that names no such file does not refuse it. With no checkCommands, no command runs. A command's output has no fixed form, so the files a failing command names are read from the paths in its stdout and stderr: each path relative to the project root, or absolute inside it, that is a file of the project, with a leading "./" and a trailing ":<line>" or ":<line>:<col>" dropped. A path is judged by its form relative to the project root, so a command that prints absolute paths is read exactly as one that prints relative ones. So a tester cannot finish with a check command failing on a file of its own tests, which is what keeps the implementer from meeting it.
+- R5: A done tester or implementer stage needs finished results from each run required on its stage tree by PIP-026. Each of an implementer's required runs must pass, after resolving only failures cleared under PIP-032. A tester's original full result decides its inventory and test-first checks (R1 to R4, R8); a test required to pass under R10 can clear a failure under PIP-032. A tester's finished full run refuses for a file or suite execution failure, such as a failed file without a failed assertion or a JUnit failure directly under the suite (PIP-010/R3); a file summary accompanying its failed assertions does not by itself disqualify the assertions as test-first evidence. An early end gives no evidence for any of these checks (PIP-022/R2).
+- R6: On a proposal, every hunk the tester makes to a file under `codeGlobs` and not under `testGlobs` adds a line holding "SPEC-STUB", except a hunk that adds only blank lines and removes nothing, which changes no code and needs none; on a bug none may change; the implementer finishes only when no such file holds a "SPEC-STUB" line the ticket's branch added since the merge base with `baseBranch`, committed, uncommitted or untracked. A line that held the marker on the base branch never counts, even when the branch edits it.
+- R7: Each string command of format.Config.checkCommands runs, in order, only for a done tester or implementer stage. The implementer is refused when any command exits non-zero. The tester is refused only for a failure on a file under `testGlobs`, which the problem names with the command; a failure that names no such file does not refuse it. With no checkCommands, no command runs. A command's output has no fixed form, so the files a failing command names are read from the paths in its stdout and stderr: each path relative to the project root, or absolute inside it, that is a file of the project, with a leading "./" and a trailing ":<line>" or ":<line>:<col>" dropped. A path is judged by its form relative to the project root, so a command that prints absolute paths is read exactly as one that prints relative ones. So a tester cannot finish with a check command failing on a file of its own tests, which is what keeps the implementer from meeting it.
 - R8: On a proposal, the tester's stage is refused for each failing test of a scenario its branch added or changed whose pipeline.TestCase.failureKind is "error", unless its pipeline.TestCase.firstErrorLine holds "SPEC-STUB"; the problem names the test and that line. A documented scenario (R10) is among them. A test with no failureKind is not refused.
+- R13: An entry of type format.StageCheckCommand runs for every done role in the configured order, observing the build give-up exception (PIP-021/R10). A nonzero exit or execution failure refuses the report, regardless of paths printed. The project root is the working directory. Each check command has a ten-minute time limit. For an all-stage entry, check-report and ticket advance provide the merge base of HEAD and format.Config.baseBranch in `SPEC_CHECK_BASE`, or an empty value when Git finds no merge base. At merge, the all-stage entry receives the attempt's base commit (WSP-011/R2).
 
 ## Out of scope
 - How test names are matched to scenarios (PIP-011)

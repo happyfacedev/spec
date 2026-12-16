@@ -23,6 +23,7 @@ import {
 } from './model-lists-helpers';
 import { bumpReportRefusal, clearReportRefusals, clearSavedReport, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
 import { report, tempDir } from '../helpers';
+import { historyEntry, replace, ticketPath, treeState, wait, write } from './next-waits-fixture';
 
 const HARNESS = ['--harness', 'claude-code', '--format', 'json'];
 const ROLES = { 'spec-writer': 'opus', tester: 'sonnet', reviewer: 'opus' };
@@ -101,6 +102,8 @@ describe('CLI-007 an ordered model list per stage role', () => {
     expect(out.code).toBe(1);
     const entry = json(out);
     expect(entry.action).toBe('waiting');
+    const reason = { kind: 'models-unavailable', models: ['opus', 'haiku'] };
+    expect(entry).toHaveProperty('reason', reason);
     for (const model of ['opus', 'haiku']) {
       const mentions = (entry.blockers ?? []).filter((blocker) => blocker.text.includes(model));
       expect(mentions.some((blocker) => blocker.text.includes(MARKED) && blocker.text.includes(unmarkCommand(model))), `${model} is named with why and how to unmark it`).toBe(true);
@@ -108,17 +111,22 @@ describe('CLI-007 an ordered model list per stage role', () => {
     expect(worktreeCount(fx, 'TASK-101')).toBe(0);
     expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
 
-    // A start and a listing say waiting, and nothing starts.
-    const started = await cli(fx, { claude }, 'next', '--start', ...HARNESS);
-    const startedList = jsonList(started);
-    expect(startedList.find((item) => item.ticket === 'TASK-101')?.action).toBe('waiting');
-    const summary = await cli(fx, { claude }, 'next', '--summary', ...HARNESS);
-    expect(jsonList(summary).find((item) => item.ticket === 'TASK-101')?.action).toBe('waiting');
+    for (const flags of [[], ['--start'], ['--summary']]) {
+      const wave = await cli(fx, { claude }, 'next', ...flags, ...HARNESS);
+      expect(wave.code).toBe(1);
+      const held = jsonList(wave).find((item) => item.ticket === 'TASK-101');
+      expect(held).toMatchObject({ action: 'waiting', reason });
+      if (flags.includes('--summary')) {
+        expect(held).not.toHaveProperty('task');
+        expect(held).not.toHaveProperty('advance');
+        expect(held).not.toHaveProperty('brief');
+      }
+    }
     expect(worktreeCount(fx, 'TASK-101')).toBe(0);
     expect(fx.ticket('TASK-101')).toMatchObject({ status: 'open', stage: null });
     expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
 
-    // A running stage is not restarted: the restart is an error with the same blockers, and nothing changes.
+    // A running stage is not restarted: it reports the same typed wait, without touching stage edits.
     const running = project('prop131-s23-running', withImplementer(list), { only: ['TASK-101'] });
     const begun = await cli(running, { claude }, 'next', 'TASK-101', ...HARNESS);
     expect(begun.code, begun.stderr).toBe(0);
@@ -133,12 +141,16 @@ describe('CLI-007 an ordered model list per stage role', () => {
     const recordBefore = readFileSync(stageRecordPath(running, 'TASK-101'), 'utf8');
     const ticketBefore = wtTicket(running, 'TASK-101');
     writeLocal(running, marks);
+    write(stageRoot, 'src/partial.ts', 'uncommitted stage edit\n');
+    const paths = ['src/partial.ts', ticketPath('TASK-101')];
+    const state = treeState(stageRoot, paths);
     const restart = await cli(running, { claude }, 'next', 'TASK-101', '--restart', ...HARNESS);
-    const failure = json(restart);
-    expect(failure.action).toBe('error');
+    const failure = wait(restart, 'TASK-101', 'models-unavailable');
+    expect(failure.reason).toEqual(reason);
+    expect(treeState(stageRoot, paths)).toEqual(state);
     for (const model of ['opus', 'haiku']) {
       const mentions = (failure.blockers ?? []).filter((blocker) => blocker.text.includes(model));
-      expect(mentions.some((blocker) => blocker.text.includes(MARKED) && blocker.text.includes(unmarkCommand(model))), `${model} in the restart error`).toBe(true);
+      expect(mentions.some((blocker) => blocker.text.includes(MARKED) && blocker.text.includes(unmarkCommand(model))), `${model} in the restart wait`).toBe(true);
     }
     expect(worktreeCount(running, 'TASK-101')).toBe(1);
     expect(readFileSync(stageRecordPath(running, 'TASK-101'), 'utf8')).toBe(recordBefore);
@@ -146,6 +158,24 @@ describe('CLI-007 an ordered model list per stage role', () => {
     // The kept report and the refusal count are as they were: a restart that went on would have cleared both.
     expect(loadReport(stageRoot, 'TASK-101')).toBe(kept);
     expect(loadReportRefusals(stageRoot, 'TASK-101', 'implementer')).toBe(2);
+    const rounds = Array.from({ length: 3 }, (_, i) => {
+      const day = String(24 + i);
+      return [
+        historyEntry('implementer', '2026-10-' + day + 'T09:00:00.000Z'),
+        historyEntry('reviewer', '2026-10-' + day + 'T12:00:00.000Z', 'changes'),
+      ].join('\n');
+    });
+    replace(stageRoot, ticketPath('TASK-101'), 'history: []', 'history:\n' + rounds.join('\n'));
+    const exhausted = treeState(stageRoot, paths);
+    const gate = await cli(running, { claude }, 'gate', 'TASK-101', '--format', 'json');
+    expect(gate.code, gate.stderr || gate.stdout).toBe(0);
+    const held = wait(await cli(running, { claude }, 'next', 'TASK-101', '--restart', ...HARNESS), 'TASK-101', 'question');
+    expect(held.blockers?.map((b) => b.text).join('\n')).toMatch(/reviewer asked for changes 3 times/i);
+    expect(treeState(stageRoot, paths)).toEqual(exhausted);
+    expect(readFileSync(stageRecordPath(running, 'TASK-101'), 'utf8')).toBe(recordBefore);
+    expect(loadReport(stageRoot, 'TASK-101')).toBe(kept);
+    expect(loadReportRefusals(stageRoot, 'TASK-101', 'implementer')).toBe(2);
+
     // Both reads can fail: the store's clearing functions, given that same root, empty exactly what is read above.
     clearSavedReport(stageRoot, 'TASK-101');
     clearReportRefusals(stageRoot, 'TASK-101', 'implementer');
@@ -238,9 +268,9 @@ describe('CLI-007 an ordered model list per stage role', () => {
     // A mark of every entry makes the stage not start, never a model the project did not list.
     writeFileSync(join(fx.repo, 'spec/config.local.json'), JSON.stringify({ unavailableModels: { opus: true, haiku: true, sonnet: true } }));
     const restart = await cli(fx, { claude: forged }, 'next', 'TASK-101', '--restart', ...HARNESS);
-    const failure = json(restart);
-    expect(failure.action).toBe('error');
-    expect(failure.model ?? null).toBeNull();
+    const held = wait(restart, 'TASK-101', 'models-unavailable');
+    expect(held.reason?.models).toEqual(['opus', 'haiku']);
+    expect(held.model ?? null).toBeNull();
     expect(worktreeCount(fx, 'TASK-101')).toBe(1);
     expect(stageRecord(fx, 'TASK-101')).toMatchObject({ model: 'opus' });
   }, 240_000);

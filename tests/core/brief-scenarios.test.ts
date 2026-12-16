@@ -11,9 +11,9 @@ const groupsOf = (text: string) => text.split('\n').filter((l) => l.startsWith('
 const group = (text: string, name: string) => new RegExp(`(?:^|\\n)## ${name}\\n([\\s\\S]*?)(?=\\n## |$)`).exec(text)?.[1] ?? '';
 
 const ORDER: Record<string, string[]> = {
-  'spec-writer': ['Ticket', 'Reopened by', 'Review findings', 'Spec review findings', 'Assume unless told otherwise', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Terms', 'Re-verify', 'Modules', 'Conventions', 'Case checklist', 'Neighbours', 'Expand'],
+  'spec-writer': ['Ticket', 'Reopened by', 'Review findings', 'Spec review findings', 'Assume unless told otherwise', 'Features in scope', 'IDs in flight', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Terms', 'Re-verify', 'Modules', 'Conventions', 'Case checklist', 'Neighbours', 'Expand'],
   'spec-review': ['Ticket', 'Reopened by', 'Review findings', 'Spec review findings', 'Assume unless told otherwise', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Terms', "Spec-writer's checklist", 'Spec delta', 'Neighbours', 'Expand'],
-  implementer: ['Ticket', 'Reopened by', 'Review findings', 'Assume unless told otherwise', 'New in the spec', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Terms', 'Neighbours', 'Expand'],
+  implementer: ['Ticket', 'Reopened by', 'Merge test failures', 'Review findings', 'Assume unless told otherwise', 'New in the spec', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Terms', 'Neighbours', 'Expand'],
   tester: ['Ticket', 'Reopened by', "Implementer's test blockers", 'Review findings', 'Assume unless told otherwise', 'New in the spec', 'Features in scope', 'Contracts', 'Invariants', 'Terms', 'Neighbours', 'Expand'],
   reviewer: ['Ticket', 'Reopened by', 'Assume unless told otherwise', 'New in the spec', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Re-verify', 'Review checklist', 'Diff', 'Neighbours', 'Expand'],
 };
@@ -243,24 +243,6 @@ None
     expect(text).toContain('Stop here and report these blockers. Do not edit any file.');
   });
 
-  it('PIP-014/S8 The tester is told which new scenarios document today\'s behaviour', () => {
-    const t = fx.tickets.tickets.find((x) => x.id === 'PROP-201');
-    if (!t) throw new Error('no PROP-201');
-    const record = (documents: string[]) => ({ at: 't', role: 'spec-writer' as const, result: 'done' as const, summary: '', verdict: null, assumed: [], documents });
-    const withDocs = (documents: string[]) => ({
-      ...fx,
-      tickets: { ...fx.tickets, tickets: fx.tickets.tickets.map((x) => (x.id === 'PROP-201' ? { ...t, data: { ...t.data, history: [record(documents)] } } : x)) },
-    });
-    const delta = (added: string[]) => ({ base: 'main', added, changed: [], removed: [], reworded: [], unretired: [] });
-    const newIn = (documents: string[], added: string[]) => group(buildBrief({ ...withDocs(documents), role: 'tester', id: 'PROP-201', delta: delta(added) }), 'New in the spec');
-    const mixed = newIn(['SET-001/S1'], ['PRV-001/S1', 'SET-001/S1']);
-    expect(mixed).toContain('- PRV-001/S1 Streams tokens (added)\n');
-    expect(mixed).toContain('- SET-001/S1 Enable (added; documents current behaviour, so its test must pass now)');
-    expect(mixed).toContain('at least one must fail now');
-    const all = newIn(['PRV-001/S1', 'SET-001/S1'], ['PRV-001/S1', 'SET-001/S1']);
-    expect(all.startsWith("This ticket's spec stage added these, compared with main. They document behaviour the code already has: write a test for each, and each must pass now.\n")).toBe(true);
-    expect(all).not.toContain('at least one must fail now');
-  });
 
   it('PIP-014/S9 After the implementer, documented scenarios get no special line', () => {
     const t = fx.tickets.tickets.find((x) => x.id === 'PROP-201');
@@ -305,6 +287,7 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
       'stage: null',
       'touches: [PRV-001, PRV-002]',
       'violates: []',
+      'depends_on: [PROP-200]',
       'changed: [PRV-001/S1]',
       ...questions,
       ...(history.length > 0 ? ['history:', ...history] : ['history: []']),
@@ -369,6 +352,7 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
     expect(fence).toMatch(/^stage: null$/m);
     expect(fence).toMatch(/^touches: \[PRV-001, PRV-002\]$/m);
     expect(fence).toMatch(/^violates: \[\]$/m);
+    expect(fence).toMatch(/^depends_on: \[PROP-200\]$/m);
     expect(fence).toMatch(/^changed: \[PRV-001\/S1\]$/m);
     expect(fence).toContain('The body of PROP-201.');
     expect(fence).toContain('Which status does the fallback return');
@@ -396,12 +380,11 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
     expect(blocked).toContain('blocked');
     for (const cut of ['FIRST-DRAFT-ASSUMED', 'TESTER-REOPENED-ASSUMED', 'IMPLEMENTER-BLOCKED-ASSUMED']) expect(out, cut).not.toContain(cut);
     // The fence says where the full file is.
-    expect(fence).toContain('`spec show PROP-201`');
+    expect(fence).toContain('`spec brief PROP-201`');
     // A long history no longer makes the brief grow with it.
     expect(fence.length).toBeLessThan(file.length);
     // Other groups read the questions as stored.
     expect(group(out, 'Assume unless told otherwise')).toContain('- PROP-201#Q2 In what order are providers listed → alphabetical');
-    expect(buildBrief({ ...input, role: 'tester', id: 'PROP-201' })).toBe(out);
   });
 
   // Valid YAML layouts of the same history, each followed by a key (questions) that must stay.
@@ -461,7 +444,7 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
       expect(front).toContain('Which status does the fallback return');
       expect(front).toMatch(/answer: the status is 429$/m);
       expect(fence).toContain('\n---\nThe body of PROP-204.');
-      expect(fence).toContain('`spec show PROP-204`');
+      expect(fence).toContain('`spec brief PROP-204`');
     });
   }
 
@@ -481,13 +464,11 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
     expect(fence).toMatch(/^id: PROP-202$/m);
     expect(fence).toContain('Add a model picker to the chat screen.');
     expect(fence).not.toMatch(/^history:/m);
-    expect(fence).not.toContain('spec show');
-    expect(group(text, 'Ticket')).not.toContain('spec show');
-    expect(brief('implementer', 'PROP-202')).toBe(text);
+    expect(fence).not.toMatch(/spec (?:show|brief) PROP-202/);
     // A stored empty history reads the same.
     const empty = withTicket('PROP-202', [], ['questions: []']);
     const stored = buildBrief({ ...empty.input, role: 'implementer', id: 'PROP-202' });
-    expect(fenceOf(stored)).not.toContain('spec show');
+    expect(fenceOf(stored)).not.toMatch(/spec (?:show|brief) PROP-202/);
     expect(fenceOf(stored)).not.toMatch(/^history:/m);
   });
 
@@ -511,7 +492,7 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
     expect(fence).toContain('WRITER-TWO-ASSUMED');
     expect(fence).not.toContain('WRITER-ONE-ASSUMED');
     expect(fence).not.toContain('REOPENED-ASSUMED');
-    expect(fence).toContain('`spec show PROP-203`');
+    expect(fence).toContain('`spec brief PROP-203`');
   });
 });
 

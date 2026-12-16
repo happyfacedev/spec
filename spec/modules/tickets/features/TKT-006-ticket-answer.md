@@ -126,11 +126,25 @@ When the developer runs `spec ticket answer PROP-206 Q1 x --back spec-writer` th
 Then the command fails with tickets.BackRefused, and cli.CommandResult.stderr is "PROP-206 has its tester stage running; finish it before going back" and a newline (R4)
 And Q1 has no tickets.Question.answer
 
+### S21: A closed ticket cannot be sent back to an earlier stage
+Given "PROP-206" has tickets.Ticket.status "absorbed", with either "absorbed_into: PROP-201" or "resolved_by: ADR-042", a question Q1 and a finished spec-writer stage
+When the person runs "spec ticket answer PROP-206 Q1 yes --back spec-writer" through tickets.TicketAnswer
+Then it fails with tickets.BackRefused, cli.CommandResult.stderr is "PROP-206 is closed" and a newline, and cli.CommandResult.exitCode is 1 (R4)
+And the answer, status and history are unchanged (R4)
+
+### S22: The implementer cannot be gone back to before the tester has finished
+Given "PROP-206" is a proposal with tickets.Ticket.status "blocked", whose history is done "spec-writer" with pipeline.StageRecord.lane "docs", "spec-review" approve, "reviewer" with verdict "changes", then "implementer", and a "reviewer" blocked with pipeline.StageRecord.lane "full" on its open blocker Q1, so no tester stage has finished and its pipeline now has one
+When the developer runs `spec ticket answer PROP-206 Q1 x --back implementer` through tickets.TicketAnswer
+Then the command fails with tickets.BackRefused, and cli.CommandResult.stderr is "PROP-206 runs a tester stage and none has finished: tests come first, so go back to tester, not implementer" and a newline (R4, PIP-001/R12)
+And cli.CommandResult.exitCode is 1
+And Q1 has no tickets.Question.answer, tickets.Ticket.status is "blocked" and tickets.Ticket.history is unchanged (R4)
+But once a tester stage has finished, or on a ticket whose pipeline has no tester stage, `--back implementer` is accepted as in S15 (R4)
+
 ## Rules
 - R1: The answer is every word after the question ID, joined by single spaces and trimmed; it is written to the question's answer key in the ticket's live copy, and the question stays on the ticket
 - R2: Answering moves a blocked ticket back to open, so the gate decides again; any other status is kept
 - R3: Only the ticket's own questions are answered here; a question on a spec unit is answered in its spec file
-- R4: With `--back <role>`, the role must have a finished stage in the ticket's history and no stage may be running; the answer then also adds a "reopened" entry for that role to the history, so that role's stage is the next one and the pipeline continues from it in order. Nothing changes when `--back` is refused. Without `--back`, the history is not touched
+- R4: With `--back <role>`, the role must have a finished stage in the ticket's history, no stage may be running and the ticket must not be absorbed, and `--back implementer` is refused while the ticket's pipeline has a tester stage and none has finished (PIP-001/R12); the answer then also adds a "reopened" entry for that role to the history, so that role's stage is the next one and the pipeline continues from it in order. Nothing changes when `--back` is refused. Without `--back`, the history is not touched
 
 ## Out of scope
 - Answering questions on spec units: edit the unit's file

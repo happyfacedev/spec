@@ -12,10 +12,11 @@ full-suite runs), not from tooling. From PROP-063 on, `spec stats` produces them
 
 ## Reading `spec stats`
 
-`spec stats [<TICKET>...] [--since YYYY-MM-DD] [--format json]` reads each ticket's history and
-questions and changes nothing. Without IDs it measures every ticket with at least one recorded stage; a
-running stage is not counted until it is recorded. `--since` keeps tickets whose first stage was recorded
-on or after that UTC day. An unknown ID or a bad date exits 2.
+`spec stats [<TICKET>...] [--since YYYY-MM-DD] [--format json]` reads each ticket's history, questions
+and pending refusals without changing anything. Without IDs it measures tickets with history or a
+running stage. A running stage does not add to the `stages` column until it is recorded. `--since`
+keeps only tickets with a first history entry recorded on or after that UTC day. An unknown ID or a
+bad date exits 2.
 
 One row per ticket:
 
@@ -26,10 +27,15 @@ One row per ticket:
 | timed | `<stages with a duration>/<stages>`; a stage with no duration does not contribute to time |
 | blocked | stages that ended blocked, an invalid report included |
 | reopened | times `ticket answer --back` sent a role back; a reopened entry is not a stage |
-| refused | reports refused at intake (the 3-attempt budget of PIP-018), summed over the stages |
+| refused | refusals from recorded stages plus any known pending refusals from the current run. Once recorded, that run contributes only through its history entry |
 | answered | questions a person answered |
 | spec review, review | each review's verdicts in order, e.g. `changes, changes, approve`; `-` when it never ran |
 | findings | findings of both reviews per class (`C1 2, C4 1`). `unclassified` is a finding with no class, or one outside C1–C9 and `other`, as in a history recorded before classes existed |
+| running | `<role> n/3` shows attempts used, `<role> ?/3` when the pending count is unknown, or `-` when no stage is running |
+
+Starting the running role again with `spec ticket start` keeps its budget. A successful
+`spec next <TICKET> --restart` starts a fresh budget and discards the abandoned run's pending
+refusals. Recorded refusals are unchanged.
 
 The totals under the table:
 

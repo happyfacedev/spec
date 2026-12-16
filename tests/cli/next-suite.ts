@@ -1,8 +1,9 @@
 // CLI-007 and PIP-017: prepare safe session-delegation tasks through the CLI.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { realPath } from '../../src/io/fs';
-import { afterAll, beforeAll, expect } from 'vitest';
+import * as gitModule from '../../src/io/git';
+import { afterAll, beforeAll, expect, vi } from 'vitest';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
 const describe = partitionedDescribe(5, 'spec next', { 'PIP-017 delegated task': 4 });
 const it = partitionedIt(5);
@@ -12,6 +13,12 @@ import { detectHarness } from '../../src/cli/next';
 import { FIXTURE, REPO, gitFixture, report, tempDir } from '../helpers';
 import { finishReport, type FinishReportOps } from '../../src/core/finish-report';
 import { bumpReportRefusal, loadReport, saveReport } from '../../src/io/report-store';
+import { writeLocal } from './model-lists-helpers';
+import {
+  MARKS, PROP, SECOND, TASK, blocker, commit, config, delegate, entries, fixture, g, historyEntry, next, noStage,
+  liveBrief, overlap, pinnedLayout, rebuiltRunning, replace, startOverlap, taskBrief, ticket, ticketPath, tree, treeState, wait, write,
+} from './next-waits-fixture';
+import { plan as planOutput } from './overlap-fixture';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
 const worktrees: { fx: ReturnType<typeof gitFixture>; path: string }[] = [];
@@ -29,6 +36,7 @@ const invokeAt = (fx: ReturnType<typeof gitFixture>, now: string, env: Record<st
   run({ argv: [...argv, '--root', join(fx.repo, 'spec')], env, cwd: fx.repo, scriptPath: undefined, now: () => now });
 
 const prepareScopeGapRestart = (dir: string) => {
+  pinnedLayout(dir);
   rmSync(join(dir, 'spec/modules/settings/features/SET-002-manage-api-keys.md'));
   const ticket = join(dir, 'tickets/PROP-201.md');
   writeFileSync(ticket, readFileSync(ticket, 'utf8').replace('touches: [providers.ProviderId, PRV-001, SET-001]', 'touches: [settings.ApiKey]'));
@@ -261,12 +269,14 @@ describe('spec next', () => {
     const missing = await reportFormFor('spec-next-report-form-missing');
     const changedAt = missing.findIndex((line) => line.startsWith('changed: []'));
     expect(missing[changedAt + 1]).toBe('documents: []');
-    expect(missing[changedAt + 2]).toBe('checklist: []');
+    expect(missing[changedAt + 2]).toMatch(/^checklist:/);
+    expect(missing[changedAt + 3]).toContain('item: C1');
 
     const documentsOnly = await reportFormFor('spec-next-report-form-documents', 'documents: [PRV-001/S4]');
     const documentsAt = documentsOnly.findIndex((line) => line.startsWith('documents:'));
     expect(documentsOnly[documentsAt]).toBe('documents: [PRV-001/S4]');
-    expect(documentsOnly[documentsAt + 1]).toBe('checklist: []');
+    expect(documentsOnly[documentsAt + 1]).toMatch(/^checklist:/);
+    expect(documentsOnly[documentsAt + 2]).toContain('item: C1');
     expect(documentsOnly.filter((line) => line.startsWith('documents:'))).toHaveLength(1);
 
     const both = await reportFormFor('spec-next-report-form-both', 'documents: [PRV-001/S4]\nchecklist: [{ item: C1, outcome: scenarios, ids: [PRV-001/S4] }]');
@@ -830,7 +840,7 @@ describe('spec next', () => {
       fixtures.push(fixture);
       const planned = await fixture.spec('', 'next');
       preview = planned.stdout;
-      const out = await invoke(fixture, {}, 'next', 'TASK-101', '--format', 'json');
+      const out = await invoke(fixture, {}, 'next', 'TASK-101', '--harness', 'claude-code', '--format', 'json');
       if (out.code !== 0) throw new Error(out.stderr);
       entry = JSON.parse(out.stdout) as Entry;
       worktrees.push({ fx: fixture, path: entry.worktree });
@@ -840,10 +850,22 @@ describe('spec next', () => {
 
     it('PIP-017/S1 The delegated task includes its role prompt and report form', () => {
       expect(entry).toMatchObject({ ticket: 'TASK-101', action: 'delegate', role: 'implementer', branch: 'ticket/TASK-101', model: null });
-      expect(entry.task).toContain('You are the implementer.');
-      expect(entry.task).toContain(brief);
-      expect(entry.task).toContain('## Report block');
-      expect(entry.task).toContain('role: implementer\nticket: TASK-101');
+      const sections = ['You are the implementer.', '## Working folder', `## Brief\n${brief}`, '## Report block', 'role: implementer\nticket: TASK-101'];
+      const expectSections = (task: string) => {
+        let end = 0;
+        for (const section of sections) {
+          const start = task.indexOf(section, end);
+          expect(start, `task includes ${section.split('\n')[0]} in order`).toBeGreaterThanOrEqual(end);
+          end = start + section.length;
+        }
+      };
+      expectSections(entry.task);
+      const path = join(dirname(entry.worktree), 'TASK-101-implementer-task.md');
+      expect(isAbsolute(path)).toBe(true);
+      expect(existsSync(path), `delegated task is saved at ${path}`).toBe(true);
+      const escapedPath = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      expect(new RegExp(`(?:^|[\\s\`'"(])${escapedPath}(?=$|[\\s\`'")\\]]|[.,:](?=\\s|$))`).test(entry.task), `printed task names ${path}`).toBe(true);
+      expectSections(readFileSync(path, 'utf8'));
     });
 
     it('PIP-017/S2 The worktree and CLI path are explicit', () => {
@@ -893,23 +915,24 @@ describe('spec next', () => {
       expect(entry.task).toContain('End your final message with exactly one report block, as shown under Report block below.');
     });
 
-    it('PIP-017/S6 The main session advance command stays outside the task', async () => {
+    it("PIP-017/S6 The main session's advance command stays outside the task", async () => {
       // The command is the relative advance with an absolute report file directly in the worktree parent, outside every worktree.
       const path = advanceReportPath(entry, '.spec/bin/spec');
       const header = [...preview.matchAll(/^advance: `([^`\n]*)`$/gm)].map((m) => m[1] ?? '').find((line) => line.includes('advance TASK-101 ')) ?? '';
-      expect(header.startsWith('.spec/bin/spec ticket advance TASK-101 --report-file '), `header: ${header}`).toBe(true);
-      expect(header).not.toContain('<path>');
+      const headerPath = advanceReportPath({ ...entry, advance: header }, '.spec/bin/spec');
+      expect(join(realpathSync(dirname(headerPath)), basename(headerPath))).toBe(join(realpathSync(dirname(path)), basename(path)));
       expect(entry.task).not.toContain('ticket advance');
       expect(entry.task).not.toContain(entry.advance);
-      // The Working folder block names that same report file as the file to save the final report to, and says the main session records the stage (R16).
       const block = folderBlock(entry.task);
       const reportLine = block.split('\n').find((line) => line.includes(path)) ?? '';
       expect(reportLine, `the Working folder block names ${path}`).not.toBe('');
       expect(reportLine).toMatch(/\bsave\w*\b[^\n]*final report|final report[^\n]*\bsave/i);
-      expect(block).toMatch(/main session[^\n]*\brecords?\b[^\n]*stage/i);
-      // Running it, with the report written there, records the report into the ticket worktree.
-      expect(path).not.toBe('');
+      // Saving the report and recording the stage are separate on both paths (R16).
       await advanceFromRoot(fixture, entry, '.spec/bin/spec');
+      expect(block).toMatch(/\b(?:does not|doesn't|will not|won't|cannot|can't)\s+(?:by itself\s+)?record (?:the|this) stage/i);
+      expect(block).toMatch(/Claude Code[^\n]*\bhooks?\b[^\n]*\brecord\w*\b[^\n]*hand[- ]?back[^\n]*final message/i);
+      expect(block).toMatch(/main session[^\n]*\brelay\w*\b[^\n]*final message/i);
+      expect(block).not.toContain('The main session records the stage from it; you never do.');
     });
   });
 
@@ -921,7 +944,11 @@ describe('spec next', () => {
     expect(entry).not.toHaveProperty('cwd');
     // The task's CLI is `.spec/bin/spec --root <spec root in the worktree>`, run from the project root without cd.
     expectNoCd(entry.task);
-    expect(taskRoot(entry.task, '.spec/bin/spec')).toBe(join(entry.worktree, 'spec'));
+    expect(folderBlock(entry.task)).toMatch(/\b(?:starts?|runs?) (?:in|from) the project root\b/i);
+    const root = taskRoot(entry.task, '.spec/bin/spec');
+    expect(isAbsolute(root)).toBe(true);
+    expect(existsSync(root)).toBe(true);
+    expect(realpathSync(root)).toBe(realpathSync(join(entry.worktree, 'spec')));
     // The advance command carries the absolute report path; run from the project root it records into the worktree.
     await advanceFromRoot(fx, entry, '.spec/bin/spec');
   }, 60_000);
@@ -1028,13 +1055,6 @@ describe('spec next', () => {
       ['reviewer', [writer, review, doneStage('tester'), doneStage('implementer')]],
     ];
     const history = (dir: string, done: string[]) => { if (done.length > 0) withStages(dir, done); };
-    /** This version's prompt for `role` with every line about the report check taken out: a prompt an earlier version installed. */
-    const withoutCheck = (dir: string, role: string) => {
-      for (const file of [role, '_shared']) {
-        const kept = readFileSync(join(REPO, `roles/${file}.md`), 'utf8').split('\n').filter((line) => !/report ok|check-report/.test(line)).join('\n');
-        writeFileSync(join(dir, `spec/roles/${file}.md`), kept);
-      }
-    };
     const taskOf = async (fx: ReturnType<typeof gitFixture>, role: string) => {
       fixtures.push(fx);
       const out = await fx.spec('', 'next', 'PROP-201', '--format', 'json');
@@ -1042,66 +1062,107 @@ describe('spec next', () => {
       const entry = JSON.parse(out.stdout) as Delegate;
       worktrees.push({ fx, path: entry.worktree });
       expect(entry, role).toMatchObject({ action: 'delegate', role });
-      return { entry, prompt: entry.task.split('\n## Working folder\n')[0] ?? '', block: folderBlock(entry.task), reportPath: advanceReportPath(entry, '.spec/bin/spec') };
+      const reportPath = advanceReportPath(entry, '.spec/bin/spec');
+      const reportLine = folderBlock(entry.task).split('\n').find((line) => line.includes(reportPath)) ?? '';
+      expect(reportLine, `${role}: the Working folder block names ${reportPath}`).toMatch(/\b(?:one|only) file\b.*\boutside the worktree\b/i);
+      return { entry, prompt: entry.task.split('\n## Working folder\n')[0]?.trimEnd() ?? '', reportPath };
     };
 
     for (const [role, done] of stages) {
-      const { entry, prompt, block, reportPath } = await taskOf(gitFixture(`spec-next-save-report-${role}`, { setup: (dir) => { installShippedRole(dir, role); history(dir, done); } }), role);
-      // The Working folder block names the report file as the one file outside the worktree a stage may write (R2, R17).
-      const reportLine = block.split('\n').find((line) => line.includes(reportPath)) ?? '';
-      expect(reportLine, `${role}: the Working folder block names ${reportPath}`).not.toBe('');
-      expect(reportLine, role).toMatch(/\b(?:one|only) file\b/i);
-      expect(reportLine, role).toMatch(/outside/i);
-      // The role prompt says once: save the final report to that file, run check-report until "report ok", then end with the report block (R17).
-      const lines = prompt.split('\n').filter((line) => line.includes('report ok'));
-      expect(lines, `${role}: the prompt says "report ok" exactly once`).toHaveLength(1);
-      const line = lines[0] ?? '';
-      expect(line, role).toMatch(/\bsave\w*\b[^\n]*final report[^\n]*report file/i);
-      expect(line, role).toMatch(/Working folder/);
-      expect(line, role).toMatch(/\buntil\b[^\n]*report ok/i);
-      expect(line, role).toMatch(/report ok[^\n]*report block/i);
-      expect(line.search(/save/i), role).toBeLessThan(line.search(/report ok/));
-      expect(prompt.match(/check-report/g) ?? [], role).toHaveLength(1);
-      // The check-report command is written with the project CLI path, for that role and ticket (S4, R2, R15).
-      const command = (/`([^`\n]*check-report[^`\n]*)`/.exec(line)?.[1] ?? '').trim();
-      const parts = /^\.spec\/bin\/spec (?:--root \S+ )?check-report (\S+) (\S+)/.exec(command);
-      expect(parts, `${role}: check-report command "${command}"`).not.toBeNull();
-      expect(parts?.[1], role).toBe(role);
-      expect(parts?.[2], role).toBe('PROP-201');
+      const fx = gitFixture(`spec-next-save-report-${role}`, { setup: (dir) => { installShippedRole(dir, role); history(dir, done); } });
+      const { entry, prompt, reportPath } = await taskOf(fx, role);
+      const shared = prompt.split('Rules for every role:')[1] ?? '';
+      const saves = [...shared.matchAll(/\bsave\w*\b[^\n]*?\bfinal report\b[^\n]*?\breport file\b[^\n]*?\bWorking folder\b/gi)];
+      expect.soft(saves, `${role}: save the final report once, to the named file`).toHaveLength(1);
+      const commands = [...shared.matchAll(/`([^`\n]*\bcheck-report\s+\S+\s+\S+[^`\n]*)`/g)];
+      expect.soft(commands, `${role}: one check-report command`).toHaveLength(1);
+      const command = commands[0];
+      const words = shellWords(command?.[1] ?? '');
+      expect.soft(words[0], role).toBe('.spec/bin/spec');
+      const checkAt = words.indexOf('check-report');
+      expect.soft(words.slice(checkAt, checkAt + 3), role).toEqual(['check-report', role, 'PROP-201']);
+      const afterCommand = shared.slice((command?.index ?? 0) + (command?.[0].length ?? 0));
+      const fileArg = words[words.indexOf('--report-file') + 1];
+      if (words.includes('--report-file')) {
+        expect.soft(
+          fileArg === reportPath || /^<(?:the )?report[ -]file>$/i.test(fileArg ?? ''),
+          `${role}: --report-file names the report file`,
+        ).toBe(true);
+      } else {
+        expect.soft(afterCommand, role).toMatch(/(?:with|using)\s+(?:that|the) (?:report )?file as (?:its )?(?:standard )?input|\bon (?:that|the) (?:report )?file\b|<\s*(?:<[^>]*report[^>]*>|[^`\s]*report[^`\s]*)/i);
+      }
+      expect.soft(saves[0]?.index ?? Infinity, role).toBeLessThan(command?.index ?? -1);
+      expect.soft(afterCommand, role).toMatch(/\bend (?:your|the) final message with (?:exactly one|the) report block/i);
+      expect.soft(prompt, role).not.toMatch(/`spec\s+[^`\n]+`/);
+
+      // Shared text may render the policy for the current role or state both policies with role names.
+      const clauses = shared.split(/[\n;.!?]/);
+      const once = clauses.find((clause) => /\b(?:at most|only|no more than) once\b|\brun\b[^.]*\bonce\b/i.test(clause));
+      const repeat = clauses.find((clause) => /\buntil\b[^.]*\breport ok\b/i.test(clause));
+      if (once !== undefined && repeat !== undefined) {
+        const roles = (clause: string, names: RegExp[]) => names.every((name) => name.test(clause));
+        const repeatRoles = [/\bspec-writer\b/i, /\bspec[- ]review\b/i];
+        const onceRoles = [/\btester\b/i, /\bimplementer\b/i, /\breviewer\b/i];
+        expect.soft(
+          (roles(once, onceRoles) && roles(repeat, repeatRoles)) ||
+          (/\b(?:unless|except)\b/i.test(once) && roles(once, repeatRoles)),
+          `${role}: only spec-writer and spec-review may repeat the check`,
+        ).toBe(true);
+      }
+      if (role === 'spec-writer' || role === 'spec-review') {
+        expect.soft(repeat, role).toBeDefined();
+      } else {
+        expect.soft(once, `${role}: the report check runs at most once`).toBeDefined();
+        expect.soft(shared, role).toMatch(/\b(?:correct|fix|address)\w*\b[^.\n]*\b(?:reports?|problems?|errors?|issues?)\b/i);
+        expect.soft(shared, role).toMatch(/\b(?:without|never|do not|don't)\s+(?:re-?run\w*|run(?:ning)? (?:it|(?:the )?(?:report )?check|the command|`check-report`) (?:again|a second time)|repeat\w*)\b/i);
+        expect.soft(shared, role).toMatch(/\b(?:record\w*|stage-advance)\b[^.\n]*(?:\brecheck\w*|\bcheck\w*[^.\n]*\bagain)|(?:\brecheck\w*|\bcheck\w*[^.\n]*\bagain)[^.\n]*\brecord\w*\b/i);
+        expect.soft(shared, role).toMatch(/\bstop hook\b/i);
+      }
+
       // The task never mentions ticket advance and holds no advance command (R16).
       expect(entry.task, role).not.toContain('ticket advance');
       expect(entry.task, role).not.toContain(entry.advance);
-      // The reviewers, which change no file, may save that report file and no other (R2, R17).
       if (role === 'reviewer' || role === 'spec-review') {
         expect(prompt, role).toMatch(/(?:no file|any file|other file)[^\n]*(?:but|except|other than|besides)[^\n]*report file/i);
         expect(prompt, role).not.toMatch(/Never edit any file\./);
       }
     }
 
-    // A project's prompt that predates the rule gets nothing added for it; the block still names the report file; its role file stays as it was (R17).
+    // These older prompts have neither the report check nor the other instructions spec next may add.
     for (const [role, done] of stages) {
-      const old = gitFixture(`spec-next-save-report-old-${role}`, { setup: (dir) => { withoutCheck(dir, role); history(dir, done); } });
-      const roleFile = readFileSync(join(old.repo, `spec/roles/${role}.md`), 'utf8');
-      expect(roleFile, role).not.toMatch(/report ok|check-report/);
-      const { entry, prompt, block, reportPath } = await taskOf(old, role);
-      expect(prompt, role).not.toMatch(/report ok|check-report/);
-      expect(block, `${role}: the Working folder block still names the report file`).toContain(reportPath);
+      const body = `You are the legacy ${role}.`;
+      const roleFile = `---\nrole: ${role}\ndescription: Legacy prompt\ncapabilities: [read, spec]\n---\n${body}\n`;
+      const local = 'Consult the local guide.';
+      const old = gitFixture(`spec-next-save-report-old-${role}`, {
+        setup: (dir) => {
+          writeFileSync(join(dir, `spec/roles/${role}.md`), roleFile);
+          writeFileSync(join(dir, `spec/roles/${role}.local.md`), `\n${local}\n\n`);
+          history(dir, done);
+        },
+      });
+      const { entry, prompt } = await taskOf(old, role);
+      const paragraphs = [body];
+      if (role === 'spec-writer') {
+        paragraphs.push("Work through every item of the brief's case checklist before finishing, and report each under checklist:. If you could not verify an external fact, end blocked with a blocker marked external: true.");
+      } else if (role === 'reviewer' || role === 'spec-review') {
+        paragraphs.push('Give each finding a class, as class: <class>: C1 neighbours, C2 environment axes, C3 concurrency and ordering, C4 trust boundaries, C5 fail closed, C6 preserved behaviour, C7 tests that cannot fail, C8 external facts, C9 text and docs, or other.');
+      }
+      paragraphs.push(local);
+      expect(prompt, role).toBe(paragraphs.join('\n\n'));
       expect(readFileSync(join(old.repo, `spec/roles/${role}.md`), 'utf8'), role).toBe(roleFile);
       expect(readFileSync(join(entry.worktree, `spec/roles/${role}.md`), 'utf8'), role).toBe(roleFile);
     }
   }, 600_000);
 
-  it('CLI-007/S2 returns gate questions without starting', async () => {
-    const fx = gitFixture('spec-next-waiting');
-    fixtures.push(fx);
-    const out = await fx.spec('', 'next', 'PROP-206', '--format', 'json');
-    expect(out.code).toBe(1);
-    expect(JSON.parse(out.stdout)).toMatchObject({
-      ticket: 'PROP-206',
-      action: 'waiting',
-      questions: [{ id: 'Q1' }],
+  it('CLI-007/S2 An open question waits for a person', async () => {
+    const fx = fixture('spec-next-waiting', [TASK], (dir) => {
+      replace(dir, ticketPath(TASK), 'questions: []', blocker('Q2'));
     });
-    expect(fx.git('worktree', 'list', '--porcelain').stdout).not.toContain('PROP-206');
+    const result = wait(await next(fx.repo, TASK), TASK, 'question');
+    expect(result.reason?.questions).toEqual([TASK + '#Q2']);
+    expect(result.questions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'Q2' })]));
+    expect(fx.git('worktree', 'list', '--porcelain').stdout).not.toContain(TASK);
+    noStage(fx.repo, TASK);
   }, 60_000);
 
   it('INS-014/S26 Gate questions are a normal waiting result from next', async () => {
@@ -1112,34 +1173,71 @@ describe('spec next', () => {
     expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'PROP-206', action: 'waiting', questions: [{ id: 'Q1' }] });
   }, 60_000);
 
-  it('CLI-007/S3 lists the safe plan wave without starting, and --start starts that wave', async () => {
-    const fx = gitFixture('spec-next-list');
-    fixtures.push(fx);
-    const listed = JSON.parse((await fx.spec('', 'next', '--format', 'json')).stdout) as { ticket: string; worktree: string }[];
-    expect(listed.some((entry) => entry.ticket === 'TASK-101')).toBe(true);
-    expect(fx.git('worktree', 'list', '--porcelain').stdout).not.toContain('TASK-101');
-
-    const single = gitFixture('spec-next-start', {
-      setup: (dir) => {
-        const tickets = join(dir, 'tickets');
-        for (const name of readdirSync(tickets)) {
-          if (name === 'TASK-101.md') continue;
-          const file = join(tickets, name);
-          const source = readFileSync(file, 'utf8');
-          writeFileSync(file, source.replace(/^status: (?:open|blocked|in_progress)$/m, 'status: done'));
-        }
-      },
+  it('CLI-007/S3 No ticket lists all tickets safe to start now', async () => {
+    const third = 'TASK-103';
+    const dependency = 'TASK-102';
+    const question = 'PROP-206';
+    const shared = 'settings.PickerOrder';
+    const fx = fixture('spec-next-safe-wave', [TASK, third, dependency, question, PROP, SECOND], (dir) => {
+      config(dir, { delegation: { 'claude-code': { implementer: 'sonnet', reviewer: 'haiku' } } });
+      replace(dir, ticketPath(third), 'history: []', 'history:\n' + historyEntry('implementer', '2026-10-29T12:00:00.000Z'));
+      replace(dir, ticketPath(dependency), 'history: []', 'history: []\ndepends_on: [TASK-101]');
+      const contracts = 'spec/modules/settings/contracts.md';
+      const existing = readFileSync(join(dir, contracts), 'utf8');
+      write(dir, contracts, existing.trimEnd() + `\n\n### ${shared}\nKind: type · Status: active\nThe picker display order. Type: string\n`);
+      for (const id of [PROP, SECOND]) replace(dir, ticketPath(id), /^touches: .*$/m, `touches: [${shared}]`);
     });
-    fixtures.push(single);
-    const started = await single.spec('', 'next', '--start', '--format', 'json');
-    expect(started.code, started.stderr).toBe(0);
-    const [entry] = JSON.parse(started.stdout) as { ticket: string; action: string; worktree: string }[];
-    expect(entry).toMatchObject({ ticket: 'TASK-101', action: 'delegate' });
-    if (entry) worktrees.push({ fx: single, path: entry.worktree });
-    expect(entry?.worktree).toBe(realPath(join(dirname(single.repo), `${basename(single.repo)}.worktrees`, 'TASK-101')));
-  }, 120_000);
+    const conflictTree = tree(fx, PROP);
+    const gate = await fx.spec('', 'gate', PROP, '--format', 'json');
+    expect(gate.code, gate.stdout || gate.stderr).toBe(0);
+    await startOverlap(conflictTree);
+    const { out: planOut, result: planned } = await planOutput(fx.repo, SECOND);
+    expect(planOut.code, planOut.stderr).toBe(0);
+    expect(planned.later.find(({ id }) => id === SECOND)?.after).toEqual([{ id: PROP, reason: 'both name ' + shared }]);
+    const before = g(fx.repo, 'worktree', 'list', '--porcelain');
+    const listing = (...args: string[]) => fx.spec('', 'next', '--harness', 'claude-code', '--format', 'json', ...args);
+    for (const flags of [[], ['--summary']]) {
+      const out = await listing(...flags);
+      expect(out.code, out.stderr).toBe(0);
+      const list = entries(out);
+      expect(list.map((item) => item.ticket).sort()).toEqual([TASK, third]);
+      expect(list.find((item) => item.ticket === TASK)).toMatchObject({ action: 'delegate', model: 'sonnet' });
+      expect(list.find((item) => item.ticket === third)).toMatchObject({ action: 'delegate', model: 'haiku' });
+      for (const item of list) expect(item).not.toHaveProperty('reason');
+    }
+    expect(g(fx.repo, 'worktree', 'list', '--porcelain')).toBe(before);
 
-  it('CLI-007/S9 respects maxParallel, omits later tickets, and refreshes between starts', async () => {
+    writeLocal(fx, { unavailableModels: { sonnet: true } });
+    for (const flags of [[], ['--summary']]) {
+      const out = await listing(...flags);
+      expect(out.code, out.stderr).toBe(1);
+      const list = entries(out);
+      expect(list.map((item) => item.ticket).sort()).toEqual([TASK, third]);
+      expect(list.find((item) => item.ticket === TASK)).toMatchObject({
+        action: 'waiting', reason: { kind: 'models-unavailable', models: ['sonnet'] },
+      });
+      expect(list.find((item) => item.ticket === third)).not.toHaveProperty('reason');
+    }
+    expect(g(fx.repo, 'worktree', 'list', '--porcelain')).toBe(before);
+
+    writeLocal(fx, {});
+    const out = await listing('--start');
+    expect(out.code, out.stderr).toBe(0);
+    const started = entries(out);
+    expect(started.map((item) => item.ticket).sort()).toEqual([TASK, third]);
+    for (const [id, role, model] of [[TASK, 'implementer', 'sonnet'], [third, 'reviewer', 'haiku']] as const) {
+      const result = started.find((item) => item.ticket === id);
+      expect(result).toMatchObject({ action: 'delegate', role, model });
+      expect(result?.task).toBeTypeOf('string');
+      expect(result?.advance).toBeTypeOf('string');
+      const wt = realpathSync(result?.worktree ?? '');
+      expect(wt).toBe(realpathSync(join(fx.repo + '.worktrees', id)));
+      expect(ticket(wt, id)).toMatchObject({ status: 'in_progress', stage: role });
+    }
+    expect(g(fx.repo, 'worktree', 'list', '--porcelain')).not.toMatch(/TASK-102|PROP-202|PROP-206/);
+  }, 180_000);
+
+  it('CLI-007/S9 The configured wave cap limits a listing and its starts', async () => {
     const fx = gitFixture('spec-next-max-parallel', {
       setup: (dir) => {
         const configPath = join(dir, 'spec/config.json');
@@ -1185,23 +1283,37 @@ describe('spec next', () => {
 
     const started = await fx.spec('', 'next', '--start', '--format', 'json');
     expect(started.code, started.stderr).toBe(0);
-    const entries = JSON.parse(started.stdout) as { ticket: string; worktree: string }[];
-    expect(entries.map((item) => item.ticket)).toEqual(['TASK-101', 'TASK-103']);
+    const entries = JSON.parse(started.stdout) as { ticket: string; action: string; role: string; worktree: string }[];
     for (const entry of entries) worktrees.push({ fx, path: entry.worktree });
+    expect(entries.map((item) => item.ticket)).toEqual(['TASK-101', 'TASK-103']);
+    for (const entry of entries) {
+      expect(entry.action).toBe('delegate');
+      expect(existsSync(entry.worktree)).toBe(true);
+      expect(realpathSync(entry.worktree)).toBe(realpathSync(join(fx.repo + '.worktrees', entry.ticket)));
+      expect(ticket(entry.worktree, entry.ticket)).toMatchObject({ status: 'in_progress', stage: entry.role });
+    }
+    expect(fx.git('worktree', 'list', '--porcelain').stdout).not.toMatch(/TASK-102|TASK-104/);
   }, 120_000);
 
-  it('CLI-007/S4 refuses a ticket whose stage is already running', async () => {
-    const fx = gitFixture('spec-next-running');
-    fixtures.push(fx);
-    expect((await fx.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    const out = await fx.spec('', 'next', 'TASK-103', '--format', 'json');
-    expect(out.code).toBe(1);
-    const entry = JSON.parse(out.stdout) as { ticket: string; action: string; blockers: { text: string }[] };
-    expect(entry).toMatchObject({ ticket: 'TASK-103', action: 'waiting' });
-    expect(entry.blockers[0]?.text).toContain('implementer stage running');
+  it('CLI-007/S4 A running stage needs an explicit restart', async () => {
+    const fx = fixture('spec-next-running', [TASK]);
+    const wt = tree(fx, TASK);
+    const started = await fx.spec('', 'next', TASK, '--format', 'json');
+    expect(started.code, started.stderr).toBe(0);
+    const paths = [ticketPath(TASK)];
+    const before = treeState(wt, paths);
+
+    const out = await fx.spec('', 'next', TASK);
+    expect(out.code, out.stderr).toBe(1);
+    expect(out.stdout).toContain('waiting');
+    expect(out.stdout).toContain('running');
+    expect(out.stdout).toMatch(/implementer stage running/i);
+    expect(wait(await next(fx.repo, TASK), TASK, 'running').role).toBe('implementer');
+    expect(treeState(wt, paths)).toEqual(before);
+    expect(ticket(wt, TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
   }, 60_000);
 
-  it('CLI-007/S10 Restarts a stage after its delegate stops', async () => {
+  it('CLI-007/S10 Restart a stage after its delegate stops', async () => {
     const fx = gitFixture('spec-next-restart');
     fixtures.push(fx);
     const started = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
@@ -1216,7 +1328,11 @@ describe('spec next', () => {
 
     const restarted = await fx.spec('', 'next', 'TASK-101', '--restart', '--format', 'json');
     expect(restarted.code, restarted.stderr).toBe(0);
-    expect(JSON.parse(restarted.stdout)).toMatchObject({ ticket: 'TASK-101', action: 'delegate', role: 'implementer' });
+    expect(JSON.parse(restarted.stdout)).toMatchObject({
+      ticket: 'TASK-101', action: 'delegate', role: 'implementer',
+    });
+    expect(JSON.parse(restarted.stdout)).toHaveProperty('task');
+    expect(JSON.parse(restarted.stdout)).not.toHaveProperty('reason');
     expect(readFileSync(partial, 'utf8')).toBe('export const partial = true;\\n');
     expect(fx.git('status', '--porcelain').stdout).toContain('?? src/restart.ts');
     expect(fx.git('stash', 'list').stdout).not.toContain('TASK-101 implementer: blocked');
@@ -1243,10 +1359,16 @@ describe('spec next', () => {
     const partial = join(project, 'src/restart.ts');
     writeFileSync(partial, 'export const partial = true;\n');
 
-    const restarted = await at('', 'next', 'TASK-101', '--restart', '--format', 'json');
-    expect(restarted.code, restarted.stderr).toBe(0);
-    expect(JSON.parse(restarted.stdout)).toMatchObject({ ticket: 'TASK-101', action: 'delegate', role: 'implementer' });
+    const git = vi.spyOn(gitModule, 'git');
+    try {
+      delegate(await at('', 'next', 'TASK-101', '--restart', '--format', 'json'), TASK, 'implementer');
+      expect(git.mock.calls.map(([, args]) => args).filter(([command, subcommand]) => command === 'stash' && subcommand === 'push'))
+        .toEqual([expect.arrayContaining(['-m', 'TASK-101 implementer: blocked'])]);
+    } finally {
+      git.mockRestore();
+    }
     expect(readFileSync(partial, 'utf8')).toBe('export const partial = true;\n');
+    expect(ticket(project, TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
   }, 120_000);
 
   it('CLI-007/S11 Restart drops the kept report and refusal budget', async () => {
@@ -1307,7 +1429,7 @@ describe('spec next', () => {
     expect(fx.git('worktree', 'list', '--porcelain').stdout).not.toContain('TASK-101');
   }, 60_000);
 
-  it('CLI-007/S15 A spec-writer can restart with its uncommitted feature', async () => {
+  it("CLI-007/S15 Restart ignores the spec-writer's uncommitted work", async () => {
     const fx = gitFixture('spec-next-restart-spec-writer-uncommitted', { setup: prepareScopeGapRestart });
     fixtures.push(fx);
     const added = await fx.spec('', 'worktree', 'add', 'PROP-201', '--format', 'json');
@@ -1318,36 +1440,60 @@ describe('spec next', () => {
     const started = await at('ticket', 'start', 'PROP-201', 'spec-writer');
     expect(started.code, started.stderr).toBe(0);
     const feature = join(project, 'spec/modules/settings/features/SET-002-manage-api-keys.md');
+    // Read the committed spec with the live ticket before introducing the working-copy scope gap.
+    expect(g(project, 'status', '--porcelain', '--', 'spec')).toBe('');
+    const committedBrief = await liveBrief(project, PROP, 'spec-writer');
+    expect(committedBrief).not.toContain('SET-002');
     writeFileSync(feature, scopeGapFeature);
 
     const restarted = await fx.spec('', 'next', 'PROP-201', '--restart', '--format', 'json');
     expect(restarted.code, restarted.stderr).toBe(0);
-    expect(JSON.parse(restarted.stdout)).toMatchObject({ ticket: 'PROP-201', action: 'delegate', role: 'spec-writer' });
-    expect(readFileSync(feature, 'utf8')).toContain('id: SET-002');
+    const delegate = JSON.parse(restarted.stdout) as import('./next-waits-fixture').WaitEntry;
+    expect(delegate).toMatchObject({ ticket: 'PROP-201', action: 'delegate', role: 'spec-writer' });
+    expect(delegate.task).toBeTypeOf('string');
+    expect(delegate.task).not.toContain('SET-002');
+    expect(taskBrief(delegate.task)).toBe(committedBrief);
+    expect(readFileSync(feature, 'utf8')).toBe(scopeGapFeature);
+    rebuiltRunning(await next(fx.repo, PROP), project, PROP, 'spec-writer', null, committedBrief);
   }, 120_000);
 
-  it('CLI-007/S16 A committed base-view scope gap still blocks restart', async () => {
-    const fx = gitFixture('spec-next-restart-spec-writer-committed-gap', { setup: prepareScopeGapRestart });
-    fixtures.push(fx);
-    const added = await fx.spec('', 'worktree', 'add', 'PROP-201', '--format', 'json');
-    expect(added.code, added.stderr).toBe(0);
-    const { path, project } = JSON.parse(added.stdout) as { path: string; project: string };
-    worktrees.push({ fx, path });
-    const at = (...argv: string[]) => run({ argv: [...argv, '--root', join(project, 'spec')], env: {}, cwd: project, scriptPath: undefined });
-    const started = await at('ticket', 'start', 'PROP-201', 'spec-writer');
-    expect(started.code, started.stderr).toBe(0);
+  it('CLI-007/S16 Restart checks scope in the committed ticket branch only', async () => {
     const feature = 'spec/modules/settings/features/SET-002-manage-api-keys.md';
-    writeFileSync(join(fx.repo, feature), scopeGapFeature);
-    expect(fx.git('add', feature).code).toBe(0);
-    expect(fx.git('commit', '-m', 'add unrelated feature').code).toBe(0);
+    const make = async (prefix: string) => {
+      const fx = fixture(prefix, [PROP], (dir) => {
+        replace(dir, ticketPath(PROP), /^touches: .*$/m, 'touches: [settings.ApiKey]');
+      });
+      const wt = tree(fx, PROP);
+      replace(wt, feature, 'status: active', 'status: removed');
+      commit(wt, 'Remove the unrelated feature from the ticket branch', feature);
+      const started = await run({
+        argv: ['ticket', 'start', PROP, 'spec-writer', '--root', join(wt, 'spec')],
+        env: {}, cwd: wt, scriptPath: undefined,
+      });
+      expect(started.code, started.stderr).toBe(0);
+      write(wt, 'src/partial.ts', 'the stage edit\n');
+      return { fx, wt };
+    };
+    const removed = await make('spec-next-restart-no-base-gap');
+    const restarted = await next(removed.fx.repo, PROP, '--restart', '--harness', 'claude-code');
+    expect(restarted.code, restarted.stderr || restarted.stdout).toBe(0);
+    expect(JSON.parse(restarted.stdout)).toMatchObject({ action: 'delegate', role: 'spec-writer' });
+    expect(ticket(removed.wt, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
+    expect(readFileSync(join(removed.wt, 'src/partial.ts'), 'utf8')).toBe('the stage edit\n');
 
-    const restarted = await fx.spec('', 'next', 'PROP-201', '--restart', '--format', 'json');
-    expect(restarted.code).toBe(1);
-    const entry = JSON.parse(restarted.stdout) as { ticket: string; action: string; blockers: { text: string }[] };
-    expect(entry).toMatchObject({ ticket: 'PROP-201', action: 'error' });
-    expect(entry.blockers[0]?.text).toContain('is not ready');
-    expect(readFileSync(join(project, 'tickets/PROP-201.md'), 'utf8')).toContain('status: in_progress');
-  }, 120_000);
+    const active = await make('spec-next-restart-ticket-gap');
+    replace(active.wt, feature, 'status: removed', 'status: active');
+    commit(active.wt, 'Restore the active unrelated feature on the ticket branch', feature);
+    writeLocal(active.fx, MARKS);
+    const paths = ['src/partial.ts', ticketPath(PROP), feature];
+    const before = treeState(active.wt, paths);
+    const startRecord = readFileSync(stageRecordFile(active.fx, PROP), 'utf8');
+    const refused = wait(await next(active.fx.repo, PROP, '--restart', '--harness', 'claude-code'), PROP, 'question');
+    expect(refused.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'SET-002', kind: 'scope_gap' })]));
+    expect(treeState(active.wt, paths)).toEqual(before);
+    expect(readFileSync(stageRecordFile(active.fx, PROP), 'utf8')).toBe(startRecord);
+    expect(ticket(active.wt, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
+  }, 180_000);
 
   it.each(['claude-sonnet-5-5', 'inherit', 'opus-4'])('CLI-008/S32 Next and the driving skill treat invalid model %s as missing', async (model) => {
     const fx = gitFixture('spec-next-invalid-model-' + model.replace(/[^a-z0-9]+/g, '-'), {
@@ -1386,28 +1532,35 @@ describe('spec next', () => {
     expect(entry.missingModels).toEqual(['spec-writer', 'tester', 'reviewer']);
   }, 60_000);
 
-  it('CLI-007/S5 returns merge until the done branch is merged, then returns done', async () => {
-    const pending = gitFixture('spec-next-merge', {
-      setup: (dir) => {
-        const path = join(dir, 'tickets/TASK-101.md');
-        writeFileSync(path, readFileSync(path, 'utf8').replace('status: open', 'status: done'));
-      },
-    });
+  it('CLI-007/S5 Finished and merged tickets are terminal', async () => {
+    const pending = gitFixture('spec-next-merge');
     fixtures.push(pending);
-    expect(JSON.parse((await pending.spec('', 'next', 'TASK-101', '--format', 'json')).stdout)).toMatchObject({ ticket: 'TASK-101', action: 'merge' });
+    const id = 'TASK-101';
+    const file = 'tickets/' + id + '.md';
+    const path = join(pending.repo, file);
+    const gitOk = (...args: string[]) => {
+      const out = pending.git(...args);
+      expect(out.code, out.stderr).toBe(0);
+    };
+    gitOk('checkout', '-qb', 'ticket/' + id);
+    const record = (role: string, verdict: string) =>
+      `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: Finished, verdict: ${verdict}, assumed: [], duration_s: 60 }`;
+    writeFileSync(path, readFileSync(path, 'utf8').replace('status: open', 'status: done')
+      .replace('history: []', 'history:\n' + [record('implementer', 'null'), record('reviewer', 'approve')].join('\n')));
+    gitOk('add', file);
+    gitOk('commit', '-qm', 'Finish ' + id);
+    gitOk('checkout', '-q', 'main');
 
-    const merged = gitFixture('spec-next-done', {
-      setup: (dir) => {
-        const path = join(dir, 'tickets/TASK-101.md');
-        writeFileSync(path, readFileSync(path, 'utf8').replace('status: open', 'status: done'));
-      },
-    });
-    fixtures.push(merged);
-    merged.git('branch', 'ticket/TASK-101');
-    expect(JSON.parse((await merged.spec('', 'next', 'TASK-101', '--format', 'json')).stdout)).toMatchObject({ ticket: 'TASK-101', action: 'done' });
+    const merge = await pending.spec('', 'next', id, '--format', 'json');
+    expect(merge.code, merge.stderr).toBe(0);
+    expect(JSON.parse(merge.stdout)).toMatchObject({ ticket: id, action: 'merge' });
+    gitOk('merge', '--ff-only', 'ticket/' + id);
+    const done = await pending.spec('', 'next', id, '--format', 'json');
+    expect(done.code, done.stderr).toBe(0);
+    expect(JSON.parse(done.stdout)).toMatchObject({ ticket: id, action: 'done' });
   }, 60_000);
 
-  it('CLI-007/S7 returns JSON errors for refused report options and a failed start', async () => {
+  it('CLI-007/S7 JSON reports an error when a stage cannot start', async () => {
     const fx = gitFixture('spec-next-error');
     fixtures.push(fx);
     const refused = await fx.spec('', 'next', 'TASK-101', '--report', '-', '--format', 'json');
@@ -1424,7 +1577,16 @@ describe('spec next', () => {
     const failedResult = JSON.parse(failed.stdout) as { ticket: string; action: string; blockers: { text: string }[] };
     expect(failedResult).toMatchObject({ ticket: 'TASK-101', action: 'error' });
     expect(failedResult.blockers[0]?.text).toContain('not a git repository');
-  }, 60_000);
+    expect(failedResult).not.toHaveProperty('reason');
+    expect(refusedResult).not.toHaveProperty('reason');
+
+    const shared = overlap('spec-next-error-versus-overlap');
+    await startOverlap(shared.first);
+    const held = wait(await next(shared.fx.repo, SECOND), SECOND, 'overlap');
+    expect(held.reason?.tickets).toEqual([PROP]);
+    expect(held.blockers?.map(({ text }) => text).join('\n')).toContain('both name providers.ProviderId');
+    noStage(shared.second, SECOND);
+  }, 120_000);
 
   it('CLI-007/S10 and INS-014/S18 run consumes compact summaries and started tasks', async () => {
     const fx = gitFixture('spec-next-summary');
@@ -1682,23 +1844,23 @@ describe('spec next', () => {
     writeFileSync(oldRecord, before);
 
     const started = await fx.spec('', 'next', '--start', '--harness', 'astro', '--format', 'json');
-    const entries = JSON.parse(started.stdout) as {
-      ticket: string; action: string; worktree?: string; model?: string | null; blockers?: { text: string }[];
-    }[];
-    const task101 = entries.find((entry) => entry.ticket === 'TASK-101');
-    const task103 = entries.find((entry) => entry.ticket === 'TASK-103');
+    expect(started.code, started.stderr).toBe(1);
+    const wave = entries(started);
+    const task101 = wave.find((entry) => entry.ticket === 'TASK-101');
+    const task103 = wave.find((entry) => entry.ticket === 'TASK-103');
     expect(task101).toMatchObject({ action: 'delegate', model: 'claude-sonnet-5-5' });
     if (task101?.worktree) worktrees.push({ fx, path: task101.worktree });
     expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toMatchObject({ model: 'claude-sonnet-5-5', entries: 0 });
     expect(task103?.action).toBe('waiting');
     expect(task103?.blockers?.length).toBeGreaterThan(0);
     expect(task103?.blockers?.[0]?.text).toMatch(/uncommitted|commit or remove/i);
-    expect(fx.ticket('TASK-103')).toMatchObject({ status: 'open', stage: null });
+    expect(task103?.reason).toMatchObject({ kind: 'question', paths: ['src/uncommitted.ts'] });
+    expect(ticket(task103Tree, 'TASK-103')).toMatchObject({ status: 'open', stage: null });
     expect(readFileSync(oldRecord, 'utf8')).toBe(before);
 
-    const only = await fx.spec('', 'next', 'TASK-103', '--harness', 'astro', '--format', 'json');
-    expect(JSON.parse(only.stdout)).toMatchObject({ ticket: 'TASK-103', action: 'error' });
-    expect(fx.ticket('TASK-103')).toMatchObject({ status: 'open', stage: null });
+    const only = await next(fx.repo, 'TASK-103', '--harness', 'astro');
+    expect(wait(only, 'TASK-103', 'question').reason).toEqual(task103?.reason);
+    expect(ticket(task103Tree, 'TASK-103')).toMatchObject({ status: 'open', stage: null });
     expect(readFileSync(oldRecord, 'utf8')).toBe(before);
   }, 120_000);
 });

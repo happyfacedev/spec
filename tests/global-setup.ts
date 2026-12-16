@@ -3,6 +3,7 @@ import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, read
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { removeFolder } from './tmp';
+import { clearTestGitEnv, testGitEnv } from './git-environment';
 
 function executable(path: string): boolean {
   try {
@@ -31,7 +32,7 @@ function useXcodeGit(): void {
   } catch {
     return;
   }
-  const result = spawnSync('/usr/bin/xcrun', ['-f', 'git'], { encoding: 'utf8' });
+  const result = spawnSync('/usr/bin/xcrun', ['-f', 'git'], { env: testGitEnv(), encoding: 'utf8' });
   if (result.error || result.status !== 0) return;
   const realGit = result.stdout.trim();
   if (!isAbsolute(realGit) || !executable(realGit)) return;
@@ -50,6 +51,7 @@ const FIXTURE = join(REPO, 'fixtures/chat-mini');
  * The shared Git fixture is prepared here once, then copied by each test that needs an isolated repo.
  */
 export default function setup(): () => void {
+  clearTestGitEnv();
   useXcodeGit();
   const home = mkdtempSync(join(tmpdir(), 'spec-run-'));
   const manifest = join(home, 'folders');
@@ -59,8 +61,8 @@ export default function setup(): () => void {
   mkdirSync(bin, { recursive: true });
   for (const file of ['spec', 'spec.cjs']) cpSync(join(REPO, 'plugin/scripts', file), join(bin, file));
   symlinkSync(join(REPO, 'node_modules'), join(template, 'node_modules'), 'dir');
-  for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.name', 'test'], ['config', 'user.email', 'test@example.com'], ['add', '-A'], ['commit', '-q', '-m', 'fixture']]) {
-    execFileSync('git', args, { cwd: template, stdio: 'ignore' });
+  for (const args of [['init', '-q', '-b', 'main'], ['config', '--local', 'user.name', 'test'], ['config', '--local', 'user.email', 'test@example.com'], ['add', '-A'], ['commit', '-q', '-m', 'fixture']]) {
+    execFileSync('git', args, { env: testGitEnv(), cwd: template, stdio: 'ignore' });
   }
   process.env['SPEC_TMP_MANIFEST'] = manifest;
   process.env['SPEC_FIXTURE_TEMPLATE'] = template;

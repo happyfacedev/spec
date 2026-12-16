@@ -48,8 +48,7 @@ export function combineProblems(into: Ticket, froms: readonly Ticket[], ctx: Com
     if (ctx.worktrees.has(t.id)) problems.push(`${t.id} has a worktree on ticket/${t.id}: remove it first`);
     if (t === into && problems.length > before) intoRefused = true;
   }
-  // An absorbed ticket names the ticket it went into, and that one may not itself be absorbed (TKT-001/R12).
-  // Nothing is absorbed when INTO is refused, so the line is left out then (TKT-012/S4).
+  // Combine cannot use an absorber as FROM. Leave out this problem when INTO is refused (TKT-012/R1).
   for (const f of intoRefused ? [] : others) {
     if (f === undefined) continue;
     for (const a of ctx.tickets) if (a.data.status === 'absorbed' && a.data.absorbed_into === f.id) problems.push(`${f.id} has absorbed ${a.id}: combine into ${f.id} instead`);

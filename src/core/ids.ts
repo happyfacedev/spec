@@ -11,6 +11,7 @@ export const PATTERNS = {
   contract: /^[a-z][a-z0-9-]*\.[A-Z][A-Za-z0-9]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/,
   invariant: /^INV-\d{3,4}$/,
   decision: /^ADR-\d{3,4}$/,
+  objectId: /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i,
   screen: /^UI-\d{3,4}$/,
   /** A retired scenario or rule number, as listed in a feature's `retired`. */
   retired: /^[SR]\d+$/,
@@ -141,16 +142,20 @@ export function uniqueSorted<T extends string>(ids: Iterable<T>): T[] {
 const ID_IN_TEXT =
   /(?<![A-Za-z0-9_.\-/])(?:[a-z][a-z0-9-]*\.[A-Z][A-Za-z0-9]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?|[A-Z]{2,4}-\d{3,4}\/[SR]\d+|(?:PROP|BUG|TASK)-\d+|[A-Z]{2,4}-\d{3,4})(?![A-Za-z0-9_\-/])/g;
 
+export function idOccurrences(text: string): IterableIterator<RegExpExecArray> {
+  return text.matchAll(ID_IN_TEXT);
+}
+
 /** IDs written in free text, in order of first appearance, deduplicated. */
 export function idsInText(text: string): string[] {
   const seen = new Set<string>();
-  for (const m of text.matchAll(ID_IN_TEXT)) seen.add(m[0]);
+  for (const m of idOccurrences(text)) seen.add(m[0]);
   return [...seen];
 }
 
 // ---------- suggestions ----------
 
-function levenshtein(a: string, b: string): number {
+export function levenshtein(a: string, b: string): number {
   const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
     let diag = prev[0] ?? 0;
@@ -169,7 +174,7 @@ function levenshtein(a: string, b: string): number {
  * The closest known ID by case-insensitive edit distance; ties broken by natural order.
  * Null when nothing is close enough to be a plausible typo.
  */
-export function closestId(input: string, known: Iterable<string>): string | null {
+export function closestId(input: string, known: Iterable<string>, maxDistance?: number): string | null {
   const target = input.toLowerCase();
   let best: string | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
@@ -180,5 +185,5 @@ export function closestId(input: string, known: Iterable<string>): string | null
       bestScore = score;
     }
   }
-  return bestScore <= Math.max(2, Math.floor(target.length / 3)) ? best : null;
+  return bestScore <= (maxDistance ?? Math.max(2, Math.floor(target.length / 3))) ? best : null;
 }

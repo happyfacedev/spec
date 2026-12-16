@@ -1,9 +1,22 @@
-# The spec format (format 2)
+# The spec format (format 3)
 
 The files under `spec/`, what each holds, and the rules lint enforces. `spec lint` names every
 problem with its fix; this page is the overview. The decisions behind format 2 are DECISIONS
 X86–X93 (first review round), X95–X104 (second), X105–X113 (third), X114–X121 (fourth) and
 X122–X127 (fifth), X128–X133 (sixth), and X134–X136 (pilots on real code).
+
+Format 3 moves file ticket history into sibling event logs and adds the closed-ticket archive.
+The definition and event schema, archive rules, and migration command are in [Tickets](TICKETS.md).
+The `files` adapter accepts the optional boolean `tickets.archiveOnMerge`, enabled by default
+in format 3. Upgrade the pinned CLI before migrating. Format 2 tickets with inline history
+stay readable and lint warns with L039 when the file store still uses inline stage history.
+
+New one-commit bypasses have an audit record in `.spec/bypasses.jsonl`. Each appended UTF-8
+line is one JSON object with `id` (a `BYPASS-` ID), `who` (`user`, nullable `agent` and
+`approvedByPerson`), `when` (ISO timestamp), `reason`, and `scope` (`parent` commit ID or null
+and `paths`, the affected project-relative paths). The matching commit carries
+`Spec-Bypass: <ID>`. Historical `kind: bypass` ADRs remain valid evidence for their original
+commits. New ADRs record project decisions.
 
 ## Layout
 
@@ -38,6 +51,19 @@ whole setting, and `unavailableModels`, for example `{ "opus": true }`, which ma
 this machine cannot use (`config set unavailableModels.opus true --local`). It overrides nothing else,
 is ignored by `spec/.gitignore`, and neither the project delegation map nor this local override changes the authored spec version.
 
+`specGlobs` optionally lists project-relative paths outside the spec root that the spec-writer owns.
+These paths appear in the spec-review diff and take precedence over `codeGlobs` and `testGlobs`.
+They use the same path rules as `generated.globs`.
+
+`checkCommands` accepts shell strings for done tester and implementer stages and
+`{ "command": "...", "stages": "all" }` for checks that must pass in every done stage.
+All-stage entries also receive `SPEC_CHECK_BASE`, the ticket's merge base with `baseBranch` or the
+attempt's base commit at merge. See PIP-006 for the tester's string-command failure rules.
+
+Stage check-command and test-run cache keys omit changes inside the configured in-repository
+ticket directory by default (`"checkCache": "tickets-excluded"`). Set `"checkCache": "strict"`
+if a check or test reads ticket files. Merge runs its own checks and full tests on the candidate.
+
 `generated` is an optional object `{ "globs": [...], "command": "..." }` for the project's own
 generated outputs. `globs` (at least one) extends the built-in generated paths (`spec/index.md`,
 `spec/_generated/`, the pinned CLI and the legacy skill bundle). A conflict in one of these paths
@@ -46,6 +72,9 @@ instead of merging as text; spec rebuilds its own index and graph. `command` is 
 it runs once in the project root after such a conflict and rebuilds the files; without it nothing is
 rebuilt and the side taken stands. Older pinned CLIs reject config keys they do not know: upgrade the
 pin before adding or changing it.
+Stage checks also run this command before tests and check commands for a stage that changes code.
+If the generated outputs differ, the check restores the prior outputs and prints the command to run.
+Regenerate the files and submit the report again. The stage's path rules still apply.
 Use non-empty globs without absolute paths, backslashes, or `.` / `..` path segments, and list only
 files the project generates. Hand-written files should not be listed.
 
@@ -169,8 +198,7 @@ rule no scenario cites is a warning (L023); a rule that changes while none of it
 is refused at the spec stage.
 
 A step may carry data: a table (lines starting `|`) or a fenced block right under it. It is part
-of the step, its IDs are cites, and changing it changes the scenario. A quoted string, in a step
-or its data, is a value and never a cite: `Then the export is "vendor.Cancelled"` names nothing.
+of the step, and changing it changes the scenario.
 
 ```markdown
 Then cart.Cart.lines holds (R1):
@@ -182,6 +210,34 @@ A scenario's behaviour is its steps and their data. A new title over the same st
 rewording: briefs list it, but the tester need not show it failing first. A screen's behaviour is
 its `## States` and `## Copy`; a change to its `## Layout` alone is a rewording too. A screen whose
 states or copy change while none of the scenarios citing it does is refused at the spec stage.
+
+### Literal data and citations
+
+In steps, their attachments, rules and prose, inline code, double-quoted values, and fenced blocks
+tagged `text` or `output` are literal data. IDs inside them do not make or satisfy links, and lint
+does not check them as IDs. Write an intended cite outside the example. Untagged fences and fences
+with other tags can still carry cites.
+
+Fences and inline code follow [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/). A fence's
+tag is the first word after the opening delimiter and is case-sensitive. Close with the same
+character (backtick or tilde) and at least as many of it. To include a copied fence line in an
+example, open with a longer fence. Inline code pairs equal-length backtick runs left to right
+before quotes are paired, but unlike CommonMark, a span cannot cross a line break.
+
+Outside inline code and literal fences, unescaped double quotes pair left to right on each line.
+An unmatched quote or backtick run is ordinary text. Inside a quoted value, each pair of
+backslashes immediately before a double quote gives one backslash. An odd backslash left over
+escapes that quote; otherwise it closes the value. Backslashes elsewhere are unchanged. The older
+`''` spelling inside a quoted value also stands for one double quote. Angle brackets in values
+remain ordinary text.
+
+```markdown
+Then the export is "listed \"vendor.Cancelled\"" beside cart.Cart.lines
+```
+
+Only `cart.Cart.lines` is a cite here. Ordinary format-2 lint reports an L004 error for each
+resolving link the previous reader would have found but this reading removes. Write the ID outside
+literal data if that link was intended.
 
 ## Contracts
 
@@ -291,7 +347,8 @@ plugin bundle under `plugin/scripts/`; `npm run build` rebuilds it along with `d
 
 A format 1 spec has no `formatVersion`; lint says so. To migrate:
 
-1. Add `"formatVersion": 2` to `config.json`.
+1. Add `"formatVersion": 2` to `config.json` while applying the format 2 changes below.
+   Afterward, use `spec migrate tickets --write` for the file adapter or set format 3 for the command adapter.
 2. Remove `depends_on` from every `_module.md`, and the `## Modules` list from `core/overview.md`.
 3. Turn each `Payload:` or `Input:` list into `####` members with a `Type:` line.
 4. Write every `Type:` in the spec's notation: define each shared type, and each inline object,

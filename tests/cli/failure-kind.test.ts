@@ -53,7 +53,7 @@ const typeError: Result = { title: S4, status: 'failed', failureDetails: [{ name
 beforeAll(async () => {
   expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
   fx.apply('reference/PROP-201.spec-writer.patch');
-  const adv = await fx.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [providers.ProviderConfig]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201', '--format', 'json');
+  const adv = await fx.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [PRV-001]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201', '--format', 'json');
   expect(adv.code).toBe(0);
   expect(await approveSpecReview(fx, 'PROP-201')).toMatchObject({ next: 'tester', problems: [] });
   expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'tester')).code).toBe(0);

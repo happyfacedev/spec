@@ -1,12 +1,13 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "name": "spec",
   "tickets": { "adapter": "files", "dir": "tickets" },
   "baseBranch": "main",
-  "enforceSince": "public-baseline",
+  "enforceSince": "00e06d51",
   "testCommand": "npx vitest run -t \"{filter}\" --reporter=json --outputFile=\"{report}\"",
   "codeGlobs": ["src/**", "templates/**", "roles/**", "scripts/**", "plugin/**", ".claude-plugin/**", "docs/**", "README.md"],
-  "testGlobs": ["tests/**", "fixtures/**"],
+  "specGlobs": ["models/**/*.invariants.ts", "models/known-gaps.json", "models/approvals.json"],
+  "testGlobs": ["tests/**", "fixtures/**", "models/**"],
   "protectedGlobs": [],
   "generated": {
     "globs": [
@@ -24,7 +25,11 @@
     ],
     "command": "npm run build --silent"
   },
-  "checkCommands": ["npm run lint", "npm run typecheck"],
+  "checkCommands": [
+    "npm run lint",
+    "npm run typecheck",
+    { "command": "npm run --silent models -- --guard \"${SPEC_CHECK_BASE-$(git merge-base HEAD main)}\"", "stages": "all" }
+  ],
   "worktreeSetup": "ln -s \"$SPEC_MAIN_ROOT/node_modules\" node_modules",
   "budgets": {}
 }

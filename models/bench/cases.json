@@ -1,0 +1,398 @@
+{
+  "BUG-001": {
+    "classification": "stateful",
+    "pre": "a8dfbe44064162f59cc4af0a8e93a58a983877e1",
+    "first_fix": "c1294e3f04274349a3fe6e594cbdaaa0617f7a6a",
+    "fix": "c1294e3f04274349a3fe6e594cbdaaa0617f7a6a",
+    "area": "Stage reports and ticket records",
+    "features": [
+      "PIP-003",
+      "PIP-004",
+      "PIP-008",
+      "TKT-001"
+    ],
+    "files": [
+      "src/core/schemas.ts",
+      "src/core/advance.ts",
+      "src/cli/report.ts"
+    ],
+    "tests": [
+      "tests/cli/advance-scenarios.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "a67b4a8a": {
+    "classification": "stateful",
+    "pre": "b86479db15a1fffd8366c7ffa363a75a906bb03e",
+    "first_fix": "a67b4a8a181d0f6cda8831b8dd8bed7d8151257b",
+    "fix": "a67b4a8a181d0f6cda8831b8dd8bed7d8151257b",
+    "area": "Stage entry and ticket admission",
+    "features": [
+      "CLI-007",
+      "PIP-002",
+      "TKT-007"
+    ],
+    "files": [
+      "src/cli/next.ts",
+      "src/cli/tickets.ts",
+      "src/core/gate.ts"
+    ],
+    "tests": [
+      "tests/cli/next.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "PROP-038#R7F2": {
+    "classification": "stateful",
+    "pre": "f4aef5ee5dbf28b0ba1fb1d35c14ad40771e9bc9",
+    "first_fix": "0a3711629f1657749755d0080b6bf0405af50e8c",
+    "fix": "0a3711629f1657749755d0080b6bf0405af50e8c",
+    "area": "Ticket combination and records",
+    "features": [
+      "TKT-001",
+      "TKT-002",
+      "TKT-012"
+    ],
+    "files": [
+      "src/core/ticket-combine.ts",
+      "src/core/ticket-edit.ts",
+      "src/cli/tickets.ts"
+    ],
+    "tests": [
+      "tests/cli/ticket-combine.test.ts"
+    ],
+    "group": [
+      "PROP-038#R7F1",
+      "PROP-038#R7F3"
+    ],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "PROP-048#R3F1": {
+    "classification": "stateful",
+    "pre": "1df617a3f3bccce02284aceb7b8c12380345b6f0",
+    "first_fix": "5b42b4b5468cdaf8aa80bb907f6fd594e88f752b",
+    "fix": "5b42b4b5468cdaf8aa80bb907f6fd594e88f752b",
+    "area": "Stage test checks and role briefs",
+    "features": [
+      "PIP-004",
+      "PIP-006",
+      "PIP-012"
+    ],
+    "files": [
+      "src/core/brief.ts",
+      "src/core/report.ts"
+    ],
+    "tests": [
+      "tests/core/documents-latest.test.ts",
+      "tests/cli/documents.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "PROP-060#R6F2": {
+    "classification": "stateful",
+    "pre": "25050324000b2228278a2a9ff7626116e85f952b",
+    "first_fix": "e5e576053c878524e400d626eb0998b33b047a07",
+    "fix": "e5e576053c878524e400d626eb0998b33b047a07",
+    "area": "Stage report intake and review",
+    "features": [
+      "PIP-003",
+      "PIP-004",
+      "PIP-007"
+    ],
+    "files": [
+      "src/core/report.ts"
+    ],
+    "tests": [
+      "tests/core/report-scenarios.test.ts",
+      "tests/cli/brief-spec-review.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "BUG-003": {
+    "classification": "cross-process",
+    "pre": "525444b487d262838979a704f1091eb4deecd2fd",
+    "first_fix": "616384a838f9128412838e17b2395177b822b623",
+    "fix": "b1ab235cadc45537576d2ec92e114678f5ea15fb",
+    "area": "Stage start and saved work",
+    "features": [
+      "PIP-002",
+      "PIP-008",
+      "CLI-007"
+    ],
+    "files": [
+      "src/cli/tickets.ts",
+      "src/io/stash.ts"
+    ],
+    "tests": [
+      "tests/cli/ticket-start-stash.test.ts",
+      "tests/io/stash.test.ts"
+    ],
+    "group": [
+      "BUG-003#R2F1"
+    ],
+    "calibration": null,
+    "mode": "quint"
+  },
+  "PROP-023#R10F1": {
+    "classification": "cross-process",
+    "pre": "b2f85e6ac5796d0f6a6dd8848139600b248728a6",
+    "first_fix": "06e8e7acfdf53fd3d19148013dbdfd9a93279c45",
+    "fix": "06e8e7acfdf53fd3d19148013dbdfd9a93279c45",
+    "area": "Worktree lifecycle and setup",
+    "features": [
+      "WSP-001",
+      "WSP-002",
+      "WSP-003"
+    ],
+    "files": [
+      "src/cli/worktree.ts",
+      "src/io/lock.ts",
+      "src/io/ticket-runs.ts"
+    ],
+    "tests": [
+      "tests/cli/worktree-setup-concurrent.test.ts"
+    ],
+    "group": [
+      "PROP-023#R10F2"
+    ],
+    "calibration": null,
+    "mode": "quint"
+  },
+  "PROP-055#R3F1": {
+    "classification": "cross-process",
+    "pre": "e203bd6f2242ec82fcaa15cb6d72fdaab39cae15",
+    "first_fix": "e5f3fbc61a4bc4b4a17b74789f8277cead2b2c35",
+    "fix": "e5f3fbc61a4bc4b4a17b74789f8277cead2b2c35",
+    "area": "Worktree integration and generated outputs",
+    "features": [
+      "WSP-006",
+      "WSP-007",
+      "WSP-009",
+      "PIP-002"
+    ],
+    "files": [
+      "src/cli/generated.ts",
+      "src/cli/merge.ts",
+      "src/cli/tickets.ts"
+    ],
+    "tests": [
+      "tests/cli/generated-files.test.ts"
+    ],
+    "group": [
+      "PROP-055#R3F2",
+      "PROP-055#R3F3"
+    ],
+    "calibration": null,
+    "mode": "quint"
+  },
+  "PROP-101#R6F1": {
+    "classification": "cross-process",
+    "pre": "2e5f1c47731a3e8ac77eb89e9b984459e678c874",
+    "first_fix": "1427ac624af3f3195b10ae4ed511bc6564a66211",
+    "fix": "1427ac624af3f3195b10ae4ed511bc6564a66211",
+    "area": "Stage intake and persistence",
+    "features": [
+      "PIP-004",
+      "PIP-008",
+      "PIP-018",
+      "PIP-022"
+    ],
+    "files": [
+      "src/cli/report.ts",
+      "src/io/report-store.ts"
+    ],
+    "tests": [
+      "tests/cli/advance-check-could-not-run.test.ts",
+      "tests/cli/advance-record.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "quint"
+  },
+  "9e850f4e": {
+    "classification": "cross-process",
+    "pre": "bd06850c884cf740894ff10a33102c2ae2e504c5",
+    "first_fix": "9e850f4e8227ac09f3256c7090cca4850c920e38",
+    "fix": "9e850f4e8227ac09f3256c7090cca4850c920e38",
+    "area": "Project discovery and configuration",
+    "features": [
+      "CLI-002",
+      "CLI-008",
+      "FMT-002",
+      "INS-016"
+    ],
+    "files": [
+      "src/io/root.ts",
+      "src/core/show.ts"
+    ],
+    "tests": [
+      "tests/cli/config-set-lock.test.ts",
+      "tests/cli/spec-root.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "quint"
+  },
+  "22395fac": {
+    "classification": "cross-process",
+    "pre": "8c7e10ed5bcdc556f625cde95971531ff0b2471e",
+    "first_fix": "22395fac3cd143be6e4aedaff8beaa3b0003c1f1",
+    "fix": "22395fac3cd143be6e4aedaff8beaa3b0003c1f1",
+    "area": "Command dispatch and input",
+    "features": [
+      "CLI-001",
+      "PIP-008",
+      "PIP-018"
+    ],
+    "files": [
+      "src/cli/run.ts"
+    ],
+    "tests": [
+      "tests/cli/stdin-open.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "quint"
+  },
+  "BUG-002": {
+    "classification": "git/environment",
+    "pre": "c3437ef636c2af8ef8a98a078f210ef96cccd4f8",
+    "first_fix": "bd2ede059f60f89ea4c0d53843e0dc4072438c41",
+    "fix": "bd2ede059f60f89ea4c0d53843e0dc4072438c41",
+    "area": "Stage scope and working-tree paths",
+    "features": [
+      "PIP-004",
+      "PIP-005"
+    ],
+    "files": [
+      "src/io/git.ts",
+      "src/core/report.ts"
+    ],
+    "tests": [
+      "tests/io/git.test.ts",
+      "tests/cli/scope-rename.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "PROP-074#R7F1": {
+    "classification": "git/environment",
+    "pre": "330797b1822a3c4658d9bf9893f32e0069facfc1",
+    "first_fix": "3f809f6301d84d95e568c0ee159e7e3d1ac6c038",
+    "fix": "3f809f6301d84d95e568c0ee159e7e3d1ac6c038",
+    "area": "Worktree state and stage entry",
+    "features": [
+      "PIP-002",
+      "CLI-007",
+      "WSP-009"
+    ],
+    "files": [
+      "src/cli/next.ts",
+      "src/io/stash.ts"
+    ],
+    "tests": [
+      "tests/cli/generated-files.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "PROP-102#R6F2": {
+    "classification": "git/environment",
+    "pre": "2c5bf63b8785159f2a769173490f158e3ca1f8e3",
+    "first_fix": "0f0db6d0541ddef23697cf20b4cdb31fa15ef737",
+    "fix": "0f0db6d0541ddef23697cf20b4cdb31fa15ef737",
+    "area": "Test report intake",
+    "features": [
+      "PIP-009",
+      "PIP-010",
+      "PIP-011"
+    ],
+    "files": [
+      "src/core/test-report.ts"
+    ],
+    "tests": [
+      "tests/core/test-report.test.ts",
+      "tests/core/test-report-scenarios.test.ts"
+    ],
+    "group": [],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "TASK-007#R1F1": {
+    "classification": "git/environment",
+    "pre": "24776de1f25b2d67273fa4512ddcced7e2c59902",
+    "first_fix": "6a713a42c333dcf5b7cd86f41c3bbb9204b085f1",
+    "fix": "6a713a42c333dcf5b7cd86f41c3bbb9204b085f1",
+    "area": "Repository facts and ticket worktrees",
+    "features": [
+      "WSP-001",
+      "WSP-003",
+      "TKT-003",
+      "TKT-011"
+    ],
+    "files": [
+      "src/io/git.ts",
+      "src/io/ticket-git.ts"
+    ],
+    "tests": [
+      "tests/io/git-cache.test.ts",
+      "tests/cli/ticket-live-state.test.ts"
+    ],
+    "group": [
+      "TASK-007#R1F2"
+    ],
+    "calibration": null,
+    "mode": "explorer"
+  },
+  "DOC-I18": {
+    "classification": "git/environment",
+    "pre": "448bf47f98bf97ba1ad74bc7443f74dc33f0f979",
+    "first_fix": "c1110c530f836643551bd2606792660c62170f71",
+    "fix": "c1110c530f836643551bd2606792660c62170f71",
+    "area": "Ticket creation and serialization",
+    "features": [
+      "TKT-001",
+      "TKT-005"
+    ],
+    "files": [
+      "src/core/ticket-new.ts"
+    ],
+    "tests": [
+      "tests/cli/ticket-new.test.ts"
+    ],
+    "group": [],
+    "calibration": "CAUGHT",
+    "mode": "explorer"
+  },
+  "b548033f": {
+    "classification": "git/environment",
+    "pre": "06f43a160bd2bd9145c72c26503d43cdd6716164",
+    "first_fix": "b548033fc7fc482bbec89fbba476cd08745d7a90",
+    "fix": "b548033fc7fc482bbec89fbba476cd08745d7a90",
+    "area": "Project discovery and launcher roots",
+    "features": [
+      "CLI-001",
+      "CLI-002"
+    ],
+    "files": [
+      "src/io/root.ts"
+    ],
+    "tests": [
+      "tests/cli/spec-root.test.ts"
+    ],
+    "group": [],
+    "calibration": "MISSED",
+    "mode": "explorer"
+  }
+}

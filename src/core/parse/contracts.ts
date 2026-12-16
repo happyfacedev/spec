@@ -1,3 +1,4 @@
+import { directiveLines } from '../citations';
 import { type Finding, finding } from '../findings';
 import { PATTERNS, classifyId, contractModule } from '../ids';
 import { typeRefs } from '../types';
@@ -12,13 +13,6 @@ interface Draft {
   fields: { heading: Block; blocks: Block[] }[];
 }
 
-interface Line {
-  readonly text: string;
-  readonly line: number;
-}
-
-const linesOf = (blocks: readonly Block[]): Line[] =>
-  blocks.flatMap((b) => b.raw.split('\n').map((t, i) => ({ text: t.trim(), line: b.line + i }))).filter((l) => l.text !== '');
 
 /**
  * Contract and member IDs named in type expressions, except `self`. Only types count: an ID in a
@@ -39,13 +33,14 @@ function usesIn(types: readonly TypeExpr[], self: (id: string) => boolean): Ref[
 }
 
 /** The type expressions in these lines: what follows `Type:` (anywhere) or a leading `Output:`. */
-function typesIn(lines: readonly Line[]): TypeExpr[] {
+function typesIn(lines: ReturnType<typeof directiveLines>): TypeExpr[] {
   const out: TypeExpr[] = [];
   for (const l of lines) {
-    const t = /(?:^|\s)Type:\s*(\S.*)$/.exec(l.text);
-    const o = t ? null : /^Output:\s*(\S.*)$/.exec(l.text);
-    const expr = t?.[1] ?? o?.[1];
-    if (expr) out.push({ expr: expr.trim(), line: l.line, key: t ? 'Type' : 'Output' });
+    const t = /(?:^|\s)Type:\s*(?=\S)/.exec(l.visible);
+    const prefix = t ?? /^Output:\s*(?=\S)/.exec(l.visible);
+    if (!prefix) continue;
+    const expr = l.text.slice(prefix.index + prefix[0].length).trim();
+    if (expr) out.push({ expr, line: l.line, key: t ? 'Type' : 'Output' });
   }
   return out;
 }
@@ -72,7 +67,7 @@ export function optionalStatusLine(
   return { status: status as Status, supersededBy: sup === null ? null : { id: sup, line: lineNo }, draft: draftValue(meta.find(([k]) => k === 'Draft')?.[1]) };
 }
 
-export function parseContracts(file: string, text: string, homeModule: string): { contracts: Contract[]; findings: Finding[] } {
+export function parseContracts(file: string, text: string, homeModule: string, legacy = false): { contracts: Contract[]; findings: Finding[] } {
   const findings: Finding[] = [];
   const doc = parseMarkdown(text);
   const drafts: Draft[] = [];
@@ -112,7 +107,7 @@ export function parseContracts(file: string, text: string, homeModule: string): 
     if (contractModule(id) !== homeModule) {
       findings.push(finding('L019', file, line, id, `${id} is defined in the ${homeModule} contracts file`, `move it to modules/${contractModule(id)}/contracts.md, or rename it ${homeModule}.${id.split('.')[1] ?? ''}`));
     }
-    const headLines = linesOf(d.head);
+    const headLines = directiveLines(d.head, legacy);
     const kindLine = headLines[0];
     let kind: ContractKind = 'entity';
     let status: Status = 'active';
@@ -134,7 +129,7 @@ export function parseContracts(file: string, text: string, homeModule: string): 
     }
     const decisions: Ref[] = [];
     for (const l of headLines) {
-      const m = /^Decisions:\s*(.*)$/.exec(l.text);
+      const m = l.visible.startsWith('Decisions:') ? /^Decisions:\s*(.*)$/.exec(l.text) : null;
       if (!m) continue;
       for (const adr of splitList(m[1] ?? '')) {
         if (!PATTERNS.decision.test(adr)) {
@@ -144,14 +139,14 @@ export function parseContracts(file: string, text: string, homeModule: string): 
     }
     let code: Contract['code'] = null;
     for (const l of headLines) {
-      const list = /^(Payload|Input):/.exec(l.text)?.[1];
+      const list = /^(Payload|Input):/.exec(l.visible)?.[1];
       if (list) {
         findings.push(finding('L001', file, l.line, id, `"${list}:" lists are format 1; write each member as "#### ${id}.<member>" with a Type: line`, `turn each "- name: type" item into "#### ${id}.<name>", a one-line description, and "Type: <type>"`));
       }
-      if (/\bIn code:/.test(l.text)) {
+      if (/\bIn code:/.test(l.visible)) {
         findings.push(finding('L001', file, l.line, id, '"In code:" is format 1; write it as its own line, "Code: <symbol>"', 'move the code name to a "Code: Class.method(args)" line under the summary'));
       }
-      const c = /^Code:\s*(\S.*)$/.exec(l.text);
+      const c = l.visible.startsWith('Code:') ? /^Code:\s*(\S.*)$/.exec(l.text) : null;
       if (c?.[1]) {
         const text = c[1].replace(/`/g, '').trim();
         // A signature restates the members in one stack's syntax, and drifts from them (X128).
@@ -181,7 +176,7 @@ export function parseContracts(file: string, text: string, homeModule: string): 
       const first = f.blocks[0]?.raw.split('\n')[0]?.trim() ?? '';
       const st = optionalStatusLine(file, fid, first, f.blocks[0]?.line ?? fline, findings);
       const last = f.blocks[f.blocks.length - 1];
-      const memberTypes = typesIn(linesOf(f.blocks).filter((l) => !(st && l.line === (f.blocks[0]?.line ?? -1))));
+      const memberTypes = typesIn(directiveLines(f.blocks, legacy).filter((l) => !(st && l.line === (f.blocks[0]?.line ?? -1))));
       fields.push({
         type: 'field',
         id: fid,

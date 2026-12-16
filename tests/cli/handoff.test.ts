@@ -42,6 +42,7 @@ let counter = 0;
 interface Setup {
   history?: string[];
   checkCommands?: string[];
+  generated?: { globs: string[]; command: string };
 }
 type Staged = Fx & { reportFile: string; marker: string };
 /** PROP-201 with `history` seeded, its `role` stage started, and a test run that passes. */
@@ -55,6 +56,7 @@ async function atStage(prefix: string, role: string, o: Setup = {}): Promise<Sta
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
       cfg.testCommand = `echo ran >> '${marker}' && cp '${reportFile}' "{report}"`;
       if (o.checkCommands) cfg.checkCommands = o.checkCommands;
+      if (o.generated) cfg.generated = o.generated;
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
       const file = join(dir, 'tickets/PROP-201.md');
       writeFileSync(file, readFileSync(file, 'utf8').replace(/^history: \[\]$/m, `history:\n${(o.history ?? BEFORE).join('\n')}`));
@@ -222,6 +224,16 @@ describe('PIP-008/S31 A hand-off whose code fails an implementer check is an ord
     expect(stashHolds(fx)).toEqual([['src/app.ts'], ['src/extra.ts']]);
   }, 120_000);
 
+  it('PIP-008/S31 stale generated outputs refuse a hand-off before the check commands', async () => {
+    const command = 'cp src/app.ts bundle.txt';
+    const { fx } = await refused('handoff-s31-generated', `generated files are stale: bundle.txt; run ${command}`, () => undefined, {
+      checkCommands: ['touch .git/handoff-gate-ran'],
+      generated: { globs: ['bundle.txt'], command },
+    });
+    expect(stashHolds(fx)).toEqual([['src/app.ts'], ['src/extra.ts']]);
+    expect(existsSync(join(fx.repo, '.git/handoff-gate-ran'))).toBe(false);
+  }, 120_000);
+
   it('PIP-008/S31 a SPEC-STUB line the branch added, left in src/app.ts, is refused', async () => {
     const { fx } = await refused('handoff-s31-stub', 'SPEC-STUB is still in src/app.ts; replace every stub with the real code', (f) => {
       appendFileSync(join(f.repo, 'src/app.ts'), "// SPEC-STUB PROP-201: throw new Error('not yet')\n");
@@ -294,12 +306,14 @@ describe('PIP-008/S29 The tester after a hand-off records whether the tests pass
 
   it('PIP-008/S29 every test passing but a check command exiting 1 gives passed false', async () => {
     const flag = join(scratch, 'fail-checks.flag');
-    const cmd = `if [ -f '${flag}' ]; then echo 'src/app.ts:3 type error'; exit 1; fi`;
+    const calls = join(scratch, 'handoff-command-calls');
+    const cmd = `if [ -f '${flag}' ]; then echo checked >> '${calls}'; echo 'src/app.ts:3 type error'; exit 1; fi`;
     const fx = await atTester('handoff-s29-command', { checkCommands: [cmd] });
     writeFileSync(flag, 'now');
     const out = await advance(fx);
     expect(out.stdout.split('\n').slice(0, 2)).toEqual([`PROP-201 tester: Fixed the PRV-001/S3 test`, 'next: implementer']);
     expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: false });
+    expect(readFileSync(calls, 'utf8')).toBe('checked\n');
   }, 180_000);
 
   it('PIP-008/S29 every test passing but a SPEC-STUB line the branch added still in src/app.ts gives passed false', async () => {
@@ -322,7 +336,7 @@ describe('PIP-008/S29 The tester after a hand-off records whether the tests pass
   }, 120_000);
 });
 
-describe("PIP-008/S30 The implementer's and tester's prompts say how to hand off a test fix", () => {
+describe('Hand-off role prompts', () => {
   type Entry = { role: string; worktree: string; task: string };
 
   /** A chat-mini copy whose implementer and tester prompts are this version's templates, with PROP-201 at `history`. */
@@ -349,30 +363,29 @@ describe("PIP-008/S30 The implementer's and tester's prompts say how to hand off
   const prose = (entry: Entry) => (entry.task.split('\n## Working folder\n')[0] ?? '').split('```report')[0] ?? '';
   const form = (entry: Entry) => (/```report\n([\s\S]*?)\n```/.exec(entry.task)?.[1] ?? '').split('\n');
 
-  it("PIP-008/S30 the implementer's prompt asks for blockers marked tests: true, and says when the hand-off is refused", async () => {
-    const entry = await task('handoff-s30-implementer', BEFORE);
-    expect(entry.role).toBe('implementer');
-    expect(entry.task).toContain('You are the implementer.');
-    const text = prose(entry);
-    // When its code is done and only a test is wrong, it reports blocked with each blocker marked tests: true, citing the scenario.
-    expect(text).toMatch(/only a test is wrong/i);
-    expect(text).toContain('tests: true');
-    expect(text).toMatch(/cit\w* the scenario whose test is wrong/i);
-    // The hand-off is refused when its changes touch a test or spec file, fail a check command or leave a SPEC-STUB.
-    const refusal = text.split('\n').filter((l) => /refused/i.test(l));
-    expect(refusal.some((l) => /test/i.test(l) && /spec file/i.test(l) && /check command/i.test(l) && /SPEC-STUB/.test(l)), refusal.join('\n')).toBe(true);
-    // Its report block form's blockers line shows the mark.
-    expect(form(entry).find((l) => l.startsWith('blockers:'))).toContain('tests: true');
-  }, 120_000);
+  it("PIP-008/S30 The implementer's and tester's prompts say how to hand off a test fix", async () => {
+    const implementer = await task('handoff-s30-implementer', BEFORE);
+    expect(implementer.role).toBe('implementer');
+    expect(implementer.task).toContain('You are the implementer.');
+    const instructions = prose(implementer).split('\n');
+    const handoff = instructions.find((line) => /only a test is wrong/i.test(line)) ?? '';
+    expect(handoff).toMatch(/code is done/i);
+    expect(handoff).toMatch(/report\s+`?(?:result: )?blocked/i);
+    expect(handoff).toMatch(/each[^.]*blocker[^.]*tests: true/i);
+    expect(handoff).toMatch(/cit\w* the scenario whose test is wrong/i);
+    const refusal = instructions.filter((line) => /hand-off[^.]*refused|refuse[^.]*hand-off/i.test(line)).join('\n');
+    expect(refusal).toMatch(/touch[^.]*test (?:or|and) spec files?/i);
+    expect(refusal).toMatch(/fail[^.]*check command/i);
+    expect(refusal).toMatch(/leave[^.]*SPEC-STUB/);
+    expect(form(implementer).find((line) => line.startsWith('blockers:'))).toContain('tests: true');
 
-  it("PIP-008/S30 the tester's prompt says the implementer's code is committed and its blockers are in the brief", async () => {
-    const entry = await task('handoff-s30-tester', BEFORE.slice(0, 2));
-    expect(entry.role).toBe('tester');
-    expect(entry.task).toContain('You are the tester.');
-    const text = prose(entry);
-    expect(text).toContain("Implementer's test blockers");
-    expect(text).toMatch(/committed/);
-    expect(text).toMatch(/fix only the tests/i);
-    expect(text).toMatch(/(?:run|running) them against/i);
+    const tester = await task('handoff-s30-tester', [...BEFORE, handoffLine]);
+    expect(tester.role).toBe('tester');
+    expect(tester.task).toContain('You are the tester.');
+    const text = prose(tester);
+    expect(text).toContain("## Implementer's test blockers");
+    expect(text).toMatch(/(?:code|work)[^.\n]*committed[^.\n]*branch/i);
+    expect(text).toMatch(/fix only[^.\n]*\b(?:cit\w*|nam\w*)\b[^.\n]*\b(?:disagree\w*|contradict\w*)\b[^.\n]*\bspec\b/i);
+    expect(text).toMatch(/\brun\w*\b[^.\n]*against (?:that|the committed|the implementer's) code/i);
   }, 120_000);
 });

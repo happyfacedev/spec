@@ -1,0 +1,731 @@
+// Concurrent tickets: start lock, racing `spec next`, merge lock, worktree lock, overlap order, crashes.
+//
+// Written from the rules text only (BLIND: before reading src/ or any fix commit). Sources:
+//   workspace WSP-001/002/004/006/007/010/011 and contracts, cli CLI-007/CLI-009, tickets TKT-011/012/013,
+//   pipeline PIP-002 (R2, R7), PIP-025/R2, PIP-027, PIP-031.
+//
+// One `step` is one atomic action of one process (or of the environment). A command is a process with a
+// program counter; a durable write is its own pc, so a crash can land between any two of them.
+// Violations that are transient (a wrong report, a bad write) are recorded in `viol` when they happen;
+// state properties are `val inv_*`. Witnesses are `val w_*`: each must be VIOLATED by the simulator.
+module concurrency {
+  // ---------------- variants (the benchmark of models/FINDINGS.md): every constant is the blind model's value in `blind` ----------------
+  const INFLIGHT_DONE: bool    // TKT-011/R8 read widely: a done, unmerged ticket is "in flight" and holds a conflicting start in the plan
+  const MERGE_EXEMPT: bool     // BUG-005 fix: a done younger ticket may merge ahead of an older open ticket whose next stage it holds
+  const HOOK: bool             // a start request (Claude Code hook) that waits for the busy per-ticket lock instead of refusing
+  const PRE_RELOAD: bool       // PROP-136 round 15 finding 2: after that wait, answer "running" without reading the ticket again
+  const SWITCH_BACK: str       // refused direct start: "none" (the rules say nothing) | "always" (BUG-009, before 9c3ab4b5) | "guarded" (after it)
+  const SETUP_PENDING: bool    // C3 fix, WSP-001/R7: an add writes spec/setup/<ID>.pending before git makes the worktree and clears it with the outcome
+  const REMOVE_GUARD: bool     // C4 fix, WSP-002/R4: remove refuses (under the start lock) while the ticket's stage runs
+  const BUSY_REPORT: bool      // C2 fix, PROP-210, CLI-009/S22: a start lock held by remove or close is reported "busy", not "running"
+  const BUSY_ADVANCE: bool     // C9 fix, PROP-212, CLI-009/S22: a start lock held by an advance, once it has recorded the stage (the ticket is no longer in progress), is "busy" too
+  // ---------------- bounds and the abstract pipeline ----------------
+  pure val TICKETS = Set(1, 2, 3)
+  pure val PROCS = Set(1, 2, 3)
+  pure val K = 3                                   // stages a ticket runs: spec-writer (W), spec-review (R), implementer (W)
+  pure val WRITES = [true, false, true]            // PIP-002/R2: spec-writer, tester, implementer may change files; the reviews do not
+  pure val IMPL = 2                                // WSP-010/R2: a refused merge reopens the implementer
+  pure val MAXTIP = 2                              // base branch advances, bounded
+
+  type Tk = {
+    status: str,      // "open" | "in_progress" | "blocked" | "done" | "absorbed"
+    next: int,        // next stage, or the running stage while in_progress
+    rec: int,         // stages recorded on the branch (TKT-011/R8: "in flight" while unmerged)
+    ord: int,         // order of the first stage start, 0 = none (PIP-002/R2)
+    startRec: bool,   // spec/stages/<ID>.json exists (PIP-025/R2)
+    merged: bool,
+    mseq: int,        // order in which merges landed
+    reopened: bool,   // WSP-010 reopened it at least once
+    wt: str,          // "none" | "made" (dir exists, no marker) | "pending" (dir and .pending marker, WSP-001/R7) | "ready" | "failed" (.failed exists), WSP-001/R5
+    dirty: bool,      // uncommitted work in the worktree
+    sy: int,          // base tip merged into the ticket branch (PIP-002/R6 sync)
+    cand: bool,       // leftover merge candidate ref+worktree (WSP-011/R1)
+    ag: str,          // "none" | "alive" | "dead" | "fin_done" | "fin_blocked": the stage's subagent
+  }
+
+  type Own = { p: int, inc: int }                  // lock owner: process slot and incarnation; p == 0 is free
+  type Pr = { kind: str, t: int, pc: int, alive: bool, inc: int, mode: str, pre: int, prev: int, tries: int, snap: int }
+  type S = {
+    tk: int -> Tk, pr: int -> Pr,
+    lkStart: int -> Own,   // spec/start/<ID>.lock (PIP-002/R7)
+    lkRepo: Own,           // spec/start.lock (PIP-002/R7)
+    lkMerge: Own,          // spec/merge.lock (WSP-006/R7)
+    lkWt: int -> Own,      // spec/worktree-<ID>.lock (WSP-001/R6)
+    conf: Set[Set[int]],   // which tickets have overlapping footprints (PIP-031, TKT-011/R9)
+    baseTip: int, mainBr: int,   // mainBr: branch checked out in the main tree: 0 base, t ticket, 9 other
+    clock: int, mclock: int,
+    viol: Set[str], seen: Set[(str, int)],
+  }
+  type R = { en: bool, s2: S }
+
+  pure val FREE: Own = { p: 0, inc: 0 }
+  pure val TK0: Tk = { status: "open", next: 0, rec: 0, ord: 0, startRec: false, merged: false, mseq: 0, reopened: false,
+                       wt: "none", dirty: false, sy: 0, cand: false, ag: "none" }
+  // What an add (or a start) leaves once git has made the worktree and the setup outcome is not recorded yet: with the pending marker (WSP-001/R7)
+  // the marker is durable before the directory, so the two are one step here (a kill between them leaves a marker and no directory, which is ignored).
+  pure val MADE: str = if (SETUP_PENDING) "pending" else "made"
+  pure def setupRuns(w: str): bool = w == "failed" or w == "pending"                    // WSP-001/R5, R7: setup runs again
+  pure val PR0: Pr = { kind: "idle", t: 0, pc: 0, alive: true, inc: 1, mode: "", pre: 0, prev: 0, tries: 0, snap: 0 }
+
+  // ---------------- small state helpers ----------------
+  pure def no(s: S): R = { en: false, s2: s }
+  pure def yes(s: S): R = { en: true, s2: s }
+  pure def note(s: S, e: str, n: int): S = { ...s, seen: s.seen.union(Set((e, n))) }
+  pure def bad(s: S, v: str): S = { ...s, viol: s.viol.union(Set(v)) }
+  pure def setTk(s: S, t: int, f: Tk => Tk): S = { ...s, tk: s.tk.setBy(t, f) }
+  pure def setPr(s: S, p: int, f: Pr => Pr): S = { ...s, pr: s.pr.setBy(p, f) }
+  pure def goto(s: S, p: int, n: int): S = setPr(s, p, x => { ...x, pc: n })
+  pure def finish(s: S, p: int): S = setPr(s, p, x => { ...x, kind: "idle", pc: 0, t: 0, mode: "" })
+  pure def me(s: S, p: int): Own = { p: p, inc: s.pr.get(p).inc }
+  pure def mine(s: S, o: Own, p: int): bool = o.p == p and o.inc == s.pr.get(p).inc
+  // A lock is open when free, or when its owner process has ended: dead-owner takeover (PIP-002/R7).
+  pure def lockOpen(s: S, o: Own): bool = o.p == 0 or not(s.pr.get(o.p).alive and s.pr.get(o.p).inc == o.inc)
+  pure def deadOwned(s: S, o: Own): bool = o.p != 0 and not(s.pr.get(o.p).alive and s.pr.get(o.p).inc == o.inc)
+
+  pure def acqStart(s: S, p: int, t: int): S = {
+    val s1 = if (s.lkStart.get(t).p != 0) note(s, "takeover:start", t) else s
+    { ...s1, lkStart: s1.lkStart.set(t, me(s, p)) }
+  }
+  pure def acqRepo(s: S, p: int): S = {
+    val s1 = if (s.lkRepo.p != 0) note(s, "takeover:repo", 0) else s
+    { ...s1, lkRepo: me(s, p) }
+  }
+  pure def acqMerge(s: S, p: int): S = {
+    val s1 = if (s.lkMerge.p != 0) note(s, "takeover:merge", 0) else s
+    { ...s1, lkMerge: me(s, p) }
+  }
+  pure def acqWt(s: S, p: int, t: int): S = {
+    val s1 = if (s.lkWt.get(t).p != 0) note(s, "takeover:wt", t) else s
+    { ...s1, lkWt: s1.lkWt.set(t, me(s, p)) }
+  }
+  pure def relStart(s: S, p: int, t: int): S = if (mine(s, s.lkStart.get(t), p)) { ...s, lkStart: s.lkStart.set(t, FREE) } else s
+  pure def relRepo(s: S, p: int): S = if (mine(s, s.lkRepo, p)) { ...s, lkRepo: FREE } else s
+  pure def relMerge(s: S, p: int): S = if (mine(s, s.lkMerge, p)) { ...s, lkMerge: FREE } else s
+  pure def relWt(s: S, p: int, t: int): S = if (mine(s, s.lkWt.get(t), p)) { ...s, lkWt: s.lkWt.set(t, FREE) } else s
+
+  // ---------------- footprints, order, admission (PIP-002/R2, PIP-027/R1, TKT-011/R5, R8) ----------------
+  pure def conflicts(s: S, a: int, b: int): bool = a != b and s.conf.contains(Set(a, b))
+  pure def running(s: S, t: int): bool = s.tk.get(t).status == "in_progress"
+  pure def writes(s: S, t: int): bool = s.tk.get(t).next < K and WRITES[s.tk.get(t).next]
+  // Evidence of a running first stage's start is the start record (PIP-025/R2) or its recorded time (PIP-002/R2).
+  pure def unavailable(s: S, u: int): bool = running(s, u) and s.tk.get(u).rec == 0 and not(s.tk.get(u).startRec)
+  // PIP-002/R2: order by first stage start; a ticket starting its first stage comes after every started ticket.
+  pure def older(s: S, u: int, t: int): bool = s.tk.get(u).ord > 0 and (s.tk.get(t).ord == 0 or s.tk.get(u).ord < s.tk.get(t).ord)
+  pure def blocksStart(s: S, u: int, t: int): bool = running(s, u) and (writes(s, u) or older(s, u, t))
+  // PIP-002/R2: a read-only stage skips the overlap check; a file-changing one waits.
+  pure def admitted(s: S, t: int): bool =
+    not(writes(s, t)) or TICKETS.forall(u => not(conflicts(s, t, u)) or (not(blocksStart(s, u, t)) and not(unavailable(s, u))))
+  // PIP-027/R1: merge is refused while an earlier-started conflicting ticket has an unmerged branch.
+  pure def mergeHolders(s: S, t: int): Set[int] =
+    TICKETS.filter(u => conflicts(s, t, u) and s.tk.get(u).status != "absorbed" and not(s.tk.get(u).merged)
+                        and (older(s, u, t) or unavailable(s, u))
+                        and not(MERGE_EXEMPT and s.tk.get(u).status == "open" and writes(s, u)))
+
+  // TKT-011/R8: in flight while the branch holds a recorded stage not merged, whatever the status.
+  pure def inFlight(s: S, u: int): bool = s.tk.get(u).rec > 0 and not(s.tk.get(u).merged) and s.tk.get(u).status != "absorbed"
+                                          and (INFLIGHT_DONE or s.tk.get(u).status != "done")
+  // TKT-011/R5: priority order: running, dependencies, in flight, then the order asked (by ID with no argument).
+  pure def ahead(s: S, u: int, t: int): bool = inFlight(s, u) and (not(inFlight(s, t)) or u < t)
+  // Who the plan puts ahead of t's file-changing next stage (so `spec next` with no ID does not start it).
+  pure def planHolders(s: S, t: int): Set[int] =
+    if (not(writes(s, t))) Set()                        // TKT-011/R5: a read-only next stage ignores overlap waits
+    else TICKETS.filter(u => conflicts(s, t, u) and s.tk.get(u).status != "absorbed" and
+           (if (running(s, u)) blocksStart(s, u, t) else ahead(s, u, t)))
+  pure def planNow(s: S, t: int): bool = s.tk.get(t).status == "open" and s.tk.get(t).next < K and planHolders(s, t).size() == 0
+  // The start admission (`spec next <ID>`): only running tickets hold a start.
+  pure def startHolders(s: S, t: int): Set[int] =
+    if (not(writes(s, t))) Set() else TICKETS.filter(u => conflicts(s, t, u) and blocksStart(s, u, t))
+
+  // ---------------- start: `spec next` / `spec ticket start` (PIP-002/R7, CLI-007, CLI-009) ----------------
+  // pc: 1 per-ticket lock   2 re-read   3 wt lock   4 make worktree   5 setup   6 release wt   7 sync
+  //     8 repo lock   9 admit + mark running   10 start record   11 release repo lock   12 delegate   13 switch main tree (direct)
+  pure def reportRunning(s: S, p: int, t: int): S = {
+    val h = s.pr.get(s.lkStart.get(t).p)
+    val starting = h.kind == "nx" or h.kind == "rst"           // the holder is a start: "concurrently starting" (CLI-009/R1)
+    val removing = h.kind == "rm" or h.kind == "cls"           // the holder is a remove or a close (WSP-002/R2, TKT-012/R13)
+    val recording = h.kind == "adv" and s.tk.get(t).status != "in_progress"   // the holder is an advance that has written the stage (CLI-009/S22, PROP-212)
+    if (BUSY_REPORT and removing) note(s, if (s.tk.get(t).status == "done") "rep:done" else "rep:busy", t)   // CLI-009/S22: busy (a done ticket keeps its done answer); no wait, no state change
+    else if (BUSY_ADVANCE and recording) note(s, if (s.tk.get(t).status == "done") "rep:done" else "rep:busyAdvance", t)   // CLI-009/S22: the same for an advance that has recorded its stage
+    else {
+      val s0 = if (removing) bad(s, "runningForRemoveClose") else s
+      val s1 = if (not(starting or running(s, t))) bad(s0, "runningNotTruthful") else s0
+      val s2 = if (not(running(s, t))) note(s1, "running-before-mark", t) else s1
+      note(s2, "rep:running", t)
+    }
+  }
+  pure def refuseStart(s: S, p: int, t: int): S = finish(relStart(s, p, t), p)
+  // BUG-009: what a refused direct start does with the main tree. The rules say nothing; the code switched back, first always, then only while
+  // the tree is still on the ticket's branch. Switching back off a branch the start did not put there clobbers whoever moved the tree.
+  pure def switchBackP(s: S, p: int, t: int): S = {
+    val x = s.pr.get(p)
+    if (x.mode != "direct" or SWITCH_BACK == "none" or x.prev == t) s
+    else if (SWITCH_BACK == "guarded" and s.mainBr != t) s
+    else {
+      val s1 = if (s.mainBr != t) bad(s, "clobberedCheckout") else s
+      { ...s1, mainBr: x.prev }
+    }
+  }
+  pure def refuseDirect(s: S, p: int, t: int): S = refuseStart(switchBackP(s, p, t), p, t)
+
+  pure def nxP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "nx") no(s)
+    else if (x.pc == 1) {
+      // a busy per-ticket lock is refused at once and reported as "running" (PIP-002/R7, CLI-009/S6)
+      if (lockOpen(s, s.lkStart.get(t))) {
+        // a hook request that waited: PROP-136 round 15 finding 2 answered "running" here without reading the ticket again
+        if (x.mode == "hook" and x.prev == 1 and PRE_RELOAD) {
+          val s1 = if (not(running(s, t))) bad(s, "runningNotTruthful") else s
+          yes(finish(note(s1, "rep:running-after-wait", t), p))
+        } else yes(goto(acqStart(s, p, t), p, 2))
+      }
+      else if (x.mode == "hook") { if (x.prev == 1) no(s) else yes(setPr(s, p, y => { ...y, prev: 1 })) }   // wait for the lock
+      else yes(finish(reportRunning(s, p, t), p))
+    }
+    else if (x.pc == 2) {
+      // read the ticket again once the lock is held (PIP-002/S26)
+      if (tt.status == "in_progress") yes(refuseStart(note(s, "rep:running-reread", t), p, t))
+      else if (tt.status != "open" or tt.next >= K) yes(refuseStart(s, p, t))
+      // PIP-002/R7: refuse if the stage started since the first read (a whole stage may have run and been recorded meanwhile)
+      else if (tt.rec != x.snap) yes(refuseStart(note(s, "rep:stale", t), p, t))
+      else yes(goto(s, p, if (x.mode == "direct") 13 else 3))
+    }
+    else if (x.pc == 3) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 4)) else no(s) }
+    else if (x.pc == 4) {
+      if (tt.wt == "none") yes(goto(setTk(s, t, y => { ...y, wt: MADE }), p, 5))       // durable write: worktree made
+      else if (setupRuns(tt.wt)) yes(goto(if (tt.wt == "pending") note(s, "setup:rerun-pending", t) else s, p, 5))   // WSP-001/R5, R7: setup runs again
+      else yes(goto(s, p, 6))                                                           // "already at": no setup (WSP-001/R2)
+    }
+    else if (x.pc == 5) {
+      if (c1) yes(goto(setTk(s, t, y => { ...y, wt: "ready" }), p, 6))
+      else yes(refuseStart(relWt(setTk(s, t, y => { ...y, wt: "failed" }), p, t), p, t))   // WorktreeSetupFailed
+    }
+    else if (x.pc == 6) yes(goto(relWt(s, p, t), p, 7))
+    else if (x.pc == 13) {
+      // spec ticket start in the main tree: switch to the ticket's branch (PIP-002/S4, R2, R3)
+      if (tt.wt != "none" or (TICKETS.contains(s.mainBr) and s.mainBr != t and running(s, s.mainBr))) yes(refuseStart(s, p, t))
+      else if (c2) yes(refuseStart(s, p, t))                                            // uncommitted work: PIP-002/R3
+      else yes(goto(setPr({ ...s, mainBr: t }, p, y => { ...y, prev: s.mainBr }), p, 7))
+    }
+    else if (x.pc == 7) {
+      val need = tt.sy < s.baseTip
+      val s1 = setPr(s, p, y => { ...y, pre: tt.sy })
+      if (need and c2) yes(refuseDirect(note(s1, "rep:sync-conflict", t), p, t))        // PIP-002/R6: refused, nothing changed
+      else if (need) yes(goto(setTk(s1, t, y => { ...y, sy: s.baseTip }), p, 8))      // durable write: sync commit
+      else yes(goto(s1, p, 8))
+    }
+    else if (x.pc == 8) { if (lockOpen(s, s.lkRepo)) yes(goto(acqRepo(s, p), p, 9)) else no(s) }
+    else if (x.pc == 9) {
+      val branchOk = x.mode != "direct" or s.mainBr == t                                // PIP-002/R7: still checked out here
+      if (branchOk and admitted(s, t)) {
+        val sB = if (tt.rec != x.snap) bad(s, "startedStaleStage") else s
+        val o = if (tt.ord == 0) s.clock else tt.ord
+        val s1 = setTk(sB, t, y => { ...y, status: "in_progress", ord: o, startRec: false })   // durable write: running mark
+        yes(goto({ ...s1, clock: if (tt.ord == 0) s.clock + 1 else s.clock }, p, 10))
+      } else {
+        // refused at admission: undo the sync only while the branch is still checked out (PIP-002/R6)
+        val canUndo = x.mode != "direct" or s.mainBr == t
+        val s1 = if (canUndo) setTk(s, t, y => { ...y, sy: x.pre }) else note(s, "undo-skipped", t)
+        val s2 = note(s1, "rep:overlap", t)
+        yes(refuseDirect(relRepo(s2, p), p, t))
+      }
+    }
+    else if (x.pc == 10) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 11))   // durable write: start record
+    else if (x.pc == 11) yes(goto(relRepo(s, p), p, 12))
+    else if (x.pc == 12) {
+      val s1 = if (tt.ag == "alive") bad(s, "twoAgentsOnTicket") else s
+      val s2 = setTk(s1, t, y => { ...y, ag: "alive", dirty: false })
+      yes(finish(relStart(note(s2, "rep:delegate", t), p, t), p))
+    }
+    else no(s)
+  }
+
+  // ---------------- advance: record a stage (PIP-008, TKT-013/R6: takes the start lock) ----------------
+  // pc: 1 lock  2 record  3 release
+  pure def advP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "adv") no(s)
+    else if (x.pc == 1) { if (lockOpen(s, s.lkStart.get(t))) yes(goto(acqStart(s, p, t), p, 2)) else no(s) }
+    else if (x.pc == 2) {
+      if (tt.status == "absorbed" or (tt.ag != "fin_done" and tt.ag != "fin_blocked")) yes(refuseStart(s, p, t))
+      else if (tt.ag == "fin_done") {
+        val done = tt.next + 1 >= K
+        yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, next: y.next + 1, status: if (done) "done" else "open",
+                                          ag: "none", dirty: false }), p, 3))            // durable write: the stage's commit
+      } else yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, status: "blocked", ag: "none", dirty: false }), p, 3))
+    }
+    else if (x.pc == 3) yes(finish(relStart(s, p, t), p))
+    else no(s)
+  }
+
+  // ---------------- restart: `spec next <ID> --restart` (CLI-007/R10, R12) ----------------
+  // pc: 1 lock  2 rewrite start record  3 delegate again
+  pure def rstP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "rst") no(s)
+    else if (x.pc == 1) {
+      if (lockOpen(s, s.lkStart.get(t))) yes(goto(acqStart(s, p, t), p, 2))
+      else yes(finish(reportRunning(s, p, t), p))
+    }
+    else if (x.pc == 2) {
+      if (tt.status == "in_progress" and (tt.ag == "dead" or tt.ag == "none")) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 3))
+      else yes(refuseStart(s, p, t))
+    }
+    else if (x.pc == 3) {
+      // A restart finds the stage's checkout like any start (WSP-001): a ticket started in the main tree whose branch a person has since left
+      // has none, and the restart makes its worktree (abstracted to one step: the add's own crash windows are in addP).
+      val s1 = setTk(s, t, y => { ...y, ag: "alive", wt: if (y.wt == "none" and s.mainBr != t) "ready" else y.wt })
+      yes(finish(relStart(note(s1, "rep:restart", t), p, t), p))
+    }
+    else no(s)
+  }
+
+  // ---------------- merge (WSP-006, WSP-007, WSP-010, WSP-011) ----------------
+  // pc: 1 merge lock  2 preflight  3 candidate  4 gate  5 publish  6 drop candidate  7 wt lock  8 remove tree
+  //     9 release wt  10 release merge lock  11 failed gate: drop candidate  12 reopen
+  pure def refuseMerge(s: S, p: int): S = finish(relMerge(s, p), p)
+  pure def mrgP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "mrg") no(s)
+    else if (x.pc == 1) { if (lockOpen(s, s.lkMerge)) yes(goto(acqMerge(s, p), p, 2)) else no(s) }
+    else if (x.pc == 2) {
+      // every merge holding the lock removes the leftovers of dead merges (WSP-011/R1)
+      val s0 = { ...s, tk: s.tk.keys().mapBy(u => { ...s.tk.get(u), cand: false }) }
+      if (tt.merged) yes(goto(setPr(note(s0, "merge:already", t), p, y => { ...y, mode: "already" }), p, 7))   // WSP-007/R1
+      else if (tt.status != "done") yes(refuseMerge(s0, p))
+      else if (s.mainBr != 0) yes(refuseMerge(note(s0, "merge:not-on-base", t), p))
+      else if (mergeHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-order", t), p))   // PIP-027/R1
+      else yes(goto(setPr(s0, p, y => { ...y, snap: s.baseTip, tries: 0 }), p, 3))
+    }
+    else if (x.pc == 3) yes(goto(setTk(s, t, y => { ...y, cand: true }), p, 4))               // durable: temp ref and worktree
+    else if (x.pc == 4) yes(goto(note(s, "merge:gate", t), p, if (c1) 5 else 11))
+    else if (x.pc == 5) {
+      if (s.mainBr != 0) yes(refuseMerge(setTk(s, t, y => { ...y, cand: false }), p))         // WSP-011/R3: NotOnBaseBranch
+      else if (x.snap != s.baseTip) {
+        if (x.tries == 0) yes(goto(setPr(setTk(s, t, y => { ...y, cand: false }), p, y => { ...y, tries: 1, snap: s.baseTip }), p, 3))
+        else yes(refuseMerge(setTk(s, t, y => { ...y, cand: false }), p))                     // MergeBaseMoved
+      } else {
+        val s1 = setTk(s, t, y => { ...y, merged: true, mseq: s.mclock })                      // durable: the base moves
+        val s2 = { ...s1, mclock: s.mclock + 1, baseTip: if (s.baseTip < MAXTIP) s.baseTip + 1 else s.baseTip }
+        yes(goto(if (tt.reopened) note(s2, "merge:landed-after-reopen", t) else note(s2, "merge:landed", t), p, 6))
+      }
+    }
+    else if (x.pc == 6) yes(goto(setTk(s, t, y => { ...y, cand: false }), p, 7))
+    else if (x.pc == 7) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 8)) else no(s) }   // WSP-006/R8
+    else if (x.pc == 8) {
+      val keep = tt.wt == "none" or tt.dirty or c2                                              // git keeps a tree with changes
+      yes(goto(if (keep) s else setTk(s, t, y => { ...y, wt: "none" }), p, 9))
+    }
+    else if (x.pc == 9) yes(goto(relWt(s, p, t), p, 10))
+    else if (x.pc == 10) yes(finish(relMerge(s, p), p))
+    else if (x.pc == 11) yes(goto(setTk(s, t, y => { ...y, cand: false }), p, 12))
+    else if (x.pc == 12) {
+      // WSP-010/R2, R6: reopen only if the live ticket still matches the tested snapshot
+      if (tt.status == "done" and not(tt.merged))
+        yes(goto(note(setTk(s, t, y => { ...y, status: "open", next: IMPL, rec: y.rec + 1, reopened: true, ag: "none" }), "merge:reopened", t), p, 10))
+      else yes(goto(s, p, 10))
+    }
+    else no(s)
+  }
+
+  // ---------------- worktree add / remove (WSP-001, WSP-002) ----------------
+  // add pc: 1 lock  2 make  3 setup  4 release
+  pure def addP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "add") no(s)
+    else if (x.pc == 1) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 2)) else no(s) }
+    else if (x.pc == 2) {
+      if (tt.wt == "none") yes(goto(setTk(s, t, y => { ...y, wt: MADE }), p, 3))                 // durable: worktree made
+      else if (setupRuns(tt.wt)) yes(goto(if (tt.wt == "pending") note(s, "setup:rerun-pending", t) else s, p, 3))   // WSP-001/R5, R7: setup runs again
+      else yes(goto(s, p, 4))                                                                     // "already at" (WSP-001/S6)
+    }
+    else if (x.pc == 3) yes(goto(setTk(s, t, y => { ...y, wt: if (c1) "ready" else "failed" }), p, 4))   // marker written
+    else if (x.pc == 4) yes(finish(relWt(s, p, t), p))
+    else no(s)
+  }
+  // remove pc: 1 start lock  2 wt lock  3 remove  4 release wt  5 release start
+  pure def rmP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "rm") no(s)
+    else if (x.pc == 1) { if (lockOpen(s, s.lkStart.get(t))) yes(goto(acqStart(s, p, t), p, 2)) else no(s) }
+    else if (x.pc == 2) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 3)) else no(s) }
+    else if (x.pc == 3) {
+      // WSP-002/R4: the ticket is read under the start lock this remove holds; a running stage keeps its tree
+      if (REMOVE_GUARD and running(s, t)) yes(goto(note(s, "rm:refused-running", t), p, 4))
+      else {
+        val keep = tt.wt == "none" or tt.dirty or c2          // WSP-002/R1: a tree with uncommitted changes is not removed
+        yes(goto(if (keep) s else setTk(s, t, y => { ...y, wt: "none" }), p, 4))
+      }
+    }
+    else if (x.pc == 4) yes(goto(relWt(s, p, t), p, 5))
+    else if (x.pc == 5) yes(finish(relStart(s, p, t), p))
+    else no(s)
+  }
+
+  // ---------------- close (TKT-012/R13, TKT-013/R6): start lock, then merge lock, neither waited for ----------------
+  // pc: 1 start lock  2 merge lock  3 commit absorbed  4 release merge  5 release start
+  pure def clsP(s: S, p: int, c1: bool, c2: bool): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive) or x.kind != "cls") no(s)
+    else if (x.pc == 1) {
+      if (lockOpen(s, s.lkStart.get(t))) yes(goto(acqStart(s, p, t), p, 2)) else yes(finish(note(s, "close:busy", t), p))
+    }
+    else if (x.pc == 2) {
+      if (lockOpen(s, s.lkMerge)) yes(goto(acqMerge(s, p), p, 3)) else yes(refuseStart(note(s, "close:merge-busy", t), p, t))
+    }
+    else if (x.pc == 3) {
+      if (tt.status == "done" or tt.status == "absorbed" or tt.merged) yes(goto(s, p, 4))
+      else yes(goto(setTk(s, t, y => { ...y, status: "absorbed", ag: if (y.ag == "alive") "dead" else y.ag }), p, 4))   // durable
+    }
+    else if (x.pc == 4) yes(goto(relMerge(s, p), p, 5))
+    else if (x.pc == 5) yes(finish(relStart(s, p, t), p))
+    else no(s)
+  }
+
+  pure def runProc(s: S, p: int, c1: bool, c2: bool): R = {
+    val k = s.pr.get(p).kind
+    if (k == "nx") nxP(s, p, c1, c2)
+    else if (k == "adv") advP(s, p, c1, c2)
+    else if (k == "mrg") mrgP(s, p, c1, c2)
+    else if (k == "add") addP(s, p, c1, c2)
+    else if (k == "rm") rmP(s, p, c1, c2)
+    else if (k == "cls") clsP(s, p, c1, c2)
+    else if (k == "rst") rstP(s, p, c1, c2)
+    else no(s)
+  }
+
+  // A wait that ends by timeout: a start gives up on the repo lock after 60 s (PIP-002/R7), add and remove after 15 minutes
+  // (WSP-001/R6, WSP-002/R2), a merge after 30 minutes for the merge lock and 15 for a ticket's lock (WSP-011/R4, WSP-006/R8).
+  pure def giveUpP(s: S, p: int): R = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val tt = s.tk.get(t)
+    if (not(x.alive)) no(s)
+    else if (x.kind == "nx" and x.pc == 3 and not(lockOpen(s, s.lkWt.get(t)))) yes(refuseStart(note(s, "timeout:wt", t), p, t))
+    else if (x.kind == "nx" and x.pc == 8 and not(lockOpen(s, s.lkRepo))) {
+      val canUndo = x.mode != "direct" or s.mainBr == t                                           // PIP-002/R6 undo
+      val s1 = if (canUndo) setTk(s, t, y => { ...y, sy: x.pre }) else note(s, "undo-skipped", t)
+      yes(refuseDirect(note(s1, "rep:running-timeout", t), p, t))
+    }
+    else if (x.kind == "mrg" and x.pc == 1 and not(lockOpen(s, s.lkMerge))) yes(finish(note(s, "timeout:merge", t), p))
+    else if (x.kind == "mrg" and x.pc == 7 and not(lockOpen(s, s.lkWt.get(t)))) yes(goto(note(s, "timeout:merge-wt", t), p, 10))
+    else if (x.kind == "add" and x.pc == 1 and not(lockOpen(s, s.lkWt.get(t)))) yes(finish(note(s, "timeout:add", t), p))
+    else if (x.kind == "rm" and x.pc == 1 and not(lockOpen(s, s.lkStart.get(t)))) yes(finish(note(s, "timeout:rm", t), p))
+    else if (x.kind == "rm" and x.pc == 2 and not(lockOpen(s, s.lkWt.get(t)))) yes(refuseStart(note(s, "timeout:rm-wt", t), p, t))
+    else no(s)
+  }
+
+  // ---------------- initial state and the environment ----------------
+  pure val CONFS: Set[Set[Set[int]]] = Set(
+    Set(Set(1, 2)), Set(Set(1, 2), Set(2, 3)), Set(Set(1, 2), Set(1, 3), Set(2, 3)), Set(Set(1, 3), Set(2, 3)), Set())
+
+  var st: S
+
+  action init = {
+    nondet cf = CONFS.oneOf()
+    st' = { tk: TICKETS.mapBy(t => TK0), pr: PROCS.mapBy(p => PR0),
+            lkStart: TICKETS.mapBy(t => FREE), lkRepo: FREE, lkMerge: FREE, lkWt: TICKETS.mapBy(t => FREE),
+            conf: cf, baseTip: 0, mainBr: 0, clock: 1, mclock: 1, viol: Set(), seen: Set() }
+  }
+
+  // The session or a person starts a command in a free process slot.
+  pure def spawn(s: S, p: int, kind: str, t: int, mode: str): S =
+    setPr(note(s, kind, t), p, x => { ...x, kind: kind, t: t, pc: 1, mode: mode, tries: 0, snap: s.tk.get(t).rec, pre: 0, prev: 0 })
+
+  pure def idle(s: S, p: int): bool = s.pr.get(p).alive and s.pr.get(p).kind == "idle"
+
+  action spawnNext = {
+    nondet p = PROCS.filter(q => idle(st, q)).oneOf()
+    nondet t = TICKETS.filter(u => st.tk.get(u).status == "open" and st.tk.get(u).next < K).oneOf()
+    nondet mode = (if (HOOK) Set("wave", "id", "direct", "hook") else Set("wave", "id", "direct")).oneOf()
+    all {
+      mode == "wave" implies planNow(st, t),
+      mode == "direct" implies (st.tk.get(t).wt == "none"),
+      st' = spawn(st, p, "nx", t, mode),
+    }
+  }
+  pure def okFor(s: S, kind: str, u: int): bool = {
+    val x = s.tk.get(u)
+    if (kind == "adv") x.ag == "fin_done" or x.ag == "fin_blocked"
+    else if (kind == "mrg") x.status == "done" or (x.merged and x.wt != "none")
+    else if (kind == "add") x.status != "absorbed" and not(x.merged)
+    else if (kind == "rm") x.wt != "none"
+    else if (kind == "cls") x.status != "absorbed" and x.status != "done" and not(x.merged)
+    else if (kind == "rst") x.status == "in_progress" and (x.ag == "dead" or x.ag == "none")
+    else false
+  }
+  action spawnKind(kind: str): bool = {
+    nondet p = PROCS.filter(q => idle(st, q)).oneOf()
+    nondet t = TICKETS.filter(u => okFor(st, kind, u)).oneOf()
+    st' = spawn(st, p, kind, t, "")
+  }
+  action spawnAdv = spawnKind("adv")
+  action spawnMrg = spawnKind("mrg")
+  action spawnAdd = spawnKind("add")
+  action spawnRm = spawnKind("rm")
+  action spawnCls = spawnKind("cls")
+  action spawnRst = spawnKind("rst")
+
+  action procStep = {
+    nondet c1 = Set(true, false).oneOf()
+    nondet c2 = Set(true, false).oneOf()
+    nondet p = PROCS.filter(q => runProc(st, q, c1, c2).en).oneOf()
+    st' = runProc(st, p, c1, c2).s2
+  }
+  action giveUp = {
+    nondet p = PROCS.filter(q => giveUpP(st, q).en).oneOf()
+    st' = giveUpP(st, p).s2
+  }
+
+  pure def kcode(k: str): int =
+    if (k == "nx") 100 else if (k == "adv") 200 else if (k == "mrg") 300 else if (k == "add") 400
+    else if (k == "rm") 500 else if (k == "cls") 600 else 700
+  // A process is killed at any point. Its locks stay in the lock files with a dead owner.
+  action crash = {
+    nondet p = PROCS.filter(q => st.pr.get(q).alive and st.pr.get(q).kind != "idle").oneOf()
+    val x = st.pr.get(p)
+    val s1 = setPr(note(st, "crash", kcode(x.kind) + x.pc), p, y => { ...y, alive: false })
+    val s2 = if (mine(st, st.lkStart.get(x.t), p)) note(s1, "crash-holding:start", x.t) else s1
+    val s3 = if (mine(st, st.lkRepo, p)) note(s2, "crash-holding:repo", 0) else s2
+    val s4 = if (mine(st, st.lkMerge, p)) note(s3, "crash-holding:merge", 0) else s3
+    val s5 = if (mine(st, st.lkWt.get(x.t), p)) note(s4, "crash-holding:wt", x.t) else s4
+    st' = s5
+  }
+  // A dead slot is replaced by a new process; the old one's lock files keep naming the old incarnation.
+  action reap = {
+    nondet p = PROCS.filter(q => not(st.pr.get(q).alive)).oneOf()
+    st' = setPr(st, p, x => { ...PR0, inc: x.inc + 1 })
+  }
+
+  action agentFinish = {
+    nondet t = TICKETS.filter(u => st.tk.get(u).ag == "alive").oneOf()
+    nondet k = 0.to(5).oneOf()          // a stage mostly finishes; one in six blocks on a question
+    st' = setTk(st, t, y => { ...y, ag: if (k != 0) "fin_done" else "fin_blocked" })
+  }
+  action agentCrash = {
+    nondet t = TICKETS.filter(u => st.tk.get(u).ag == "alive").oneOf()
+    st' = setTk(st, t, y => { ...y, ag: "dead" })
+  }
+  action agentWrite = {
+    nondet t = TICKETS.filter(u => st.tk.get(u).ag == "alive" and not(st.tk.get(u).dirty)).oneOf()
+    st' = setTk(st, t, y => { ...y, dirty: true })
+  }
+  action answer = {
+    nondet t = TICKETS.filter(u => st.tk.get(u).status == "blocked").oneOf()
+    st' = setTk(st, t, y => { ...y, status: "open" })
+  }
+  action baseMoves = all { st.baseTip < MAXTIP, st' = { ...st, baseTip: st.baseTip + 1 } }
+  // A person checks out another branch in the main tree. If the tree was on a running ticket's branch, the stage's checkout is gone by the person's
+  // own act, not spec's: recorded as ("person-left", t) so that inv_runningHasWorktree does not blame spec for it.
+  action checkout = checkoutTo
+  action checkoutTo = {
+    nondet b = Set(0, 9).union(TICKETS.filter(c => st.tk.get(c).wt == "none")).oneOf()
+    st' = { ...(if (TICKETS.contains(st.mainBr) and running(st, st.mainBr)) note(st, "person-left", st.mainBr) else st), mainBr: b }
+  }
+
+  // Profiles. `stepSafe`: no process dies and no wait times out, so runs get deep. `step`: faults too.
+  action stepSafe = any {
+    spawnNext, spawnNext, spawnAdv, spawnAdv, spawnMrg, spawnMrg, spawnAdd, spawnRm, spawnRst,
+    procStep, procStep, procStep, procStep, procStep, procStep, procStep, procStep,
+    agentFinish, agentFinish, agentFinish, agentWrite, answer, baseMoves, checkout,
+  }
+  action step = any {
+    stepSafe, stepSafe, stepSafe, stepSafe, stepSafe, stepSafe, stepSafe, stepSafe,
+    crash, reap, giveUp, agentCrash, spawnCls,
+  }
+
+  // ---------------- invariants: what must always hold ----------------
+  pure def believesStart(x: Pr, t: int): bool =
+    x.alive and x.t == t and (
+      (x.kind == "nx" and x.pc >= 2) or (x.kind == "adv" and x.pc >= 2) or (x.kind == "rm" and x.pc >= 2) or
+      (x.kind == "cls" and x.pc >= 2) or (x.kind == "rst" and x.pc >= 2))
+  pure def believesRepo(x: Pr): bool = x.alive and x.kind == "nx" and x.pc >= 9 and x.pc <= 11
+  pure def believesMerge(x: Pr): bool = x.alive and ((x.kind == "mrg" and x.pc >= 2) or (x.kind == "cls" and x.pc >= 3 and x.pc <= 4))
+  pure def believesWt(x: Pr, t: int): bool =
+    x.alive and x.t == t and ((x.kind == "nx" and x.pc >= 4 and x.pc <= 6) or (x.kind == "add" and x.pc >= 2)
+                              or (x.kind == "rm" and x.pc >= 3 and x.pc <= 4) or (x.kind == "mrg" and x.pc >= 8 and x.pc <= 9))
+  pure def count(s: S, f: Pr => bool): int = PROCS.filter(p => f(s.pr.get(p))).size()
+
+  // Mutual exclusion of each lock: at most one live process is inside its critical section, and it is the owner.
+  val inv_mutexStart = TICKETS.forall(t => count(st, x => believesStart(x, t)) <= 1 and
+    PROCS.forall(p => believesStart(st.pr.get(p), t) implies mine(st, st.lkStart.get(t), p)))
+  val inv_mutexRepo = count(st, x => believesRepo(x)) <= 1 and
+    PROCS.forall(p => believesRepo(st.pr.get(p)) implies mine(st, st.lkRepo, p))
+  val inv_mutexMerge = count(st, x => believesMerge(x)) <= 1 and
+    PROCS.forall(p => believesMerge(st.pr.get(p)) implies mine(st, st.lkMerge, p))
+  val inv_mutexWt = TICKETS.forall(t => count(st, x => believesWt(x, t)) <= 1 and
+    PROCS.forall(p => believesWt(st.pr.get(p), t) implies mine(st, st.lkWt.get(t), p)))
+  // No finished process still holds a lock (a leak would block everyone until a timeout).
+  pure def leaked(s: S, o: Own): bool = o.p != 0 and s.pr.get(o.p).alive and s.pr.get(o.p).inc == o.inc and s.pr.get(o.p).kind == "idle"
+  val inv_noLeakedLock = TICKETS.forall(t => not(leaked(st, st.lkStart.get(t))) and not(leaked(st, st.lkWt.get(t)))) and
+    not(leaked(st, st.lkRepo)) and not(leaked(st, st.lkMerge))
+
+  // PIP-002/R2, INV-003: two conflicting tickets never both run a file-changing stage.
+  val inv_noTwoWriters = TICKETS.forall(a => TICKETS.forall(b =>
+    (a < b and conflicts(st, a, b) and running(st, a) and running(st, b)) implies not(writes(st, a) and writes(st, b))))
+  // PIP-002/R7, CLI-009/S6: one start per ticket, one subagent per ticket.
+  val inv_noDoubleAgent = not(st.viol.contains("twoAgentsOnTicket"))
+  // CLI-009/R1: a racing `spec next` reports "running" only if the ticket runs, or its lock holder is a start (concurrently starting).
+  val inv_startsOnlyWhatItRead = not(st.viol.contains("startedStaleStage"))
+  // PROP-136 round 15 finding 2: a request that waited for the lock never answers "running" for a ticket that is not running.
+  val inv_noRunningAfterWait = not(st.seen.exists(e => e._1 == "rep:running-after-wait"))
+  val inv_noClobber = not(st.viol.contains("clobberedCheckout"))
+  val inv_runningReportTrue = not(st.viol.contains("runningNotTruthful"))
+  // CLI-009/R1, S22 (PROP-210): a busy start lock held by a remove or a close is never reported "running", whatever the ticket's state.
+  val inv_busyNotRunning = not(st.viol.contains("runningForRemoveClose"))
+  // The strict reading: "running" only if the ticket is already marked running.
+  val inv_runningReportStrict = not(st.seen.exists(e => e._1 == "running-before-mark"))
+  // PIP-027/R1: conflicting tickets land in start order.
+  val inv_mergeOrder = TICKETS.forall(a => TICKETS.forall(b =>
+    (conflicts(st, a, b) and st.tk.get(a).merged and st.tk.get(b).merged and st.tk.get(a).ord < st.tk.get(b).ord)
+      implies st.tk.get(a).mseq < st.tk.get(b).mseq))
+  // WSP-001/R6: no half-made worktree: "made" (no marker) exists only while a live add or start holds the ticket's lock.
+  val inv_noHalfWorktree = TICKETS.forall(t => st.tk.get(t).wt == "made" implies PROCS.exists(p => believesWt(st.pr.get(p), t)))
+  // WSP-002/R1, PIP-002/R2: a running stage has its worktree.
+  // (Unless a person took the main tree off the ticket's branch under a running direct start: saw(person-left), a restart then makes the worktree.)
+  val inv_runningHasWorktree = TICKETS.forall(t => (running(st, t) and st.tk.get(t).ag == "alive") implies
+    st.tk.get(t).wt != "none" or st.mainBr == t or st.seen.contains(("person-left", t)))
+  // PIP-002/R5-R7: a ticket marked running has a start record, or a live start is about to write it; else its order is unknown (PIP-027/S8).
+  val inv_noHalfStart = TICKETS.forall(t => (running(st, t) and st.tk.get(t).rec == 0) implies
+    (st.tk.get(t).startRec or PROCS.exists(p => st.pr.get(p).alive and st.pr.get(p).t == t and st.pr.get(p).kind == "nx" and st.pr.get(p).pc >= 9 and st.pr.get(p).pc <= 10)))
+  // PIP-002/R5-R7: a running ticket has a subagent, or a live start or restart is about to launch it.
+  val inv_runningHasAgent = TICKETS.forall(t => running(st, t) implies
+    (st.tk.get(t).ag != "none" or PROCS.exists(p => st.pr.get(p).alive and st.pr.get(p).t == t and (st.pr.get(p).kind == "nx" or st.pr.get(p).kind == "rst") and st.pr.get(p).pc >= 9)))
+  // WSP-011/R1: a merge candidate exists only while a live merge works on it, until the next merge takes the lock and removes it.
+  val inv_noLeftCandidate = TICKETS.forall(t => st.tk.get(t).cand implies
+    (PROCS.exists(p => st.pr.get(p).alive and st.pr.get(p).kind == "mrg" and st.pr.get(p).t == t) or lockOpen(st, st.lkMerge)))
+  // PIP-002/R6, PIP-027/S12: a refused start leaves no sync commit behind when it could undo it.
+  val inv_noOrphanSync = not(st.seen.exists(e => e._1 == "undo-skipped"))
+
+  // ---- waits between tickets: a start held back, a merge held back (BUG-005 class) ----
+  // waitsFor: whom the ticket's next command waits for. A running ticket waits for no one (its subagent ends or `--restart` follows).
+  pure def waitsWave(s: S, t: int): Set[int] = {
+    val tt = s.tk.get(t)
+    if (tt.status == "open" and tt.next < K) planHolders(s, t)
+    else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t)
+    else Set()
+  }
+  pure def waitsDirect(s: S, t: int): Set[int] = {
+    val tt = s.tk.get(t)
+    if (tt.status == "open" and tt.next < K) startHolders(s, t)
+    else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t)
+    else Set()
+  }
+  pure def terminal(s: S, t: int): bool = s.tk.get(t).merged or s.tk.get(t).status == "absorbed"
+  pure def grow(w: int -> Set[int], x: Set[int]): Set[int] = x.union(x.fold(Set(), (acc, y) => acc.union(w.get(y))))
+  pure def waitMap(s: S, f: (S, int) => Set[int]): int -> Set[int] = TICKETS.mapBy(t => f(s, t))
+  pure def hasCycle(w: int -> Set[int]): bool = TICKETS.exists(t => grow(w, grow(w, w.get(t))).contains(t))
+  // Every ticket either is done with, or can eventually move: all it waits for can move.
+  pure def movable(s: S, w: int -> Set[int]): Set[int] = {
+    val p0 = TICKETS.filter(t => terminal(s, t) or w.get(t).size() == 0)
+    val up = TICKETS.filter(t => w.get(t).subseteq(p0))
+    val p1 = p0.union(up)
+    val p2 = p1.union(TICKETS.filter(t => w.get(t).subseteq(p1)))
+    p2.union(TICKETS.filter(t => w.get(t).subseteq(p2)))
+  }
+  val inv_noWaitCycleWave = not(hasCycle(waitMap(st, waitsWave)))
+  val inv_noWaitCycleDirect = not(hasCycle(waitMap(st, waitsDirect)))
+  val inv_everyTicketCanMoveWave = movable(st, waitMap(st, waitsWave)) == TICKETS
+  val inv_everyTicketCanMoveDirect = movable(st, waitMap(st, waitsDirect)) == TICKETS
+
+  // ---- lock waits between processes: no cycle ----
+  pure def lockWaitedBy(s: S, p: int): Set[int] = {
+    val x = s.pr.get(p)
+    val t = x.t
+    val l: Own =
+      if (not(x.alive)) FREE
+      else if (x.kind == "nx" and x.pc == 3) s.lkWt.get(t)
+      else if (x.kind == "nx" and x.pc == 8) s.lkRepo
+      else if (x.kind == "adv" and x.pc == 1) s.lkStart.get(t)
+      else if (x.kind == "mrg" and x.pc == 1) s.lkMerge
+      else if (x.kind == "mrg" and x.pc == 7) s.lkWt.get(t)
+      else if (x.kind == "add" and x.pc == 1) s.lkWt.get(t)
+      else if (x.kind == "rm" and x.pc == 1) s.lkStart.get(t)
+      else if (x.kind == "rm" and x.pc == 2) s.lkWt.get(t)
+      else FREE
+    if (l.p != 0 and not(lockOpen(s, l))) Set(l.p) else Set()
+  }
+  pure def lockGrow(s: S, x: Set[int]): Set[int] = x.union(x.fold(Set(), (acc, y) => acc.union(lockWaitedBy(s, y))))
+  val inv_noLockDeadlock = PROCS.forall(p => not(lockGrow(st, lockGrow(st, lockWaitedBy(st, p))).contains(p)))
+
+  val inv_all = inv_mutexStart and inv_mutexRepo and inv_mutexMerge and inv_mutexWt and inv_noLeakedLock and inv_noTwoWriters and
+    inv_noDoubleAgent and inv_runningReportTrue and inv_mergeOrder and inv_noLockDeadlock
+
+  // ---------------- witnesses: each must be reached (the simulator must report a violation) ----------------
+  pure def saw(s: S, e: str): bool = s.seen.exists(x => x._1 == e)
+  val w_raceReportsRunning = not(saw(st, "rep:running") and saw(st, "rep:delegate"))
+  val w_raceRereadRunning = not(saw(st, "rep:running-reread"))
+  val w_raceBothArrive = not(TICKETS.exists(t => PROCS.filter(p => st.pr.get(p).kind == "nx" and st.pr.get(p).t == t and st.pr.get(p).alive).size() >= 2))
+  val w_crashHoldingStart = not(saw(st, "crash-holding:start"))
+  val w_crashHoldingRepo = not(saw(st, "crash-holding:repo"))
+  val w_crashHoldingMerge = not(saw(st, "crash-holding:merge"))
+  val w_crashHoldingWt = not(saw(st, "crash-holding:wt"))
+  val w_takeoverStart = not(saw(st, "takeover:start"))
+  val w_takeoverRepo = not(saw(st, "takeover:repo"))
+  val w_takeoverMerge = not(saw(st, "takeover:merge"))
+  val w_takeoverWt = not(saw(st, "takeover:wt"))
+  val w_olderYoungerOverlap = not(TICKETS.exists(a => TICKETS.exists(b => conflicts(st, a, b) and st.tk.get(a).ord > 0 and st.tk.get(b).ord > 0
+                                  and st.tk.get(a).ord < st.tk.get(b).ord and running(st, a) and running(st, b))))
+  val w_startRefusedOverlap = not(saw(st, "rep:overlap"))
+  val w_mergeRefusedOlder = not(saw(st, "merge:refused-order"))
+  val w_mergeLanded = not(saw(st, "merge:landed"))
+  val w_mergeReopened = not(saw(st, "merge:reopened"))
+  val w_mergeLandedAfterReopen = not(saw(st, "merge:landed-after-reopen"))
+  val w_mergeAlreadyCleanup = not(saw(st, "merge:already"))
+  val w_closeBusy = not(saw(st, "close:merge-busy") or saw(st, "close:busy"))
+  val w_restart = not(saw(st, "rep:restart"))
+  val w_pendingRerun = not(saw(st, "setup:rerun-pending"))                                       // reached only with SETUP_PENDING
+  val w_raceReportsBusy = not(saw(st, "rep:busy"))                                             // reached only with BUSY_REPORT: a request met a remove or a close
+  val w_raceReportsBusyAdvance = not(saw(st, "rep:busyAdvance"))                                // reached only with BUSY_ADVANCE: a request met an advance that had recorded its stage
+  val w_removeRefusedRunning = not(saw(st, "rm:refused-running"))                              // reached only with REMOVE_GUARD
+  // The BUG-005 shape: an older ticket open with a file-changing next stage, a younger overlapping ticket done and waiting to merge.
+  val w_youngerDoneOlderOpen = not(TICKETS.exists(a => TICKETS.exists(b => conflicts(st, a, b) and st.tk.get(a).ord > 0 and st.tk.get(a).ord < st.tk.get(b).ord
+        and st.tk.get(b).status == "done" and not(st.tk.get(b).merged) and st.tk.get(a).status == "open" and writes(st, a))))
+  val w_youngerInFlightOlderOpen = not(TICKETS.exists(a => TICKETS.exists(b => conflicts(st, a, b) and st.tk.get(a).ord > 0 and st.tk.get(a).ord < st.tk.get(b).ord
+        and inFlight(st, b) and st.tk.get(a).status == "open" and writes(st, a))))
+  // BUG-005 fix: the younger ticket lands while the older, overlapping one is still unmerged (what the exemption trades away).
+  val w_youngerMergedFirst = not(TICKETS.exists(a => TICKETS.exists(b => conflicts(st, a, b) and st.tk.get(a).ord > 0 and st.tk.get(a).ord < st.tk.get(b).ord
+        and st.tk.get(b).merged and not(st.tk.get(a).merged) and st.tk.get(a).status != "absorbed")))
+  val w_anyDone = not(TICKETS.exists(t => st.tk.get(t).status == "done"))
+  val w_anyRunning = not(TICKETS.exists(t => st.tk.get(t).status == "in_progress"))
+  val w_anyRec = not(TICKETS.exists(t => st.tk.get(t).rec >= 1))
+  val w_rec2 = not(TICKETS.exists(t => st.tk.get(t).rec >= 2))
+  val w_rec3 = not(TICKETS.exists(t => st.tk.get(t).rec >= 3))
+}
+
+// The blind model: the rules read as written (a done ticket is "in flight", no merge exemption, no hook wait, no switch back).
+module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+// The code as it is on this branch: a done ticket does not hold a start (plan.ts inFlight, waitFor); an add writes the pending-setup
+// marker before git makes the worktree (WSP-001/R7, C3 fixed); remove refuses a running stage (WSP-002/R4, C4 fixed); a start lock held by
+// a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed).
+module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* }
+// The code before PROP-212 (what `code_now` was after PROP-210): an advance that has recorded its stage and still holds the start lock is reported "running" (C9).
+module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false).* }
+// The code before the C3 and C4 fixes (what `code_now` was, apart from PROP-210): the pre-fix variant of the benchmark.
+module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+// The code before PROP-210 (what `code_now` was after the C3 and C4 fixes): a remove or a close holding the start lock is reported "running".
+module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+// BUG-005 before its fix: older ticket held by the done younger one's merge; the younger refused behind the older. (Same cycle as `blind`.)
+module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+// BUG-005 as 0d35bc81 and f6de1033 fixed it: the younger may merge ahead of an idle older ticket it holds.
+module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+// PROP-136 round 15 finding 2: a request that waits for the start lock and then answers "running" without reloading.
+module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+// BUG-009 before 9c3ab4b5: the refused start switches the tree back whatever branch it is on now.
+module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }

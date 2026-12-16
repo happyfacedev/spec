@@ -1,7 +1,7 @@
-// One lookup of every unit by ID, and one list of every authored link. Graph, lint, show and
+// One lookup of every unit by ID, and one list of every link. Graph, lint, show and
 // impact all read these, so a link means the same thing everywhere.
 import { compareIds, compareStrings } from './ids';
-import { type ContractKind, type Draft, LINK_KINDS, type OwnedQuestion, type Spec, type Unit } from './model';
+import { type ContractKind, type Draft, type Feature, type FeatureRule, LINK_KINDS, type OwnedQuestion, type Scenario, type Spec, type Unit } from './model';
 import type { Status } from './schemas';
 
 /** `uses`: a contract or member is typed by another contract (`Type:` or `Output:`). */
@@ -32,6 +32,7 @@ export const isLive = (s: Status): boolean => s !== 'removed';
 
 export function statusOf(u: Unit, byId: ReadonlyMap<string, Unit>): Status {
   if (u.type === 'scenario' || u.type === 'rule') {
+    if (u.supersededBy) return 'removed';
     const f = byId.get(u.feature);
     return f && f.type === 'feature' ? f.status : 'active';
   }
@@ -86,22 +87,34 @@ export function titleOf(u: Unit): string {
   }
 }
 
+function movedUnits(f: Feature): (Scenario | FeatureRule)[] {
+  return f.retired.flatMap(({ id: no }): (Scenario | FeatureRule)[] => {
+    const supersededBy = f.moved.get(no);
+    if (!supersededBy) return [];
+    const unit = { id: `${f.id}/${no}`, n: Number(no.slice(1)), feature: f.id, file: f.file, line: supersededBy.line, supersededBy, text: '', cites: [] };
+    return no.startsWith('S') ? [{ ...unit, type: 'scenario', title: '', steps: [] }] : [{ ...unit, type: 'rule' }];
+  });
+}
+
 export function buildIndex(spec: Spec): UnitIndex {
   const definitions: Unit[] = [];
   for (const m of spec.modules) definitions.push(m);
   for (const f of spec.features) {
-    definitions.push(f, ...f.scenarios, ...f.rules);
+    definitions.push(f, ...f.scenarios, ...f.rules, ...movedUnits(f));
   }
   for (const c of spec.contracts) definitions.push(c, ...c.fields);
   definitions.push(...spec.invariants, ...spec.decisions, ...spec.screens);
 
   const byId = new Map<string, Unit>();
-  for (const u of definitions) if (!byId.has(u.id)) byId.set(u.id, u);
+  for (const u of definitions) if (!byId.has(u.id) || ((u.type === 'scenario' || u.type === 'rule') && u.supersededBy)) byId.set(u.id, u);
 
   const links: Link[] = [];
   const push = (from: string, fromStatus: Status, kind: LinkKindAll, to: string, file: string, line: number) =>
     links.push({ from, to, kind, file, line, fromStatus });
 
+  for (const u of byId.values()) {
+    if ((u.type === 'scenario' || u.type === 'rule') && u.supersededBy) push(u.id, 'removed', 'superseded_by', u.supersededBy.id, u.file, u.line);
+  }
   const questions: OwnedQuestion[] = [];
   for (const m of spec.modules) {
     if (m.supersededBy) push(m.id, m.status, 'superseded_by', m.supersededBy.id, m.file, m.supersededBy.line);
@@ -110,8 +123,8 @@ export function buildIndex(spec: Spec): UnitIndex {
   for (const f of spec.features) {
     for (const k of LINK_KINDS) for (const r of f.links[k]) push(f.id, f.status, k, r.id, f.file, r.line);
     if (f.supersededBy) push(f.id, f.status, 'superseded_by', f.supersededBy.id, f.file, f.supersededBy.line);
-    for (const s of f.scenarios) for (const c of s.cites) push(s.id, f.status, 'cites', c.id, f.file, c.line);
-    for (const r of f.rules) for (const c of r.cites) push(r.id, f.status, 'cites', c.id, f.file, c.line);
+    for (const s of f.scenarios) if (!byId.get(s.id)?.supersededBy) for (const c of s.cites) push(s.id, f.status, 'cites', c.id, f.file, c.line);
+    for (const r of f.rules) if (!byId.get(r.id)?.supersededBy) for (const c of r.cites) push(r.id, f.status, 'cites', c.id, f.file, c.line);
     questions.push(...f.questions);
   }
   for (const c of spec.contracts) {
@@ -131,6 +144,16 @@ export function buildIndex(spec: Spec): UnitIndex {
   for (const d of spec.decisions) {
     for (const s of d.supersedes) push(d.id, d.status, 'supersedes', s.id, d.file, s.line);
     if (d.supersededBy) push(d.id, d.status, 'superseded_by', d.supersededBy.id, d.file, d.supersededBy.line);
+    if (d.status === 'active') {
+      for (const ref of d.explains) {
+        const target = byId.get(ref.id);
+        if (!target || statusOf(target, byId) !== 'active') continue;
+        const parent = target.type === 'field' ? byId.get(target.entity) : undefined;
+        if (target.type === 'contract' || target.type === 'invariant' || (parent?.type === 'contract' && parent.status === 'active')) {
+          push(d.id, d.status, 'cites', target.id, d.file, ref.line);
+        }
+      }
+    }
     questions.push(...d.questions);
   }
   for (const s of spec.screens) {

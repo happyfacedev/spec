@@ -14,6 +14,7 @@ export interface ProofTreeSource {
   /** The merge base of HEAD and the base branch. */
   readonly base: string;
   readonly testGlobs: readonly string[];
+  readonly specGlobs?: readonly string[];
   /** The spec and tickets folders, relative to the project root. */
   readonly specPrefix: string;
   readonly ticketsPrefix: string;
@@ -46,7 +47,8 @@ export function writeProofTree(dir: string, s: ProofTreeSource): { project: stri
   try {
     const specFolder = posix.join(prefix, s.specPrefix);
     const ticketsFolder = posix.join(prefix, s.ticketsPrefix);
-    const keeps = (path: string) => under(path, specFolder) || under(path, ticketsFolder) || (path.startsWith(prefix) && matchesAny(path.slice(prefix.length), s.testGlobs));
+    const keptGlobs = [...s.testGlobs, ...(s.specGlobs ?? [])];
+    const keeps = (path: string) => under(path, specFolder) || under(path, ticketsFolder) || (path.startsWith(prefix) && matchesAny(path.slice(prefix.length), keptGlobs));
     const read = git(root, ['read-tree', s.tree], env);
     if (read.code !== 0) return { error: `git could not read the stage's tree: ${read.stderr.trim()}` };
     const diff = git(root, ['diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', s.base, s.tree]);

@@ -6,6 +6,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { REPO, tempDir } from '../helpers';
+import { testGitEnv } from '../git-environment';
 
 const dir = tempDir('spec-lock-');
 const children: ChildProcess[] = [];
@@ -44,7 +45,7 @@ async function contend(name: string, contenders: number, rounds: number): Promis
   const runs = ready.map(
     (r) =>
       new Promise<number>((done) => {
-        const c = spawn(process.execPath, [TSX, CHILD, lock, log, counter, r, go, String(rounds)], { cwd: REPO, stdio: 'ignore' });
+        const c = spawn(process.execPath, [TSX, CHILD, lock, log, counter, r, go, String(rounds)], { env: testGitEnv(), cwd: REPO, stdio: 'ignore' });
         children.push(c);
         c.on('close', (code) => {
           done(code ?? 1);

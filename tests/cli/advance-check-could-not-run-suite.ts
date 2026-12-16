@@ -2,29 +2,28 @@
 // advance` then records nothing, counts no refusal and exits 3. Each fixture's test command is a
 // script driven by a `mode` file outside the repository: pass, fail (PRV-001/S1 fails), red (the
 // bug's PRV-002/S3 fails), noreport (exit 0, no report), garbage (a report in no known format).
-// A timeout is 10 minutes and a command that cannot start needs a broken shell, so the modes
-// `timeout` and `nostart` are simulated: the child_process module the test runner takes gives the
-// spawn error a real run gives (spawnSync /bin/sh ETIMEDOUT) for a command that names the fixture.
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync as spawnProcess } from 'node:child_process';
+// Timeout cases use the actual runner. A command that cannot start and the handoff while a
+// report is being checked are simulated with a spawn error for a command that names the fixture.
+import { appendFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import type * as ChildProcess from 'node:child_process';
 import { join } from 'node:path';
-import { afterAll, beforeAll, expect, vi } from 'vitest';
+import { afterAll, expect, onTestFinished, vi } from 'vitest';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
 const describe = partitionedDescribe(2, 'PIP-022 a check that could not run is not a refused report');
 const it = partitionedIt(2);
 import { run } from '../../src/cli/run';
+import { withRunLimit } from './early-run-fixture';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { loadReport, loadTranscriptPath, saveReport } from '../../src/io/report-store';
+import { startLockPath } from '../../src/io/lock';
+import { observeAdvance } from './advance-lock-observer';
+import { waitFor } from './stage-selection-fixture';
 import { gitFixture, report, testerMutations, validTesterMutations, tempDir } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
-// `hold` is `timeout` that first runs the callback registered in `during` for the fixture: the work another
-// command does while this test run is going on (the stubbed run is synchronous, so the callback is the only way in).
-type Mode = 'pass' | 'fail' | 'red' | 'noreport' | 'garbage' | 'timeout' | 'nostart' | 'hold';
+type Mode = 'pass' | 'fail' | 'red' | 'noreport' | 'garbage' | 'timeout' | 'nostart' | 'hold' | 'paused';
 
 const scratches = new Set<string>();
-const during = new Map<string, () => void>();
 const fixtures: Fx[] = [];
 const worktrees: { fx: Fx; path: string }[] = [];
 
@@ -34,6 +33,12 @@ const SCRIPT = [
   'mode=$(cat "$dir/mode")',
   'case "$mode" in',
   '  noreport) exit 0 ;;',
+  '  paused) if [ -z "$SPEC_TEST_COMPETING_ADVANCE" ]; then',
+  '    touch "$dir/entered"',
+  '    until [ -f "$dir/release" ]; do sleep 0.02; done',
+  '    exit 0',
+  '  fi ;;',
+  '  timeout) exec sleep 30 ;;',
   '  garbage) echo "this is not a test report" > "$out"; exit 0 ;;',
   '  fail)',
   '    echo \'{"testResults":[{"assertionResults":[{"title":"PRV-001/S1 Streams tokens","status":"failed"}]}]}\' > "$out"',
@@ -47,35 +52,7 @@ const SCRIPT = [
   '',
 ].join('\n');
 
-beforeAll(() => {
-  const real = process.getBuiltinModule.bind(process);
-  const patched = (id: string): unknown => {
-    const mod: typeof ChildProcess = real(id as 'node:child_process');
-    if (id !== 'node:child_process') return mod;
-    const spawnSync = (command: string, args?: readonly string[], options?: object) => {
-      const line = args?.[1] ?? '';
-      const dir = [...scratches].find((s) => line.includes(s));
-      const mode = dir !== undefined && existsSync(join(dir, 'mode')) ? readFileSync(join(dir, 'mode'), 'utf8').trim() : '';
-      if (dir !== undefined && (mode === 'timeout' || mode === 'nostart' || mode === 'hold')) {
-        appendFileSync(join(dir, 'count'), 'x\n');
-        if (mode === 'hold') {
-          const work = during.get(dir);
-          during.delete(dir);
-          work?.();
-        }
-        const code = mode === 'nostart' ? 'ENOENT' : 'ETIMEDOUT';
-        const error = Object.assign(new Error(`spawnSync /bin/sh ${code}`), { code });
-        return { error, status: null, signal: null, stdout: '', stderr: '', pid: 0, output: [null, '', ''] };
-      }
-      return (mod.spawnSync as (c: string, a?: readonly string[], o?: object) => unknown)(command, args, options);
-    };
-    return { ...mod, spawnSync };
-  };
-  vi.spyOn(process, 'getBuiltinModule').mockImplementation(patched as unknown as typeof process.getBuiltinModule);
-});
-
 afterAll(() => {
-  vi.restoreAllMocks();
   for (const { fx, path } of worktrees) fx.git('worktree', 'remove', '--force', path);
   for (const fx of fixtures) fx.cleanup();
   for (const s of scratches) rmSync(s, { recursive: true, force: true });
@@ -119,12 +96,49 @@ const implementerDone = report('role: implementer\nticket: TASK-101\nresult: don
 // Refused at intake without a test run (PIP-008/R12: a run kept by a refused report would be reused by the next advance).
 const wrongRole = report('role: tester\nticket: TASK-101\nresult: blocked\nsummary: Incorrect role\nblockers: [{ text: Waiting, cites: [TASK-101] }]');
 const testerDone = report('role: tester\nticket: BUG-301\nresult: done\nsummary: Added the PRV-002/S3 test; it fails on main\nchanged: [PRV-002/S3]\n' + validTesterMutations('PRV-002/S3'));
-const REASON = 'spawnSync /bin/sh ETIMEDOUT';
+const REASON = 'the test command timed out after 2s';
+const verdictLines = (stderr: string) => stderr.split('\n').filter((line) => !/^(?:tests: |ran |timed out after )/.test(line));
+
+/** Intercept only the advance that needs a simulated shell error. */
+async function withSpawnError<T>(e: Env, code: 'ENOENT' | 'ETIMEDOUT', run: () => Promise<T>, during?: () => void): Promise<T> {
+  const real = process.getBuiltinModule.bind(process);
+  let intercepted = false;
+  const patched = (id: string): unknown => {
+    const mod: typeof ChildProcess = real(id as 'node:child_process');
+    if (id !== 'node:child_process') return mod;
+    const spawnSync = (command: string, args?: readonly string[], options?: object) => {
+      if (command !== '/bin/sh' || !args?.[1]?.includes(e.scratch)) {
+        return (mod.spawnSync as (c: string, a?: readonly string[], o?: object) => unknown)(command, args, options);
+      }
+      appendFileSync(join(e.scratch, 'count'), 'x\n');
+      if (!intercepted) during?.();
+      intercepted = true;
+      const error = Object.assign(new Error(`spawnSync /bin/sh ${code}`), { code });
+      return { error, status: null, signal: null, stdout: '', stderr: '', pid: 0, output: [null, '', ''] };
+    };
+    return { ...mod, spawnSync };
+  };
+  const spy = vi.spyOn(process, 'getBuiltinModule').mockImplementation(patched as unknown as typeof process.getBuiltinModule);
+  const restore = () => {
+    if (process.getBuiltinModule === spy) spy.mockRestore();
+  };
+  onTestFinished(restore);
+  try {
+    expect(process.getBuiltinModule === spy, 'the shell spy is not installed').toBe(true);
+    const out = await run();
+    expect(intercepted, `the fixture's shell was not intercepted for ${code}`).toBe(true);
+    return out;
+  } finally {
+    restore();
+  }
+}
+
+const timed = <T>(command: () => Promise<T>) => withRunLimit('2000', command);
 const lastLine = (text: string) => text.trimEnd().split('\n').at(-1) ?? '';
 
 /** TASK-101's implementer stage with src/app.ts changed, and one earlier intake of its report refused (refusal count 1). */
-async function implementerStage(prefix: string): Promise<Env> {
-  const e = make(prefix);
+async function implementerStage(prefix: string, tweak?: (dir: string) => void): Promise<Env> {
+  const e = make(prefix, tweak);
   expect((await e.fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
   appendFileSync(join(e.fx.repo, 'src/app.ts'), '\n// changed\n');
   const first = await e.fx.spec(wrongRole, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
@@ -163,8 +177,9 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     const e = await implementerStage('pip022-s1');
     e.mode('timeout');
     const before = snapshot(e.fx, 'TASK-101');
-    const out = await advanceFile(e);
-    expect(out.stderr.startsWith(`the check could not run: the test command gave no results: ${REASON}`), out.stderr).toBe(true);
+    const out = await timed(() => advanceFile(e));
+    expect(verdictLines(out.stderr)[0]).toBe(`the check could not run: the test command gave no results: ${REASON}`);
+    expect(e.runs()).toBe(2);
     expect(lastLine(out.stderr)).toMatch(/again/i);
     expect(out.code).toBe(3);
     expect(out.stderr).not.toContain('report refused');
@@ -179,14 +194,15 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     e.mode('fail');
     const refused = await advanceFile(e);
     expect(refused.code).toBe(1);
-    expect(refused.stderr.startsWith('report refused (attempt 2 of 3):'), refused.stderr).toBe(true);
+    expect(verdictLines(refused.stderr)).toContain('report refused (attempt 2 of 3):');
   }, 120_000);
 
   it('PIP-022/S1 A test run that gave no results does not refuse the report, in JSON', async () => {
     const e = await implementerStage('pip022-s1-json');
     e.mode('timeout');
     const before = snapshot(e.fx, 'TASK-101');
-    const out = await advanceFile(e, '--format', 'json');
+    const out = await timed(() => advanceFile(e, '--format', 'json'));
+    expect(e.runs()).toBe(2);
     expect(out.code).toBe(3);
     expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-101', next: null, status: 'in_progress', problems: [`the test command gave no results: ${REASON}`] });
     expect(snapshot(e.fx, 'TASK-101')).toEqual(before);
@@ -201,6 +217,8 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     worktrees.push({ fx, path: worktree });
     appendFileSync(join(worktree, 'src/app.ts'), '\n// changed\n');
     writeFileSync(join(fx.repo, '.git/final-report.md'), implementerDone);
+    const first = await fx.spec(wrongRole, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
+    expect(JSON.parse(first.stdout)).toMatchObject({ attempt: 1, status: 'in_progress' });
     const ticketIn = () => parseTicket('tickets/TASK-101.md', readFileSync(join(worktree, 'tickets/TASK-101.md'), 'utf8')).ticket?.data;
     const state = () => ({
       head: fx.git('-C', worktree, 'rev-parse', 'HEAD').stdout,
@@ -211,21 +229,28 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     const before = state();
     expect(before.ticket).toMatchObject({ status: 'in_progress', stage: 'implementer' });
     e.mode('timeout');
-    const out = await run({
+    const out = await timed(() => run({
       argv: ['ticket', 'advance', 'TASK-101', '--report-file', '.git/final-report.md', '--root', join(fx.repo, 'spec')],
       env: {},
       cwd: join(fx.repo, 'src'),
       scriptPath: undefined,
       now: () => '2026-10-30T12:00:00.000Z',
-    });
-    expect(out.stderr.startsWith(`the check could not run: the test command gave no results: ${REASON}`), out.stderr).toBe(true);
+    }));
+    expect(verdictLines(out.stderr)[0]).toBe(`the check could not run: the test command gave no results: ${REASON}`);
+    expect(e.runs()).toBe(2);
     expect(out.code).toBe(3);
+    expect(lastLine(out.stderr)).toMatch(/same command again/i);
+    expect(out.stderr).not.toMatch(/report refused|attempt/);
     expect(state()).toEqual(before);
+    e.mode('fail');
+    const refused = await fx.spec('', 'ticket', 'advance', 'TASK-101', '--report-file', '.git/final-report.md', '--format', 'json');
+    expect(refused.code).toBe(1);
+    expect(JSON.parse(refused.stdout)).toMatchObject({ attempt: 2 });
   }, 120_000);
 
   it('PIP-022/S2 The same report is accepted when the retry gets results', async () => {
     const e = await implementerStage('pip022-s2');
-    e.mode('timeout');
+    e.mode('noreport');
     expect((await advanceFile(e)).code).toBe(3);
     e.mode('pass');
     const out = await advanceFile(e);
@@ -238,7 +263,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
   it('PIP-022/S2 A report given on stdin is not stored by the run that could not check it', async () => {
     const e = await implementerStage('pip022-s2-stdin');
     const advanceStdin = () => e.fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
-    e.mode('timeout');
+    e.mode('noreport');
     const out = await advanceStdin();
     expect(out.code).toBe(3);
     expect(loadReport(e.fx.repo, 'TASK-101')).toBeNull();
@@ -255,10 +280,10 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     saveReport(e.fx.repo, 'TASK-101', implementerDone);
     const stored = loadReport(e.fx.repo, 'TASK-101');
     expect(stored).not.toBeNull();
-    e.mode('timeout');
+    e.mode('noreport');
     const out = await e.fx.spec('', 'ticket', 'advance', 'TASK-101');
     expect(out.code).toBe(3);
-    expect(out.stderr.startsWith(`the check could not run: the test command gave no results: ${REASON}`), out.stderr).toBe(true);
+    expect(out.stderr).toMatch(/^the check could not run: the test command gave no results: the test command wrote no report/m);
     expect(loadReport(e.fx.repo, 'TASK-101')).toBe(stored);
     expect(e.fx.ticket('TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
     e.mode('pass');
@@ -275,10 +300,10 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
       const kept = storeReport(e, 'The stored one', 'stored-model', 0.05);
       const before = storedFiles(e);
       const advance = () => (via === '--report-file' ? advanceFile(e) : e.fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-'));
-      e.mode('timeout');
+      e.mode('noreport');
       const out = await advance();
       expect(out.code, `${via}: ${out.stderr}`).toBe(3);
-      expect(out.stderr.startsWith('the check could not run: '), via).toBe(true);
+      expect(out.stderr.split('\n'), via).toContain('the check could not run: the test command gave no results: the test command wrote no report to {report}');
       // Byte for byte what the finish check stored, nothing rewritten, nothing deleted.
       expect(storedFiles(e), `${via}: the stored report and transcript path`).toEqual(before);
       expect(loadReport(e.fx.repo, 'TASK-101'), via).toBe(kept.report);
@@ -295,23 +320,54 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
 
   it('PIP-022/S2 Another advance that records the stage meanwhile is not undone by a no-results advance', async () => {
     for (const via of ['--report-file', '--report -']) {
-      const e = await implementerStage('pip022-r1-consumed');
-      storeReport(e, 'The stored one', 'stored-model', 0.05);
-      // While this advance waits for its test run, a second advance takes the stage's report from stdin, which deletes
-      // the stored one (PIP-008/R5), and records the stage.
-      const competitor = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: The competitor');
-      let second: { status: number | null; stderr: string } = { status: null, stderr: 'the hook did not run' };
-      during.set(e.scratch, () => {
-        const r = spawnProcess(join(e.fx.repo, '.spec/bin/spec'), ['ticket', 'advance', 'TASK-101', '--root', join(e.fx.repo, 'spec')], { cwd: e.fx.repo, input: competitor, encoding: 'utf8' });
-        second = { status: r.status, stderr: `${r.stderr}${r.error?.message ?? ''}` };
+      const e = await implementerStage('pip022-r1-consumed', (dir) => {
+        const path = join(dir, 'spec/config.json');
+        const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+        // A missing start lock must not be masked by a wait for a test-run turn.
+        config.maxTestRuns = 2;
+        writeFileSync(path, JSON.stringify(config));
       });
-      e.mode('hold');
-      if (via === '--report-file') await advanceFile(e);
-      else await e.fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
-      expect(second.status, `${via}: ${second.stderr}`).toBe(0);
-      // The stage was recorded by the second advance, once, and its report is gone: the first put nothing back.
+      const repo = realpathSync(e.fx.repo);
+      const lock = startLockPath(repo, 'TASK-101');
+      if (!lock) throw new Error('test repository has no start lock path');
+      storeReport(e, 'The stored one', 'stored-model', 0.05);
+      const before = snapshot(e.fx, 'TASK-101');
+      const stored = storedFiles(e);
+      const runs = e.runs();
+      const entered = join(e.scratch, 'entered');
+      const release = join(e.scratch, 'release');
+
+      const competitor = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: The competitor');
+      e.mode('paused');
+      const first = via === '--report-file'
+        ? advanceFile(e)
+        : e.fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
+      let second: ReturnType<typeof observeAdvance>;
+      try {
+        // Check the marker itself: a missed fs.watch event would leave the first advance paused.
+        await waitFor(() => existsSync(entered), first, `${via}: the first test command did not reach its barrier`);
+        second = observeAdvance(repo, lock, e.scratch, ['ticket', 'advance', 'TASK-101', '--root', join(repo, 'spec')], competitor, {
+          ...process.env, SPEC_TEST_COMPETING_ADVANCE: '1',
+        });
+        expect.soft(await second.observation, via).toBe('waiting');
+        expect.soft(second.child.exitCode, via).toBeNull();
+        expect.soft(e.runs(), via).toBe(runs + 1);
+        expect.soft(snapshot(e.fx, 'TASK-101'), via).toEqual(before);
+        expect.soft(storedFiles(e), via).toEqual(stored);
+      } finally {
+        writeFileSync(release, 'go\n');
+        await first;
+      }
+
+      const unchecked = await first;
+      expect(unchecked.code, `${via}: ${unchecked.stderr}`).toBe(3);
+      const recorded = await second.done;
+      expect.soft(recorded.code, `${via}: ${recorded.stderr}`).toBe(0);
+      if (recorded.code !== 0) continue;
+      expect(recorded.stdout.split('\n').slice(0, 2), via).toEqual(['TASK-101 implementer: The competitor', 'next: reviewer']);
       const done = e.fx.ticket('TASK-101')?.history.filter((h) => h.role === 'implementer' && h.result === 'done');
-      expect(done?.map((h) => h.summary), via).toEqual(['The competitor']);
+      expect(done, via).toHaveLength(1);
+      expect(done?.[0], via).toMatchObject({ summary: 'The competitor', refusals: 1 });
       expect(e.fx.git('log', '-1', '--format=%s').stdout.trim(), via).toBe('TASK-101 implementer: The competitor');
       expect(loadReport(e.fx.repo, 'TASK-101'), `${via}: the consumed report came back`).toBeNull();
       expect(loadTranscriptPath(e.fx.repo, 'TASK-101'), `${via}: the consumed transcript path came back`).toBeNull();
@@ -324,13 +380,13 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
       storeReport(e, 'The stored one', 'stored-model', 0.05);
       // While this advance waits for its test run, the finish check stores a newer report.
       const newer: { report: string; transcript: string }[] = [];
-      during.set(e.scratch, () => {
-        newer.push(storeReport(e, 'The newer one', 'newer-model', 0.07));
-      });
       e.mode('hold');
       const before = e.fx.ticket('TASK-101');
-      if (via === '--report-file') await advanceFile(e);
-      else await e.fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
+      await withSpawnError(e, 'ETIMEDOUT', () => via === '--report-file'
+        ? advanceFile(e)
+        : e.fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-'), () => {
+        newer.push(storeReport(e, 'The newer one', 'newer-model', 0.07));
+      });
       expect(newer, `${via}: the hook did not run`).toHaveLength(1);
       expect(loadReport(e.fx.repo, 'TASK-101'), `${via}: the newer report was overwritten`).toBe(newer[0]?.report);
       expect(loadTranscriptPath(e.fx.repo, 'TASK-101'), `${via}: the newer transcript path was overwritten`).toBe(newer[0]?.transcript);
@@ -365,9 +421,11 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
       appendTest(e);
       e.mode(way.mode);
       const before = snapshot(e.fx, 'BUG-301');
-      const out = await e.fx.spec(testerDone, 'ticket', 'advance', 'BUG-301');
-      expect(out.stderr.startsWith('the check could not run: the test command gave no results: '), `${way.mode}: ${out.stderr}`).toBe(true);
+      const run = () => e.fx.spec(testerDone, 'ticket', 'advance', 'BUG-301');
+      const out = await (way.mode === 'nostart' ? withSpawnError(e, 'ENOENT', run) : way.mode === 'timeout' ? timed(run) : run());
+      expect(out.stderr, `${way.mode}: ${out.stderr}`).toMatch(/^the check could not run: the test command gave no results: /m);
       expect(out.stderr, way.mode).toContain(way.reason);
+      if (way.mode === 'timeout') expect(e.runs()).toBe(2);
       expect(out.code, way.mode).toBe(3);
       expect(snapshot(e.fx, 'BUG-301'), `${way.mode}: nothing changed`).toEqual(before);
       // No refusal was counted: the record made once the tests give results has none.
@@ -386,7 +444,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     writeFileSync(join(e.fx.repo, '.git/report.md'), implementerDone);
     e.mode('fail');
     const out = await advanceFile(e);
-    expect(out.stderr.startsWith('report refused (attempt 1 of 3):'), out.stderr).toBe(true);
+    expect(verdictLines(out.stderr)).toContain('report refused (attempt 1 of 3):');
     expect(out.stderr).toContain('tests fail (exit 1): PRV-001/S1 Streams tokens');
     expect(out.code).toBe(1);
   }, 120_000);
@@ -397,7 +455,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     rmSync(join(e.fx.repo, 'spec/config.json'));
     writeFileSync(join(e.fx.repo, '.git/report.md'), implementerDone);
     const out = await advanceFile(e);
-    expect(out.stderr.startsWith('report refused (attempt 1 of 3):'), out.stderr).toBe(true);
+    expect(verdictLines(out.stderr)).toContain('report refused (attempt 1 of 3):');
     expect(out.stderr).toContain('- the test command gave no results: config.json has no testCommand');
     expect(out.code).toBe(1);
   }, 120_000);
@@ -411,10 +469,14 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     appendFileSync(join(e.fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
     writeFileSync(join(e.fx.repo, '.git/report.md'), report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action'));
     e.mode('timeout');
-    const out = await e.fx.spec('', 'ticket', 'advance', 'PROP-205', '--report-file', '.git/report.md');
-    expect(out.stderr.startsWith('report refused (attempt 1 of 3):'), out.stderr).toBe(true);
-    expect(out.stderr).toContain("- on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong");
-    expect(out.stderr).toContain(`- the test command gave no results: ${REASON}`);
+    const out = await timed(() => e.fx.spec('', 'ticket', 'advance', 'PROP-205', '--report-file', '.git/report.md'));
+    const lines = verdictLines(out.stderr);
+    expect(e.runs()).toBe(2);
+    expect(lines.slice(0, 3)).toEqual([
+      'report refused (attempt 1 of 3):',
+      `- the test command gave no results: ${REASON}`,
+      "- on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong",
+    ]);
     expect(out.stderr).not.toContain('the check could not run');
     expect(out.code).toBe(1);
   }, 120_000);

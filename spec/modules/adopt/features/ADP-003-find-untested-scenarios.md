@@ -85,9 +85,15 @@ When the developer runs `spec gaps` through adopt.Gaps
 Then the last line is "No gaps: every unit is confirmed, every question answered, the tests were not checked." (R2)
 And the command exits 0
 
+### S11: An early end does not establish gaps
+Given the test command writes the cut-off Dart stream of PIP-010/S16 and gives no results as pipeline.NoTestResults
+When the developer runs "spec gaps" through adopt.Gaps
+Then the output holds "## Scenarios without a test", "Not checked (no test run)." and then "spec gaps: the test command ended early: <reason>", where the reason names the missing final "done" event (R2)
+And the command exits 0 and does not list uncovered scenarios or tests naming unknown scenarios; with "--format json", adopt.GapReport.scenariosWithoutTests and adopt.GapReport.testsWithoutScenario are null (R2)
+
 ## Rules
 - R1: A test name claims a scenario only when its feature ID has the prefix of one of this spec's modules; a name that claims none is never a test for no scenario.
-- R2: The tests could not run when the test command gave no results: it failed to start, timed out, wrote no report, or wrote one in no known format. Then no scenario is checked, as with `--no-tests`, and the line after "Not checked (no test run)." gives the same reason `spec test` gives.
+- R2: The tests could not run when the test command gave no results: it failed to start, wrote no report, wrote one in no known format, or ended early (PIP-022/R2). Then no scenario is checked, as with `--no-tests`, and the line after "Not checked (no test run)." gives the same reason `spec test` gives; an early end is shown as "spec gaps: the test command ended early: <reason>".
 
 ## Out of scope
 - How a test name ties to a scenario, and the report formats read: `spec test`, in the pipeline module

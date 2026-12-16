@@ -1,0 +1,4 @@
+{"at":"2026-10-29T11:54:48.979Z","role":"spec-writer","result":"done","summary":"Added TKT-005/S20 and R7: titles of 81-120 characters are saved on one line and the ticket is created.","verdict":null,"assumed":[],"kind":"stage"}
+{"at":"2026-10-29T11:58:38.046Z","role":"tester","result":"done","summary":"Tests for TKT-005/S1-S20 in ticket-new.test.ts; only new S20 fails (long title); lint and typecheck pass.","verdict":null,"assumed":[],"kind":"stage"}
+{"at":"2026-10-29T12:01:08.822Z","role":"implementer","result":"done","summary":"Title written with lineWidth 0 so 81-120 character titles stay on one line; all tests, lint and typecheck pass.","verdict":null,"assumed":[],"kind":"stage"}
+{"at":"2026-10-29T12:01:22.317Z","role":"reviewer","result":"done","summary":"Title written with lineWidth 0 keeps 81-120 char titles on one line; tests cover S1-S20; no checklist item broken.","verdict":"approve","assumed":[],"kind":"stage"}

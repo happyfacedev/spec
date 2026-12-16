@@ -1,6 +1,6 @@
 // PIP-018: accept a stage's final message from the main session without a finish hook.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterAll, expect } from 'vitest';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
 const describe = partitionedDescribe(2, 'ticket advance report intake');
@@ -8,6 +8,7 @@ const it = partitionedIt(2);
 import { parseArgs } from '../../src/cli/args';
 import { cmdAdvance } from '../../src/cli/report';
 import { run } from '../../src/cli/run';
+import { parseTicket } from '../../src/core/parse/tickets';
 import { loadWorkspace } from '../../src/io/workspace';
 import { gitFixture, report } from '../helpers';
 
@@ -25,24 +26,77 @@ async function started() {
   return fx;
 }
 
-async function delegated(prefix: string) {
+async function delegated(prefix: string, setup?: (dir: string) => void) {
   const fx = gitFixture(prefix, {
     setup: (dir) => {
       const path = join(dir, 'spec/config.json');
       const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
       config.worktreeSetup = 'ln -s "$SPEC_MAIN_ROOT/node_modules" node_modules';
       writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+      setup?.(dir);
     },
   });
   fixtures.push(fx);
-  const out = await fx.spec('', 'next', 'TASK-101', '--format', 'json');
+  return { fx, worktree: await nextWorktree(fx, 'TASK-101') };
+}
+
+async function nextWorktree(fx: ReturnType<typeof gitFixture>, id: string): Promise<string> {
+  const out = await fx.spec('', 'next', id, '--format', 'json');
   expect(out.code, out.stderr).toBe(0);
   const entry = JSON.parse(out.stdout) as { worktree: string };
   worktrees.push({ fx, path: entry.worktree });
-  return { fx, worktree: entry.worktree };
+  return entry.worktree;
 }
 
+function refusalFile(fx: ReturnType<typeof gitFixture>, worktree: string, ticket: string, role: string): string {
+  const gitDir = fx.git('-C', worktree, 'rev-parse', '--absolute-git-dir');
+  expect(gitDir.code, gitDir.stderr).toBe(0);
+  return join(gitDir.stdout.trim(), 'spec/reports', `${ticket}.${role}.refusals`);
+}
+
+const readCount = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : null;
+const worktreeTicket = (cwd: string, id: string) => {
+  const path = `tickets/${id}.md`;
+  return parseTicket(path, readFileSync(join(cwd, path), 'utf8')).ticket?.data;
+};
+const startIn = (cwd: string, id: string, role: string) =>
+  run({ argv: ['ticket', 'start', id, role, '--root', join(cwd, 'spec')], env: {}, cwd, scriptPath: undefined });
+
 const valid = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Kept the implementation unchanged');
+
+// A blocked report for the wrong role reaches intake without starting a fixture test run.
+const wrongRole = report('role: tester\nticket: TASK-101\nresult: blocked\nsummary: Incorrect role\nblockers: [{ text: Waiting, cites: [TASK-101] }]');
+const refuseImplementer = (fx: ReturnType<typeof gitFixture>, ...options: string[]) =>
+  fx.spec(wrongRole, 'ticket', 'advance', 'TASK-101', '--report', '-', ...options);
+
+async function onceRefused(prefix: string) {
+  const { fx, worktree } = await delegated(prefix);
+  const count = refusalFile(fx, worktree, 'TASK-101', 'implementer');
+  const first = await refuseImplementer(fx);
+  expect(first.code, first.stderr).toBe(1);
+  expect(first.stderr).toContain('attempt 1 of 3');
+  expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+  expect(readCount(count)).toBe('0 1\n');
+  return { fx, worktree, count };
+}
+
+async function expectImplementerStats(fx: ReturnType<typeof gitFixture>, attempts: number) {
+  const text = await fx.spec('', 'stats', 'TASK-101');
+  expect(text.code, text.stderr).toBe(0);
+  const lines = text.stdout.split('\n').map((line) => line.trim());
+  const columns = lines[0]?.split(/ {2,}/) ?? [];
+  const row = lines.find((line) => line.startsWith('TASK-101 '))?.split(/ {2,}/);
+  expect(row?.[columns.indexOf('running')], text.stdout).toBe(`implementer ${attempts}/3`);
+  expect(row?.[columns.indexOf('refused')], text.stdout).toBe(String(attempts));
+  expect(lines.find((line) => line.startsWith('total:'))).toContain(`, ${attempts} refused,`);
+
+  const json = await fx.spec('', 'stats', 'TASK-101', '--format', 'json');
+  expect(json.code, json.stderr).toBe(0);
+  expect(JSON.parse(json.stdout)).toMatchObject({
+    tickets: [{ id: 'TASK-101', refusals: attempts, running: { role: 'implementer', attempts, limit: 3 } }],
+    totals: { refusals: attempts },
+  });
+}
 
 describe('ticket advance report intake', () => {
   it('PIP-018/S1 next, edit, and report-file advance commit in the ticket worktree from either checkout', async () => {
@@ -111,16 +165,29 @@ describe('ticket advance report intake', () => {
     expect(existsSync(join(fx.repo, '.git', 'spec', 'reports', 'TASK-103.md'))).toBe(false);
   }, 60_000);
 
-  it('PIP-018/S3 returns problems and attempt numbers 1 and 2 to the running stage', async () => {
-    const fx = await started();
+  it('PIP-018/S3 Refused reports return problems for the same subagent', async () => {
     const wrong = report('role: tester\nticket: TASK-101\nresult: done\nsummary: Incorrect role');
-    for (const attempt of [1, 2]) {
-      const out = await fx.spec(wrong, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
-      expect(out.code).toBe(1);
-      const result = JSON.parse(out.stdout) as { ticket: string; status: string; attempt: number; problems: string[] };
-      expect(result).toMatchObject({ ticket: 'TASK-101', status: 'in_progress', attempt });
-      expect(result.problems[0]).toContain('the report says role tester, but this stage is implementer');
-      expect(fx.ticket('TASK-101')?.stage).toBe('implementer');
+    const problem = 'the report says role tester, but this stage is implementer';
+    for (const format of ['text', 'json']) {
+      const { fx, worktree } = await delegated(`spec-report-refused-${format}`);
+      const count = refusalFile(fx, worktree, 'TASK-101', 'implementer');
+      const sharedCount = join(fx.repo, '.git/spec/reports/TASK-101.implementer.refusals');
+      expect(worktreeTicket(worktree, 'TASK-101')?.history).toEqual([]);
+      for (const attempt of [1, 2]) {
+        const out = await fx.spec(wrong, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', format);
+        expect(out.code).toBe(1);
+        if (format === 'json') {
+          expect(JSON.parse(out.stdout)).toMatchObject({
+            ticket: 'TASK-101', status: 'in_progress', attempt, problems: [expect.stringContaining(problem)],
+          });
+        } else {
+          expect(out.stderr).toContain(`attempt ${attempt} of 3`);
+          expect(out.stderr).toContain(problem);
+        }
+        expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+        expect.soft(readCount(count)).toBe(`0 ${attempt}\n`);
+        expect(existsSync(sharedCount)).toBe(false);
+      }
     }
   }, 60_000);
 
@@ -137,29 +204,52 @@ describe('ticket advance report intake', () => {
     expect(out.stdout).toContain('attempt');
   }, 60_000);
 
-  it('PIP-018/S7 starts a new stage with a fresh refusal budget', async () => {
-    const fx = await started();
+  it("PIP-018/S7 A new run resets only that stage's refusal budget", async () => {
+    const { fx, worktree } = await delegated('spec-report-new-run', (dir) => {
+      const path = join(dir, 'tickets/TASK-102.md');
+      writeFileSync(path, readFileSync(path, 'utf8').replace(/^touches: .*$/m, 'touches: [SET-002]'));
+    });
+    const otherTree = await nextWorktree(fx, 'TASK-102');
+    const otherCount = refusalFile(fx, otherTree, 'TASK-102', 'implementer');
     const badImplementer = report('role: tester\nticket: TASK-101\nresult: done\nsummary: Incorrect role');
-    const first = await fx.spec(badImplementer, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
-    expect(JSON.parse(first.stdout)).toMatchObject({ attempt: 1 });
-    const implementerDone = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Implementer finished');
-    expect((await fx.spec(implementerDone, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
-    expect((await fx.spec('', 'ticket', 'start', 'TASK-101', 'reviewer')).code).toBe(0);
+    const refused = (id: string) => fx.spec(badImplementer.replace('ticket: TASK-101', `ticket: ${id}`), 'ticket', 'advance', id, '--report', '-', '--format', 'json');
+    for (const id of ['TASK-101', 'TASK-102']) {
+      const out = await refused(id);
+      expect(out.code).toBe(1);
+      expect(JSON.parse(out.stdout)).toMatchObject({ attempt: 1, status: 'in_progress' });
+    }
+    const otherBefore = readCount(otherCount);
+    expect.soft(otherBefore).toBe('0 1\n');
+    const done = await fx.spec(valid, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(done.code, done.stderr).toBe(0);
+    const review = await startIn(worktree, 'TASK-101', 'reviewer');
+    expect(review.code, review.stderr).toBe(0);
     const reviewerChanges = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Split the implementation\nverdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Split the helper, class: C6 }]');
-    expect((await fx.spec(reviewerChanges, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
-    expect((await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
-    const restarted = await fx.spec(badImplementer, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
+    const reviewed = await fx.spec(reviewerChanges, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(reviewed.code, reviewed.stderr).toBe(0);
+    expect(worktreeTicket(worktree, 'TASK-101')?.history).toHaveLength(2);
+
+    const next = await startIn(worktree, 'TASK-101', 'implementer');
+    expect(next.code, next.stderr).toBe(0);
+    expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+    expect.soft(readCount(refusalFile(fx, worktree, 'TASK-101', 'implementer'))).toBe('2 0\n');
+    expect(readCount(otherCount)).toBe(otherBefore);
+    const restarted = await refused('TASK-101');
+    expect(restarted.code).toBe(1);
     expect(JSON.parse(restarted.stdout)).toMatchObject({ attempt: 1, status: 'in_progress' });
   }, 120_000);
 
-  it('PIP-018/S8 keeps the refusal count when the running stage is restarted', async () => {
-    const fx = await started();
-    const wrong = report('role: tester\\nticket: TASK-101\\nresult: done\\nsummary: Incorrect role');
-    const first = await fx.spec(wrong, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
-    expect(JSON.parse(first.stdout)).toMatchObject({ attempt: 1, status: 'in_progress' });
-    expect((await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
-    const second = await fx.spec(wrong, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
+  it('PIP-018/S8 Starting the running role again keeps its refusal count', async () => {
+    const { fx, worktree, count } = await onceRefused('spec-report-reenter');
+
+    const reentered = await startIn(worktree, 'TASK-101', 'implementer');
+    expect(reentered.code, reentered.stderr).toBe(0);
+    expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+    expect(readCount(count)).toBe('0 1\n');
+    const second = await refuseImplementer(fx, '--format', 'json');
+    expect(second.code).toBe(1);
     expect(JSON.parse(second.stdout)).toMatchObject({ attempt: 2, status: 'in_progress' });
+    expect(readCount(count)).toBe('0 2\n');
   }, 60_000);
 
   it('PIP-018/S9 The recorded stage keeps how many of its reports were refused', async () => {
@@ -197,6 +287,38 @@ describe('ticket advance report intake', () => {
     expect(anew).toMatchObject({ role: 'implementer', result: 'done' });
     expect(anew).not.toHaveProperty('refusals');
   }, 180_000);
+
+  it('PIP-018/S10 An explicit restart starts a fresh refusal budget', async () => {
+    const { fx, worktree, count } = await onceRefused('spec-report-explicit-restart');
+    await expectImplementerStats(fx, 1);
+
+    // The fixture has no running delegate: `next` has only prepared its task.
+    const restarted = await fx.spec('', 'next', 'TASK-101', '--restart', '--format', 'json');
+    expect(restarted.code, restarted.stderr).toBe(0);
+    expect(JSON.parse(restarted.stdout)).toMatchObject({ action: 'delegate', ticket: 'TASK-101', role: 'implementer' });
+    expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+    expect(readCount(count)).toBe('0 0\n');
+    await expectImplementerStats(fx, 0);
+
+    const next = await refuseImplementer(fx);
+    expect(next.code, next.stderr).toBe(1);
+    expect(next.stderr).toContain('attempt 1 of 3');
+  }, 60_000);
+
+  it('PIP-018/S11 Intake keeps the legacy refusal count format across an upgrade', async () => {
+    const { fx, worktree } = await delegated('spec-report-legacy-budget');
+    const count = refusalFile(fx, worktree, 'TASK-101', 'implementer');
+    expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+    mkdirSync(dirname(count), { recursive: true });
+    writeFileSync(count, '1\n');
+
+    const refused = await refuseImplementer(fx);
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain('attempt 2 of 3');
+    expect(worktreeTicket(worktree, 'TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer', history: [] });
+    expect(readCount(count)).toBe('2\n');
+    await expectImplementerStats(fx, 2);
+  }, 60_000);
 
   it('PIP-018/S6 advances from a report file supplied by the main session', async () => {
     const fx = await started();

@@ -8,7 +8,8 @@ import { specDelta } from '../core/delta';
 import { classifyId } from '../core/ids';
 import type { Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
-import { parseTicket } from '../core/parse/tickets';
+import { eventPath } from '../core/ticket-events';
+import { ticketAt } from '../io/ticket-git';
 import { buildIndex } from '../core/units';
 import { filesAt, git, mergeBase } from '../io/git';
 
@@ -33,8 +34,7 @@ type Stage = Ticket['data']['history'][number];
 
 /** The ticket's history as committed at `rev`, or null when the file is absent or does not parse. */
 function committedHistory(cwd: string, rev: string, file: string): Ticket['data']['history'] | null {
-  const r = git(cwd, ['show', `${rev}:./${file}`]);
-  return r.code === 0 ? (parseTicket(file, r.stdout).ticket?.data.history ?? null) : null;
+  return ticketAt(cwd, rev, file)?.data.history ?? null;
 }
 
 const sameRecord = (a: Stage, b: Stage): boolean => a.at === b.at && a.role === b.role && a.result === b.result && a.verdict === b.verdict;
@@ -46,7 +46,7 @@ const sameRecord = (a: Stage, b: Stage): boolean => a.at === b.at && a.role === 
  * returned with it. The working-tree history only confirms it (INV-009).
  */
 function approveStage(cwd: string, ticket: Ticket): { commit: string; index: number } | null {
-  const log = git(cwd, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', 'HEAD', '--', ticket.file]);
+  const log = git(cwd, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', 'HEAD', '--', ticket.file, eventPath(ticket.file)]);
   if (log.code !== 0) return null;
   const prefix = `${ticket.id} spec-review: `;
   const trailer = `Spec-Ticket: ${ticket.id}`;
@@ -113,6 +113,12 @@ export function narrowedSpecDiff(cwd: string, ticket: Ticket, base: string, fold
   const stage = approveStage(cwd, ticket);
   if (!stage) return null;
   const { commit } = stage;
+  const later = git(cwd, ['log', '--first-parent', '--no-merges', '--format=%s%x1f%b%x1e', `${commit}..HEAD`]);
+  if (later.code !== 0 || later.stdout.split('\x1e').some((record) => {
+    const [subject, body] = record.trimStart().split('\x1f');
+    return subject?.startsWith(`${ticket.id}: renumber IDs colliding with `)
+      && body?.split('\n').includes(`Spec-Ticket: ${ticket.id}`) && /^Renumbered: \S+ -> \S+$/m.test(body);
+  })) return null;
   const cites = countedCites(history.slice(stage.index + 1));
   if (cites.length === 0) return null;
   const tree = approvedTree(cwd, folder, excluded, base, commit);

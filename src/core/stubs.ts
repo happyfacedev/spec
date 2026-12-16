@@ -16,18 +16,50 @@ export interface FileHunks {
   readonly hunks: readonly Hunk[];
 }
 
+const C_ESCAPES: Readonly<Record<string, string>> = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+
+/**
+ * The text of a `+++ ` header's path, as git wrote it: a name with a quote, tab, newline or backslash comes
+ * C-quoted, even with `core.quotePath=false`; a name with a space is followed by a tab; any other is bare.
+ * Returns the path after the `b/` prefix, or null for `/dev/null` or a header without one.
+ */
+function headerPath(raw: string): string | null {
+  let name: string;
+  if (raw.startsWith('"')) {
+    const bytes: number[] = [];
+    let i = 1;
+    for (; i < raw.length && raw[i] !== '"'; i++) {
+      const c = raw[i] ?? '';
+      if (c !== '\\') bytes.push(...Buffer.from(c));
+      else {
+        const octal = /^[0-7]{3}/.exec(raw.slice(i + 1))?.[0];
+        if (octal !== undefined) {
+          bytes.push(parseInt(octal, 8));
+          i += 3;
+        } else {
+          i++;
+          const e = raw[i] ?? '';
+          bytes.push(...Buffer.from(C_ESCAPES[e] ?? e));
+        }
+      }
+    }
+    name = Buffer.from(bytes).toString('utf8');
+  } else name = raw.replace(/\t$/, '');
+  return name.startsWith('b/') ? name.slice(2) : null;
+}
+
 /** `git diff -U0` output → the changed lines of each file, hunk by hunk. */
 export function parseUnifiedDiff(text: string): FileHunks[] {
   const files: { path: string; hunks: { removed: string[]; added: string[] }[] }[] = [];
   let file: (typeof files)[number] | null = null;
   let hunk: { removed: string[]; added: string[] } | null = null;
   for (const line of text.split('\n')) {
-    const b = /^\+\+\+ b\/(.*)$/.exec(line);
+    const header = line.startsWith('+++ ') ? headerPath(line.slice(4)) : null;
     if (line.startsWith('diff --git ')) {
       file = null;
       hunk = null;
-    } else if (b) {
-      file = { path: b[1] ?? '', hunks: [] };
+    } else if (header !== null) {
+      file = { path: header, hunks: [] };
       files.push(file);
     } else if (line.startsWith('@@') && file) {
       hunk = { removed: [], added: [] };

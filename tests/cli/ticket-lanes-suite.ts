@@ -1,7 +1,7 @@
 // PIP-021 (light lanes) with PIP-001/S34, PIP-012/S30 and PIP-020/S7 (PROP-092), through the CLI in real
 // git copies of chat-mini. Tickets are written in the setup, with their earlier stages seeded as YAML;
 // the test command copies a report this file writes, so a run's results are the file's to decide.
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
@@ -9,7 +9,7 @@ const describe = partitionedDescribe(2);
 import { gitFixture, loadFixture, report, validSpecWriterChecklist, tempDir } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
-type Built = Fx & { reportFile: string; failFlag: string };
+type Built = Fx & { reportFile: string; failFlag: string; calls: string };
 const made: Fx[] = [];
 const scratch = tempDir('spec-lanes-');
 afterAll(() => {
@@ -43,23 +43,29 @@ const proposal = (id: string, lane: string | null, history: readonly string[] = 
 
 let counter = 0;
 /** A chat-mini copy holding `tickets`, whose test command copies this file's report and fails while `failFlag` exists. */
-function build(prefix: string, tickets: Record<string, string>, o: { checkCommands?: string[] } = {}): Built {
+function build(prefix: string, tickets: Record<string, string>, o: { checkCommands?: string[]; flakyOnce?: boolean; flakyRerun?: boolean } = {}): Built {
   const n = counter++;
   const reportFile = join(scratch, `report-${n}.json`);
   const failFlag = join(scratch, `fail-${n}.flag`);
+  const calls = join(scratch, `calls-${n}`);
+  const failedReport = join(scratch, `failed-${n}.json`);
+  if (o.flakyOnce) writeFileSync(failedReport, results({ failing: ['PRV-002/S1'] }));
   writeFileSync(reportFile, results());
   const fx = gitFixture(prefix, {
     setup: (dir) => {
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = `cp '${reportFile}' "{report}" && [ ! -f '${failFlag}' ]`;
+      cfg.testCommand = o.flakyOnce
+        ? `printf x >> '${calls}'; if [ -f '${failFlag}' ]; then rm '${failFlag}'; cp '${failedReport}' "{report}"; exit 1; fi; cp '${reportFile}' "{report}"`
+        : `cp '${reportFile}' "{report}" && [ ! -f '${failFlag}' ]`;
+      if (o.flakyRerun !== undefined) cfg.flakyRerun = o.flakyRerun;
       if (o.checkCommands) cfg.checkCommands = o.checkCommands;
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
       for (const [id, text] of Object.entries(tickets)) writeFileSync(join(dir, 'tickets', `${id}.md`), text);
     },
   });
   made.push(fx);
-  return Object.assign(fx, { reportFile, failFlag });
+  return Object.assign(fx, { reportFile, failFlag, calls });
 }
 
 interface Advanced {
@@ -153,8 +159,8 @@ describe('PIP-021 A proposal in a light lane', () => {
     expect(lanesOf(fx, 'PROP-210')).toEqual(['docs', undefined, undefined]);
   }, 180_000);
 
-  it('PIP-021/S2 A tests-lane proposal runs spec-writer, tester, reviewer', async () => {
-    const fx = build('lane-s2', { 'PROP-211': proposal('PROP-211', 'tests'), 'PROP-216': proposal('PROP-216', 'tests') }, { checkCommands: ['echo checked'] });
+  it.each([false, true])('PIP-021/S2 A tests-lane proposal runs spec-writer, tester, reviewer (flaky: %s)', async (flakyOnce) => {
+    const fx = build('lane-s2', { 'PROP-211': proposal('PROP-211', 'tests'), 'PROP-216': proposal('PROP-216', 'tests') }, { checkCommands: ['echo checked'], flakyOnce });
     const refused = await fx.spec('', 'ticket', 'start', 'PROP-216', 'spec-review');
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain('spec-review is not a stage of a proposal in the tests lane: spec-writer → tester → reviewer');
@@ -166,10 +172,30 @@ describe('PIP-021 A proposal in a light lane', () => {
     // The tester's tests pass, the check command exits 0 and no SPEC-STUB line is left.
     await start(fx, 'PROP-211', 'tester');
     appendFileSync(join(fx.repo, 'tests/PRV-002.test.ts'), '// a stronger test\n');
+    if (flakyOnce) writeFileSync(fx.failFlag, '');
     const afterTester = await advance(fx, 'PROP-211', testerReport('PROP-211'));
     expect(afterTester.problems).toEqual([]);
     expect(afterTester.next).toBe('reviewer');
     expect(lanesOf(fx, 'PROP-211')).toEqual(['tests', undefined]);
+    if (flakyOnce) {
+      expect(readFileSync(fx.calls, 'utf8')).toBe('xx');
+      expect(records(fx, 'PROP-211').at(-1)?.flakyTests).toEqual(['PRV-002/S1 Fallback enabled']);
+    } else expect(records(fx, 'PROP-211').at(-1)).not.toHaveProperty('flakyTests');
+  }, 180_000);
+
+  it('PIP-021/S17 The docs-lane gate does not rerun a failed test', async () => {
+    const id = 'PROP-210';
+    const fx = build('lane-s17', { [id]: proposal(id, 'docs') }, { flakyOnce: true, flakyRerun: true });
+    await start(fx, id, 'spec-writer');
+    reword(fx);
+    writeFileSync(fx.failFlag, '');
+    const out = await fx.spec(swReport(id), 'ticket', 'advance', id, '--format', 'json');
+    expect(out.code, out.stdout + out.stderr).toBe(0);
+    expect(JSON.parse(out.stdout)).toMatchObject({ next: 'spec-review' });
+    expect(out.stderr).not.toContain('flaky:');
+    expect(readFileSync(fx.calls, 'utf8')).toBe('x');
+    expect(existsSync(fx.failFlag)).toBe(false);
+    expect(records(fx, id).at(-1)).toMatchObject({ role: 'spec-writer', lane: 'full' });
   }, 180_000);
 });
 
@@ -362,6 +388,32 @@ describe('PIP-021/S7 A reviewer finding that needs an earlier stage takes a ligh
       'PROP-402': { lane: 'docs', history: [...rest, rec('spec-review')] },
       'PROP-403': { lane: 'docs', history: [...rest, rec('spec-review'), rec('tester')] },
       'PROP-404': { lane: 'docs', history: [...rest, rec('spec-review'), rec('tester'), rec('implementer')] },
+    });
+    expect(orders).toEqual({ 'PROP-401': 'spec-review', 'PROP-402': 'tester', 'PROP-403': 'implementer', 'PROP-404': 'reviewer' });
+  }, 180_000);
+
+  it('PIP-021/S7 A reviewer finding that needs an earlier stage takes a light lane back to the full order: tester declaration', async () => {
+    const tester = rec('tester', { extra: ', documents: [PRV-002/S1]' });
+    const earlier = [rec('spec-writer', { extra: ', lane: tests' }), rec('spec-review'), tester];
+    const fx = build('lane-s7-tester-claim', { 'PROP-210': proposal('PROP-210', 'tests', earlier) });
+    expect(fx.git('switch', '-qc', 'ticket/PROP-210').code).toBe(0);
+    editFeature(fx, 'Then "gpt" is called with the same messages as "claude"',
+      'Then "gpt" is called with the same messages as "claude" in their original order');
+    expect(fx.git('add', '--', FEATURE).code).toBe(0);
+    expect(fx.git('commit', '-qm', 'Write the changed fallback scenario').code).toBe(0);
+    await start(fx, 'PROP-210', 'reviewer');
+    const finding = report(`role: reviewer\nticket: PROP-210\nresult: done\nsummary: Review improvements\nverdict: changes\nfindings: ${findingYaml(null)}`);
+    const out = await advance(fx, 'PROP-210', finding);
+    expect.soft(out.problems).toEqual([]);
+    expect.soft(out.next).toBe('spec-writer');
+    expect.soft(lanesOf(fx, 'PROP-210')).toEqual(['tests', undefined, undefined, 'full']);
+
+    const prior = [...earlier, changes(null, 'full'), rec('spec-writer')];
+    const orders = await ordersOf('lane-s7-tester-orders', {
+      'PROP-401': { lane: 'tests', history: prior },
+      'PROP-402': { lane: 'tests', history: [...prior, rec('spec-review')] },
+      'PROP-403': { lane: 'tests', history: [...prior, rec('spec-review'), rec('tester')] },
+      'PROP-404': { lane: 'tests', history: [...prior, rec('spec-review'), rec('tester'), rec('implementer')] },
     });
     expect(orders).toEqual({ 'PROP-401': 'spec-review', 'PROP-402': 'tester', 'PROP-403': 'implementer', 'PROP-404': 'reviewer' });
   }, 180_000);

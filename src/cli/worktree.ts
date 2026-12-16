@@ -1,12 +1,13 @@
 // spec worktree add|remove|list: one ticket's own git worktree on its own branch.
-import { cpSync, existsSync } from 'node:fs';
+import { gitEnvironment } from '../io/git-environment';
+import { cpSync, existsSync, lstatSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
 import { realPath } from '../io/fs';
 import { branchExists, git, isRepo } from '../io/git';
-import { lockPath, waitForLockSync } from '../io/lock';
+import { REMOVE_COMMAND, lockPath, startLockPath, waitForLockSync, withLockDetails } from '../io/lock';
 import { ticketBranch, ticketGitState } from '../io/ticket-git';
-import { markSetupFailed, setupFailed, clearSetupFailed, clearSetupState, saveSetupPaths } from '../io/ticket-state';
+import { markSetupFailed, markSetupPending, setupUnfinished, clearSetupFailed, clearSetupMarkers, clearSetupPending, clearSetupState, saveSetupPaths } from '../io/ticket-state';
 import { type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
 import { type Out, json, ok, usageError } from './output';
@@ -19,7 +20,7 @@ interface Repo {
   readonly prefix: string;
 }
 
-function repoOf(ws: Workspace): Repo | null {
+export function repoOf(ws: Workspace): Repo | null {
   if (ws.ticketGit.repoTop !== null) return { top: ws.ticketGit.repoTop, prefix: ws.ticketGit.prefix };
   if (!isRepo(ws.projectRoot)) return null;
   return { top: git(ws.projectRoot, ['rev-parse', '--show-toplevel']).stdout.trim(), prefix: git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.trim() };
@@ -29,6 +30,17 @@ function repoOf(ws: Workspace): Repo | null {
 export function worktreeDir(ws: Workspace, repo: Repo, id: string): string {
   const parent = ws.config?.worktrees ? resolve(ws.projectRoot, ws.config.worktrees) : join(dirname(repo.top), `${basename(repo.top)}.worktrees`);
   return join(parent, id);
+}
+
+/** A git-ignored pinned CLI is copied into a new checkout; committed copies arrive with Git. */
+export function copyLocalPinnedCli(source: string, project: string): void {
+  const pinned = '.spec/bin';
+  const spec = lstatSync(join(project, '.spec'), { throwIfNoEntry: false });
+  if ((spec && !spec.isDirectory()) || lstatSync(join(project, pinned), { throwIfNoEntry: false })) return;
+  if (existsSync(join(source, pinned)) && ['spec', 'spec.cjs'].some((file) =>
+    git(source, ['ls-files', '--error-unmatch', `${pinned}/${file}`]).code !== 0)) {
+    cpSync(join(source, pinned), join(project, pinned), { recursive: true });
+  }
 }
 
 export type WorktreeResult = { ok: true; path: string; project: string; created: boolean; reran?: true } | { ok: false; error: string };
@@ -57,28 +69,26 @@ export const busyMessage = (id: string, holder: number | null): string => `anoth
 function addLocked(ws: Workspace, repo: Repo, id: string): WorktreeResult {
   // Read after the lock is taken: an add that waited sees what the one before it left.
   const existing = ticketGitState(ws.projectRoot, ws.ticketsInRepo ? ws.ticketsRel : null, ws.config?.baseBranch ?? 'main').worktrees.get(id);
-  // Only the checkout whose setup failed runs it again; any other checkout, the primary tree included, is left as it is.
-  if (existing !== undefined && !setupFailed(ws.projectRoot, id, existing)) return { ok: true, path: existing, project: join(existing, repo.prefix), created: false };
+  const path = existing ?? worktreeDir(ws, repo, id);
+  const project = resolve(path, repo.prefix);
+  // Only the checkout whose setup failed or never finished runs it again; any other checkout, the primary tree included, is left as it is.
+  if (existing !== undefined && !setupUnfinished(ws.projectRoot, id, existing)) return { ok: true, path, project, created: false };
   const created = existing === undefined;
   const reran = !created;
-  const path = existing ?? worktreeDir(ws, repo, id);
+  // Durable before git makes anything: a kill from here until the outcome is recorded leaves this marker (WSP-001/R7).
+  markSetupPending(ws.projectRoot, id, path);
   if (existing === undefined) {
-
     const branch = ticketBranch(id);
     const base = ws.config?.baseBranch ?? 'main';
     const r = branchExists(ws.projectRoot, branch) ? git(ws.projectRoot, ['worktree', 'add', '-q', path, branch]) : git(ws.projectRoot, ['worktree', 'add', '-q', '-b', branch, path, base]);
-    if (r.code !== 0) return { ok: false, error: `git could not add a worktree for ${id}: ${r.stderr.trim()}` };
+    if (r.code !== 0) {
+      clearSetupPending(ws.projectRoot, id);
+      return { ok: false, error: `git could not add a worktree for ${id}: ${r.stderr.trim()}` };
+    }
     // A genuinely new checkout starts with no record or failure from an earlier one.
     clearSetupState(ws.projectRoot, id, true);
   }
-  const project = join(path, repo.prefix);
-  // A git-ignored pinned CLI is copied into the checkout; committed copies arrive with the branch.
-  const pinned = '.spec/bin';
-  const pinnedFiles = ['spec', 'spec.cjs'];
-  const untrackedPinned = pinnedFiles.some((file) => git(ws.projectRoot, ['ls-files', '--error-unmatch', `${pinned}/${file}`]).code !== 0);
-  if (existsSync(join(ws.projectRoot, pinned)) && !existsSync(join(project, pinned)) && untrackedPinned) {
-    cpSync(join(ws.projectRoot, pinned), join(project, pinned), { recursive: true });
-  }
+  copyLocalPinnedCli(ws.projectRoot, project);
   // Legacy projects still get their old skill CLI in new worktrees.
   if (ws.spec.skillName) {
     const scripts = `.claude/skills/${ws.spec.skillName}/scripts`;
@@ -86,15 +96,22 @@ function addLocked(ws: Workspace, repo: Repo, id: string): WorktreeResult {
   }
   if (ws.config?.worktreeSetup) {
     const { spawnSync } = process.getBuiltinModule('node:child_process');
-    const s = spawnSync('/bin/sh', ['-c', ws.config.worktreeSetup], { cwd: project, encoding: 'utf8', env: { ...process.env, SPEC_MAIN_ROOT: ws.projectRoot, SPEC_TICKET: id } });
+    // Merge the streams in the shell so the pipe retains their write order.
+    const s = spawnSync('/bin/sh', ['-c', `exec 2>&1\n${ws.config.worktreeSetup}`], {
+      cwd: project, encoding: 'utf8', env: { ...gitEnvironment('target'), SPEC_MAIN_ROOT: ws.projectRoot, SPEC_TICKET: id },
+    });
     if (s.status !== 0) {
       markSetupFailed(ws.projectRoot, id, path);
-      return { ok: false, error: `worktreeSetup failed in ${project}: ${`${s.stderr}${s.stdout}`.trim().split('\n').slice(-3).join(' | ')}` };
+      clearSetupPending(ws.projectRoot, id);
+      const output = s.stdout || s.stderr || s.error?.message || '';
+      const tail = output.replace(/\r?\n$/, '').split(/\r?\n/).slice(-3).join(' | ');
+      return { ok: false, error: `worktreeSetup failed in ${project}: ${tail}` };
     }
   }
   // Whatever the tree holds untracked now was made by setup, not by any stage (PIP-005).
   saveSetupPaths(path, id);
   clearSetupFailed(ws.projectRoot, id);
+  clearSetupPending(ws.projectRoot, id);
   return { ok: true, path, project, created, ...(created || !reran ? {} : { reran: true }) };
 }
 
@@ -111,7 +128,7 @@ export function worktreeProjectPath(ws: Workspace, id: string, worktrees?: Reado
   return join(available.get(id) ?? worktreeDir(ws, repo, id), repo.prefix);
 }
 
-export function cmdWorktree(ws: Workspace, args: Args): Out {
+export async function cmdWorktree(ws: Workspace, args: Args): Promise<Out> {
   const [sub, id] = args.positionals;
   if (sub === 'list') {
     const base = ws.config?.baseBranch ?? 'main';
@@ -133,29 +150,46 @@ export function cmdWorktree(ws: Workspace, args: Args): Out {
     if (args.format === 'json') return json({ ok: w.ok, path: w.path, project: w.project, created: w.created });
     return ok(`${id}: ${w.created ? 'created' : w.reran ? 'set up' : 'already at'} ${w.project} on ${ticketBranch(id)}\n`);
   }
-  // The lock an add holds (WSP-002/R2): a remove never clears the retry state under an add. Only
-  // this command takes it, and so does `spec merge` while it removes a merged ticket's tree (WSP-006/R8).
+  const startPath = startLockPath(ws.projectRoot, id);
+  const start = startPath === null ? null : withLockDetails(REMOVE_COMMAND, () => waitForLockSync(startPath, SETUP_LOCK_WAIT_MS));
+  if (start !== null && !start.ok) return fail(`${id} is busy (start lock held); run spec worktree remove again`);
+  try {
+    return await removeWithWorktreeLock(ws, id);
+  } finally {
+    if (start?.ok) start.release();
+  }
+}
+
+async function removeWithWorktreeLock(ws: Workspace, id: string): Promise<Out> {
+  // Take this after the start lock, so neither a close nor a running add loses its worktree.
   const lockFile = lockPath(ws.projectRoot, `worktree-${id}.lock`);
   const lock = lockFile === null ? null : waitForLockSync(lockFile, SETUP_LOCK_WAIT_MS);
   if (lock !== null && !lock.ok) return fail(busyMessage(id, lock.holder));
   try {
-    return removeLocked(ws, id);
+    return await removeLocked(ws, id);
   } finally {
     if (lock?.ok) lock.release();
   }
 }
 
-function removeLocked(ws: Workspace, id: string): Out {
+async function removeLocked(ws: Workspace, id: string): Promise<Out> {
   // Read after the lock is taken: an add that held it may have changed the tree.
   const path = ticketWorktrees(ws).get(id);
   if (path === undefined) {
-    clearSetupFailed(ws.projectRoot, id);
+    clearSetupMarkers(ws.projectRoot, id);
     return fail(`${id} has no worktree`);
+  }
+  // Read under the start lock too: a start that ended before this remove took the lock has marked the ticket running (WSP-002/R4).
+  const ticket = await ws.store.get(id);
+  if (ticket?.data.status === 'in_progress') {
+    const stage = ticket.data.stage ?? 'a';
+    return fail(`${id} has its ${stage} stage running; wait for it to finish and record it with spec ticket advance ${id}, then run spec worktree remove ${id} again`);
   }
   if (realPath(path) === realPath(git(ws.projectRoot, ['rev-parse', '--show-toplevel']).stdout.trim())) return fail(`${id}'s worktree is this one; run remove from another tree`);
   // git refuses to remove a worktree with uncommitted changes: nothing is ever lost here.
   const r = git(ws.projectRoot, ['worktree', 'remove', path]);
   if (r.code !== 0) return fail(`git could not remove ${path}: ${r.stderr.trim()}`);
   clearSetupState(ws.projectRoot, id, false);
+  clearSetupPending(ws.projectRoot, id);
   return ok(`${id}: removed ${path}; ${ticketBranch(id)} is kept\n`);
 }

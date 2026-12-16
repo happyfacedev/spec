@@ -1,12 +1,12 @@
 ---
 id: LNT-006
-title: Report malformed IDs and misplaced units (L002, L019)
+title: Report malformed IDs and misplaced units (L002, L019, L038)
 module: lint
 status: active
 writes: [lint.Report.findings]
 ---
 ## Intent
-An ID is how every link, test and ticket finds a unit, so lint refuses one that is malformed, that disagrees with the file or folder holding it, or that sits in the wrong place. L002 is the ID format rule; L019 says a contract or a member sits in another one's home. Each scenario starts from the base spec of LNT-001 and runs lint.Lint. Inside a quoted message or fix, '' stands for a double quote the text holds.
+An ID is how every link, test and ticket finds a unit, so lint refuses one that is malformed, that disagrees with the file or folder holding it, or that sits in the wrong place. L002 is the ID format rule; L019 says a contract or a member sits in another one's home; L038 checks moved scenario and rule mappings. Each scenario starts from the base spec of LNT-001 and runs lint.Lint. Inside a quoted message or fix, '' stands for a double quote the text holds.
 
 ## Behaviour
 ### S1: A feature file not named after its ID
@@ -120,9 +120,17 @@ Then lint.Report.findings is exactly: error "L002" at "modules/alpha/features/AL
 And its message is "retired[0]: ''S0x'' is not a valid retired scenario or rule number (S<n> or R<n>) ID"
 And its fix is "write a valid retired scenario or rule number (S<n> or R<n>) ID"
 
+### S19: A moved entry is retired and points to an existing unit of the same kind
+Given the base spec of LNT-001 has active feature "ALP-001" with scenarios "S1" and "S2", rule "R1", frontmatter "retired: [R2]" on line 9, "moved:" on line 10 and format.Feature.moved entries "S2: ALP-001/R1" and "R2: ALP-001/S1" on lines 11 and 12
+When lint.Lint runs
+Then lint.Report.findings is exactly three "L038" errors at "modules/alpha/features/ALP-001-make-a-widget.md": two on line 11, id "ALP-001", with messages "moved[S2]: ALP-001/R1 is not an existing scenario ID" and "moved[S2]: S2 is not listed in retired"; and one on line 12, id "ALP-001", with message "moved[R2]: ALP-001/S1 is not an existing rule ID" (R3)
+And their fixes are "map S2 to an existing scenario ID", "add S2 to retired, or remove moved[S2]" and "map R2 to an existing rule ID", respectively
+And cli.CommandResult.exitCode is 1
+
 ## Rules
 - R1: Every L002 and L019 finding is an error
 - R2: The role files are read, and their findings reported, only with --ci
+- R3: Every L038 finding about a moved scenario or rule is an error
 
 ## Out of scope
 - The ID patterns themselves: format

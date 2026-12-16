@@ -443,7 +443,7 @@ The stopping subagent's type; it does not decide whether a report is recorded. T
 The text of the subagent's final response. Type: string?
 
 #### install.SubagentStopInput.agent_transcript_path
-The subagent's own transcript (JSONL); its last assistant text is read when `last_assistant_message` is missing or empty. Type: string?
+The subagent's own transcript (JSONL); its last assistant text is read when `last_assistant_message` is missing or empty. For a missing report, the first record with `type` "user" must have `message.role` "user" and a string `message.content`; that content is the first user message read by INS-020/R9. Type: string?
 
 ### install.HookOutput
 Kind: type · Status: active

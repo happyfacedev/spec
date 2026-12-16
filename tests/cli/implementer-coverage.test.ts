@@ -67,7 +67,7 @@ async function proposalInImplementer(prefix: string): Promise<Env> {
   const { fx } = e;
   expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
   fx.apply('reference/PROP-201.spec-writer.patch');
-  await advance(fx, report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [providers.ProviderConfig]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'PROP-201');
+  await advance(fx, report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [PRV-001]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'PROP-201');
   expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-review')).code).toBe(0);
   await advance(fx, report('role: spec-review\nticket: PROP-201\nresult: done\nsummary: The delta covers its cases\nverdict: approve'), 'PROP-201');
   expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'tester')).code).toBe(0);

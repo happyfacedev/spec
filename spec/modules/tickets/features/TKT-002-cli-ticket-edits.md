@@ -104,8 +104,18 @@ Then the status line of "tickets/PROP-202.md" reads `status: absorbed      # set
 And in "tickets/PROP-201.md" only touches, violates, depends_on, questions and the body change, its touches line keeps the comment `# scope`, and every other line is unchanged (R1, R4)
 And when "tickets/PROP-205.md" is blocked, with its status line `status: blocked   # set by the CLI` and the key "owner", `spec ticket close PROP-205 --superseded-by PROP-201` through tickets.TicketClose makes that line `status: absorbed   # set by the CLI`, adds the line `absorbed_into: PROP-201`, and leaves every other byte unchanged (R1)
 
+### S14: A resolved close clears only the running stage and writes its reason
+Given the committed base file of a running ticket has "status: ''in_progress''   # state", "stage: tester   # current role", and the key "owner"
+When the person closes it with "--resolved-by ADR-042" through tickets.TicketClose
+Then the file has "status: ''absorbed''   # state", "stage: null   # current role" and "resolved_by: ADR-042", but no "absorbed_into", and every other byte is unchanged (R1, TKT-012/R10)
+
+### S15: A sync rewrites only the ticket's references to its renumbered unit
+Given the stage in PIP-035/S4 and the ticket file also names an unrelated unit in its scope and an unrelated dependency
+When the session starts the stage and syncs through pipeline.StartStage
+Then the ticket file in the renumber commit has the replacement ID in citations of the renumbered unit, and the unrelated scope and dependency are unchanged (R1, PIP-035/R2)
+
 ## Rules
-- R1: The CLI changes only status, stage, changed, questions and history, and never the body, except `spec ticket combine` (TKT-012), which also sets absorbed_into on the tickets it absorbs and adds to the touches, violates, depends_on and body of the ticket they go into, and `spec ticket close` (TKT-012), which sets absorbed_into on the ticket it closes; a change to status or stage alone rewrites only that line, keeping its comment, and every other byte of the file is kept
+- R1: The CLI changes only status, stage, changed, questions and history, and never the body, except ID references in its own ticket file that a sync rewrites under PIP-035/R2, `spec ticket combine` (TKT-012), which also sets absorbed_into on the tickets it absorbs and adds to the touches, violates, depends_on and body of the ticket they go into, and `spec ticket close` (TKT-012), which sets one of absorbed_into and resolved_by on the ticket it closes; a change to status or stage alone rewrites only that line, keeping its comment, and every other byte of the file is kept
 - R2: Lists of IDs are written on one line, as people write them, including one inside a record the CLI adds, such as a new question's cites; lists of records as YAML blocks, unless the list is already written in flow style (R3)
 - R3: A questions or history list that holds records and is written in YAML flow style (`[{...}]`) stays in flow style whenever the CLI rewrites the ticket, whether its key is written plain or quoted, whether it changes a record in it, adds a record to it or changes another key, and a record added to it is written in flow style inside it; a list written as a block stays a block; an empty `[]` gets its first records as a block (S2). Flow style means the value opens with `[` on the key's own line and no line under the key starts with `  - `
 - R4: A rewrite of questions or history keeps every comment in the frontmatter where it was, including one on the line of a value it changes, with one space before it (S3); and a record it does not change keeps exactly its keys and values, gaining none and losing none

@@ -6,7 +6,7 @@ import { planAdvance } from '../../src/core/advance';
 import type { Ticket } from '../../src/core/model';
 import { nextStage } from '../../src/core/pipeline';
 import type { HistoryEntry, Report, Role } from '../../src/core/schemas';
-import { gitFixture, loadFixture, SPEC_REVIEW, ticketOf } from '../helpers';
+import { gitFixture, loadFixture, report as fencedReport, SPEC_REVIEW, ticketOf } from '../helpers';
 
 const fx = gitFixture('spec-order');
 const loaded = loadFixture();
@@ -101,6 +101,7 @@ describe('PIP-001 stage order', () => {
       kind: 'blocker',
       raised_by: 'overseer',
       text: 'the reviewer asked for changes 3 times; a person must decide. How should TASK-101 proceed?',
+      cites: [],
     });
   });
 
@@ -120,18 +121,28 @@ describe('PIP-001 stage order', () => {
     const prop = [h('spec-writer'), h('tester'), h('implementer')];
 
     it('PIP-001/S13 A finding that names a gap in the spec sends a proposal back to the spec-writer', async () => {
-      const p = planAdvance(running('PROP-201', 'reviewer', prop), asReviewer('PROP-201', [gap, code]), NOW);
-      expect(p.next).toBe('spec-writer');
-      expect(p.status).toBe('open');
-      expect(p.patch.history?.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings: [gap, code] });
-      setHistory('PROP-201', 'open', [...prop.map((e) => entry(e.role, 'done')), entry('reviewer', 'done', 'changes').replace('assumed: [] }', `assumed: [], findings: [{ cites: [PRV-001/S3], text: "${gap.text}", spec: true }, { cites: [PRV-001/R1], text: "${code.text}" }] }`)]);
-      const refused = await fx.spec('', 'ticket', 'start', 'PROP-201', 'implementer');
-      expect(refused.code).toBe(1);
-      expect(refused.stderr).toContain('the next stage of PROP-201 is spec-writer, not implementer');
-      const accepted = await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
-      expect(accepted.code, accepted.stderr).toBe(0);
-      fx.git('checkout', '-q', 'main');
-      fx.git('checkout', '--', 'tickets/PROP-201.md');
+      const id = 'PROP-201';
+      const repo = gitFixture('spec-order-proposal-gap', { setup(dir) {
+        const path = join(dir, 'tickets', `${id}.md`);
+        writeFileSync(path, readFileSync(path, 'utf8').replace('history: []', `history:\n${prop.map((h) => entry(h.role, 'done')).join('\n')}`));
+      } });
+      try {
+        const started = await repo.spec('', 'ticket', 'start', id, 'reviewer');
+        expect(started.code, started.stderr).toBe(0);
+        const findings = [{ ...gap, class: 'C1' }, { cites: ['PRV-001/S2'], text: 'The retry delay is dropped.', class: 'C6' }];
+        const submission = fencedReport(`role: reviewer\nticket: ${id}\nresult: done\nsummary: Review complete\nverdict: changes\nfindings: ${JSON.stringify(findings)}`);
+        const advanced = await repo.spec(submission, 'ticket', 'advance', id, '--report', '-', '--format', 'json');
+        expect(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
+        expect(JSON.parse(advanced.stdout)).toMatchObject({ next: 'spec-writer', status: 'open' });
+        expect(repo.ticket(id)?.history.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings });
+        const refused = await repo.spec('', 'ticket', 'start', id, 'implementer');
+        expect(refused.code).toBe(1);
+        expect(refused.stderr).toContain('the next stage of PROP-201 is spec-writer, not implementer');
+        const accepted = await repo.spec('', 'ticket', 'start', id, 'spec-writer');
+        expect(accepted.code, accepted.stderr).toBe(0);
+      } finally {
+        repo.cleanup();
+      }
     });
 
     it('PIP-001/S14 After that, the pipeline goes on from the spec-writer', () => {
@@ -148,17 +159,40 @@ describe('PIP-001 stage order', () => {
       expect(p.next).toBeNull();
     });
 
-    it('PIP-001/S15 A bug goes back to the tester', () => {
-      const p = planAdvance(running('BUG-301', 'reviewer', [h('tester'), h('implementer')]), asReviewer('BUG-301', [gap]), NOW);
-      expect(p.next).toBe('tester');
-      const back = [h('tester'), h('implementer'), changes([gap])];
-      expect(nextStage('bug', [...back, h('tester')])).toEqual({ stage: 'implementer' });
-      expect(nextStage('bug', [...back, h('tester'), h('implementer')])).toEqual({ stage: 'reviewer' });
+    const legacyReview = entry('reviewer', 'done', 'changes')
+      .replace('assumed: [] }', `assumed: [], findings: [${JSON.stringify(gap)}] }`);
+
+    async function expectPlanned(id: string, stage: Role) {
+      const out = await fx.spec('', 'plan', id, '--format', 'json');
+      expect(out.code, out.stderr).toBe(0);
+      expect(JSON.parse(out.stdout)).toMatchObject({ now: [expect.objectContaining({ id, stage })] });
+    }
+
+    it('PIP-001/S15 A bug with an old spec finding in its history', async () => {
+      const id = 'BUG-301';
+      const history = [entry('tester', 'done'), entry('implementer', 'done'), legacyReview];
+      try {
+        setHistory(id, 'open', history);
+        await expectPlanned(id, 'tester');
+        for (const [done, next] of [['tester', 'implementer'], ['implementer', 'reviewer']] as const) {
+          history.push(entry(done, 'done'));
+          fx.git('checkout', '--', `tickets/${id}.md`);
+          setHistory(id, 'open', history);
+          await expectPlanned(id, next);
+        }
+      } finally {
+        fx.git('checkout', '--', `tickets/${id}.md`);
+      }
     });
 
-    it('PIP-001/S16 A task has no earlier stage to go back to', () => {
-      const p = planAdvance(running('TASK-101', 'reviewer', [h('implementer')]), asReviewer('TASK-101', [gap]), NOW);
-      expect(p.next).toBe('implementer');
+    it('PIP-001/S16 A task with an old spec finding in its history', async () => {
+      const id = 'TASK-101';
+      setHistory(id, 'open', [entry('implementer', 'done'), legacyReview]);
+      try {
+        await expectPlanned(id, 'implementer');
+      } finally {
+        fx.git('checkout', '--', `tickets/${id}.md`);
+      }
     });
 
     it('PIP-001/S17 Findings about the code still go to the implementer', () => {
@@ -251,6 +285,7 @@ describe('PIP-001 stage order', () => {
         kind: 'blocker',
         raised_by: 'overseer',
         text: 'the spec-review asked for changes 3 times; a person must decide. How should PROP-201 proceed?',
+        cites: [],
       });
     });
 

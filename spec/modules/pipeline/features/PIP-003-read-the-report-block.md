@@ -134,7 +134,14 @@ When it is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.report has pipeline.Report.result "done" and pipeline.Report.summary "Plain thing", the comments being comments (R7)
 And with the summary line "summary: Second fix: the colon case" instead, pipeline.ReportCheck.report has pipeline.Report.result "done" and pipeline.Report.summary "Second fix: the colon case", and the comment on the result line is still a comment (R7)
 
+### S22: A report block with no closing fence, or no body
+Given a final message whose last block is "```report" followed by the lines of a valid report, and no closing fence, even with other text below the lines
+When it is checked through pipeline.CheckReport
+Then the block runs to the end of the message: without other text below it the report is read as if closed, and with text below it that text is part of the block (R9)
+And a block that is only the opening fence "```report", or an opening and a closing fence, is an empty report, whose only problem is "report (root): Invalid input: expected object, received null" (R2, R9)
+
 ## Rules
+- R9: A "report" block whose closing fence is missing runs to the end of the message, as a fence does in CommonMark, and is read as a closed one: its body is every line after the opening fence. A block with no body, that is the opening fence alone or with its closing fence, is an empty report and is refused as R2 says.
 - R7: The report is read as YAML as written. Only when that fails, and the report has a summary written on one line without quotes, is that summary read as the text after "summary:", even when it holds ": ", and the report is read again with that line quoted and every other line as written, so comments on other lines stay comments. This holds when the value does not start with a quote, "|", ">", "[", "{", "&", "*" or "!" and the next line is another key; any other summary stays as YAML read it, so a quoted one with a colon is the same text, and an unclosed quote is still not valid YAML.
 - R8: This version's role prompts show the report form's summary line quoted, as "summary: ''<one line, at most 120 characters>''".
 - R5: A checklist entry holds item, one of C1, C2, C3, C4, C5, C6 and C8, outcome, one of scenarios, invariant, question and na, and, optionally, ids and reason; any other key or value is refused, and ids left out is []. Whether the checklist is complete and its IDs fit is checked once the report is read (PIP-007).

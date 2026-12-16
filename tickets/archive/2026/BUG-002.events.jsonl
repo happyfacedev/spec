@@ -1,0 +1,3 @@
+{"at":"2026-10-31T14:12:44.384Z","role":"tester","result":"done","summary":"PIP-005/S1 test with a staged git mv of a spec file fails on current code; S2-S12 tests added and pass","verdict":null,"assumed":[],"duration_s":830,"kind":"stage"}
+{"at":"2026-10-31T14:36:03.252Z","role":"implementer","result":"done","summary":"changedPaths now uses git status --no-renames, so a staged rename reports both old and new paths","verdict":null,"assumed":[],"duration_s":1395,"kind":"stage"}
+{"at":"2026-10-31T14:41:57.116Z","role":"reviewer","result":"done","summary":"Staged renames enforce both paths; detect, merge, report and stash preserve their contracts","verdict":"approve","assumed":[],"duration_s":352,"kind":"stage"}

@@ -44,7 +44,7 @@ Reviewer and spec-review only. Type: (pipeline.Verdict | null)?
 Reviewer and spec-review only: what the review found. Type: pipeline.ReviewFinding[]?
 
 #### pipeline.Report.documents
-Spec-writer only: scenario IDs the stage added that state behaviour the current build already has, each checked by running the build on it. Their tests pass before the implementer starts, so they are exempt from test first (PIP-006). Type: string[]?
+On a proposal, a done spec-writer or an eligible done tester may list added or changed scenario IDs that describe existing behaviour. The writer runs the current build on them. Neither role's claim establishes the exemption: the CLI verifies it in the proof run (PIP-006/R10, PIP-006/R11, PIP-033/R1). Type: string[]?
 
 #### pipeline.Report.checklist
 Spec-writer only: how the stage covered each item of the case checklist in its brief (PIP-012/R9), one entry per item. A done spec-writer stage needs every item (PIP-007). Type: pipeline.ChecklistItem[]?
@@ -140,7 +140,7 @@ The IDs it is about, at least one. Type: string[]?
 What is wrong. Type: string
 
 #### pipeline.ReviewFinding.spec
-True when the finding is a gap in the spec: a scenario, rule or invariant the diff needs is missing or wrong, so the code and tests cannot be fixed without the spec changing first. Left out, or false, when the finding is about the code. Only a verdict "changes" may carry it. Type: bool?
+True when the finding is a gap in the spec: a scenario, rule or invariant the diff needs is missing or wrong, so the code and tests cannot be fixed without the spec changing first. Left out, or false, when the finding is about the code. Only a verdict "changes" may carry it, and only on a proposal in a new reviewer or spec-review report (PIP-004/R13). Type: bool?
 
 #### pipeline.ReviewFinding.tests
 True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. The ticket then goes to the tester before the implementer (PIP-001). Left out, or false, otherwise. Only a verdict "changes" may carry it. Type: bool?
@@ -163,7 +163,7 @@ When it was recorded, as an ISO timestamp. Type: string
 The role that ran the stage. Type: pipeline.Role
 
 #### pipeline.StageRecord.result
-How it ended, or "reopened" for the entry `spec ticket answer --back` adds to make this role's stage run again. Type: pipeline.Result | "reopened"
+How it ended, or "reopened" for an entry that makes this role's stage run again, by `spec ticket answer --back` or WSP-010. Type: pipeline.Result | "reopened"
 
 #### pipeline.StageRecord.summary
 The report's summary on one line, or "invalid report". Type: string
@@ -178,7 +178,21 @@ Reviewer and spec-review stages only: the report's findings, kept whole includin
 Done spec-writer stages only: the report's checklist, kept whole, so the spec review's brief can show the spec-writer's answers (PIP-012/R11); only the latest done spec-writer stage's checklist counts. Left out when the report has none. Type: pipeline.ChecklistItem[]?
 
 #### pipeline.StageRecord.documents
-Done spec-writer stages only: the report's documents, so the tester's check and brief know which new scenarios state behaviour the code already has; only the latest done spec-writer stage's list counts. Left out when the report has none. Type: string[]?
+The documents from a done spec-writer or an eligible done tester (PIP-006/R11, PIP-033/R1). The writer's list is provisional until the proof run; the tester's verified list is kept for the reviewer (PIP-014/R6). Left out when the report has none. Type: string[]?
+
+#### pipeline.StageRecord.stageTests
+Status: removed
+Formerly selected-stage test history. It is not written and makes no decision. Type: string[]?
+
+#### pipeline.StageRecord.flakyTests
+Names of tests that failed and then passed on the stage check's rerun (PIP-032). Left out when none were found or no stage was accepted. Ignore a malformed value without a lint error (PIP-020/R11). Data only, never test evidence for another gate. Type: string[]?
+
+#### pipeline.StageRecord.mergeFailures
+Only on an implementer "reopened" entry for a refused merge under WSP-010. The unresolved and new failed test names followed by failed files or suites and their diagnostics from the finished merge reports, as WSP-010/R2 specifies; duplicates are kept. Type: string[]?
+
+#### pipeline.StageRecord.mergeFailedTests
+Status: removed
+Formerly proposed for detecting repeat merge failures; it is not written or used. Type: string[]?
 
 #### pipeline.StageRecord.mutations
 Done tester stages, and done build stages that stay in their lane (PIP-021/R9, R10), only: the report's mutations, kept whole, so the reviewer can check a test against the wrong implementation it names, and a later tester round need not name them again (PIP-019). Left out when the report has none. Type: pipeline.Mutation[]?
@@ -187,7 +201,7 @@ Done tester stages, and done build stages that stay in their lane (PIP-021/R9, R
 Implementer stages that handed their work to the tester only (PIP-008/R13): the report's blockers, kept whole, so the stage order and the tester's brief know it. An implementer record that holds it is a hand-off; any other record leaves it out. Type: pipeline.Blocker[]?
 
 #### pipeline.StageRecord.passed
-Done tester stages that follow a hand-off only (PIP-008/R14): true only when the tree, the implementer's committed code with the tester's tests, passes every check a done implementer stage gets (PIP-006/R5, R6, R7): the test run the stage was checked on exited 0 with no failed test, every command of format.Config.checkCommands exits 0, and no "SPEC-STUB" line the branch added is left; false otherwise. It decides whether the reviewer or the implementer runs next (PIP-001). Left out on every other record. Type: bool?
+Done tester stages that follow a hand-off only (PIP-008/R14): true only when the tree, the implementer's committed code with the tester's tests, passes the hand-off checks: the full test command on the stage tree passed after applying PIP-032, every command of format.Config.checkCommands exits 0, and no "SPEC-STUB" line the branch added is left; false otherwise. It decides whether the reviewer or the implementer runs next (PIP-001). Left out on every other record. Type: bool?
 
 #### pipeline.StageRecord.lane
 The ticket's first record holds the light lane the ticket started in, "docs", "tests" or "build", read from tickets.Ticket.lane, and from then on the order reads the lane from here alone (PIP-021/R2). Any record holds "full" when recording it moved the ticket out of a light lane: the report asked for it, or the CLI found the ticket needs a stage the lane skips (PIP-021/R3); from that record on, the ticket runs the full order of its type. Left out on every other record, and a first record without it means the full lane. Type: tickets.Lane?
@@ -239,7 +253,7 @@ Type: "in_progress"
 
 ### pipeline.CheckReport
 Kind: operation · Status: active
-`spec check-report <role> <TICKET> [--report-file <path>]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It changes nothing.
+`spec check-report <role> <TICKET> [--report-file <path>]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It does not record or refuse the stage; it may update the kept-run file (PIP-008/R12).
 Output: pipeline.ReportCheck | pipeline.UnknownRole | pipeline.UnknownTicket | pipeline.UnreadableReportFile
 
 #### pipeline.CheckReport.role
@@ -269,7 +283,7 @@ What `spec check-report --format json` prints.
 True when there are no problems. Type: bool
 
 #### pipeline.ReportCheck.problems
-Each reason the stage is refused, one sentence with its fix, in the order the checks run. Type: string[]
+Each problem with the stage report or its checks. Early-end problems come first, one per run, selected before full when both end early, each "the test command gave no results: <reason>" (PIP-022/R2). For finished runs, failed file and suite messages precede their per-test problems (PIP-006/R12). Other problems stay in check order. Type: string[]
 
 #### pipeline.ReportCheck.report
 The parsed report, or null when none could be read. Type: pipeline.Report | null
@@ -302,7 +316,7 @@ The role whose stage runs next, or null when the ticket is done or blocked. Type
 The ticket's status after the stage. Type: tickets.TicketStatus
 
 #### pipeline.Advanced.problems
-Why the report was refused; empty when it was recorded. When the check could not run (pipeline.CheckCouldNotRun), the one sentence "the test command gave no results: <reason>". Type: string[]
+Why the report was refused or the check could not run; empty when it was recorded. Early-end problems are one "the test command gave no results: <reason>" entry per early-ended run, selected before full if both ended early, ahead of any independent problems (PIP-022/R2). Type: string[]
 
 #### pipeline.Advanced.stash
 A blocked stage, or a build stage that gives up its lane, only: the git stash that holds its uncommitted changes, "<ID> <role>: blocked", or "<ID> build: blocked" for a build stage (PIP-021/R11). Left out when the stage left none. Type: string?
@@ -317,10 +331,13 @@ The scenario whose tests to run, put in place of `{filter}`; left out, `{filter}
 
 ### pipeline.TestRunSettings
 Kind: type · Status: active
-Environment values read by every spec command that runs the test command, and passed on, like the rest of its environment, to the test command and every process it starts. Each can only lower its default: a value is used only when it is plain decimal digits (no sign, spaces, point, exponent or prefix) for a whole number of 1 or more below the default; anything else is ignored and the default applies. No value skips a wait, lengthens anything past its default, or makes a run pass (INV-016).
+Settings passed on to the test command and every process it starts. For the settings read from the caller, use a value only when it is plain decimal digits (no sign, spaces, point, exponent or prefix) for a whole number of 1 or more below the applicable base limit or default interval; otherwise ignore it. No setting skips a wait, raises a limit or interval, or makes a run pass (INV-016).
 
 #### pipeline.TestRunSettings.SPEC_TEST_RUN_TIMEOUT_MS
-The test command's time limit in milliseconds, counted from its own start. Default: 600000. Type: string?
+A caller-supplied ceiling in milliseconds for one invocation of the test command. It can lower the base from format.Config.testTimeout or format.Config.mergeTestTimeout, as applicable (PIP-034/R1). Type: string?
+
+#### pipeline.TestRunSettings.SPEC_TEST_TIMEOUT_MS
+The effective limit in milliseconds, set by spec for the test command as decimal digits, replacing any value inherited from the caller. A runner can use it for its own cutoff; spec does not read it as an override. Type: string
 
 #### pipeline.TestRunSettings.SPEC_TEST_RUN_NOTICE_INTERVAL_MS
 How often, in milliseconds, a waiting run repeats its waiting line. Default: 60000. Type: string?
@@ -376,13 +393,22 @@ Kind: type · Status: active
 What one run of the test command gave, as `spec test --format json` prints it.
 
 #### pipeline.TestRun.exitCode
-The test command's exit code, or null when it could not run. Type: int | null
+The test command's exit code when it returned one (including a signal-style exit status), or null when it could not run or was killed without an exit code. Type: int | null
 
 #### pipeline.TestRun.tests
-Every test the report holds, in report order. Type: pipeline.TestCase[]
+Every test the finished report holds, in report order; empty when the run gave no results. Type: pipeline.TestCase[]
 
 #### pipeline.TestRun.error
-Why there are no results, or null. Type: string | null
+Why there are no results, including what ended an early run, or null for a finished run. Type: string | null
+
+#### pipeline.TestRun.elapsedSeconds
+Nonnegative wall-clock seconds from the attempt to start the test command until it ends or fails to start. Excludes waiting for a turn, report reading and other invocations (PIP-034/R3). Type: number
+
+#### pipeline.TestRun.limitSeconds
+Effective time limit for this invocation in seconds, including any lowering by the caller. Type: number
+
+#### pipeline.TestRun.fileDurations
+Seconds by reported test file path, when the finished report gives usable timing (PIP-034/R4). Left out when no file has usable timing. Type: map<string, number>?
 
 ### pipeline.Brief
 Kind: operation · Status: active
@@ -414,7 +440,7 @@ Kind: error · Status: active
 
 ### pipeline.StageRefused
 Kind: error · Status: active
-`spec ticket start` will not begin the stage. stderr holds the reason; exit 1; the ticket and the branch are left as they were.
+`spec ticket start` will not begin the stage. stderr holds the reason; exit 1. The ticket and branch are left as they were except when a sync or stash conflict blocks the ticket (PIP-002/R5, PIP-002/R6), or a sync cannot be undone safely after a refusal at admission (PIP-002/R6).
 
 ### pipeline.InvalidReport
 Kind: error · Status: active
@@ -426,15 +452,15 @@ No report reached `spec ticket advance`: nothing is recorded and the stage keeps
 
 ### pipeline.CheckCouldNotRun
 Kind: error · Status: active
-`spec ticket advance` could not check the report because the test run gave no results (the test command failed to start, timed out, wrote no report or wrote one in no known format), and nothing else is wrong with the report: nothing is recorded and no refusal is counted (INV-015). stderr starts "the check could not run: " followed by the reason, and ends with a line telling the role's driver to run the same command again; exit 3.
+`spec ticket advance` could not check the report because a required run gave no results, including when it ended early (PIP-022/R2), and there is no independent reason to refuse it: nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last line tells the driver to run the same command again; exit 3.
 
 ### pipeline.NoStageRunning
 Kind: error · Status: active
-The ticket has no stage running. stderr: "<ID> has no stage running; spec ticket start begins one"; exit 1.
+The ticket has no stage running. stderr: "<ID> has no stage running; spec ticket start begins one", or "<ID> is closed; nothing recorded" when its live status is "absorbed"; exit 1.
 
 ### pipeline.RecordFailed
 Kind: error · Status: active
-The stage was checked but could not be recorded: the project is not a git repository, the ticket store refused the write, the build failed, or git add or commit failed. stderr says which; exit 1.
+The stage could not be recorded: the project is not a git repository, the ticket store refused the write, the build failed, git add or commit failed, or a close stash still needs restoring (TKT-013/R6). stderr says which; exit 1.
 
 ### pipeline.InvalidScenarioFilter
 Kind: error · Status: active
@@ -442,7 +468,7 @@ Kind: error · Status: active
 
 ### pipeline.NoTestResults
 Kind: error · Status: active
-The test command gave no results: it failed to start, timed out, wrote no report, or wrote one in no known format (XML that is not a complete JUnit report is one). `spec test` prints "spec test: <reason>" on stderr and exits 1.
+The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). `spec test` prints "spec test: <reason>" on stderr and exits 1.
 
 ### pipeline.MissingTestCommand
 Kind: error · Status: active

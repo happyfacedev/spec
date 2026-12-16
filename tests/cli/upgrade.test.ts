@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_SPEC, REPO, tempDir as makeTempDir } from '../helpers';
 import { COMMANDS, expandCommand } from '../../src/core/commands';
+import { testGitEnv } from '../git-environment';
 
 const BIN = join(REPO, 'plugin/scripts/spec');
 const VERSION = (JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { version: string }).version;
@@ -11,7 +12,7 @@ const tempDir = (): string => makeTempDir('spec-ins013-');
 const upgrade = (cwd: string, ...args: string[]) => {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: tempDir() };
   delete env.SPEC_PLUGIN_ROOT;
-  return spawnSync(BIN, ['upgrade', ...args], { cwd, env, encoding: 'utf8' });
+  return spawnSync(BIN, ['upgrade', ...args], { cwd, env: testGitEnv(env), encoding: 'utf8' });
 };
 const installVersion = (bin: string, version: string, bundle: string): void => {
   mkdirSync(bin, { recursive: true });
@@ -69,7 +70,7 @@ const makeOldLayout = (repo: string, edited = false): void => {
     permissions: { allow: ['Bash(.claude/skills/shop-spec/scripts/spec *)', 'Bash(./.claude/skills/shop-spec/scripts/spec *)', 'Skill(shop-spec)'] },
   }, null, 2) + '\n');
 };
-const runWithEnv = (repo: string, env: NodeJS.ProcessEnv, ...args: string[]) => spawnSync(BIN, ['upgrade', ...args], { cwd: repo, env, encoding: 'utf8' });
+const runWithEnv = (repo: string, env: NodeJS.ProcessEnv, ...args: string[]) => spawnSync(BIN, ['upgrade', ...args], { cwd: repo, env: testGitEnv(env), encoding: 'utf8' });
 // `entries` are the `spec@spec` records, or, as a map, the records under each plugin ID.
 const upgradeFromRegistry = (repo: string, home: string, entries: readonly Record<string, unknown>[] | Record<string, readonly Record<string, unknown>[]>) => {
   mkdirSync(join(home, '.claude/plugins'), { recursive: true });
@@ -80,7 +81,7 @@ const upgradeFromRegistry = (repo: string, home: string, entries: readonly Recor
   for (const file of ['spec', 'spec.cjs']) cpSync(join(REPO, 'plugin/scripts', file), join(runner, file));
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
   delete env.SPEC_PLUGIN_ROOT;
-  return spawnSync(join(runner, 'spec'), ['upgrade'], { cwd: repo, env, encoding: 'utf8' });
+  return spawnSync(join(runner, 'spec'), ['upgrade'], { cwd: repo, env: testGitEnv(env), encoding: 'utf8' });
 };
 
 describe('INS-013 upgrade the project CLI', () => {
@@ -88,11 +89,11 @@ describe('INS-013 upgrade the project CLI', () => {
     const repo = tempDir();
     const out = upgrade(repo, '.');
     expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(out.stdout).toBe(`upgraded .spec/bin/spec not installed → ${VERSION}\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
+    expect(out.stdout).toBe(`upgraded .spec/bin/spec not installed → ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     for (const file of ['spec', 'spec.cjs']) {
       expect(readFileSync(join(repo, '.spec/bin', file))).toEqual(readFileSync(join(REPO, 'plugin/scripts', file)));
     }
-    expect(execFileSync(join(repo, '.spec/bin/spec'), ['--version'], { encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
+    expect(execFileSync(join(repo, '.spec/bin/spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
   });
 
   it('INS-013/S2 Replaces a different pinned version', () => {
@@ -100,7 +101,7 @@ describe('INS-013 upgrade the project CLI', () => {
     installOld(repo);
     const out = upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(out.stdout).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
+    expect(out.stdout).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'))).toEqual(readFileSync(join(REPO, 'plugin/scripts/spec.cjs')));
   });
 
@@ -115,8 +116,10 @@ describe('INS-013 upgrade the project CLI', () => {
     const out = upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(firstLine(out.stdout)).toBe(`up to date ${VERSION}`);
-    expect(out.stdout).toBe(`up to date ${VERSION}\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
+    expect(out.stdout).toBe(`up to date ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     expectCopiesOf(bin, SOURCE);
+    expect(readFileSync(join(repo, '.gitattributes'), 'utf8')).toBe('*.events.jsonl merge=union\n');
+    expect(upgrade(repo).stdout).not.toContain('updated .gitattributes');
     for (const file of ['spec', 'spec.cjs']) expect(statSync(join(bin, file)).mtimeMs, file + ' was not rewritten').toBe(old.getTime());
   });
 
@@ -125,7 +128,7 @@ describe('INS-013 upgrade the project CLI', () => {
     installOld(repo);
     const out = upgrade(repo, '--format', 'json');
     expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(JSON.parse(out.stdout)).toMatchObject({ upgraded: true, downgraded: false, oldVersion: '0.0.1', version: VERSION, removed: [], updated: ['.claude/settings.json (permissions and plugin merged)', 'CLAUDE.md (spec guidance)', 'AGENTS.md (spec guidance)'], keptEdited: [], notes: ['git hooks not installed: not a git repository'] });
+    expect(JSON.parse(out.stdout)).toMatchObject({ upgraded: true, downgraded: false, oldVersion: '0.0.1', version: VERSION, removed: [], updated: ['.gitattributes', '.claude/settings.json (permissions and plugin merged)', 'CLAUDE.md (spec guidance)', 'AGENTS.md (spec guidance)'], keptEdited: [], notes: ['git hooks not installed: not a git repository'] });
   });
 
   it('INS-013/S5 Uses the newest installed plugin entry', () => {
@@ -147,9 +150,9 @@ describe('INS-013 upgrade the project CLI', () => {
     for (const file of ['spec', 'spec.cjs']) cpSync(join(REPO, 'plugin/scripts', file), join(runner, file));
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
     delete env.SPEC_PLUGIN_ROOT;
-    const out = spawnSync(join(runner, 'spec'), ['upgrade'], { cwd: repo, env, encoding: 'utf8' });
+    const out = spawnSync(join(runner, 'spec'), ['upgrade'], { cwd: repo, env: testGitEnv(env), encoding: 'utf8' });
     expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(out.stdout).toBe('upgraded .spec/bin/spec 0.0.1 → 0.2.0\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
+    expect(out.stdout).toBe('upgraded .spec/bin/spec 0.0.1 → 0.2.0\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('newest bundle');
   });
 
@@ -164,7 +167,7 @@ describe('INS-013 upgrade the project CLI', () => {
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, SPEC_PLUGIN_ROOT: plugin };
     const out = runWithEnv(repo, env, '--from', from);
     expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(out.stdout).toBe('upgraded .spec/bin/spec 0.0.1 → 0.4.0\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
+    expect(out.stdout).toBe('upgraded .spec/bin/spec 0.0.1 → 0.4.0\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('from bundle');
   });
 
@@ -177,7 +180,7 @@ describe('INS-013 upgrade the project CLI', () => {
     const home = tempDir();
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
     delete env.SPEC_PLUGIN_ROOT;
-    const out = spawnSync(join(bin, 'spec'), ['upgrade'], { cwd: repo, env, encoding: 'utf8' });
+    const out = spawnSync(join(bin, 'spec'), ['upgrade'], { cwd: repo, env: testGitEnv(env), encoding: 'utf8' });
     expect(out.status).toBe(1);
     expect(out.stderr).toContain(`no newer spec found; run "${realpathSync(join(repo, '.spec/bin/spec'))}" upgrade from a Claude Code session`);
   });
@@ -204,7 +207,7 @@ describe('INS-013 upgrade the project CLI', () => {
   it('INS-013/S10 Init reports edited old-layout files instead of deleting them', () => {
     const repo = tempDir();
     makeOldLayout(repo, true);
-    const out = spawnSync(BIN, ['init', '.', '--name', 'shop'], { cwd: repo, encoding: 'utf8' });
+    const out = spawnSync(BIN, ['init', '.', '--name', 'shop'], { env: testGitEnv(), cwd: repo, encoding: 'utf8' });
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).toContain('kept (edited): .claude/skills/shop-spec/SKILL.md');
     expect(out.stdout).toContain('kept (edited): .claude/skills/feature/SKILL.md');
@@ -246,7 +249,7 @@ describe('INS-013 upgrade the project CLI', () => {
     const out = upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(readFileSync(configPath, 'utf8')).toBe(original);
-    const lint = spawnSync(BIN, ['lint', '--root', 'spec'], { cwd: repo, encoding: 'utf8' });
+    const lint = spawnSync(BIN, ['lint', '--root', 'spec'], { env: testGitEnv(), cwd: repo, encoding: 'utf8' });
     expect(lint.status, lint.stdout + lint.stderr).toBe(0);
     expect(lint.stdout).toContain('warning L028');
     expect(lint.stdout).toContain('dispatchCommand is ignored since X139; the session drives stages with spec next');
@@ -265,7 +268,7 @@ describe('INS-013 upgrade the project CLI', () => {
     delete env.SPEC_PLUGIN_ROOT;
     const out = runWithEnv(repo, env);
     expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(out.stdout).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
+    expect(out.stdout).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'))).toEqual(readFileSync(join(REPO, 'plugin/scripts/spec.cjs')));
   });
 
@@ -452,7 +455,7 @@ describe('INS-013 upgrade the project CLI', () => {
   it('INS-013/S21 A different build at the same version is replaced', () => {
     const repo = tempDir();
     const bin = installCurrent(repo, '\n// an older build\n');
-    expect(execFileSync(join(bin, 'spec'), ['--version'], { encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
+    expect(execFileSync(join(bin, 'spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
     const out = upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expectCopiesOf(bin, SOURCE);
@@ -462,7 +465,7 @@ describe('INS-013 upgrade the project CLI', () => {
   it('INS-013/S22 A different launcher at the same version is replaced', () => {
     const repo = tempDir();
     const bin = installCurrent(repo, '', '\n// a pinned launcher\n');
-    expect(execFileSync(join(bin, 'spec'), ['--version'], { encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
+    expect(execFileSync(join(bin, 'spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
     const out = upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expectCopiesOf(bin, SOURCE);
@@ -505,7 +508,7 @@ describe('INS-013 upgrade the project CLI', () => {
     const repo = tempDir();
     installOld(repo);
     const bin = join(repo, '.spec/bin');
-    expect(execFileSync(join(bin, 'spec'), ['--version'], { encoding: 'utf8' })).toBe('spec 0.0.1\n');
+    expect(execFileSync(join(bin, 'spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe('spec 0.0.1\n');
     const out = upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(readdirSync(bin).sort()).toEqual(['spec', 'spec.cjs']);
@@ -549,7 +552,7 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('new bundle');
     const forced = upgrade(repo, '--from', oldSource, '--force');
     expect(forced.status, forced.stdout + forced.stderr).toBe(0);
-    expect(forced.stdout).toBe('downgraded .spec/bin/spec 0.2.0 → 0.1.0\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
+    expect(forced.stdout).toBe('downgraded .spec/bin/spec 0.2.0 → 0.1.0\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('old source bundle');
   });
 });

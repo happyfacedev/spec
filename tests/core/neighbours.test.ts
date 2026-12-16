@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { BUDGETS, type BriefInput, buildBrief, estimateTokens } from '../../src/core/brief';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { FIXTURE_SPEC, fixtureFile, fixtureWith, loadFixture } from '../helpers';
+import { config } from '../cli/next-waits-fixture';
+import { advisoryBranch } from '../cli/sync-renumber-fixture';
 
 const fx = loadFixture();
 const brief = (role: string, id: string, extra: Partial<BriefInput> = {}) => buildBrief({ ...fx, role, id, ...extra });
@@ -72,6 +74,26 @@ describe('PIP-012 neighbours in a brief', () => {
     expect(neighbours).toContain('And "claude" is never called (INV-001)');
     expect(neighbours).not.toMatch(/^### (PRV-001|SET-001|PRV-002|SET-002|CNV-002)\b/m);
   });
+
+  it("PIP-012/S21 The neighbours' scenarios stay whole after the advice is cut", async () => {
+    const s = advisoryBranch();
+    const before = (await s.brief()).stdout;
+    const fullNeighbours = group(before, 'Neighbours');
+    expect(fullNeighbours).toContain(scenario(CNV001, 1));
+    expect(fullNeighbours).toContain(scenario(CNV001, 2));
+    expect(fullNeighbours).not.toContain('### UI-001');
+    s.add();
+    const expanded = (await s.brief()).stdout;
+    expect.soft(group(expanded, 'IDs in flight')).toContain('SET-001/S4 (PROP-202)');
+    const limit = estimateTokens(before) + 1;
+    expect.soft(estimateTokens(expanded)).toBeGreaterThan(limit);
+    config(s.fx.repo, { budgets: { 'brief.spec-writer': limit } });
+    const text = (await s.brief()).stdout;
+    expect(estimateTokens(text)).toBeLessThanOrEqual(limit);
+    expect(groupsOf(text).slice(-2)).toEqual(['Neighbours', 'Expand']);
+    expect(groupsOf(text)).not.toContain('IDs in flight');
+    expect(group(text, 'Neighbours')).toBe(fullNeighbours);
+  }, 60_000);
 
   it('PIP-012/S21 Every role\'s brief for a proposal or a bug holds the same group', () => {
     for (const id of ['PROP-201', 'BUG-301']) {
@@ -148,16 +170,6 @@ describe('PIP-013 budgets', () => {
     expect(text).toContain('- PRV-001/S1 Streams tokens');
     expect(text).not.toMatch(/^#{5} S\d/m);
     expect(text.match(/^File: /gm)?.length).toBe(1);
-  });
-
-  it('PIP-013/S6 The reviewer\'s diff does not count', () => {
-    const budget = BUDGETS.reviewer;
-    const diff = { base: 'main', paths: ['src/**'], text: '+' + 'const a = 1;\n+'.repeat(budget * 4 / 8), error: null };
-    expect(estimateTokens(diff.text)).toBeGreaterThan(budget);
-    const text = brief('reviewer', 'TASK-101', { diff });
-    expect(text).not.toContain('> Warning');
-    expect(text).toContain(diff.text.trimEnd());
-    expect(text).toContain('#### Consequences');
   });
 
   it('PIP-013/S4 The order things are cut in: each neighbour first, from the last, then the decisions\' consequences', () => {

@@ -1,5 +1,16 @@
 // The fixed pipeline per ticket type, and the next stage given a ticket's history.
-import type { HistoryEntry, Lane, Question, Role, TicketType } from './schemas';
+import { compareIds } from './ids';
+import type { HistoryEntry, Lane, Question, ReviewFinding, Role, TicketType } from './schemas';
+
+/** Build stages use the implementer role. Both review roles are read-only. */
+export const changesFiles = (role: Role | null): boolean =>
+  role === 'spec-writer' || role === 'tester' || role === 'implementer';
+
+export const missingStartEvidence = (id: string): string => `${id}: first-stage start evidence is unavailable`;
+
+export function compareStarts(a: number, aId: string, b: number, bId: string): number {
+  return a < b ? -1 : a > b ? 1 : compareIds(aId, bId);
+}
 
 /** Behaviour changes are test-first: the tester writes failing tests before the implementer starts. */
 export const PIPELINES: Readonly<Record<TicketType, readonly Role[]>> = {
@@ -40,7 +51,40 @@ export const isBuildRecord = (type: TicketType, history: readonly HistoryEntry[]
  * build stage's counts only when it ended done in its lane; any other left no code on the branch (PIP-021/R10).
  */
 export const implementerRan = (type: TicketType, history: readonly HistoryEntry[]): boolean =>
-  history.some((h, i) => h.role === 'implementer' && (!isBuildRecord(type, history, i) || (h.result === 'done' && h.lane !== 'full')));
+  history.some((h, i) => h.role === 'implementer' && h.result !== 'reopened' && (!isBuildRecord(type, history, i) || (h.result === 'done' && h.lane !== 'full')));
+
+/** PIP-006/R11 counts even an implementer record that left no code on the branch. */
+export const hasImplementerRecord = (history: readonly HistoryEntry[]): boolean =>
+  history.some((h) => h.role === 'implementer');
+
+export const writerDocuments = (history: readonly HistoryEntry[]): readonly string[] =>
+  history.findLast((h) => h.role === 'spec-writer' && h.result === 'done')?.documents ?? [];
+
+/** The same eligible tester record supplies both the reviewer's brief and the review routing (PIP-014/R6). */
+export function testerDocuments(type: TicketType, history: readonly HistoryEntry[]): readonly string[] {
+  if (type !== 'proposal') return [];
+  const writer = history.findLastIndex((h) => h.role === 'spec-writer' && h.result === 'done');
+  const implementer = history.findIndex((h) => h.role === 'implementer');
+  if (implementer !== -1 && implementer <= writer) return [];
+  return history.slice(writer + 1, implementer === -1 ? undefined : implementer)
+    .findLast((h) => h.role === 'tester' && h.result === 'done')?.documents ?? [];
+}
+
+export function hasSpecFinding(type: TicketType, history: readonly HistoryEntry[], findings: readonly ReviewFinding[]): boolean {
+  const documents = new Set(testerDocuments(type, history));
+  return findings.some((f) => f.spec === true || f.cites.some((id) => documents.has(id)));
+}
+
+/** The latest merge reopening still awaiting a done implementer or reviewer (WSP-010/R4, R5). */
+export function activeMergeFailures(history: readonly HistoryEntry[]): readonly string[] | undefined {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const entry = history[i];
+    if (!entry) continue;
+    if (entry.result === 'done' && (entry.role === 'implementer' || entry.role === 'reviewer')) break;
+    if (entry.role === 'implementer' && entry.result === 'reopened' && entry.mergeFailures?.length) return entry.mergeFailures;
+  }
+  return undefined;
+}
 
 /** The stages of a ticket's lane, in order. */
 export function pipelineOf(type: TicketType, frontmatter: Lane | undefined, history: readonly HistoryEntry[]): readonly Role[] {
@@ -69,7 +113,28 @@ export const isHandoff = (h: HistoryEntry): boolean => h.role === 'implementer' 
 /** How many hand-offs a ticket may take before a test blocker needs a person (PIP-008/R13). */
 export const MAX_HANDOFFS = 2;
 
+/** Whether the ticket's pipeline runs a tester and none has finished done: the implementer may not run yet (PIP-001/R12). */
+export const testerPending = (type: TicketType, lane: Lane | undefined, history: readonly HistoryEntry[]): boolean =>
+  pipelineOf(type, lane, history).includes('tester') && !history.some((h) => h.role === 'tester' && h.result === 'done');
+
+/** Why `ticket answer --back implementer` is refused while the tester has not finished (TKT-006/R4), or null when it is not. */
+export const backRefusal = (id: string, type: TicketType, lane: Lane | undefined, history: readonly HistoryEntry[], role: Role): string | null =>
+  role === 'implementer' && testerPending(type, lane, history)
+    ? `${id} runs a tester stage and none has finished: tests come first, so go back to tester, not implementer`
+    : null;
+
+/**
+ * The next stage. PIP-001/R12 holds the implementer back while a tester is pending, except in a merge reopening and what resumes
+ * it (WSP-010/R2), and for a reopened entry as it stands (PIP-001/R4).
+ */
 export function nextStage(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[] = [], lane?: Lane): Next {
+  const route = routeOf(type, history, questions, lane);
+  if ('stage' in route && route.stage === 'implementer' && history.at(-1)?.result !== 'reopened' && activeMergeFailures(history) === undefined
+    && testerPending(type, lane, history)) return { stage: 'tester' };
+  return route;
+}
+
+function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[], lane?: Lane): Next {
   const pipeline = pipelineOf(type, lane, history);
   const last = history[history.length - 1];
   if (!last) return { stage: pipeline[0] ?? 'implementer' };
@@ -83,8 +148,9 @@ export function nextStage(type: TicketType, history: readonly HistoryEntry[], qu
   // A blocked stage resumes where it stopped once its blocker is answered.
   // A reopened stage (`ticket answer --back`) runs next, the same way.
   if (last.result === 'blocked' || last.result === 'reopened') return { stage: last.role };
-  const rounds = history.filter((h) => h.role === 'reviewer' && h.verdict === 'changes').length;
-  const specRounds = history.filter((h) => h.role === 'spec-review' && h.verdict === 'changes').length;
+  // Only a finished review is a round: a blocked one did not judge anything (PIP-001/R3, R7).
+  const rounds = history.filter((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes').length;
+  const specRounds = history.filter((h) => h.role === 'spec-review' && h.result === 'done' && h.verdict === 'changes').length;
   if (last.role === 'spec-review' && last.verdict === 'changes') {
     if (specRounds > MAX_SPEC_ROUNDS + answeredRoundQuestions(questions, 'spec-review')) return { blocked: `the spec-review asked for changes ${specRounds} times; a person must decide` };
     return { stage: 'spec-writer' };
@@ -93,7 +159,7 @@ export function nextStage(type: TicketType, history: readonly HistoryEntry[], qu
     if (last.verdict !== 'changes') return { done: true };
     if (rounds > MAX_REVIEW_ROUNDS + answeredRoundQuestions(questions, 'reviewer')) return { blocked: `the reviewer asked for changes ${rounds} times; a person must decide` };
     // A finding that names a gap in the spec goes back to the first stage that can fix it (PIP-001/R5).
-    if (last.findings?.some((f) => f.spec === true)) {
+    if (hasSpecFinding(type, history, last.findings ?? [])) {
       const back = pipeline.find((r) => r === 'spec-writer' || r === 'tester');
       if (back) return { stage: back };
     }

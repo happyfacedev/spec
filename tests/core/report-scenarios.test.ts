@@ -124,6 +124,12 @@ describe('check-report problems', () => {
     expect(withQuestion.data.questions.map((q) => q.id)).toContain('Q1');
     const r = check('PROP-206', 'spec-writer', report('role: spec-writer\nticket: PROP-206\nresult: blocked\nsummary: stuck\nblockers: [{ text: x, cites: [PROP-206#Q1] }]'));
     expect(r.problems).toEqual([]);
+    // R3: only a question the ticket has; a changed ID and a finding's cite follow the same rule.
+    const missing = check('PROP-206', 'spec-writer', report('role: spec-writer\nticket: PROP-206\nresult: blocked\nsummary: stuck\nblockers: [{ text: x, cites: [PROP-206#Q9] }]'));
+    expect(missing.problems).toEqual(['a blocker cites PROP-206#Q9, which does not exist']);
+    // S11: "TASK-102#Q1" is accepted although TASK-102 has no question yet: it is the one this blocker raises.
+    expect(check('TASK-102', 'implementer', blocked('TASK-102#Q1, TASK-102')).ok).toBe(true);
+    expect(check('TASK-102', 'implementer', blocked('TASK-102#Q2')).problems).toEqual(['a blocker cites TASK-102#Q2, which does not exist']);
   });
 
   it('PIP-004/S12 An assumed question must be an open preference in scope', () => {
@@ -260,4 +266,28 @@ describe('check-report problems', () => {
       const r = check('TASK-101', 'reviewer', reviewer(`verdict: changes\nfindings: [{ cites: [PRV-001/S3], text: x, class: ${cls} }]`));
       expect(r.problems, cls).toEqual([]);
     }  });
+});
+
+it('PIP-005/S15 Spec globs take precedence over code and test globs', () => {
+  const intent = ['models/pipeline/order.invariants.ts', 'models/known-gaps.json'];
+  const harness = 'models/pipeline/order.explore.ts';
+  const config = {
+    specGlobs: ['models/**/*.invariants.ts', 'models/known-gaps.json'],
+    codeGlobs: ['models/**'],
+    testGlobs: ['models/**'],
+    changedPaths: [...intent, harness],
+  };
+  const writer = report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Intent\n' + validSpecWriterChecklist());
+  expect(check('PROP-201', 'spec-writer', writer, config).problems.filter((p) => p.includes('revert')))
+    .toEqual([`the spec-writer changes spec files only; revert ${harness}`]);
+
+  const tester = report('role: tester\nticket: PROP-201\nresult: done\nsummary: Harness');
+  expect(check('PROP-201', 'tester', tester, config).problems.filter((p) => p.includes('revert')))
+    .toEqual([`the tester changes test files only, and code only to add stubs marked SPEC-STUB; revert ${intent.join(', ')}`]);
+
+  expect(check('PROP-201', 'implementer', impl('', 'PROP-201'), config).problems.filter((p) => p.includes('revert')))
+    .toEqual([
+      `the implementer never changes spec files; revert ${intent.join(', ')}`,
+      `on a proposal the tests are the tester's and the implementer changes code only; revert ${harness}, or report a blocker that cites the scenario whose test is wrong`,
+    ]);
 });

@@ -23,7 +23,6 @@ questions:
     cites: [FMT-005]
     answer: null
     raised_by: null
-history: []
 ---
 Scale review of 2026-11-22. Many scenarios describe what a skill or a doc says: INS-019/S2, INS-014/S7 and most of INS-014's setup scenarios. Their tests are hand-written `toContain` checks on exact wording, such as 'Marketplaces > happyface', which the tester has to guess before the docs exist. The implementer may not change tests, so any rewording of a doc goes back to the tester as a blocker, and the wording lives in two places: the scenario and the test.
 

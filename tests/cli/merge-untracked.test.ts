@@ -1,8 +1,8 @@
 // WSP-007/R4 (PROP-114): an untracked file blocks `spec merge` only where the merge would write a file.
 // Throwaway git copies of chat-mini on main; the project's test command is a script outside the repo that
 // writes a vitest-style report. The two races (S26, S27) are made by wrapping the child-process module the
-// way advance-check-could-not-run.test.ts does: when merge starts `git merge --no-commit`, a file appears
-// in the main checkout just before it (S26) or just after it, before the rebuild (S27).
+// way advance-check-could-not-run.test.ts does: after candidate creation starts, a file can appear
+// in the base checkout before publication (S26) or before the generated rebuild (S27).
 import type * as ChildProcess from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -103,7 +103,7 @@ function finish(fx: Fx, edit?: () => void) {
 }
 
 /**
- * Runs `act` in the main checkout around the first `git merge --no-commit` the CLI starts there: just
+ * Runs `act` in the base checkout around the first candidate preparation merge: just
  * before it ("before") or when it has ended ("after"). `fired` says whether it ran.
  */
 function aroundMerge(fx: Fx, when: 'before' | 'after', act: () => void): { fired: () => boolean } {
@@ -114,7 +114,7 @@ function aroundMerge(fx: Fx, when: 'before' | 'after', act: () => void): { fired
     const mod: typeof ChildProcess = real(id as 'node:child_process');
     if (id !== 'node:child_process') return mod;
     const spawnSync = (command: string, args?: readonly string[], options?: { cwd?: string }) => {
-      const starts = !fired && command === 'git' && args?.[0] === 'merge' && args.includes('--no-commit') && options?.cwd !== undefined && realpathSync(options.cwd) === repo;
+      const starts = !fired && command === 'git' && args?.[0] === 'merge' && args.includes('--no-commit') && options?.cwd !== undefined && (realpathSync(options.cwd) === repo || realpathSync(options.cwd).startsWith(repo + '.worktrees/.spec-merge-'));
       if (starts && when === 'before') {
         fired = true;
         act();
@@ -201,16 +201,22 @@ describe('WSP-007/R4: untracked files block a merge only where it writes', () =>
   }, 120_000);
 
   it('WSP-007/S23 A refused merge leaves untracked files as they were', async () => {
-    const fx = project({ tests: testCommand(["echo 'created meanwhile' > scratch.md"], 'failed') });
+    const fx = project({ setup(dir) {
+      const file = join(dir, 'spec/config.json');
+      const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+      cfg.testCommand = testCommand([`echo 'created meanwhile' > '${realpathSync(dir)}/scratch.md'`], 'failed');
+      writeFileSync(file, JSON.stringify(cfg) + '\n');
+    } });
     finish(fx);
     write(fx, 'T3_CODE_ANALYSIS.md', 'analysis notes\n');
     const before = head(fx);
     const out = await fx.spec('', 'merge', ID);
     expect(out.stdout.startsWith(`${ID}: not merged, after merging ticket/${ID} tests fail (${TITLE}`)).toBe(true);
-    expect(out.stdout.endsWith(`); ticket/${ID} stays unmerged\n`)).toBe(true);
+    expect(out.stdout.endsWith(`); ticket/${ID} stays unmerged; next: implementer\n`)).toBe(true);
     expect(out.code).toBe(1);
     expect(head(fx)).toBe(before);
     expect(mergeInProgress(fx)).toBe(false);
+    expect(fx.git('reflog', 'show', '--format=%gs', 'main').stdout).not.toContain('Merge ticket/');
     expect(status(fx)).toBe('?? T3_CODE_ANALYSIS.md\n?? scratch.md\n');
     expect(read(fx, 'T3_CODE_ANALYSIS.md')).toBe('analysis notes\n');
     expect(read(fx, 'scratch.md')).toBe('created meanwhile\n');
@@ -254,21 +260,25 @@ describe('WSP-007/R4: untracked files block a merge only where it writes', () =>
   }, 120_000);
 
   it('WSP-007/S26 An untracked file created where the branch adds one, while the merge starts', async () => {
-    const fx = project();
+    const fx = project({ setup(dir) {
+      const file = join(dir, 'spec/config.json');
+      const base = realpathSync(dir);
+      const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+      cfg.testCommand = testCommand([`mkdir -p '${base}/docs'`, `printf 'my own plan\\n' > '${base}/docs/plan.md'`]);
+      writeFileSync(file, JSON.stringify(cfg) + '\n');
+    } });
     finish(fx, () => {
       write(fx, 'docs/plan.md', 'the branch plan\n');
-      write(fx, 'src/state.ts', `${read(fx, 'src/state.ts')}// changed by the branch\n`);
+      write(fx, 'src/app.ts', `${read(fx, 'src/app.ts')}// changed by the branch\n`);
     });
-    const stateOnMain = read(fx, 'src/state.ts');
+    const stateOnMain = read(fx, 'src/app.ts');
     const before = head(fx);
-    const race = aroundMerge(fx, 'before', () => { write(fx, 'docs/plan.md', 'my own plan\n'); });
     const out = await fx.spec('', 'merge', ID);
-    expect(race.fired()).toBe(true);
     expect(out.stdout).toBe(`${ID}: not merged, main has uncommitted changes: docs/plan.md\n`);
     expect(out.code).toBe(1);
     expect(head(fx)).toBe(before);
     expect(mergeInProgress(fx)).toBe(false);
-    expect(read(fx, 'src/state.ts')).toBe(stateOnMain);
+    expect(read(fx, 'src/app.ts')).toBe(stateOnMain);
     expect(status(fx)).toBe('?? docs/plan.md\n');
     expect(read(fx, 'docs/plan.md')).toBe('my own plan\n');
   }, 120_000);
@@ -302,9 +312,15 @@ describe('WSP-007/R4: untracked files block a merge only where it writes', () =>
   it('WSP-007/S27 An untracked file created at a generated path while the tests run keeps afterMerge from running', async () => {
     const after = logged(['echo built > tools/spec.cjs']);
     const fx = project({
-      tests: testCommand(['mkdir -p plugin/generated', "echo 'mine' > plugin/generated/extra.js"]),
       generated: { globs: ['plugin/generated/**'] },
       afterMerge: after.command,
+      setup(dir) {
+        const path = join(dir, 'spec/config.json');
+        const base = realpathSync(dir);
+        const cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+        cfg.testCommand = testCommand([`mkdir -p '${base}/plugin/generated'`, `echo mine > '${base}/plugin/generated/extra.js'`]);
+        writeFileSync(path, JSON.stringify(cfg) + '\n');
+      },
     });
     finish(fx);
     const before = head(fx);

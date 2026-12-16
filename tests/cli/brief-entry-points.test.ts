@@ -1,8 +1,9 @@
 // PIP-015: every way of calling spec brief answers, never with an error. One test per scenario, through the CLI entry point run.
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
-import { FIXTURE_SPEC, loadFixture, tempDir } from '../helpers';
+import { FIXTURE, FIXTURE_SPEC, loadFixture, tempDir } from '../helpers';
 
 const fx = loadFixture();
 const USAGE = 'Usage: spec brief <spec-writer|spec-review|tester|implementer|reviewer> <ticket or unit ID>';
@@ -44,9 +45,16 @@ describe('PIP-015 spec brief entry points', () => {
     expect(unit.stdout.split('\n')[0]).toBe('# PRV-002/S3 · spec@3f8f2372');
     const shown = await show('PRV-002/S3');
     expect(unit.stdout).toBe(`# PRV-002/S3 · spec@3f8f2372\n\n${shown.stdout}\nFor a role's brief: spec brief <spec-writer|spec-review|tester|implementer|reviewer> <ticket or unit ID>\n`);
-    const ticket = await brief('TASK-101');
-    const task = await show('TASK-101');
-    expect(ticket.stdout).toBe(`# TASK-101 · spec@3f8f2372\n\n${task.stdout}\nFor a role's brief: spec brief <spec-writer|spec-review|tester|implementer|reviewer> <ticket or unit ID>\n`);
+    const stored = readFileSync(join(FIXTURE, 'tickets/TASK-101.md'), 'utf8').trimEnd();
+    const expected = `# TASK-101 · spec@3f8f2372\n\ntickets/TASK-101.md:1\n\n${stored}\n\nFor a role's brief: spec brief <spec-writer|spec-review|tester|implementer|reviewer> <ticket or unit ID>\n`;
+    const fromSkill = await run({
+      argv: ['brief', '--stdin', '--root', FIXTURE_SPEC], env: {}, cwd: FIXTURE,
+      scriptPath: undefined, stdin: () => Promise.resolve('TASK-101\n'),
+    });
+    for (const ticket of [await brief('TASK-101'), fromSkill]) {
+      expect(ticket.code, ticket.stderr).toBe(0);
+      expect(ticket.stdout).toBe(expected);
+    }
   });
 
   it('PIP-015/S22 Brief hints list stage roles only', async () => {

@@ -59,7 +59,7 @@ Then that rule gives no problem (R3)
 ### S10: Only a proposal is compared
 Given a bug or a task in any stage, or a proposal outside its spec-writer and tester stages
 When its done report is checked through pipeline.CheckReport
-Then none of these checks runs
+Then none of the removal, retired and changed-rule checks (R1 to R4) runs
 
 ### S11: A complete checklist is accepted
 Given "PROP-201" is in its "spec-writer" stage, its branch added "PRV-001/S4", the spec has "INV-002", and the ticket's question "PROP-201#Q1" of kind "external" has an answer
@@ -127,50 +127,43 @@ Then the problem is "each spec-review finding cites at least one ID" (R9)
 And a finding citing "PRV-001/S9", which does not exist, gives "spec-review finding cites PRV-001/S9, which does not exist" (R9)
 And a finding with pipeline.ReviewFinding.spec true or pipeline.ReviewFinding.tests true gives "spec-review findings take no spec or tests mark: every one goes back to the spec-writer" (R9)
 
-### S22: A number another running spec stage already took
-Given "PROP-077", whose branch "ticket/PROP-077" holds a recorded spec-writer stage not merged into "main", added the scenario "PIP-017/S12" titled "Stats name the stage" and the rule "PIP-017/R9"
-And "PROP-063" is in its "spec-writer" stage, and its branch added "PIP-017/S12" titled "A refused report is counted" and "PIP-017/R9" with other text
-When the spec-writer's done report for "PROP-063" is checked through pipeline.CheckReport
-Then the problems are "PIP-017/S12 is also new on ticket/PROP-077, whose spec stage is recorded; take numbers after those PROP-077 added to PIP-017, or wait for PROP-077 to merge" and "PIP-017/R9 is also new on ticket/PROP-077, whose spec stage is recorded; take numbers after those PROP-077 added to PIP-017, or wait for PROP-077 to merge" (R10)
-But when the branch of "PROP-063" takes "PIP-017/S13" and "PIP-017/R10" instead, no problem names "PROP-077" (R10)
-And a scenario both branches added with the same title and steps gives no problem (R10)
-And a ticket whose spec-writer stage is running but not yet recorded, or whose branch is merged into "main", is not compared (R10)
+### S22: A shared new scenario or rule ID does not refuse a report
+Given "PROP-077" has a recorded unmerged spec stage adding a scenario and a rule in a feature, and the spec-writer of "PROP-063" independently adds different units under the same IDs in that feature
+When the otherwise valid done report for "PROP-063" is checked through pipeline.CheckReport
+Then the report passes without a collision problem or a renumbering commit; neither branch changes (R10)
+But if the other branch lands before the report check, the check still neither refuses nor renumbers just for that collision; the next start sync or merge candidate handles it (R10, PIP-035/R1)
 
-### S23: An invariant number another running spec stage already took
-Given "PROP-092", whose branch "ticket/PROP-092" holds a recorded spec-writer stage not merged into "main", added the invariant "INV-013" titled "A light lane only skips stages"
-And "PROP-094" is in its "spec-writer" stage, and its branch added "INV-013" titled "A report is read once", while the highest invariant number on "main" is 12
-When the spec-writer's done report for "PROP-094" is checked through pipeline.CheckReport
-Then the only problem is "INV-013 is also new on ticket/PROP-092, whose spec stage is recorded; take INV-014, or wait for PROP-092 to merge" (R11)
-But when the branch of "PROP-094" takes "INV-014" instead, no problem names "PROP-092" (R11)
-And an invariant both branches added with the same text gives no problem (R11)
-And a ticket whose spec-writer stage is running but not yet recorded, or whose branch is merged into "main", is not compared (R11)
+### S23: A shared new invariant number does not refuse a report
+Given "PROP-092" has an unmerged recorded spec stage, and its spec and the running spec-writer's tree of "PROP-094" independently add different invariants under the same ID
+When the otherwise valid done report for "PROP-094" is checked through pipeline.CheckReport
+Then the report passes without a collision problem, and neither branch changes (R10)
+And the same holds for independent additions of a decision, a feature or a contract member (R10)
 
-### S24: A decision, a feature or a screen number another running spec stage took
-Given "PROP-092" has a recorded spec-writer stage not merged into "main", and its branch added the decision "ADR-009", the feature "PIP-030" and the screen "UI-004", each with its own text
-And "PROP-094" is in its "spec-writer" stage, and its branch added "ADR-009", "PIP-030" and "UI-004" with other text
+### S24: A screen number another running spec stage took is still refused
+Given "PROP-092" has a recorded spec-writer stage not merged into "main", and its branch added the screen "UI-004"
+And "PROP-094" adds a different screen using "UI-004", and "UI-004" is the highest screen number used on either branch or the base
 When the spec-writer's done report for "PROP-094" is checked through pipeline.CheckReport
-Then the problems are "ADR-009 is also new on ticket/PROP-092, whose spec stage is recorded; take ADR-010, or wait for PROP-092 to merge", "PIP-030 is also new on ticket/PROP-092, whose spec stage is recorded; take PIP-031, or wait for PROP-092 to merge" and "UI-004 is also new on ticket/PROP-092, whose spec stage is recorded; take UI-005, or wait for PROP-092 to merge" (R11)
+Then the problem is "UI-004 is also new on ticket/PROP-092, whose spec stage is recorded; take UI-005, or wait for PROP-092 to merge" (R11)
 And a module or a contract both branches added is not numbered, so this check names no number for it (R11)
+But once "PROP-092" is merged into the base, this check no longer reports that collision; standalone lint against the base reports L035 (R11, LNT-018/R1)
 
-### S25: The number named is free on every branch compared
-Given "PROP-092" and "PROP-095" each have a recorded spec-writer stage not merged into "main", "PROP-092" added "INV-013", and "PROP-095" added "INV-013" and "INV-014" with other text
-And "PROP-094" is in its "spec-writer" stage, and its branch added "INV-013" with yet other text
+### S25: The suggested screen number is free on every branch compared
+Given "PROP-092" and "PROP-095" each have a recorded spec-writer stage not merged into "main", "PROP-092" added "UI-004", and "PROP-095" added "UI-004" and "UI-005" with other text
+And "PROP-094" added "UI-004" with yet other text, and neither its branch nor "main" has a higher screen number
 When the spec-writer's done report for "PROP-094" is checked through pipeline.CheckReport
-Then each problem about "INV-013" takes the number "INV-015", one more than the highest invariant number on the base, in this tree and on every branch compared (R11)
-And a report that takes the number a problem names gives no problem about it, unless a branch compared has added that number too (R11)
+Then the problem suggests the next screen number above those used on the base, in this tree and on every compared branch (R11)
+And a report that takes the suggested number gives no problem about it, unless a branch compared has since added that number too (R11)
 
-### S27: Several refused IDs of one prefix are told apart
-Given "PROP-092" has a recorded spec-writer stage not merged into "main", and its branch added "INV-013" and "INV-014", each with its own text, while the highest invariant number on "main" is 12
-And "PROP-094" is in its "spec-writer" stage, and its branch added "INV-013" and "INV-014" with other text
+### S27: Several refused screen IDs get distinct suggestions
+Given "PROP-092" has a recorded spec-writer stage not merged into "main", and its branch added "UI-004" and "UI-005", each with its own text
+And "PROP-094" independently added screens under those IDs with different text
 When the spec-writer's done report for "PROP-094" is checked through pipeline.CheckReport
-Then the problems are "INV-013 is also new on ticket/PROP-092, whose spec stage is recorded; take INV-015, or wait for PROP-092 to merge" and "INV-014 is also new on ticket/PROP-092, whose spec stage is recorded; take INV-016, or wait for PROP-092 to merge" (R11)
-And no two problems of one report suggest the same ID (R11)
-And a refused decision in the same report is numbered from the decisions alone, so its suggestion does not depend on the invariants (R11)
+Then the problems suggest distinct free screen numbers in order, starting with the next free screen number (R11)
 
-### S26: A report cannot hide a top-level ID it added
-Given the "PROP-094" of S23, whose done report lists a changed unit "ALP-001/S1" and not "INV-013"
+### S26: A report cannot hide a screen ID it added
+Given the "PROP-094" of S24, whose done report lists a changed unit "ALP-001/S1" and not "UI-004"
 When the spec-writer's done report is checked through pipeline.CheckReport
-Then the problem about "INV-013" is the one S23 gives, because the added units are read from the branch and not from pipeline.Report (R11)
+Then the problem about "UI-004" is the one S24 gives, because the added units are read from the branch and not from pipeline.Report (R11)
 
 ### S21: The spec review changes nothing
 Given "PROP-201" is in its "spec-review" stage and "spec/modules/providers/features/PRV-001-stream.md" is uncommitted
@@ -178,19 +171,27 @@ When a done or a blocked spec-review report is checked through pipeline.CheckRep
 Then the only problem is "the spec-review edits no files; revert spec/modules/providers/features/PRV-001-stream.md" (INV-003)
 But when only "tickets/PROP-201.md" is uncommitted, no problem names a file (INV-003)
 
+### S28: A bug's spec-writer owes the checklist, a task's does not
+Given the bug "BUG-301" and the task "TASK-101", each in its "spec-writer" stage with a clean tree
+And a done spec-writer report for each that holds no checklist
+When each is checked through pipeline.CheckReport
+Then the problems of "BUG-301" are "only proposals change the spec; BUG-301 is a bug" and, in that order after it, the seven problems of S12 for C1, C2, C3, C4, C5, C6 and C8 (R5)
+And the only problem of "TASK-101" is "only proposals change the spec; TASK-101 is a task" (R5)
+But a bug's report that holds a complete checklist gives the stage problem alone (R5, PIP-005/S9)
+
 ## Rules
 - R1: A unit in the base spec stays in the spec: a scenario or rule by its number in `retired:`, any other unit as a tombstone with status removed.
 - R2: Nothing comes off `retired:`, and a removed unit is never live again.
 - R3: A rule, an invariant or a screen that the branch added or changed has at least one changed or added scenario among those that show it, when any scenario shows it.
 - R4: A scenario's behaviour is its steps and their data; a screen's is its states and copy. A change to the rest is a rewording.
-- R5: A done spec-writer report holds exactly one pipeline.ChecklistItem for each of C1, C2, C3, C4, C5, C6 and C8, the case checklist of its brief (PIP-012/R9). Each item left out is one problem, and each item given more than once is one problem, in item order.
+- R5: A done spec-writer report holds exactly one pipeline.ChecklistItem for each of C1, C2, C3, C4, C5, C6 and C8, the case checklist of its brief (PIP-012/R9). Each item left out is one problem, and each item given more than once is one problem, in item order. The checklist is owed by the done spec-writer report of a proposal and of a bug, not of a task: a task has no spec stage and changes no spec file in any stage (PIP-005/R2), so it has no case to cover, while a bug's stage is refused as PIP-005/S9 says and its report is still checked like a proposal's, so each problem shows at once.
 - R6: An item with outcome na has a reason that is not blank. An item with any other outcome cites at least one ID, and each ID it cites exists and fits the outcome: a scenario for scenarios, an invariant for invariant, a question of the ticket or of a spec unit, written `<owner>#Q<n>`, for question. One problem per ID.
 - R7: A C8 item cites no question that is still open, whatever its kind: an external fact the stage could not verify ends the stage blocked, with a blocker marked pipeline.Blocker.external (INV-006).
 - R8: R5 to R7 hold a done spec-writer report only. A blocked one need not give a checklist, and one it gives is not checked; no other role's report is asked for one.
 - R9: A done spec-review report sets pipeline.Report.verdict to "approve" or "changes"; "changes" needs at least one finding. Each spec-review finding, under either verdict, cites at least one ID, each ID a unit of the spec or a question of the ticket that exists, and carries neither pipeline.ReviewFinding.spec nor pipeline.ReviewFinding.tests true. A blocked spec-review report is not asked for a verdict.
-- R10: A done spec-writer report is refused for each scenario or rule its branch added that the branch of another ticket in flight (TKT-011/R8) with a recorded spec-writer stage also added, each against its own merge base with the config's `baseBranch`, when the two differ as L035 compares them (LNT-018/R1, R2). The problem is "<ID> is also new on ticket/<ticket>, whose spec stage is recorded; take numbers after those <ticket> added to <feature>, or wait for <ticket> to merge", one per ID. A branch merged into the base is not compared: L035 covers it from then on.
+- R10: Checking a report neither renumbers nor refuses an independently added scenario, rule, contract member, invariant, decision or feature solely because another branch independently added the same ID, whether or not that branch has landed. Renumbering happens at sync (PIP-035/R1), not at the report check.
 
-- R11: R10 holds for every invariant, decision, feature and screen the branch added, not only for scenarios and rules, under the same conditions: the other ticket is in flight with a recorded spec-writer stage, each side against its own merge base, and the two differ as L035 compares them. The problem is "<ID> is also new on ticket/<ticket>, whose spec stage is recorded; take <next ID>, or wait for <ticket> to merge", one per ID, naming the lowest-numbered such ticket. <next ID> keeps the ID's prefix and is one more than the highest number of that prefix among the base spec, the branch's tree and the spec of every ticket compared, tombstones included, so that it is free on all of them. When one report has several refused IDs of one prefix, the suggestions are distinct: the refused IDs, in ascending order, take the next free numbers in ascending order, starting from that one more than the highest.
+- R11: A done spec-writer report is refused for a screen it independently added under the same ID as a different screen added on another in-flight ticket's branch with a recorded spec-writer stage, each checked against its own merge base with the configured base. The problem is "<ID> is also new on ticket/<ticket>, whose spec stage is recorded; take <next ID>, or wait for <ticket> to merge", one per ID, naming the lowest-numbered such ticket. The next suggested screen number is above the highest screen number on the base, in the stage's tree or on any compared branch, including tombstones. Several refused screens get distinct suggestions in ascending order of their original IDs. A branch already merged into the base is not compared by this check; standalone lint with `--base` or `--ci` reports a reused screen ID against the base as L035 (LNT-018/R1).
 
 ## Out of scope
 - Lint's own checks on `retired:` and tombstones (lint)

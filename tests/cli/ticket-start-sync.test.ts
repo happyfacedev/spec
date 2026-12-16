@@ -1,11 +1,19 @@
 // PIP-002/R6: a stage starts on the current base. When the ticket's branch lacks the base branch's
 // tip, ticket start merges the base in first; conflicts only in generated files are rebuilt, any
 // other conflict blocks the ticket for a person (ADR-002, H2).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import * as locks from '../../src/io/lock';
+import { ALP, RIGHT, LEFT, collision, mapping, renumberTrailers, subject } from './sync-renumber-fixture';
+import { head, start } from './overlap-fixture';
+import { barrier } from './start-barrier';
+import { g, read as readTree, ticketPath } from './next-waits-fixture';
+import { installGitHooks } from '../../src/cli/enforcement';
+import { FileTicketStore } from '../../src/io/ticket-store';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { gitFixture } from '../helpers';
+import { TASK, commitCommand, inOrder, mergeCommand, next, retryCommand, syncFixture, ticket as ticketAt, treeState, wait } from './next-waits-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -45,8 +53,17 @@ describe('ticket start syncs the branch with the base', () => {
       (f) => { write(f, 'src/main-note.ts', 'export const main = 1;\n'); },
     );
     const mainTip = fx.git('rev-parse', 'main').stdout.trim();
-    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer', '--format', 'json');
+    expect(fx.git('status', '--porcelain').stdout).toBe('');
+    const parentsAtAdmission: string[] = [];
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const update = FileTicketStore.prototype.update;
+    const spy = vi.spyOn(FileTicketStore.prototype, 'update').mockImplementation(function (this: FileTicketStore, ...args) {
+      if (args[0] === TASK && args[1].status === 'in_progress') parentsAtAdmission.push(fx.git('rev-parse', 'HEAD^2').stdout.trim());
+      return update.apply(this, args);
+    });
+    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer', '--format', 'json').finally(() => { spy.mockRestore(); });
     expect(out.code, out.stderr).toBe(0);
+    expect(parentsAtAdmission).toEqual([mainTip]);
     expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
     expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('TASK-101: sync with main');
     // R6, INS-016/R12: the message ends in exactly one trailer line.
@@ -63,7 +80,59 @@ describe('ticket start syncs the branch with the base', () => {
     const again = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
     expect(again.code, again.stderr).toBe(0);
     expect(fx.git('rev-parse', 'HEAD').stdout.trim()).toBe(synced);
-  }, 60_000);
+
+    const hooked = diverged('spec-sync-s23-hooked',
+      (f) => { write(f, 'src/branch-note.ts', 'export const branch = 1;\n'); },
+      (f) => { write(f, 'src/main-note.ts', 'export const main = 1;\n'); });
+    expect(installGitHooks(hooked.repo).written.length).toBeGreaterThan(0);
+    const withHooks = await hooked.spec('', 'ticket', 'start', TASK, 'implementer');
+    expect(withHooks.code, withHooks.stderr).toBe(0);
+    const hookedMessage = g(hooked.repo, 'log', '-1', '--format=%B');
+    expect(hookedMessage).toBe('TASK-101: sync with main\n\nSpec-Ticket: TASK-101');
+
+    const admitted = collision('start-sync-collision');
+    const result = await start(admitted.wt, RIGHT, 'reviewer');
+    expect(result.code, result.stderr).toBe(0);
+    expect.soft(g(admitted.wt, 'log', '-2', '--format=%s').split('\n')).toEqual([subject(), RIGHT + ': sync with main']);
+    const actual = readTree(admitted.wt, ALP);
+    expect.soft(actual).toContain('### S2: Landed second widget');
+    expect.soft(actual).toContain('### S6: Ticket second widget');
+    expect.soft(ticketAt(admitted.wt, RIGHT)?.stage).toBe('reviewer');
+
+    const blocked = collision('start-sync-collision-rollback', { role: 'tester', overlap: true });
+    const dirtyPaths = [ALP, ticketPath(RIGHT)];
+    const before = treeState(blocked.wt, dirtyPaths);
+    const paused = barrier();
+    const resume = barrier();
+    const original = locks.waitForLock;
+    const path = join(realpathSync(blocked.fx.repo), '.git/spec/start.lock');
+    let waiting = false;
+    const probe = vi.spyOn(locks, 'waitForLock').mockImplementation(async (file, ms) => {
+      if (file === path && !waiting) {
+        waiting = true;
+        paused.resolve();
+        await resume.promise;
+      }
+      return original(file, ms);
+    });
+    const running = start(blocked.wt, RIGHT, 'tester');
+    try {
+      expect(await Promise.race([paused.promise.then(() => 'paused'), running.then(() => 'finished')])).toBe('paused');
+      expect.soft(renumberTrailers(blocked.wt).toSorted()).toEqual(mapping.toSorted());
+      const winner = await start(blocked.other, LEFT, 'tester');
+      expect(winner.code, winner.stderr).toBe(0);
+      resume.resolve();
+      const refused = await running;
+      expect(refused.code, refused.stderr).toBe(1);
+      expect(refused.stderr).toContain(RIGHT + ' must wait for ' + LEFT);
+      expect(head(blocked.wt)).toBe(blocked.tip);
+      expect(treeState(blocked.wt, dirtyPaths)).toEqual(before);
+    } finally {
+      resume.resolve();
+      await running;
+      probe.mockRestore();
+    }
+  }, 120_000);
 
   /** Diverged as in S23, with ticket/TASK-101 checked out and another ticket's file edited, staged or not. */
   async function otherTicketEdited(prefix: string, staged: boolean) {
@@ -132,5 +201,14 @@ describe('ticket start syncs the branch with the base', () => {
     const t = ticket(fx);
     expect(t).toMatchObject({ status: 'blocked', stage: null });
     expect(t?.questions.at(-1)).toMatchObject({ kind: 'blocker', raised_by: 'implementer', answer: null, text: `syncing ticket/TASK-101 with main conflicts in ${EXPORT}; a person must merge` });
-  }, 60_000);
+
+    const original = syncFixture('spec-sync-s25-next', { sources: [EXPORT] });
+    const before = ticketAt(original.wt, TASK);
+    const state = treeState(original.wt, [EXPORT]);
+    const held = wait(await next(original.fx.repo, TASK), TASK, 'sync-conflict');
+    expect(held.reason?.paths).toEqual([EXPORT]);
+    inOrder(held.reason?.commands ?? [], [mergeCommand(original), commitCommand(original), retryCommand()]);
+    expect(ticketAt(original.wt, TASK)).toEqual(before);
+    expect(treeState(original.wt, [EXPORT])).toEqual(state);
+  }, 120_000);
 });

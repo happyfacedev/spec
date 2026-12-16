@@ -7,7 +7,8 @@ import { run } from '../../src/cli/run';
 import { gitFixture, report, validSpecWriterChecklist } from '../helpers';
 
 const fx = gitFixture('spec-setup-paths');
-const tree = join(`${realpathSync(fx.repo)}.worktrees`, 'PROP-205');
+const trees = `${realpathSync(fx.repo)}.worktrees`;
+const tree = join(trees, 'PROP-205');
 const specIn = (dir: string, stdin: string, ...argv: string[]) =>
   run({ argv: [...argv, '--root', join(dir, 'spec')], env: {}, cwd: dir, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => '2026-10-27T12:00:00.000Z' });
 
@@ -15,7 +16,7 @@ beforeAll(async () => {
   const cfgPath = join(fx.repo, 'spec/config.json');
   const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as Record<string, unknown>;
   // Not ignored by the fixture's .gitignore, as a dir-only `node_modules/` rule would not ignore a link.
-  cfg.worktreeSetup = 'ln -s "$SPEC_MAIN_ROOT/node_modules" vendor-modules';
+  cfg.worktreeSetup = 'ln -s "$SPEC_MAIN_ROOT/node_modules" vendor-modules && touch café.log';
   writeFileSync(cfgPath, `${JSON.stringify(cfg, null, 2)}\n`);
   expect((await fx.spec('', 'build')).code).toBe(0);
   fx.git('add', '-A');
@@ -23,7 +24,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   fx.git('worktree', 'prune');
-  rmSync(`${realpathSync(fx.repo)}.worktrees`, { recursive: true, force: true });
+  rmSync(trees, { recursive: true, force: true });
   fx.cleanup();
 });
 
@@ -31,10 +32,10 @@ describe('setup output is no role change', () => {
   it('WSP-001/S15 What setup made is recorded', async () => {
     expect((await fx.spec('', 'worktree', 'add', 'PROP-205')).code).toBe(0);
     const record = join(fx.repo, '.git/spec/setup/PROP-205.txt');
-    expect(readFileSync(record, 'utf8').split('\n')).toContain('vendor-modules');
-    writeFileSync(record, 'vendor-modules\n');
+    const paths = 'café.log\nvendor-modules\n';
+    expect(readFileSync(record, 'utf8')).toBe(paths);
     expect((await fx.spec('', 'worktree', 'add', 'PROP-205')).stdout).toMatch(/^PROP-205: already at /);
-    expect(readFileSync(record, 'utf8')).toBe('vendor-modules\n');
+    expect(readFileSync(record, 'utf8')).toBe(paths);
   });
 
   it("PIP-005/S13 What the worktree's setup made is no role's change", async () => {
@@ -54,6 +55,18 @@ describe('setup output is no role change', () => {
     expect(out.code, out.stderr).toBe(0);
     expect(fx.git('-C', tree, 'log', '-1', '--format=%s').stdout.trim()).toBe('PROP-205 spec-writer: Nothing to change yet');
     expect(fx.git('-C', tree, 'show', '--name-only', '--format=', 'HEAD').stdout.trim()).toBe('tickets/PROP-205.md');
-    expect(fx.git('-C', tree, 'status', '--porcelain').stdout).toBe('?? vendor-modules\n');
+    expect(fx.git('-C', tree, 'status', '--porcelain', '-z').stdout).toBe('?? café.log\0?? vendor-modules\0');
+  });
+
+  it('WSP-001/S15 Stage start excludes Unicode paths in older Git-quoted setup records (R4)', async () => {
+    const taskTree = join(trees, 'TASK-101');
+    const added = await fx.spec('', 'worktree', 'add', 'TASK-101');
+    expect(added.code, added.stderr).toBe(0);
+    const oldListing = fx.git('-C', taskTree, '-c', 'core.quotePath=true', 'ls-files', '--others', '--exclude-standard');
+    expect(oldListing.code, oldListing.stderr).toBe(0);
+    expect(oldListing.stdout).toContain(String.raw`"caf\303\251.log"`);
+    writeFileSync(join(fx.repo, '.git/spec/setup/TASK-101.txt'), oldListing.stdout);
+    const start = await specIn(taskTree, '', 'ticket', 'start', 'TASK-101', 'implementer');
+    expect(start.code, start.stderr).toBe(0);
   });
 });

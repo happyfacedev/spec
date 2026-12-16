@@ -4,6 +4,7 @@ title: Harden ticket history and Git context enforcement
 module: install
 status: active
 invariants: [INV-010, INV-011, INV-014]
+retired: [S19, R21]
 ---
 ## Intent
 History verification validates the provenance of ticket completion and imported pull history, while edit enforcement distinguishes an absent Git checkout from a broken worktree and correctly accounts for project repositories before their first commit. A path is governed by its place in the tree, not by where a symlink points, and the pinned CLI is governed like the code it checks. A shell command that plainly writes a file tracked in a ticket worktree is refused, so a stage changes files through the edit tools that spec's checks see. That check fails open: a pinned CLI that errors on a shell command never blocks it.
@@ -47,7 +48,7 @@ When history compares the merge result with a clean merge of its parents
 Then each changed non-generated governed path must equal the clean merge result
 And extra files and hand-resolved conflicts are offenders with a bypass instruction
 And differences in generated paths are allowed
-And a valid one-use bypass ADR added in the merge commit authorizes otherwise non-clean governed content (R5)
+And a valid one-use bypass record added in the merge commit authorizes otherwise non-clean governed content (R5)
 And on older Git, an incoming-only path must match parent two while a path changed by both parents needs a bypass (R5)
 And a failed merge-tree check returns a history error rather than a clean result
 
@@ -159,15 +160,75 @@ And a payload that is not plainly a shell payload keeps the failure, such as one
 And the same failure on a hook event other than before-edit keeps the failure (R19)
 And a refusal the pinned CLI gives with exit 0 for a shell payload, as in S14, reaches the caller unchanged (R16, R19)
 
+### S18: Setting governed shared config on the base requires an active bypass
+Given the project is checked out on its configured base branch "main", edit enforcement is on, `spec/config.json` is governed, and no bypass is active
+When `spec config set maxParallel 2` targets that checkout through cli.ConfigSet
+Then it exits 1 and prints `spec/config.json is governed on main; open a bypass first: spec bypass "<reason up to 72 characters>"` on stderr, without changing any file or opening a bypass (R8, R20)
+And the same refusal holds with `--force` or when that base checkout is selected with a relative or absolute `--root` from a ticket worktree, including through a symlink to the spec root (R20)
+And on a differently named configured base branch it names that branch instead of "main" (R20)
+But while a bypass is active, the same shared edit and a second valid shared edit both save their values without consuming it; after the bypass expires, the next shared edit is refused again (R20, INS-015/R2)
+And without an active bypass the same edit still writes to a ticket worktree selected from the base checkout (R20)
+And on the governed base without a bypass, `spec config set delegation.claude-code.reviewer opus --local` still writes to config.local.json only, with the existing ignore handling of CLI-008/R5 (R20)
+### S20: Every shared set on the base needs a bypass even when edit enforcement is off
+Given the project's base checkout is "main", format.EnforceConfig.edits is false, and no bypass is active
+When the developer uses cli.ConfigSet to run `spec config set maxParallel 2` against its `spec/config.json`
+Then it exits 1 with the bypass message in S18 and changes no file (R20)
+But with a valid bypass on "main", or in a ticket worktree without a bypass, the same set exits 0 and saves the value in the selected checkout (R20)
+### S21: Only a person-opened bypass can remove the base's person-only policy
+Given governed "main" has format.EnforceConfig.bypass "person", edit enforcement off and no active bypass
+When an agent tries to open a bypass with `--approved-by-person` and then uses cli.ConfigSet to set `enforce '{"edits":false}'`
+Then the bypass request is refused under INS-015/S13 and the set exits 1 with the bypass message in S18 without changing any file (R20)
+And even a still-active bypass opened by an agent under an earlier policy cannot authorize any shared set on the base (R20)
+But with a bypass opened by a person under the current policy, the set saves the replacement object with no "bypass" key (R20, CLI-008/R6)
+### S22: Detached HEAD at the configured base tip is guarded
+Given `spec/config.json` is governed, edit enforcement is on, HEAD is detached at the tip of the configured base "main", and no bypass is active
+When the developer runs `spec config set maxParallel 2` through cli.ConfigSet
+Then it exits 1 with the bypass message in S18 and changes no file (R20, INS-015/R16)
+### S23: Detached HEAD away from the configured base tip can write
+Given the same enforcement and bypass settings as S22, but HEAD is detached at a different commit from the tip of "main"
+When the developer runs `spec config set maxParallel 2` through cli.ConfigSet
+Then it exits 0 and saves the new value to that checkout's config.json without a bypass (R20, INS-015/R16)
+### S24: Overlapping sets check and write under the common Git lock
+Given "main" has an active bypass and a shared set holds `spec/config.lock` in the common Git directory, which holds that process's PID
+When a second cli.ConfigSet for a different key in the same file starts while the first set holds the lock
+Then if the first releases the lock before the wait limit, the second reads the first set's saved config and, if the bypass is still active at the write, saves its own value without losing the first (R22)
+But if the bypass expires while the second waits or before it writes, the second exits 1 with the message in S18 and the first change remains the only write (R20, R22, INS-015/R2)
+And if the lock is left behind by a holder whose process has ended, the second takes it over and can write with a still-valid bypass (R22)
+### S25: Config set refuses to write through a symlink
+Given the target config file itself is a symlink to an otherwise valid config inside or outside the project, or is a dangling symlink, in a ticket worktree or on "main" with or without a bypass
+When cli.ConfigSet is called with valid arguments targeting `spec/config.json` with a shared set or `spec/config.local.json` with `--local`, even while another process holds `spec/config.lock`
+Then before reading the target or waiting for the lock, it exits 1 and prints "spec/config.json is a symlink; not written" for the shared set or "spec/config.local.json is a symlink; not written" for the local set on stderr (R23)
+And neither the link, its target, nor any other file changes (R23)
+### S26: An Astro model list is refused before checking the config file
+Given `spec/config.local.json` is a symlink and a live process holds `spec/config.lock` in the common Git directory
+When cli.ConfigSet is called with `delegation.astro.reviewer '[]' --local` or a non-empty JSON list for the same key, with or without `--force`
+Then it exits 2 before the symlink check or lock wait without changing any file, and stderr starts "config.local.json delegation.astro.reviewer: a list of models is accepted only under claude-code" (R23, CLI-008/R9, CLI-008/S39)
+### S27: Config set gives up after 60 seconds waiting for a live lock holder
+Given one live process holds `spec/config.lock` in the common Git directory and the file holds its pid <n>
+When another process starts a valid cli.ConfigSet in a ticket worktree while the first still holds that lock
+Then the waiting process prints one notice on stderr as it starts waiting: "spec config set: waiting for the config lock held by pid <n>" (R22)
+And if the lock is still held 60 seconds after waiting began, it exits 1 and stderr prints "spec config set: the config lock is held by pid <n>; run it again when it ends", without writing any file or removing the first process's lock (R22)
+But with `SPEC_CONFIG_LOCK_TIMEOUT_MS` set to a positive whole number of milliseconds below 60,000, it uses that shorter limit, and with an unreadable holder's PID both messages use "pid ?" (R22)
+And outside Git the same valid set succeeds without taking a lock or printing a wait notice (R22)
+### S28: A dotted enforcement member is not a settable key
+Given a live process holds `spec/config.lock` in the common Git directory
+When the developer runs `spec config set enforce.edits false` through cli.ConfigSet
+Then it exits 2 without waiting or writing, and stderr starts "unknown or unsupported config key enforce.edits; did you mean enforce?" (R23, CLI-008/R4)
+
+### S29: A shared enforcement setting cannot be set with --local
+Given a live process holds `spec/config.lock` in the common Git directory
+When the developer runs `spec config set enforce '{"edits":false}' --local` through cli.ConfigSet
+Then it exits 2 without waiting or writing, and stderr starts `--local is allowed only for delegation.<harness>.<role> and unavailableModels.<sonnet|opus|haiku|fable>` (R23, CLI-008/R5)
+
 ## Rules
 - R1: A ticket completion merge carries the exact done ticket file from its second parent; the first parent is not done, and every governed side commit carries the same valid ticket trailer. Completion IDs are single-use. Missing evidence and casual forgery are detected; a fabricated side branch with forged trailers remains a review risk.
 - R2: A trailerless two-parent pull merge is accepted only if all incoming governed commits independently validate as ticket-file-only, valid ticket completion (including same-ticket side commits), or one-use bypass commits. Squash, fast-forward and `git pull --rebase` delivery is unsupported.
 - R3: No-Git and bare checkouts have no editable base and permit edits; broken Git checks in a worktree deny governed edits. Detached HEAD compares to the configured base tip, and CI does not disable history verification.
 - R4: Upgrade warns when afterMerge is set while generatedGlobs is empty; no warning appears when afterMerge is absent or generatedGlobs is non-empty.
-- R5: A two-parent merge may change governed content only to the clean merge-tree result, except generated paths, which may differ. A one-use bypass ADR added in the merge commit authorizes other mismatches. Git before 2.38 falls back to parent-two equality for incoming-only paths and refuses paths changed by both parents.
+- R5: A two-parent merge may change governed content only to the clean merge-tree result, except generated paths, which may differ. A one-use bypass record added in the merge commit authorizes other mismatches. Git before 2.38 falls back to parent-two equality for incoming-only paths and refuses paths changed by both parents.
 - R6: With Git enforcement hooks installed, pre-merge-commit permits a trailerless pull merge only when its incoming governed history and merge tree validate by the history rules.
 - R7: The repository used to classify an edit must be the project's own repository, not an unrelated parent repository; a parent with no project marker is treated as no Git and allows the edit.
-- R8: Before-edit refuses a shell write only when it plainly writes a file tracked in a ticket worktree (R16); a shell write to the base checkout or anywhere else is not checked at edit time, and with Git hooks installed, pre-commit and pre-merge-commit block governed base commits and verify-history catches commits that bypass hooks.
+- R8: Before-edit refuses a shell write only when it plainly writes a file tracked in a ticket worktree (R16); that hook does not check shell writes to the base checkout or anywhere else. `spec config set` checks its own shared write (R20). With Git hooks installed, pre-commit and pre-merge-commit block governed base commits and verify-history catches commits that bypass hooks.
 - R9: Every Git diff reader used for governance or code-change evidence disables rename/copy detection, so a rename is a removal of its governed source and an addition of its destination. Pull pre-merge checks, ticket-merge history checks and reviewer diffs include the old source path.
 - R10: The project repository is its own when the project root is the Git toplevel, a project marker for this project's path exists under `<git-common>/spec/projects/`, spec-managed hooks or bypass state live in the common Git directory, `enforceSince` resolves to a commit there, or `spec/config.json` exists at the project-relative path while the parent repository already tracks files under that project path. This classification works before the initial commit and between init and the setup commit. A parent repository with no tracked files under a copied project's path is treated as unrelated even if that copy contains a working-tree config; an unresolved `enforceSince` alone does not identify a project. `spec init` and `spec upgrade` write the project marker whenever the project is in a Git repository, whatever `core.hooksPath` is.
 - R11: A pre-merge hook validates only the incoming `HEAD..MERGE_HEAD` range. It collects previously used IDs from first-parent history since `enforceSince` without validating those commits: every bypass ID any of them cites and every ticket ID a two-parent one cites is used. An older commit that history cannot validate does not block a clean pull; a shallow repository or an unresolvable `enforceSince` refuses it. `spec verify-history` still reports old offenders, and invalid incoming governed commits remain refused.
@@ -179,6 +240,9 @@ And a refusal the pinned CLI gives with exit 0 for a shell payload, as in S14, r
 - R17: The check stays conservative: a missed write is preferred over refusing a build or test command. It never refuses a write to an ignored, untracked or outside path (`/dev/null` and temporary folders among them), a file-descriptor duplication such as `2>&1`, an input redirection, or a word that only names a tracked file. A target holding `$`, a backtick, `~`, `*`, `?` or `[`, and a relative target after a `cd` or `pushd` earlier in the same command, are not resolved and not refused. Nested shells (`bash -c`, `sh -c`, `eval`), interpreters and scripts are not looked into. When the payload has no command, or the check cannot run, as when Git cannot list the worktree's tracked files, the command is allowed.
 - R18: The plugin runs before-edit for the Bash tool too. A Bash payload that writes no file tracked in a ticket worktree, or any Bash payload with `enforce.edits` false, is allowed as before, and a pinned CLI that predates R16 emits nothing for it, so an older project runs every Bash command as before until `spec upgrade`.
 - R19: When the plugin's launcher runs a before-edit hook through the project's pinned CLI and that CLI exits non-zero, the launcher drops the failure (no stdout, no stderr, exit 0) only for a payload plainly of the shell tool: tool_name exactly "Bash", or astro_tool_name exactly "mcp__astro__bash", with no other tool name given. An older pinned CLI that cannot load its workspace therefore cannot block every shell command (INS-015/R17 does the same for an unknown hook event). The shell check fails open, as R17 says of a check that cannot run; an edit's failure is not dropped, because a failed edit check stands (INS-015/R18), and nothing is dropped when the payload cannot be read as a shell payload or the event is another one.
+- R20: After validating the resulting config (R23), the shared-write gate uses the target checkout's own HEAD, not the caller's checkout; Git keeps a separate HEAD per worktree ([Git worktree: DETAILS](https://git-scm.com/docs/git-worktree#_details)). The same checkout is identified through a symlinked root. An attached HEAD on the configured base branch, or a detached HEAD at its tip, counts as base (INS-015/R16, R3, R7, R10, R14). Every shared set of `spec/config.json` on the base requires a valid bypass, regardless of the key or whether `enforce.edits` is on. Under the current `enforce.bypass: person` policy only a person-opened bypass qualifies (INS-015/S13). If no bypass qualifies, exit 1 with the message in S18 and change no file. A set neither opens nor consumes a bypass. This gate never applies to `--local` settings (CLI-008/R5) or to a checkout off the base; a config change made in a ticket worktree is authorized to reach the base by the ticket's review and merge (INS-015/R13).
+- R22: After the argument and symlink checks (R23), `spec config set` takes `spec/config.lock` in the repository's common Git directory, recording the holder's PID, and holds it from reading through validation, the bypass check and the write. No lock is taken outside Git. A lock whose holder's process has ended is taken over atomically as in PIP-002/R7. When a competing set starts waiting, it prints the notice in S27 once on stderr. It waits at most 60 seconds before exiting 1 with the refusal in S27, without changing any file or taking the held lock. For both messages use "pid ?" if the holder's PID cannot be read (PIP-027/S11). A positive whole number of milliseconds below 60,000 in `SPEC_CONFIG_LOCK_TIMEOUT_MS` lowers the wait for tests; all other values leave the default in effect, and none bypasses the lock. Check the bypass at the write under the lock; expiry before the write refuses the set (INS-015/R2).
+- R23: First check arguments that do not require reading a config file (CLI-008/R4, CLI-008/R5, CLI-008/R8, CLI-008/R9). An unknown key, including an unsupported dotted member such as `enforce.edits`, a non-JSON value for a JSON key, a disallowed `--local` key, or any other argument error exits 2 without waiting for the lock. Next, before reading the target config or taking the lock, refuse a symlink with exit 1 as in S25: `spec/config.json` for a shared set or `spec/config.local.json` for `--local`, dangling or not. Then take the lock if applicable (R22), read the config and validate the resulting config (exit 2 on failure), and only then check the bypass gate (exit 1 on refusal, R20).
 
 ## Out of scope
 - Hook installation and bypass lifecycle: INS-015

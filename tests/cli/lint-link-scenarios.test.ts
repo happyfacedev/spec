@@ -66,23 +66,33 @@ describe('LNT-008: Report links that do not resolve or do not fit (L004)', () =>
   });
 
   it('LNT-008/S2 A step that cites a member that does not exist', async () => {
-    const fx = base((dir) => {
-      replaceIn(dir, BET, 'When the user orders it', 'And alpha.Widget.size is 2 and alpha.Widget.colour is red\nWhen the user orders it');
-    });
     const fix = 'did you mean alpha.Widget.name? Otherwise define alpha.Widget.colour first';
-    expect(await l004Of(fx)).toEqual([
-      l004('modules/beta/features/BET-001-order-a-widget.md', 15, 'BET-001', 'BET-001 reads alpha.Widget.colour, which does not exist', fix),
-      l004('modules/beta/features/BET-001-order-a-widget.md', 15, 'BET-001/S1', 'BET-001/S1 cites alpha.Widget.colour, which does not exist', fix),
-    ]);
+    for (const [location, step] of [
+      ['inline', 'And alpha.Widget.size is 2 and alpha.Widget.colour is red'],
+      ['table', 'And the field is red:\n| alpha.Widget.colour |'],
+      ['untagged fence', 'And the field is red:\n```\nalpha.Widget.colour\n```'],
+    ] as const) {
+      const fx = base((dir) => {
+        replaceIn(dir, BET, 'When the user orders it', `${step}\nWhen the user orders it`);
+      });
+      expect.soft(await l004Of(fx), location).toEqual([
+        l004('modules/beta/features/BET-001-order-a-widget.md', 15, 'BET-001', 'BET-001 reads alpha.Widget.colour, which does not exist', fix),
+        l004('modules/beta/features/BET-001-order-a-widget.md', 15, 'BET-001/S1', 'BET-001/S1 cites alpha.Widget.colour, which does not exist', fix),
+      ]);
+    }
   });
 
   it('LNT-008/S3 No ID close enough to suggest', async () => {
-    const fx = base((dir) => {
-      replaceIn(dir, INV, '### INV-001: A widget always has a size', '### INV-1 A widget always has a size');
-    });
-    const findings = await l004Of(fx);
-    expect(findings).toContainEqual(l004('modules/alpha/features/ALP-001-make-a-widget.md', 7, 'ALP-001', 'ALP-001 invariants INV-001, which does not exist', 'define INV-001 first, or remove the reference'));
-    expect(findings).toContainEqual(l004('modules/alpha/features/ALP-001-make-a-widget.md', 23, 'ALP-001/R1', 'ALP-001/R1 cites INV-001, which does not exist', 'define INV-001 first, or remove the reference'));
+    const fix = 'define INV-001 first, or remove the reference';
+    for (const [location, separator] of [['inline', ' '], ['rule continuation', '\n  ']] as const) {
+      const fx = base((dir) => {
+        replaceIn(dir, INV, '### INV-001: A widget always has a size', '### INV-1 A widget always has a size');
+        replaceIn(dir, ALP, '- R1: Every widget has a size (INV-001)', `- R1: Every widget has a size${separator}(INV-001)`);
+      });
+      const findings = await l004Of(fx);
+      expect.soft(findings, location).toContainEqual(l004('modules/alpha/features/ALP-001-make-a-widget.md', 7, 'ALP-001', 'ALP-001 invariants INV-001, which does not exist', fix));
+      expect.soft(findings, location).toContainEqual(l004('modules/alpha/features/ALP-001-make-a-widget.md', 23, 'ALP-001/R1', 'ALP-001/R1 cites INV-001, which does not exist', fix));
+    }
   });
 
   it('LNT-008/S4 A link to a unit of the wrong kind', async () => {

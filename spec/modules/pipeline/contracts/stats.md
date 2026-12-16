@@ -2,14 +2,14 @@
 
 ### pipeline.Stats
 Kind: operation · Status: active
-`spec stats [<TICKET>...] [--since <date>]`: how many stages each ticket took against the fewest its type needs, how often they blocked, were reopened or had a report refused, how many questions a person answered, the verdicts of each review in order and the findings per class, with totals; each ticket's recorded time; and per role, its stages, their total and median recorded time and their total recorded cost. A recorded time is elapsed time from a stage's start to its recording, waiting for a test-run turn included (PIP-020/R8). It reads tickets.Ticket.history and tickets.Ticket.questions and changes nothing. Exits 0.
+`spec stats [<TICKET>...] [--since <date>]`: how many stages each ticket took against the fewest its type needs, how often they blocked, were reopened or had a report refused (pending or recorded), the role and used attempts of any running stage, how many questions a person answered, the verdicts of each review in order and the findings per class, with totals; counts of flaky tests recorded by stage checks, by ticket and by name (PIP-020/R11); each ticket's recorded time; and per role, its stages, their total and median recorded time and their total recorded cost. A recorded time is elapsed time from a stage's start to its recording, waiting for a test-run turn included (PIP-020/R8). It reads tickets.Ticket.history, tickets.Ticket.questions, tickets.Ticket.status, tickets.Ticket.stage and the running stage's refusal count from report intake (PIP-018), and changes nothing. Exits 0.
 Output: pipeline.StatsResult | tickets.UnknownTicket | cli.UsageError
 
 #### pipeline.Stats.tickets
-The tickets to measure. Without any, every ticket whose history has at least one entry. Type: string[]
+The tickets to measure. Without any, every ticket with at least one history entry or a running stage (PIP-020/R1). Type: string[]
 
 #### pipeline.Stats.since
-`--since <date>`, as YYYY-MM-DD: keep only tickets whose first history entry was recorded on or after that day (UTC). Type: date?
+`--since <date>`, as YYYY-MM-DD: keep only tickets whose first history entry was recorded on or after that day (UTC); tickets with no history entry are left out. Type: date?
 
 ### pipeline.StatsResult
 Kind: type · Status: active
@@ -23,6 +23,9 @@ One entry per ticket measured, in ID order. Type: pipeline.TicketStats[]
 
 #### pipeline.StatsResult.totals
 Across those tickets. Type: pipeline.StatsTotals
+
+#### pipeline.StatsResult.flakyTests
+Counts by exact flaky test name across the measured tickets, empty when none was recorded (PIP-020/R11). Type: map<string, int>
 
 #### pipeline.StatsResult.roles
 Across those tickets, one entry per role with at least one stage, in the order "spec-writer", "spec-review", "tester", "implementer", "reviewer"; [] when no ticket measured has a stage (PIP-020/R7). Type: pipeline.RoleStats[]
@@ -54,7 +57,7 @@ How many of the stages have a recorded cost. Type: int
 
 ### pipeline.TicketStats
 Kind: type · Status: active
-One ticket's measures, read from its history and questions.
+One ticket's measures, including refusals of any stage still running.
 
 #### pipeline.TicketStats.id
 Type: string
@@ -72,7 +75,7 @@ The sum of pipeline.StageRecord.duration_s over the ticket's stages that have on
 How many of the ticket's stages have a recorded duration (PIP-020/R8). Type: int
 
 #### pipeline.TicketStats.minimum
-The fewest stages the ticket's type needs: 5 for a proposal, 3 for a bug, 2 for a task; 4 for a proposal whose history holds a done tester stage and no spec-review stage, as one recorded before the spec review existed. A proposal whose history still runs the docs or the tests lane has 3 and one that still runs the build lane 4, whatever else its history holds; one that has left its light lane has 5 (PIP-020/R2). Type: int
+The fewest stages the ticket's type needs: 5 for a proposal, 3 for a bug, 2 for a task; 4 for a proposal whose history holds a done tester stage and no spec-review stage, as one recorded before the spec review existed. A proposal in the docs or tests lane has 3 and one in the build lane has 4, taking precedence over the legacy minimum; one that has left its light lane has 5. With no history the lane is tickets.Ticket.lane (full if left out); with history the lane is read from history (PIP-020/R2, PIP-021/R2). Type: int
 
 #### pipeline.TicketStats.rounds
 Stages run per role, keyed by role, holding only roles that ran. Type: map<string, int>
@@ -84,7 +87,7 @@ History entries whose result is blocked, an invalid report among them. Type: int
 History entries whose result is "reopened", one per `spec ticket answer --back`. Type: int
 
 #### pipeline.TicketStats.refusals
-The sum of pipeline.StageRecord.refusals over the history. Type: int
+The sum of pipeline.StageRecord.refusals over the history, plus pipeline.RunningStageStats.attempts when a stage is running and that count is known (PIP-020/R3). Type: int
 
 #### pipeline.TicketStats.answered
 The ticket's questions that have an answer. Type: int
@@ -97,6 +100,25 @@ The verdicts of the reviewer stages, oldest first. Type: pipeline.Verdict[]
 
 #### pipeline.TicketStats.findings
 Findings of both reviews, counted per class: keys in class order, only those with a count, then "unclassified" for findings with no class or one outside pipeline.FindingClass. Type: map<string, int>
+
+#### pipeline.TicketStats.flaky
+Number of flaky test observations in this ticket's recorded stages, or 0 if none (PIP-020/R11). Type: int
+
+#### pipeline.TicketStats.running
+The role and refusal budget of the running stage, or null if no stage is running (PIP-020/R10). Type: pipeline.RunningStageStats | null
+
+### pipeline.RunningStageStats
+Kind: type · Status: active
+The attempts used out of the report budget for a ticket's running stage (PIP-018/R3, PIP-020/R10).
+
+#### pipeline.RunningStageStats.role
+The running role from tickets.Ticket.stage. Type: pipeline.Role
+
+#### pipeline.RunningStageStats.attempts
+How many reports intake has refused so far for this stage, from 0 to 3, or null when the pending count is unknown. Zero means a known count of zero (PIP-020/R10, INV-021). Type: int | null
+
+#### pipeline.RunningStageStats.limit
+The number of attempts allowed. Type: 3
 
 ### pipeline.StatsTotals
 Kind: type · Status: active
@@ -118,7 +140,7 @@ Type: int
 Type: int
 
 #### pipeline.StatsTotals.refusals
-Type: int
+The sum of pipeline.TicketStats.refusals over the tickets measured. Type: int
 
 #### pipeline.StatsTotals.answered
 Type: int

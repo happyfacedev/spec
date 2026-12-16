@@ -1,0 +1,29 @@
+[
+  {
+    "rule": "L038",
+    "severity": "error",
+    "file": "modules/alpha/features/ALP-001-make-a-widget.md",
+    "line": 11,
+    "id": "ALP-001",
+    "message": "moved[R2]: ALP-001/S1 is not an existing rule ID",
+    "fix": "map R2 to an existing rule ID"
+  },
+  {
+    "rule": "L038",
+    "severity": "error",
+    "file": "modules/alpha/features/ALP-001-make-a-widget.md",
+    "line": 11,
+    "id": "ALP-001",
+    "message": "moved[S2]: ALP-001/R1 is not an existing scenario ID",
+    "fix": "map S2 to an existing scenario ID"
+  },
+  {
+    "rule": "L038",
+    "severity": "error",
+    "file": "modules/alpha/features/ALP-001-make-a-widget.md",
+    "line": 11,
+    "id": "ALP-001",
+    "message": "moved[S2]: S2 is not listed in retired",
+    "fix": "add S2 to retired, or remove moved[S2]"
+  }
+]

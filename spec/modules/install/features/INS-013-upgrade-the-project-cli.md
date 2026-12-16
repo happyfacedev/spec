@@ -16,7 +16,8 @@ Given an empty folder "repo" and a built CLI at a launcher with spec and spec.cj
 When the user runs spec upgrade . through install.Upgrade
 Then .spec/bin/spec and .spec/bin/spec.cjs are copies of the current launcher's files with mode 755
 And install.ProjectCli.launcher and install.ProjectCli.bundle match the running CLI
-And stdout is "upgraded .spec/bin/spec not installed → <version>" (R1)
+And stdout starts with "upgraded .spec/bin/spec not installed → <version>" (R1)
+And upgrade adds the ticket event merge attribute to ".gitattributes" (TKT-003/R6)
 
 ### S2: Replace a different pinned version
 Given .spec/bin/spec --version prints "spec 0.0.1" in repo and the running CLI is version <version> (R2)

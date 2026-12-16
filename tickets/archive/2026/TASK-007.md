@@ -1,0 +1,13 @@
+---
+id: TASK-007
+type: task
+title: Read the tickets' live state and a directory's fixed facts with far fewer git processes
+status: done
+stage: null
+touches: [CLI-002]
+violates: []
+depends_on: [PROP-112]
+changed: []
+questions: []
+---
+Asked by the person on 2026-11-10: make the suite run fast. TASK-006 (merged, a7b073c) took the full run from about 434 s to 329 s and the git processes of one run from 69,794 to 55,578. On this machine a full run's wall clock is close to the number of processes started times 6 ms, so the remaining git processes are the remaining time. Traced on TASK-006's tree, one full run starts: rev-parse 13,029, symbolic-ref 6,582, branch 5,941, for-each-ref 5,285, grep 4,175, worktree 3,665, add 2,448, commit 1,904, cat-file 1,310, status 1,289. First, restore one behaviour TASK-006 changed by mistake (its reviewer's follow-up): at src/cli/next.ts:340 `spec next` without --start now takes worktree paths from ws.ticketGit, which is empty when the tickets directory is outside the repository, so a ticket whose worktree is at a non-default path (moved, or made by hand) is shown at the default path; spec worktree list guards the same case (ws.store.dirRel === null || ws.ticketsInRepo). Use the same guard or a fresh read there, and add the missing test: tickets outside the repository, a worktree at a non-default path, and next names the real path. Then, with no behaviour, output or message changing: (1) when the CLI needs any of the four fixed facts of a directory (git dir, common dir, top level, prefix), ask for all four in one git process and keep them for the command, falling back to single questions when the combined one fails (a bare repository, a path inside the git folder); (2) read the tickets' live state (src/io/ticket-git.ts: ticket branches, this tree's branch, the worktree list, merged branches) with as few processes as git allows, for example the worktree list already names each tree's branch, and one for-each-ref can carry what branch is asked for; (3) reuse one live-state read within a command wherever nothing is written and no lock is taken in between, as TASK-006 did for next summaries, keeping every re-read that follows a write or happens under a lock; (4) find what the 4,175 git grep calls are for and batch or avoid them where the answer is the same. Measure with the child-process tracer the session supplies and report git processes before and after for one `spec next --summary` (13 on main after TASK-006) and for two git-heavy test files; the session measures the whole suite when it records the stage. The aim is under 35,000 git processes and under 4 minutes for a full run.

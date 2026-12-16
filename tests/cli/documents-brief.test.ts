@@ -1,0 +1,127 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { gitFixture, report } from '../helpers';
+import { documentationStage, PRV, SET, TICKET } from './documents-fixture';
+import { approved, commit, entry, gitOk, put, setTicket, withHistory } from './stage-selection-fixture';
+
+const TIMEOUT = 120_000;
+const REVIEWER_HEADING = 'Marked documented by the tester; confirm each describes behaviour the base already had';
+const DOCUMENTED = 'documents current behaviour, so its test must pass now';
+
+function group(text: string, title: string) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => line.replace(/^#+ /, '') === title);
+  return start === -1 ? '' : lines.slice(start + 1).join('\n').split(/\n#+ /)[0]?.trim() ?? '';
+}
+
+async function brief(fx: ReturnType<typeof gitFixture>, role: string) {
+  const out = await fx.spec('', 'brief', role, TICKET);
+  expect(out.code, out.stderr).toBe(0);
+  expect(out.stdout).toContain(`Brief · ${role} · ${TICKET}`);
+  return out.stdout;
+}
+
+it('PIP-014/S8 The tester is told which new scenarios document today\'s behaviour', async () => {
+  const mixed = await documentationStage({ addedOnly: true, writer: [SET] });
+  const first = group(await brief(mixed.fx, 'tester'), 'New in the spec');
+  expect(first).toContain('- PRV-001/S4 Streams from gemini (added)');
+  expect(first).toContain(`- SET-001/S4 Enable gemini (added; ${DOCUMENTED})`);
+
+  const superseded = await documentationStage({ addedOnly: true, writer: [SET], history: [entry('spec-writer'), approved] });
+  const next = group(await brief(superseded.fx, 'tester'), 'New in the spec');
+  expect(next).toContain('- SET-001/S4 Enable gemini (added)');
+  expect(next).not.toContain(DOCUMENTED);
+
+  const all = await documentationStage({ writer: [PRV, SET] });
+  const allNew = group(await brief(all.fx, 'tester'), 'New in the spec');
+  expect.soft(allNew.split('\n')[0]).toBe("This ticket's spec stage added or changed these, compared with main. They document behaviour the code already has: write a test for each, and each must pass now.");
+  expect.soft(allNew).not.toContain('at least one must fail now');
+  const changedSettings = await documentationStage({ settingsOnly: true, writer: [SET] });
+  const changed = group(await brief(changedSettings.fx, 'tester'), 'New in the spec');
+  expect(changed).toContain(`- SET-001/S4 Enable gemini (changed; ${DOCUMENTED})`);
+}, TIMEOUT);
+
+it('PIP-014/S11 The reviewer sees the tester\'s verified declarations', async () => {
+  const writerOnly = 'PRV-001/S5';
+  const firstTester = entry('tester', { documents: [writerOnly] });
+  const tester = entry('tester', { documents: [PRV, SET] });
+  for (const [history, visible] of [
+    [[firstTester, tester], true],
+    [[firstTester, tester, entry('implementer')], true],
+    [[firstTester, tester, entry('implementer'), entry('tester')], true],
+    [[firstTester, tester, entry('implementer'), entry('spec-writer'), approved], false],
+    [[firstTester, entry('tester', { documents: [] })], false],
+  ] as const) {
+    const stage = await documentationStage({ role: 'reviewer', writer: [writerOnly], extra: true, seedRunning: true, history: [...history] });
+    const text = await brief(stage.fx, 'reviewer');
+    if (!visible) expect.soft(text).not.toContain(REVIEWER_HEADING);
+    else {
+      expect.soft(text).toContain(REVIEWER_HEADING);
+      const declarations = group(text, REVIEWER_HEADING);
+      expect.soft(declarations).toContain(PRV);
+      expect.soft(declarations).toContain(SET);
+      expect.soft(declarations).not.toContain(writerOnly);
+    }
+  }
+}, TIMEOUT);
+
+it('PIP-014/S12 The spec review gets a wording-only hint when the writer lists no documents', async () => {
+  const candidate = 'PRV-001/S1';
+  const excluded = ['PRV-001/S2', 'PRV-001/S3', 'SET-001/S2', 'SET-001/S1'];
+  const hint = /wording[- ]only|only (?:the )?wording|candidates?.*documents|documents.*candidates?/i;
+  for (const writerDocs of [[], [candidate]]) {
+    const fx = gitFixture('wording-only-candidates', {
+      setup(dir) { setTicket(dir, TICKET, (source) => withHistory(source, [entry('spec-writer', { documents: writerDocs })])); },
+    });
+    gitOk(fx, 'switch', '-qc', 'ticket/' + TICKET);
+    const replace = (file: string, edits: [string, string][]) => {
+      let text = readFileSync(join(fx.repo, file), 'utf8');
+      for (const [before, after] of edits) {
+        expect(text).toContain(before);
+        text = text.replace(before, after);
+      }
+      put(fx.repo, file, text);
+    };
+    replace('spec/modules/providers/features/PRV-001-stream-a-reply.md', [
+      ['is emitted twice, with "Hel" then "lo"', 'is emitted two times, with "Hel" then "lo"'],
+      ['retryAfterMs 500', 'retryAfterMs 900'],
+      ['contains "sk-claude-secret" (INV-002)', 'contains "another-secret" (INV-002)'],
+    ]);
+    replace('spec/modules/settings/features/SET-001-enable-providers.md', [
+      ['never called (INV-001)', 'never called (INV-002)'],
+      ['### S1: Enable\n', '### S1: Enable a provider\n'],
+    ]);
+    commit(fx, 'Write candidate and non-candidate scenario edits');
+    const text = await brief(fx, 'spec-review');
+    const sections = text.split(/(?=^#{1,4} )/m);
+    const hinted = sections.flatMap((section) => {
+      const [heading = '', ...lines] = section.split('\n');
+      return hint.test(heading) ? lines : lines.filter((line) => hint.test(line));
+    }).join('\n');
+    if (writerDocs.length) expect.soft(hinted).toBe('');
+    else {
+      expect.soft(hinted).toContain(candidate);
+      for (const id of excluded) expect.soft(hinted).not.toContain(id);
+    }
+  }
+}, TIMEOUT);
+
+it("PIP-001/S36 A finding against a tester's documented scenario goes back to the spec-writer", async () => {
+  for (const [cited, tests, next] of [[PRV, false, 'spec-writer'], [PRV, true, 'spec-writer'], [SET, false, 'implementer']] as const) {
+    const stage = await documentationStage({
+      role: 'reviewer', writer: [SET], history: [entry('tester', { documents: [PRV] }), entry('implementer')],
+    });
+    const text = await brief(stage.fx, 'reviewer');
+    expect.soft(group(text, REVIEWER_HEADING)).toContain(PRV);
+    expect.soft(group(text, REVIEWER_HEADING)).not.toContain(SET);
+    const findings = [
+      { cites: [cited], text: 'The test misses a relevant case', class: 'C6' },
+      ...(tests ? [{ cites: ['PRV-001/S2'], text: 'Cover the rate-limit branch', class: 'C6', tests: true }] : []),
+    ];
+    const reviewed = await stage.fx.spec(report(`role: reviewer\nticket: ${TICKET}\nresult: done\nsummary: Review improvements\nverdict: changes\nfindings: ${JSON.stringify(findings)}`), 'ticket', 'advance', TICKET, '--format', 'json');
+    expect.soft(reviewed.code, reviewed.stderr).toBe(0);
+    expect.soft(JSON.parse(reviewed.stdout)).toMatchObject({ next, problems: [] });
+    expect.soft(stage.fx.ticket(TICKET)?.history.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings });
+  }
+}, TIMEOUT);

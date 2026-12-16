@@ -1,4 +1,4 @@
-import { FORMAT_VERSION, type Delegation, STAGE_ROLES } from './schemas';
+import { type Delegation, STAGE_ROLES } from './schemas';
 import { hasSupportedModel, isSupportedModel, modelChoices } from './delegation';
 import { type Finding, finding } from './findings';
 
@@ -50,7 +50,7 @@ export function delegationFindings(delegation: Delegation): Finding[] {
 }
 
 export function requiredDelegationFindings(delegation: Delegation, formatVersion: number | undefined, ci: boolean): Finding[] {
-  if (!ci || formatVersion === undefined || formatVersion < FORMAT_VERSION || Object.keys(delegation).length > 0) return [];
+  if (!ci || formatVersion === undefined || formatVersion < 2 || Object.keys(delegation).length > 0) return [];
   return [finding(
     'L031',
     'config.json',

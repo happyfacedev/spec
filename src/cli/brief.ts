@@ -1,5 +1,8 @@
 // `spec brief`: always exits 0 and prints problems as text (D17).
+import { PATTERNS } from '../core/ids';
 import { type ReviewDiff, USAGE_LINE, buildBrief } from '../core/brief';
+import { wordingCandidates } from '../core/delta';
+import { matchesAny } from '../core/glob';
 import { relative } from 'node:path';
 import type { Ticket } from '../core/model';
 import { ROLES } from '../core/schemas';
@@ -10,18 +13,13 @@ import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
 import { generatedPaths } from './generated';
 import { type Out, ok } from './output';
-import { ticketDelta } from './spec-delta';
+import { reviewDiff } from './reviewer-diff';
+import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
 import { depsOf } from './tickets';
-
-/** `git diff <base>...HEAD` limited to the code and test globs. */
-export function reviewDiff(ws: Workspace, base: string): ReviewDiff {
-  const globs = [...(ws.config?.codeGlobs ?? []), ...(ws.config?.testGlobs ?? [])];
-  if (!isRepo(ws.projectRoot)) return { base, paths: globs, text: null, error: 'not a git repository' };
-  const r = git(ws.projectRoot, ['diff', '--no-renames', '--no-color', `${base}...HEAD`, '--', ...globs.map((g) => `:(glob)${g}`)]);
-  if (r.code !== 0) return { base, paths: globs, text: null, error: r.stderr.trim().split('\n')[0] ?? 'git diff failed' };
-  return { base, paths: globs, text: r.stdout, error: null };
-}
+import { idsInFlight } from './ids-in-flight';
+import { memberOnlyFor } from './overlap';
+import { readModelImpact } from '../io/model-impact';
 
 /** `git diff` of the spec folder against the merge base with the base branch, committed changes only, generated files left out (PIP-012/R11). */
 export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null): ReviewDiff {
@@ -31,23 +29,40 @@ export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null): Rev
   const fork = mergeBase(ws.projectRoot, base, 'HEAD');
   if (!fork) return { base, paths: [folder], text: null, error: `no merge base with ${base}` };
   const excluded = generatedPaths(ws).map((p) => (/[*?[\]{}]/.test(p) ? `:(exclude,glob)${p}` : `:(exclude)${p}`));
-  // PIP-012/R15: after an approve, a round that only answers findings is reviewed alone.
-  const narrowed = ticket?.data.type === 'proposal' ? narrowedSpecDiff(ws.projectRoot, ticket, base, folder, excluded) : null;
+  const globs = ws.config?.specGlobs ?? [];
+  const extra: string[] = [];
+  if (globs.length > 0) {
+    const changed = git(ws.projectRoot, ['diff', '--name-only', '-z', '--no-renames', '--relative', fork, 'HEAD', '--', '.', ...excluded]);
+    if (changed.code !== 0) return { base, paths: [folder], text: null, error: changed.stderr.trim().split('\n')[0] ?? 'git diff failed' };
+    extra.push(...changed.stdout.split('\0').filter((path) =>
+      folder !== '.' && !path.startsWith(folder + '/') && matchesAny(path, globs)));
+  }
+  // PIP-012/R15: a change outside the parsed spec cannot be attributed to cited units.
+  const narrowed = extra.length === 0 && ticket?.data.type === 'proposal' ? narrowedSpecDiff(ws.projectRoot, ticket, base, folder, excluded) : null;
   if (narrowed) return narrowed;
-  const r = git(ws.projectRoot, ['diff', '--no-renames', '--no-color', fork, 'HEAD', '--', folder, ...excluded]);
-  if (r.code !== 0) return { base, paths: [folder], text: null, error: r.stderr.trim().split('\n')[0] ?? 'git diff failed' };
-  return { base, paths: [folder], text: r.stdout, error: null };
+  const paths = [folder, ...extra];
+  const r = git(ws.projectRoot, ['diff', '--no-renames', '--no-color', fork, 'HEAD', '--', folder, ...extra.map((path) => `:(literal)${path}`), ...excluded]);
+  if (r.code !== 0) return { base, paths, text: null, error: r.stderr.trim().split('\n')[0] ?? 'git diff failed' };
+  return { base, paths, text: r.stdout, error: null };
 }
 
 /** The brief for one role and ID, with what only git knows: the reviewer's diff, a proposal's spec delta. */
-export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = ''): string {
+export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>): string {
   const r = role.trim();
   const ticket = ws.tickets.tickets.find((t) => t.id === id.trim());
   const diff = r === 'reviewer' ? reviewDiff(ws, base ?? ws.config?.baseBranch ?? 'main') : null;
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
-  const delta = ticket?.data.type === 'proposal' && (ROLES as readonly string[]).includes(r) ? ticketDelta(ws) : null;
+  const edits = preparedEdits !== undefined ? preparedEdits
+    : ticket?.data.type === 'proposal' && (ROLES as readonly string[]).includes(r) ? ticketSpecEdits(ws) : null;
+  const delta = edits?.delta ?? null;
+  const wordingOnly = r === 'spec-review' && edits ? wordingCandidates(edits.delta, edits.before, edits.after) : [];
   const specDiff = r === 'spec-review' && ticket !== undefined ? specFolderDiff(ws, ticket) : null;
-  return buildBrief({ spec: ws.spec, index: buildIndex(ws.spec), tickets: ws.tickets, role, id, budgets: ws.config?.budgets ?? {}, diff, specDiff, delta, deps: depsOf(ws), query });
+  const budgets = diff ? (diff.budget === undefined ? {} : { 'brief.reviewer': diff.budget }) : ws.config?.budgets;
+  const advice = r === 'spec-writer' && ticket?.data.type === 'proposal' ? idsInFlight(ws, ticket) : [];
+  // Every role gets the models its ticket touches, with role-specific text (PIP-036/R1); the tester owns models/**.
+  const models = readModelImpact(ws.projectRoot);
+  const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;
+  return buildBrief({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query });
 }
 
 /** An argument the skill loader left unexpanded: Claude Code passes `$1` itself when it is not given. */

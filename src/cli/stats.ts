@@ -1,6 +1,11 @@
-// `spec stats` (PIP-020): reads the tickets' histories and questions and prints the measures; changes nothing.
+// `spec stats` (PIP-020): reads tickets and pending refusals and prints the measures; changes nothing.
+import { join } from 'node:path';
 import { PATTERNS } from '../core/ids';
+import type { Ticket } from '../core/model';
+import type { StageRole } from '../core/schemas';
 import { buildStats, renderStats } from '../core/stats';
+import { pendingReportRefusals } from '../io/report-store';
+import { ticketGitState } from '../io/ticket-git';
 import type { Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
 import { type Out, json, ok, usageError } from './output';
@@ -15,6 +20,18 @@ export function isRealDay(text: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
+/** Refusals live in the running stage's checkout; attribution uses the same ticket snapshot as its history. */
+export function pendingAttempts(ws: Workspace): (ticket: Ticket, role: StageRole) => number | null {
+  let state = ws.store.dirRel === null || ws.ticketsInRepo ? ws.ticketGit : null;
+  return (ticket, role) => {
+    state ??= ticketGitState(ws.projectRoot, null, ws.config?.baseBranch ?? 'main');
+    const worktree = state.worktrees.get(ticket.id);
+    if (worktree === undefined && state.branches.has(ticket.id)) return null;
+    const project = worktree === undefined ? ws.projectRoot : join(worktree, state.prefix);
+    return pendingReportRefusals(project, ticket, role);
+  };
+}
+
 /** The UTC day, as YYYY-MM-DD, a history entry's `at` was recorded on. */
 function dayOf(at: string): string {
   const ms = Date.parse(at);
@@ -22,9 +39,10 @@ function dayOf(at: string): string {
 }
 
 export function cmdStats(ws: Workspace, args: Args): Out {
-  for (const id of args.positionals) if (!PATTERNS.ticket.test(id) || !ws.tickets.tickets.some((t) => t.id === id)) return unknownTicket(ws, id);
+  const { tickets } = ws.allTickets();
+  for (const id of args.positionals) if (!PATTERNS.ticket.test(id) || !tickets.some((t) => t.id === id)) return unknownTicket(ws, id);
   const since = args.since;
   if (since !== null && !isRealDay(since)) return usageError(`--since is a date as YYYY-MM-DD, not ${since}`, USAGE);
-  const result = buildStats(ws.spec.version, ws.tickets.tickets, args.positionals, since === null ? null : (firstAt) => dayOf(firstAt) >= since);
+  const result = buildStats(ws.spec.version, tickets, args.positionals, since === null ? null : (firstAt) => dayOf(firstAt) >= since, pendingAttempts(ws));
   return args.format === 'json' ? json(result) : ok(renderStats(result));
 }

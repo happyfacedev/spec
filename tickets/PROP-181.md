@@ -1,0 +1,22 @@
+---
+id: PROP-181
+type: proposal
+title: Merge order holds a done ticket only behind an earlier ticket that edits the same unit and can progress now
+status: open
+stage: null
+touches: [PIP-027, TKT-011, WSP-007]
+violates: []
+depends_on: [BUG-005]
+changed: []
+questions: []
+---
+Refiled from PROP-178 (which absorbed PROP-171) on 2026-12-06, because `ticket combine` carried PROP-171's stale dependency on PROP-144 (absorbed into the merged PROP-173) into PROP-178, and a ticket's dependencies cannot be edited on main. The owner is away; decisions are written here.
+
+Seen on this repository: (a) 2026-12-05, TASK-011 (test-only, approved) was held by 'merge PROP-140 first' while PROP-140 was still in spec stages waiting on another ticket. (b) 2026-12-06, PROP-127 (done, approved) was held by 'merge PROP-164 first' while PROP-164 was parked until the later PROP-176 merged. A plan that says 'in parallel' became a serial merge order with no warning.
+
+What I want: the merge-order hold of PIP-027/R1 applies to a done ticket only when BOTH hold:
+1. The two branches' edits intersect: the numbered spec units each branch's spec diff edits (as PIP-031 defines member-level overlap), or a code or test file both change. Reach alone, or an overlap that ends in disjoint edits, never holds a done ticket.
+2. The earlier ticket can progress now: its next stage would be admitted by `spec next` and is not waiting on a later-started ticket (a start wait, a merge wait, or an unmerged dependency that started after the done one). BUG-005's exemption is the special case of this.
+A held done ticket's wait names the unit or file both edit. `spec plan` shows the hold under the earlier ticket as soon as the edits intersect, and shows the reason when it does not hold ('PROP-164 waits on PROP-176; PROP-127 may merge first').
+
+Must still hold: two branches that edit the same unit merge in first-stage order whenever both can progress; missing first-start evidence still refuses as PIP-027/S8 says; no cycle of waits; the later-merging ticket syncs with main as any branch does.

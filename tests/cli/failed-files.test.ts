@@ -1,20 +1,26 @@
-// PIP-006/R12: an implementer's failing run names its failed tests, then the files and suites the
+// PIP-006/R12: an implementer's failing run names its failed files and suites before the tests the
 // report marks failed with a message of their own; with none to name, it keeps the end of the
 // test output. The project's test command copies a report this file writes and prints an output
 // this file writes (as in failure-kind.test.ts), so each test sets what the runner said.
-import { rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gitFixture, report, tempDir } from '../helpers';
+import { cli } from './stage-selection-fixture';
 
 const scratch = tempDir('spec-failed-files-');
 const reportFile = join(scratch, 'report');
 const outFile = join(scratch, 'output');
+const calls = join(scratch, 'calls');
 const fx = gitFixture('spec-failed-files', {
   setup: (dir) => {
+    mkdirSync(join(dir, 'tests/core'), { recursive: true });
+    for (const name of ['app', 'db', 'token', 'a', 'f0', 'f1', 'f2']) {
+      writeFileSync(join(dir, `tests/core/${name}.test.ts`), '// fake report fixture\n');
+    }
     const config = join(dir, 'spec/config.json');
     const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-    cfg.testCommand = `cp '${reportFile}' "{report}"; cat '${outFile}'; exit 1`;
+    cfg.testCommand = `printf x >> '${calls}'; cp '${reportFile}' "{report}"; cat '${outFile}'; exit 1`;
     writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
   },
 });
@@ -37,14 +43,14 @@ const run = (files: FileResult[], output = '') => {
   writeFileSync(outFile, output);
 };
 const problemsFor = async () => {
-  const out = await fx.spec(implementer, 'check-report', 'implementer', 'TASK-101', '--format', 'json');
+  const out = await cli(root(), join(root(), 'spec'), implementer, ['check-report', 'implementer', 'TASK-101', '--format', 'json']);
   return (JSON.parse(out.stdout) as { problems: string[] }).problems;
 };
-const root = () => fx.repo;
+const root = () => realpathSync(fx.repo);
 const loadFail = (): FileResult => ({
   name: join(root(), 'tests/core/app.test.ts'),
   status: 'failed',
-  message: `Cannot find module './nope' imported from ${join(root(), 'tests/core/app.test.ts')}`,
+  message: "Cannot find module './nope'",
   assertionResults: [],
 });
 const hookFail = (): FileResult => ({
@@ -53,7 +59,7 @@ const hookFail = (): FileResult => ({
   message: 'db is down\n    at beforeAll (tests/core/db.test.ts:3:9)',
   assertionResults: [{ title: 'PRV-001/S2 Saves a draft', status: 'skipped' }],
 });
-const loadLine = () => `tests/core/app.test.ts: Cannot find module './nope' imported from ${join(root(), 'tests/core/app.test.ts')}`;
+const loadLine = "tests/core/app.test.ts: Cannot find module './nope'";
 const hookLine = 'tests/core/db.test.ts: db is down';
 
 beforeAll(async () => {
@@ -62,7 +68,7 @@ beforeAll(async () => {
 }, 120_000);
 
 describe('PIP-006: a failing run names what broke', () => {
-  it('PIP-006/S8 The implementer is done when every test passes', async () => {
+  it('PIP-006/S8 The implementer cannot finish on a failed required run', async () => {
     run([{ name: join(root(), 'tests/core/a.test.ts'), status: 'failed', message: '', assertionResults: [failedTest] }]);
     expect(await problemsFor()).toEqual(['tests fail (exit 1): PRV-001/S1 Streams tokens']);
 
@@ -72,19 +78,29 @@ describe('PIP-006: a failing run names what broke', () => {
     expect(await problemsFor()).toEqual([`tests fail (exit 1): ${many.slice(0, 5).map((t) => t.title).join('; ')}`]);
   }, 60_000);
 
-  it('PIP-006/S35 A test file that fails to load or a hook that throws is named', async () => {
-    run([loadFail(), hookFail()]);
-    expect(await problemsFor()).toEqual([`tests fail (exit 1): ${loadLine()}; ${hookLine}`]);
+  it('PIP-006/S35 A finished run names failed files and suites before failed tests', async () => {
+    const assertion = { ...failedTest, failureMessages: ['AssertionError: expected a token'] };
+    const token: FileResult = {
+      name: join(root(), 'tests/core/token.test.ts'),
+      status: 'failed',
+      message: '\n  AssertionError: expected a token\n  at test',
+      assertionResults: [assertion],
+    };
+    const tokenLine = 'tests/core/token.test.ts: AssertionError: expected a token';
 
-    // A failed file with an empty message is not named; failed tests come first.
-    const testOnly: FileResult = { name: join(root(), 'tests/core/a.test.ts'), status: 'failed', message: '', assertionResults: [failedTest] };
-    run([testOnly, loadFail(), hookFail()]);
-    expect(await problemsFor()).toEqual([`tests fail (exit 1): PRV-001/S1 Streams tokens; ${loadLine()}; ${hookLine}`]);
+    const count = existsSync(calls) ? readFileSync(calls, 'utf8').length : 0;
+    run([loadFail(), hookFail(), token]);
+    expect(await problemsFor()).toEqual([`tests fail (exit 1): ${loadLine}; ${hookLine}; ${tokenLine}; PRV-001/S1 Streams tokens`]);
+    expect((existsSync(calls) ? readFileSync(calls, 'utf8').length : 0) - count).toBe(2);
 
-    // The first 5 names in all are kept.
-    const five = Array.from({ length: 4 }, (_, i): FileResult => ({ name: join(root(), `tests/core/f${i}.test.ts`), status: 'failed', message: `boom ${i}`, assertionResults: [] }));
-    run([testOnly, ...five, hookFail()]);
-    expect(await problemsFor()).toEqual([`tests fail (exit 1): PRV-001/S1 Streams tokens; ${five.map((f, i) => `tests/core/f${i}.test.ts: boom ${i}`).join('; ')}`]);
+    for (const message of ['', ' \n  ']) {
+      run([{ ...token, message }, loadFail(), hookFail()]);
+      expect(await problemsFor()).toEqual([`tests fail (exit 1): ${loadLine}; ${hookLine}; PRV-001/S1 Streams tokens`]);
+    }
+
+    const more = Array.from({ length: 3 }, (_, i): FileResult => ({ name: join(root(), `tests/core/f${i}.test.ts`), status: 'failed', message: `boom ${i}`, assertionResults: [] }));
+    run([loadFail(), hookFail(), token, ...more]);
+    expect(await problemsFor()).toEqual([`tests fail (exit 1): ${loadLine}; ${hookLine}; ${tokenLine}; tests/core/f0.test.ts: boom 0; tests/core/f1.test.ts: boom 1`]);
   }, 60_000);
 
   it('PIP-006/S35 spec test keeps the failed-file diagnostics out of its JSON', async () => {

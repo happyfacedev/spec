@@ -120,7 +120,7 @@ The line it starts on. Type: int
 
 ### graph.EdgeKind
 Kind: type · Status: active
-What an edge says. A feature's links keep their frontmatter names; `uses` is a contract typed by another; `shows` and `calls` also come from screens; `applies` from an invariant's `Applies to:`; `cites` from a rule or a question; `depends_on` is a derived module dependency. Type: "reads" | "writes" | "emits" | "consumes" | "provides" | "calls" | "observes" | "invariants" | "decisions" | "ui" | "uses" | "shows" | "applies" | "supersedes" | "superseded_by" | "cites" | "depends_on"
+What an edge says. A feature's links keep their frontmatter names; `uses` is a contract typed by another; `shows` and `calls` also come from screens; `applies` from an invariant's `Applies to:`; `cites` from a rule, a question or an active decision; `depends_on` is a derived module dependency. Type: "reads" | "writes" | "emits" | "consumes" | "provides" | "calls" | "observes" | "invariants" | "decisions" | "ui" | "uses" | "shows" | "applies" | "supersedes" | "superseded_by" | "cites" | "depends_on"
 
 ### graph.Edge
 Kind: type · Status: active
@@ -182,19 +182,19 @@ The features whose text holds the term or one of its aliases as a whole word, in
 
 ### graph.Show
 Kind: operation · Status: active
-`spec show <ID>`: one unit as its file stores it, plus the units that link to it. Exits 0, or 2 when it refuses.
-Output: graph.ShownUnit | graph.UnknownId | cli.UsageError
+`spec show <ID>`: one unit as its file stores it, plus the units that link to it, or a live ticket summary. Exits 0 on success, 1 for an invalid or unreadable ticket, or 2 for an unknown ID or wrong command line.
+Output: graph.ShownUnit | graph.ShownTicket | graph.UnknownId | cli.UsageError
 
 #### graph.Show.id
 A unit ID, a glossary term or alias in any case, or a ticket ID. Type: string
 
 ### graph.ShownType
 Kind: type · Status: active
-What `spec show` found. Type: "module" | "feature" | "scenario" | "rule" | "contract" | "field" | "invariant" | "decision" | "screen" | "term" | "ticket"
+The kind of spec unit `spec show` found. Type: "module" | "feature" | "scenario" | "rule" | "contract" | "field" | "invariant" | "decision" | "screen" | "term"
 
 ### graph.ShownUnit
 Kind: type · Status: active
-What `spec show --format json` prints. In text: `<file>:<line>`, a blank line, the stored text, and when it has backlinks a blank line, `## Backlinks (generated)`, then `Used by:` with one `- <id> <kind> — <title>` line each and `Cited by:` with one `- <id> — <title>` line each; ` — <title>` is left out when the title is empty.
+What `spec show --format json` prints for a spec unit. In text: `<file>:<line>`, a blank line, the stored text, and when it has backlinks a blank line, `## Backlinks (generated)`, then `Used by:` with one `- <id> <kind> — <title>` line each and `Cited by:` with one `- <id> — <title>` line each; ` — <title>` is left out when the title is empty. For a moved scenario or rule, the text is `Status: removed · Superseded by: <new ID>`.
 
 #### graph.ShownUnit.spec
 The spec version. Type: string
@@ -206,22 +206,114 @@ The ID as given; for a term, the term's own name. Type: string
 Type: graph.ShownType
 
 #### graph.ShownUnit.file
-Relative to the spec root; a ticket's is relative to the project. Type: string
+Relative to the spec root. Type: string
 
 #### graph.ShownUnit.line
-1 for a ticket. Type: int
+The first line of the unit in its file. Type: int
 
 #### graph.ShownUnit.status
-The unit's status; a scenario or rule takes its feature's, a ticket its ticket status, and a term has none. Type: string | null
+The unit's status; a scenario or rule takes its feature's unless it is listed in the feature's `retired:` and `moved:` frontmatter, when it is removed; a term has none. Type: string | null
 
 #### graph.ShownUnit.text
-The unit's text as stored: a file's whole text, a heading's section, a scenario's heading and steps, or a rule's `- R<n>: <text>` line. Type: string
+The unit's text: a file's whole text, a heading's section, a scenario's heading and steps, or a rule's `- R<n>: <text>` line as stored; for a moved scenario or rule it is `Status: removed · Superseded by: <new ID>`. Type: string
 
 #### graph.ShownUnit.usedBy
 Every link to the unit that is not a cite or a `superseded_by`, sorted by ID, then kind. Type: graph.Backlink[]
 
 #### graph.ShownUnit.citedBy
-Every scenario, rule or question that cites the unit, once each, sorted by ID. Type: graph.Citation[]
+Every scenario, rule, question or active decision that cites the unit, once each, sorted by ID. Type: graph.Citation[]
+
+### graph.ShownTicket
+Kind: type · Status: active
+The ticket summary, printed as one object in JSON or as text labeled with the same field names. A null stage is shown as "-" in text; a null attempt count is "?" while running and "-" otherwise.
+
+#### graph.ShownTicket.id
+The ticket ID. Type: string
+
+#### graph.ShownTicket.type
+Type: tickets.TicketType
+
+#### graph.ShownTicket.status
+Type: tickets.TicketStatus
+
+#### graph.ShownTicket.stage
+The running role, or null. Type: pipeline.Role | null
+
+#### graph.ShownTicket.attempts
+The refusal count for this run, as in pipeline.RunningStageStats.attempts. Type: int | null
+
+#### graph.ShownTicket.depends_on
+The ticket's dependency IDs. Type: string[]
+
+#### graph.ShownTicket.changed
+The ticket's changed unit IDs. Type: string[]
+
+#### graph.ShownTicket.questions
+Unanswered questions, including preferences. Type: graph.ShownQuestion[]
+
+#### graph.ShownTicket.history
+Up to three most recent history records, in stored order. Type: graph.ShownStage[]
+
+#### graph.ShownTicket.mergeFailures
+The full list the implementer's "## Merge test failures" group would show before budget cuts, selected by WSP-010/R4 and PIP-012/R2. Omitted whenever that group would be absent. Type: string[]?
+
+#### graph.ShownTicket.next
+The read-only next-stage preview (no start). Type: graph.ShownNext
+
+### graph.ShownQuestion
+Kind: type · Status: active
+One unanswered ticket question in the summary.
+
+#### graph.ShownQuestion.id
+Type: string
+
+#### graph.ShownQuestion.kind
+Type: tickets.QuestionKind
+
+#### graph.ShownQuestion.text
+Type: string
+
+### graph.ShownNext
+Kind: type · Status: active
+The result of the read-only preview (no start) in GRF-005/R4.
+
+#### graph.ShownNext.action
+Type: "delegate" | "merge" | "waiting" | "done" | "error"
+
+#### graph.ShownNext.role
+The role, when the preview names one. Type: format.StageRole?
+
+#### graph.ShownNext.reason
+Present only for a wait. Type: graph.ShownWait?
+
+#### graph.ShownNext.blockers
+Diagnostic text in preview order, when present. Type: string[]?
+
+### graph.ShownWait
+Kind: type · Status: active
+The reason for a next-stage wait, without recovery or delegation details.
+
+#### graph.ShownWait.kind
+The kind of wait from the preview. Type: string
+
+#### graph.ShownWait.tickets
+The ticket IDs the wait names, when present. Type: string[]?
+
+### graph.ShownStage
+Kind: type · Status: active
+One history record in the ticket summary.
+
+#### graph.ShownStage.role
+Type: pipeline.Role
+
+#### graph.ShownStage.result
+Type: pipeline.Result | "reopened"
+
+#### graph.ShownStage.verdict
+Null when the record has no verdict. Type: pipeline.Verdict | null
+
+#### graph.ShownStage.summary
+The record's summary on one line. Type: string
 
 ### graph.Backlink
 Kind: type · Status: active
@@ -238,10 +330,10 @@ The linking unit's title, or empty. Type: string
 
 ### graph.Citation
 Kind: type · Status: active
-One scenario, rule or question that cites the shown unit.
+One scenario, rule, question or active decision that cites the shown unit.
 
 #### graph.Citation.id
-A scenario or rule ID, or `<owner>#Q<n>` for a question. Type: string
+A scenario, rule or decision ID, or `<owner>#Q<n>` for a question. Type: string
 
 #### graph.Citation.title
 The citing unit's title, or its owner's for a question. Type: string

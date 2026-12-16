@@ -176,10 +176,24 @@ And cli.Run.cwd is fixtures/chat-mini/src
 When the developer runs `spec show "PRV-002/S3"` without --root, SPEC_ROOT, CLAUDE_PROJECT_DIR or a launcher
 Then cli.CommandResult.exitCode is 0 and cli.CommandResult.stdout holds "### S3: Fallback provider also rate-limits"
 
+### S26: --root accepts a repository or worktree root
+Given a repository's main checkout and a linked worktree each have their own "spec/config.json", and only the target checkout's configured ticket store lists "PROP-180"
+And the developer runs the other checkout's launcher from that other checkout
+When the developer runs `spec brief reviewer PROP-180` with cli.Options.root naming the target checkout, through cli.Run, in separate cases targeting the main checkout and the linked worktree
+Then cli.CommandResult.stdout is the reviewer brief for "PROP-180", identical to using the target checkout's "spec" directory (R4)
+And this holds with an absolute or relative path to the target checkout or a symlink to it, and through `brief --stdin` with "reviewer PROP-180" on stdin (R2, R4)
+
+### S27: An unrelated checkout config does not hide its spec
+Given a checkout has the chat-mini fixture spec at "repo/spec" and its own "repo/config.json" contains `{"theme":"dark"}`
+When the developer runs `spec find fallback --root repo` through cli.Run
+Then the result matches `spec find fallback --root repo/spec` and lists "providers.FallbackTriggered" (R4)
+But when "repo/config.json" is a valid spec config and "repo" holds a spec with no fallback match, the same command does not list "providers.FallbackTriggered" (R4)
+
 ## Rules
 - R1: The spec root comes from `--root`, then non-empty `SPEC_ROOT`, an older skill pointer, the project `.spec/bin/spec` launcher, and the nearest `spec/config.json` above `CLAUDE_PROJECT_DIR` or cwd; the first applicable source decides.
 - R2: A relative `--root` or `SPEC_ROOT` is resolved against the folder the command runs in.
 - R3: The launcher's real file is the file its symlinks lead to. An older skill folder is parent of `scripts`; its `skill.json` names the root through `specRoot`, or the folder itself is used when it holds `config.json`. A launcher at `<project>/.spec/bin/spec` resolves to `<project>/spec`. The fallback search starts at `CLAUDE_PROJECT_DIR` when set, otherwise cwd, and walks upward to the nearest `spec/config.json` without crossing that start directory's Git top-level; when `CLAUDE_PROJECT_DIR` is an ancestor of cwd, it is the search boundary.
+- R4: For `--root <dir>`, a `<dir>/config.json` that parses as a spec config selects `<dir>`. Otherwise use `<dir>/spec` if `<dir>/spec/config.json` is a file, or use `<dir>` as given if it is not. Do not search from it or try a lower-priority source.
 
 ## Out of scope
 - Writing `skill.json`: install (`spec init`)

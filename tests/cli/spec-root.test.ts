@@ -1,12 +1,13 @@
 // CLI-002: where the spec root comes from, and what a CLI finds through its launcher, symlinks included.
-import { cpSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { USAGE } from '../../src/cli/args';
 import { run } from '../../src/cli/run';
 import { resolveSpecRoot } from '../../src/io/root';
-import { FIXTURE_SPEC, REPO, tempDir } from '../helpers';
+import { FIXTURE_SPEC, REPO, gitFixture, tempDir } from '../helpers';
 import { git } from '../../src/io/git';
+import { config, gitOk, put } from './stage-selection-fixture';
 
 const HEADING = '### S3: Fallback provider also rate-limits';
 const NO_ROOT = 'no spec root: pass --root, set SPEC_ROOT, use a project .spec/bin/spec launcher, or run from a project with spec/config.json';
@@ -62,6 +63,60 @@ describe('CLI-002 Find the spec root', () => {
     const out = await cli({ argv: ['find', 'fallback', '--root', 'fixtures/chat-mini/spec'], cwd: REPO, env: { SPEC_ROOT: '/nonexistent' } });
     expect(out.code).toBe(0);
     expect(out.stdout).toContain('providers.FallbackTriggered');
+  });
+
+  it('CLI-002/S26 --root accepts a repository or worktree root', async () => {
+    const fixture = gitFixture('spec-checkout-root');
+    const main = realpathSync(fixture.repo);
+    const parent = folder();
+    const linked = join(parent, 'linked checkout');
+    gitOk(fixture, 'worktree', 'add', '-b', 'linked-checkout', linked);
+    const file = 'tickets/PROP-201.md';
+    const ticket = readFileSync(join(main, file), 'utf8').replace('id: PROP-201', 'id: PROP-180');
+
+    for (const [target, caller, store, otherStore] of [
+      [main, linked, 'main-tickets', 'linked-tickets'],
+      [linked, main, 'linked-tickets', 'main-tickets'],
+    ] as const) {
+      config(caller, (cfg) => { cfg.tickets = { adapter: 'files', dir: otherStore }; });
+      config(target, (cfg) => { cfg.tickets = { adapter: 'files', dir: store }; });
+      put(target, `${store}/PROP-180.md`, ticket);
+      const launcher = join(caller, '.spec/bin/spec');
+      const brief = (root: string, viaStdin = false) => run({
+        argv: ['brief', ...(viaStdin ? ['--stdin'] : ['reviewer', 'PROP-180']), '--root', root],
+        env: {}, cwd: caller, scriptPath: launcher, stdin: () => Promise.resolve('reviewer PROP-180\n'),
+      });
+      const direct = await brief(join(target, 'spec'));
+      expect(direct.code, direct.stderr).toBe(0);
+      expect(direct.stdout).toMatch(/^# Brief · reviewer · PROP-180 · spec@/);
+      const link = join(parent, store + '-root');
+      symlinkSync(target, link, 'dir');
+      for (const root of [target, relative(caller, target), link]) {
+        for (const viaStdin of [false, true]) {
+          const result = await brief(root, viaStdin);
+          expect.soft(result.code, result.stderr).toBe(0);
+          expect.soft(result.stdout, `${root}, stdin=${viaStdin}`).toBe(direct.stdout);
+        }
+      }
+      rmSync(join(target, store), { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('CLI-002/S27 An unrelated checkout config does not hide its spec', async () => {
+    const cwd = folder();
+    const nested = join(cwd, 'spec');
+    copySpec(nested);
+    writeFileSync(join(cwd, 'config.json'), '{"theme":"dark"}');
+    const find = (root: string) => cli({ argv: ['find', 'fallback', '--root', root], cwd });
+    const direct = await find(nested);
+    expect(direct.code, direct.stderr).toBe(0);
+    expect(direct.stdout).toContain('providers.FallbackTriggered');
+    expect.soft(await find(cwd)).toEqual(direct);
+
+    writeFileSync(join(cwd, 'config.json'), '{"formatVersion":2,"name":"outer","testCommand":"npm test"}');
+    const explicit = await find(cwd);
+    expect(explicit.code, explicit.stderr).toBe(0);
+    expect(explicit.stdout).not.toContain('providers.FallbackTriggered');
   });
 
   it('CLI-002/S3 SPEC_ROOT is used without --root, relative to the working folder', async () => {

@@ -165,6 +165,17 @@ describe('WSP-001: Give a ticket its own worktree', () => {
     expect(existsSync(r.record('TASK-101'))).toBe(false);
   }, 60_000);
 
+  it('WSP-001/S8 SetupFailed keeps the last three lines across stdout and stderr', async () => {
+    const r = repo('spec-wt-add-s8-mixed', (cfg) => {
+      cfg.worktreeSetup = "echo early; echo b >&2; echo c; printf d >&2; exit 1";
+    });
+    expect(await r.add('TASK-101')).toEqual({
+      code: 1, stdout: '', stderr: `worktreeSetup failed in ${r.tree('TASK-101')}: b | c | d\n`,
+    });
+    expect(existsSync(r.failed('TASK-101'))).toBe(true);
+    expect(existsSync(r.record('TASK-101'))).toBe(false);
+  }, 60_000);
+
   it('WSP-001/S9 The bundled CLI is copied into the new tree', async () => {
     const r = repo('spec-wt-add-s9');
     const scripts = '.claude/skills/chat-spec/scripts';
@@ -188,11 +199,13 @@ describe('WSP-001: Give a ticket its own worktree', () => {
 
   it('WSP-001/S10 A project inside a larger repository', async () => {
     const r = repo('spec-wt-add-s10', undefined, { nest: 'apps/chat' });
-    const out = await r.add('TASK-101', '--format', 'json');
-    expect(out.code, out.stderr).toBe(0);
-    const added = JSON.parse(out.stdout) as { path: string; project: string };
-    expect(added.path).toBe(r.tree('TASK-101'));
-    expect(added.project.replace(/\/$/, '')).toBe(join(r.tree('TASK-101'), 'apps/chat'));
+    const path = r.tree('TASK-101');
+    const project = join(path, 'apps/chat');
+    for (const created of [true, false]) {
+      const out = await r.add('TASK-101', '--format', 'json');
+      expect(out.code, out.stderr).toBe(0);
+      expect(JSON.parse(out.stdout)).toEqual({ ok: true, path, project, created });
+    }
   }, 60_000);
 
   it('WSP-001/S11 A ticket that does not exist', async () => {

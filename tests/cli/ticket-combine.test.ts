@@ -7,6 +7,7 @@ import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture, tempDir } from '../helpers';
+import { decisionPath, decisionText } from './ticket-close-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -14,10 +15,11 @@ afterAll(() => {
   for (const fx of made) fx.cleanup();
 });
 
-const mk = (files: Record<string, string> = {}): Fx => {
+const mk = (files: Record<string, string> = {}, setup?: (dir: string) => void): Fx => {
   const fx = gitFixture('spec-combine', {
     setup: (dir) => {
       for (const [id, text] of Object.entries(files)) writeFileSync(join(dir, 'tickets', `${id}.md`), text);
+      setup?.(dir);
     },
   });
   made.push(fx);
@@ -32,6 +34,7 @@ interface Spec {
   title?: string;
   status?: string;
   absorbedInto?: string;
+  resolvedBy?: string;
   touches?: string[];
   violates?: string[];
   dependsOn?: string[];
@@ -53,6 +56,7 @@ const tk = (id: string, s: Spec = {}): string => {
     `title: ${s.title ?? 'x'}`,
     s.statusLine ?? `status: ${s.status ?? 'open'}`,
     ...(s.absorbedInto ? [`absorbed_into: ${s.absorbedInto}`] : []),
+    ...(s.resolvedBy ? [`resolved_by: ${s.resolvedBy}`] : []),
     `stage: ${s.stage ?? 'null'}`,
     `touches: ${list(s.touches ?? (type === 'bug' ? [] : ['SET-001']))}`,
     `violates: ${list(s.violates)}`,
@@ -74,6 +78,14 @@ const DONE_STAGE = '  - at: 2026-10-27T10:00:00Z\n    role: spec-writer\n    res
 interface Moved { id: string; added: string[]; questions: { from: string; to: string }[] }
 interface Combined { ticket: string; absorbed: Moved[]; gate: { ticket: string; ready: boolean; blockers: { kind: string; id: string; text: string }[] } }
 interface GateJson { ready: boolean; blockers: { kind: string; id: string; text: string }[] }
+const gate = (fx: Fx, id: string) => fx.spec('', 'gate', id, '--format', 'json');
+const blockers = (out: Awaited<ReturnType<typeof gate>>) => (JSON.parse(out.stdout) as GateJson).blockers;
+const absorbedBlocker = (id: string, into: string) => ({
+  kind: 'absorbed', id: into, text: `${id} was absorbed into ${into}; its work goes on there`,
+});
+const dependencyBlocker = (id: string, into: string) => ({
+  kind: 'unresolved', id, text: `depends_on ${id}, which was absorbed into ${into}: depend on ${into} instead`,
+});
 
 describe('TKT-012 spec ticket combine', () => {
   it('TKT-012/S1 One ticket folded into another', async () => {
@@ -251,27 +263,31 @@ describe('TKT-012 spec ticket combine', () => {
   }, 60_000);
 
   it('TKT-012/S6 An absorbed ticket is never gated or started', async () => {
-    const fx = mk({ 'PROP-202': tk('PROP-202', { status: 'absorbed', absorbedInto: 'PROP-201' }) });
-    const out = await fx.spec('', 'gate', 'PROP-202', '--format', 'json');
-    expect((JSON.parse(out.stdout) as GateJson).blockers).toEqual([{ kind: 'absorbed', id: 'PROP-201', text: 'PROP-202 was absorbed into PROP-201; its work goes on there' }]);
+    const fx = mk({ 'PROP-202': tk('PROP-202', { status: 'absorbed', absorbedInto: 'PROP-201' }), 'PROP-201': tk('PROP-201'), 'PROP-063': tk('PROP-063') });
+    const out = await gate(fx, 'PROP-202');
+    expect(blockers(out)).toEqual([absorbedBlocker('PROP-202', 'PROP-201')]);
     expect(out.code).toBe(1);
     const start = await fx.spec('', 'ticket', 'start', 'PROP-202', 'spec-writer');
     expect(start.code).not.toBe(0);
-    expect(fx.ticket('PROP-202')?.status).toBe('absorbed');
+    expect(fx.ticket('PROP-202')).toMatchObject({ status: 'absorbed', stage: null, history: [] });
     expect(fx.git('branch', '--list', 'ticket/PROP-202').stdout).toBe('');
+
+    writeFileSync(join(fx.repo, 'tickets/PROP-201.md'), tk('PROP-201', { status: 'absorbed', absorbedInto: 'PROP-063' }));
+    const chained = await gate(fx, 'PROP-202');
+    expect(chained.code).toBe(1);
+    expect(blockers(chained)).toEqual([absorbedBlocker('PROP-202', 'PROP-063')]);
   }, 60_000);
 
   it('TKT-012/S7 A ticket that depends on an absorbed ticket', async () => {
     const fx = mk({
       'PROP-202': tk('PROP-202', { status: 'absorbed', absorbedInto: 'PROP-201' }),
+      'PROP-201': tk('PROP-201'),
+      'PROP-063': tk('PROP-063'),
       'TASK-930': tk('TASK-930', { type: 'task', touches: ['CNV-001'], dependsOn: ['PROP-202'] }),
     });
-    const out = await fx.spec('', 'gate', 'TASK-930', '--format', 'json');
-    expect((JSON.parse(out.stdout) as GateJson).blockers).toContainEqual({
-      kind: 'unresolved',
-      id: 'PROP-202',
-      text: 'depends_on PROP-202, which was absorbed into PROP-201: depend on PROP-201 instead',
-    });
+    expect(blockers(await gate(fx, 'TASK-930'))).toContainEqual(dependencyBlocker('PROP-202', 'PROP-201'));
+    writeFileSync(join(fx.repo, 'tickets/PROP-201.md'), tk('PROP-201', { status: 'absorbed', absorbedInto: 'PROP-063' }));
+    expect(blockers(await gate(fx, 'TASK-930'))).toContainEqual(dependencyBlocker('PROP-202', 'PROP-063'));
   }, 60_000);
 
   it('TKT-012/S8 A moved question that cites its own ticket', async () => {
@@ -354,10 +370,9 @@ const withTicketConfig = (tickets: Record<string, unknown>): Fx => {
   made.push(fx);
   return fx;
 };
-const worktreesOf = (fx: Fx) => `${realpathSync(fx.repo)}.worktrees`;
 /** TKT-012/S13: the line for a dirty target; the advice is a bypass a person approves, which commits and so clears the condition (R9). */
 const DIRTY_212 =
-  'tickets/PROP-212.md has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file with its ADR, then close PROP-212; an approved agent must use --approved-by-person';
+  'tickets/PROP-212.md has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file under the bypass, then close PROP-212; an approved agent must use --approved-by-person';
 
 describe('TKT-012 spec ticket close', () => {
   it('TKT-012/S12 An open ticket in an older shape, with only a branch left', async () => {
@@ -442,87 +457,139 @@ describe('TKT-012 spec ticket close', () => {
 
   it('TKT-012/S13 Tickets that may not be closed', async () => {
     const fx = mk({
-      'PROP-201': tk('PROP-201'),
+      'PROP-201': tk('PROP-201', { status: 'absorbed', absorbedInto: 'PROP-063' }),
       'PROP-208': tk('PROP-208', { status: 'absorbed', absorbedInto: 'PROP-201' }),
-      'PROP-205': tk('PROP-205', { status: 'in_progress', stage: 'tester', history: DONE_STAGE }),
       'PROP-206': tk('PROP-206', { status: 'done' }),
       'PROP-063': tk('PROP-063', { status: 'done' }),
       'PROP-210': tk('PROP-210', { status: 'blocked', questions: Q1_OPEN }),
       'PROP-212': tk('PROP-212', { status: 'blocked', questions: Q1_OPEN }),
-      'PROP-213': tk('PROP-213'),
     });
-    try {
-      // PROP-213 is open on main, but the copy in its own worktree has a stage running (WSP-004/R1).
-      expect((await fx.spec('', 'worktree', 'add', 'PROP-213')).code).toBe(0);
-      const treeFile = join(worktreesOf(fx), 'PROP-213', 'tickets', 'PROP-213.md');
-      writeFileSync(treeFile, readFileSync(treeFile, 'utf8').replace('status: open', 'status: in_progress').replace('stage: null', 'stage: tester'));
-      const answered = file(fx, 'PROP-212').replace('answer: null', 'answer: yes');
-      writeFileSync(join(fx.repo, 'tickets/PROP-212.md'), answered);
-      const treeBefore = readFileSync(treeFile, 'utf8');
-      const stopped = 'only open or blocked tickets are closed';
-      const rows: [string, string, string][] = [
-        ['PROP-205', 'PROP-063', `PROP-205 has its tester stage running: ${stopped}`],
-        ['PROP-213', 'PROP-063', `PROP-213 has its tester stage running: ${stopped}`],
-        ['PROP-206', 'PROP-063', `PROP-206 is done: ${stopped}`],
-        ['PROP-208', 'PROP-063', `PROP-208 is absorbed: ${stopped}`],
-        ['PROP-210', 'PROP-210', 'PROP-210 cannot be superseded by itself'],
-        ['PROP-210', 'PROP-208', 'PROP-208 is absorbed into PROP-201: close PROP-210 as superseded by PROP-201 instead'],
-        ['PROP-201', 'PROP-063', 'PROP-201 has absorbed PROP-208: only a ticket nothing was absorbed into is closed'],
-        ['PROP-212', 'PROP-063', DIRTY_212],
-      ];
-      const before = state(fx);
-      for (const [id, by, line] of rows) {
-        const out = await close(fx, id, by);
-        expect(out.stderr, `${id} ${by}`).toBe(`${line}\n`);
-        expect(out.code, `${id} ${by}`).toBe(1);
-        expect(out.stdout).toBe('');
-        expect(state(fx), `${id} ${by}`).toEqual(before);
-      }
-      expect(readFileSync(treeFile, 'utf8')).toBe(treeBefore);
-      expect(file(fx, 'PROP-212')).toBe(answered);
-      expect(before.status).toContain(' M tickets/PROP-212.md');
-
-      // Every problem found is printed, one per line, and nothing changes.
-      const both = await close(fx, 'PROP-206', 'PROP-208');
-      expect(both.stderr.trimEnd().split('\n').sort()).toEqual([`PROP-206 is done: ${stopped}`, 'PROP-208 is absorbed into PROP-201: close PROP-206 as superseded by PROP-201 instead'].sort());
-      expect(both.code).toBe(1);
-      expect(state(fx)).toEqual(before);
-
-      // The same uncommitted answer, staged, is still refused and still staged.
-      expect(fx.git('add', 'tickets/PROP-212.md').code).toBe(0);
-      const staged = state(fx);
-      expect(staged.status).toContain('M  tickets/PROP-212.md');
-      const again = await close(fx, 'PROP-212', 'PROP-063');
-      expect(again.stderr).toBe(`${DIRTY_212}\n`);
-      expect(again.code).toBe(1);
-      expect(state(fx)).toEqual(staged);
-      expect(file(fx, 'PROP-212')).toBe(answered);
-      expect(fx.git('reset', '-q', 'tickets/PROP-212.md').code).toBe(0);
-      fx.git('checkout', '--', 'tickets/PROP-212.md');
-
-      // Unknown ticket, and a missing option.
-      const clean = state(fx);
-      const unknown = await close(fx, 'PROP-210', 'PROP-29');
-      expect(unknown.stderr.startsWith('Unknown PROP-29.')).toBe(true);
-      expect(unknown.code).toBe(2);
-      const usage = await fx.spec('', 'ticket', 'close', 'PROP-210');
-      expect(usage.stderr.startsWith('usage: spec ticket close <TICKET> --superseded-by <ID>')).toBe(true);
-      expect(usage.code).toBe(2);
-      expect(state(fx)).toEqual(clean);
-
-      // A staged notes.txt alone does not stop a close: it stays staged and out of the close commit.
-      writeFileSync(join(fx.repo, 'notes.txt'), 'leave me staged\n');
-      expect(fx.git('add', 'notes.txt').code).toBe(0);
-      const done = await close(fx, 'PROP-210', 'PROP-063');
-      expect(done.code, done.stderr).toBe(0);
-      expect(fx.ticket('PROP-210')?.status).toBe('absorbed');
-      expect(fx.git('show', '--name-only', '--format=', 'HEAD').stdout.trim()).toBe('tickets/PROP-210.md');
-      expect(fx.git('diff', '--cached', '--name-only').stdout.trim()).toBe('notes.txt');
-    } finally {
-      fx.git('worktree', 'remove', '--force', join(worktreesOf(fx), 'PROP-213'));
-      rmSync(worktreesOf(fx), { recursive: true, force: true });
+    const answered = file(fx, 'PROP-212').replace('answer: null', 'answer: yes');
+    writeFileSync(join(fx.repo, 'tickets/PROP-212.md'), answered);
+    const stopped = 'only open, blocked or in-progress tickets are closed';
+    const rows: [string, string, string][] = [
+      ['PROP-206', 'PROP-063', `PROP-206 is done: ${stopped}`],
+      ['PROP-208', 'PROP-063', `PROP-208 is absorbed: ${stopped}`],
+      ['PROP-210', 'PROP-210', 'PROP-210 cannot be superseded by itself'],
+      ['PROP-210', 'PROP-208', 'PROP-208 is absorbed into PROP-063: close PROP-210 as superseded by PROP-063 instead'],
+      ['PROP-212', 'PROP-063', DIRTY_212],
+    ];
+    const before = state(fx);
+    for (const [id, by, line] of rows) {
+      const out = await close(fx, id, by);
+      expect(out.stderr, `${id} ${by}`).toBe(`${line}\n`);
+      expect(out.code, `${id} ${by}`).toBe(1);
+      expect(out.stdout).toBe('');
+      expect(state(fx), `${id} ${by}`).toEqual(before);
     }
+    expect(file(fx, 'PROP-212')).toBe(answered);
+    expect(before.status).toContain(' M tickets/PROP-212.md');
+
+    // Every problem found is printed, one per line, and nothing changes.
+    const both = await close(fx, 'PROP-206', 'PROP-208');
+    expect(both.stderr.trimEnd().split('\n').sort()).toEqual([`PROP-206 is done: ${stopped}`, 'PROP-208 is absorbed into PROP-063: close PROP-206 as superseded by PROP-063 instead'].sort());
+    expect(both.code).toBe(1);
+    expect(state(fx)).toEqual(before);
+
+    // The same uncommitted answer, staged, is still refused and still staged.
+    expect(fx.git('add', 'tickets/PROP-212.md').code).toBe(0);
+    const staged = state(fx);
+    expect(staged.status).toContain('M  tickets/PROP-212.md');
+    const again = await close(fx, 'PROP-212', 'PROP-063');
+    expect(again.stderr).toBe(`${DIRTY_212}\n`);
+    expect(again.code).toBe(1);
+    expect(state(fx)).toEqual(staged);
+    expect(file(fx, 'PROP-212')).toBe(answered);
+    expect(fx.git('reset', '-q', 'tickets/PROP-212.md').code).toBe(0);
+    fx.git('checkout', '--', 'tickets/PROP-212.md');
+
+    // Unknown ticket, and a missing option.
+    const clean = state(fx);
+    const unknown = await close(fx, 'PROP-210', 'PROP-29');
+    expect(unknown.stderr.startsWith('Unknown PROP-29.')).toBe(true);
+    expect(unknown.code).toBe(2);
+    const usage = await fx.spec('', 'ticket', 'close', 'PROP-210');
+    expect(usage.stderr).toMatch(/^usage: spec ticket close <TICKET> \(--superseded-by <ID> \| --resolved-by <ADR-ID \| commit>\)/);
+    expect(usage.code).toBe(2);
+    expect(state(fx)).toEqual(clean);
+
+    // A staged notes.txt alone does not stop a close: it stays staged and out of the close commit.
+    writeFileSync(join(fx.repo, 'notes.txt'), 'leave me staged\n');
+    expect(fx.git('add', 'notes.txt').code).toBe(0);
+    const done = await close(fx, 'PROP-210', 'PROP-063');
+    expect(done.code, done.stderr).toBe(0);
+    expect(fx.ticket('PROP-210')?.status).toBe('absorbed');
+    expect(fx.git('show', '--name-only', '--format=', 'HEAD').stdout.trim()).toBe('tickets/PROP-210.md');
+    expect(fx.git('diff', '--cached', '--name-only').stdout.trim()).toBe('notes.txt');
   }, 180_000);
+
+  it('TKT-012/S17 Closing an absorber keeps its absorbed tickets', async () => {
+    const files = {
+      'PROP-201': tk('PROP-201'),
+      'PROP-210': tk('PROP-210'),
+      'PROP-063': tk('PROP-063', { status: 'done' }),
+      'PROP-208': tk('PROP-208', { status: 'absorbed', absorbedInto: 'PROP-201' }),
+      'PROP-209': tk('PROP-209', { status: 'absorbed', absorbedInto: 'PROP-201' }),
+    };
+    for (const [option, reason, key] of [
+      ['--superseded-by', 'PROP-063', 'absorbed_into'],
+      ['--resolved-by', 'ADR-042', 'resolved_by'],
+    ] as const) {
+      for (const format of ['text', 'json']) {
+        const fx = mk(files, (dir) => { writeFileSync(join(dir, decisionPath('ADR-042')), decisionText('ADR-042')); });
+        const before = state(fx);
+        const combine = await fx.spec('', 'ticket', 'combine', 'PROP-210', 'PROP-201');
+        expect(combine.code).toBe(1);
+        expect(combine.stderr).toMatch(/PROP-201 has absorbed PROP-20[89]: combine into PROP-201 instead/);
+        expect(state(fx)).toEqual(before);
+
+        const out = await fx.spec('', 'ticket', 'close', 'PROP-201', option, reason, '--format', format);
+        expect.soft(out.code, `${option} ${format}: ${out.stderr}`).toBe(0);
+        if (out.code !== 0) continue;
+        expect(fx.git('rev-parse', 'HEAD^').stdout).toBe(before.head);
+        expect(fx.git('show', '--name-only', '--format=', 'HEAD').stdout.trim()).toBe('tickets/PROP-201.md');
+        expect(fx.ticket('PROP-201')).toMatchObject({ status: 'absorbed', [key]: reason });
+        expect(file(fx, 'PROP-208')).toBe(files['PROP-208']);
+        expect(file(fx, 'PROP-209')).toBe(files['PROP-209']);
+        for (const id of ['PROP-208', 'PROP-209']) expect(fx.ticket(id)?.absorbed_into).toBe('PROP-201');
+        const lint = await fx.spec('', 'lint', '--format', 'json');
+        expect((JSON.parse(lint.stdout) as { findings: unknown[] }).findings).not.toContainEqual(expect.objectContaining({
+          rule: 'L020', severity: 'error', file: expect.stringMatching(/^tickets\/PROP-20[89]\.md$/) as unknown,
+        }));
+        if (format === 'json') {
+          expect(JSON.parse(out.stdout)).toMatchObject({ hadAbsorbedTickets: true });
+        } else {
+          expect(out.stdout.split('\n')).toContain('PROP-201 had absorbed tickets');
+        }
+      }
+    }
+  }, 120_000);
+
+  it('TKT-012/S19 Advice follows a closed absorber to the end of the chain', async () => {
+    for (const resolved of [false, true]) {
+      const fx = mk({
+        'PROP-202': tk('PROP-202', { status: 'absorbed', absorbedInto: 'PROP-201' }),
+        'PROP-201': tk('PROP-201', { status: 'absorbed', ...(resolved ? { resolvedBy: 'ADR-042' } : { absorbedInto: 'PROP-062' }) }),
+        'PROP-062': tk('PROP-062', { status: 'absorbed', absorbedInto: 'PROP-063' }),
+        'PROP-063': tk('PROP-063'),
+        'PROP-210': tk('PROP-210'),
+        'TASK-930': tk('TASK-930', { type: 'task', touches: ['CNV-001'], dependsOn: ['PROP-202'] }),
+      }, (dir) => { writeFileSync(join(dir, decisionPath('ADR-042')), decisionText('ADR-042')); });
+      const absorbed = resolved
+        ? { kind: 'absorbed', id: 'ADR-042', text: 'PROP-202 was closed as resolved by ADR-042' }
+        : absorbedBlocker('PROP-202', 'PROP-063');
+      const dependency = resolved
+        ? { kind: 'unresolved', id: 'PROP-202', text: 'depends_on PROP-202, which was closed as resolved by ADR-042: update depends_on' }
+        : dependencyBlocker('PROP-202', 'PROP-063');
+      expect.soft(blockers(await gate(fx, 'PROP-202'))).toEqual([absorbed]);
+      expect.soft(blockers(await gate(fx, 'TASK-930'))).toContainEqual(dependency);
+      const out = await close(fx, 'PROP-210', 'PROP-202');
+      expect.soft(out.code).toBe(1);
+      expect.soft(out.stderr.trimEnd()).toBe(resolved
+        ? 'PROP-202 was closed as resolved by ADR-042 and cannot supersede PROP-210'
+        : 'PROP-202 is absorbed into PROP-063: close PROP-210 as superseded by PROP-063 instead');
+    }
+  }, 60_000);
 
   it('TKT-012/S13 A close in a ticket\'s worktree, or where tickets are not files in the repository', async () => {
     const other = mk({ 'PROP-201': tk('PROP-201'), 'PROP-202': tk('PROP-202') });
@@ -650,7 +717,15 @@ describe('TKT-007: the absorbed blocker', () => {
         writeFileSync(ui, readFileSync(ui, 'utf8').replace('status: active', 'status: removed\nsuperseded_by: UI-002'));
         const cnv = join(dir, 'spec/modules/conversation/features/CNV-003-export-to-markdown.md');
         writeFileSync(cnv, readFileSync(cnv, 'utf8').replace('status: active\n', 'status: active\ndraft: true\n'));
-        writeFileSync(join(dir, 'tickets/TASK-932.md'), tk('TASK-932', { type: 'task', status: 'absorbed', absorbedInto: 'TASK-101', touches: ['CNV-001'] }));
+        for (const [id, spec] of [
+          ['TASK-932', { absorbedInto: 'TASK-933' }],
+          ['TASK-933', { absorbedInto: 'TASK-101' }],
+          ['TASK-934', { absorbedInto: 'TASK-935' }],
+          ['TASK-935', { resolvedBy: 'ADR-042' }],
+        ] as const) {
+          writeFileSync(join(dir, `tickets/${id}.md`), tk(id, { type: 'task', status: 'absorbed', touches: ['CNV-001'], ...spec }));
+        }
+        writeFileSync(join(dir, decisionPath('ADR-042')), decisionText('ADR-042'));
       },
     });
     made.push(fx);
@@ -668,7 +743,9 @@ describe('TKT-007: the absorbed blocker', () => {
     ]);
     // An absorbed ticket has only the absorbed blocker, so its line is checked on its own.
     const gone = await fx.spec('', 'gate', 'TASK-932');
-    expect(unblock(gone.stdout)).toEqual(['- absorbed: nothing to clear: work on the ticket it was absorbed into']);
+    expect.soft(unblock(gone.stdout)).toEqual(['- absorbed: nothing to clear: work on TASK-101']);
+    const resolved = await fx.spec('', 'gate', 'TASK-934');
+    expect(unblock(resolved.stdout)).toEqual(['- absorbed: nothing to clear: closed as resolved by ADR-042']);
   }, 60_000);
 });
 

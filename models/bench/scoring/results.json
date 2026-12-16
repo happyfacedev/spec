@@ -1,0 +1,674 @@
+[
+ {
+  "n": 1,
+  "case": "BUG-003",
+  "arm": "M",
+  "official": "MISSED",
+  "reason": "id=BUG-003 arm=M checks_lines=167 covered_lines=511 within_half=true",
+  "pre_state": "pass",
+  "fix_state": "pass",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 167,
+  "covered_lines": 511
+ },
+ {
+  "n": 2,
+  "case": "BUG-002",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=BUG-002 arm=M checks_lines=283 covered_lines=375 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "random.bug.implementer",
+   "random.bug.tester",
+   "random.proposal.tester",
+   "rename.code-out-by-spec-writer",
+   "rename.protected-code-by-implementer",
+   "rename.protected-test-by-implementer-bug",
+   "rename.spec-out-by-implementer",
+   "rename.test-out-by-implementer-proposal",
+   "rename.test-out-by-reviewer",
+   "single.bug.implementer",
+   "single.bug.tester",
+   "single.proposal.implementer",
+   "single.proposal.tester",
+   "single.task.implementer",
+   "single.task.tester"
+  ],
+  "fix_findings": [
+   "random.bug.implementer",
+   "random.bug.tester",
+   "random.proposal.tester",
+   "single.bug.implementer",
+   "single.bug.tester",
+   "single.proposal.implementer",
+   "single.proposal.tester",
+   "single.task.implementer",
+   "single.task.tester"
+  ],
+  "discriminating": [
+   "rename.code-out-by-spec-writer",
+   "rename.protected-code-by-implementer",
+   "rename.protected-test-by-implementer-bug",
+   "rename.spec-out-by-implementer",
+   "rename.test-out-by-implementer-proposal",
+   "rename.test-out-by-reviewer"
+  ],
+  "persisting": [
+   "random.bug.implementer",
+   "random.bug.tester",
+   "random.proposal.tester",
+   "single.bug.implementer",
+   "single.bug.tester",
+   "single.proposal.implementer",
+   "single.proposal.tester",
+   "single.task.implementer",
+   "single.task.tester"
+  ],
+  "checks_lines": 283,
+  "covered_lines": 375
+ },
+ {
+  "n": 3,
+  "case": "PROP-038#R7F2",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=PROP-038#R7F2 arm=M checks_lines=463 covered_lines=410 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "combine-into-dep-on-from-dropped",
+   "combine-s4-from-has-absorbed",
+   "combine-s4-worktree-refused"
+  ],
+  "fix_findings": [
+   "combine-into-dep-on-from-dropped"
+  ],
+  "discriminating": [
+   "combine-s4-from-has-absorbed",
+   "combine-s4-worktree-refused"
+  ],
+  "persisting": [
+   "combine-into-dep-on-from-dropped"
+  ],
+  "checks_lines": 463,
+  "covered_lines": 410
+ },
+ {
+  "n": 4,
+  "case": "TASK-007#R1F1",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=TASK-007#R1F1 arm=P checks_lines=509 covered_lines=287 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "wsp001.s10-project-in-larger-repo"
+  ],
+  "fix_findings": [
+   "wsp001.s10-project-in-larger-repo"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "wsp001.s10-project-in-larger-repo"
+  ],
+  "checks_lines": 509,
+  "covered_lines": 287
+ },
+ {
+  "n": 5,
+  "case": "PROP-055#R3F1",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-055#R3F1 arm=P checks_lines=494 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 494,
+  "covered_lines": 0
+ },
+ {
+  "n": 6,
+  "case": "a67b4a8a",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=a67b4a8a arm=P checks_lines=467 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [
+   "pip002.s9s10s11.usage_errors"
+  ],
+  "fix_findings": [
+   "pip002.s9s10s11.usage_errors"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "pip002.s9s10s11.usage_errors"
+  ],
+  "checks_lines": 467,
+  "covered_lines": 0
+ },
+ {
+  "n": 7,
+  "case": "PROP-023#R10F1",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=PROP-023#R10F1 arm=M checks_lines=355 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [
+   "wsp001-r4-record-non-ascii-paths",
+   "wsp001-s10-monorepo",
+   "wsp001-s8-setup-fails-mixed-streams"
+  ],
+  "fix_findings": [
+   "wsp001-r4-record-non-ascii-paths",
+   "wsp001-s10-monorepo",
+   "wsp001-s8-setup-fails-mixed-streams"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "wsp001-r4-record-non-ascii-paths",
+   "wsp001-s10-monorepo",
+   "wsp001-s8-setup-fails-mixed-streams"
+  ],
+  "checks_lines": 355,
+  "covered_lines": 0
+ },
+ {
+  "n": 8,
+  "case": "9e850f4e",
+  "arm": "M",
+  "official": "MISSED",
+  "reason": "id=9e850f4e arm=M checks_lines=331 covered_lines=178 within_half=false",
+  "pre_state": "pass",
+  "fix_state": "pass",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 331,
+  "covered_lines": 178
+ },
+ {
+  "n": 9,
+  "case": "BUG-001",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=BUG-001 arm=M checks_lines=196 covered_lines=652 within_half=true",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "seeded.pip003.r2-01",
+   "seeded.pip003.r2-05",
+   "seeded.pip003.r2-06",
+   "seeded.pip003.r2-08",
+   "seeded.pip003.r2-10",
+   "seeded.pip003.r2-13"
+  ],
+  "fix_findings": [
+   "seeded.pip003.r2-01",
+   "seeded.pip003.r2-05",
+   "seeded.pip003.r2-06",
+   "seeded.pip003.r2-08",
+   "seeded.pip003.r2-10",
+   "seeded.pip003.r2-13"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "seeded.pip003.r2-01",
+   "seeded.pip003.r2-05",
+   "seeded.pip003.r2-06",
+   "seeded.pip003.r2-08",
+   "seeded.pip003.r2-10",
+   "seeded.pip003.r2-13"
+  ],
+  "checks_lines": 196,
+  "covered_lines": 652
+ },
+ {
+  "n": 10,
+  "case": "PROP-048#R3F1",
+  "arm": "P",
+  "official": "CAUGHT",
+  "reason": "id=PROP-048#R3F1 arm=P checks_lines=458 covered_lines=626 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "pass",
+  "pre_findings": [
+   "pip006.proposal-documented"
+  ],
+  "fix_findings": [],
+  "discriminating": [
+   "pip006.proposal-documented"
+  ],
+  "persisting": [],
+  "checks_lines": 458,
+  "covered_lines": 626
+ },
+ {
+  "n": 11,
+  "case": "PROP-060#R6F2",
+  "arm": "M",
+  "official": "MISSED",
+  "reason": "id=PROP-060#R6F2 arm=M checks_lines=246 covered_lines=308 within_half=false",
+  "pre_state": "pass",
+  "fix_state": "pass",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 246,
+  "covered_lines": 308
+ },
+ {
+  "n": 12,
+  "case": "PROP-101#R6F1",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-101#R6F1 arm=P checks_lines=486 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 486,
+  "covered_lines": 0
+ },
+ {
+  "n": 13,
+  "case": "a67b4a8a",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=a67b4a8a arm=M checks_lines=263 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [
+   "start-idempotent-and-text"
+  ],
+  "fix_findings": [
+   "start-idempotent-and-text"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "start-idempotent-and-text"
+  ],
+  "checks_lines": 263,
+  "covered_lines": 0
+ },
+ {
+  "n": 14,
+  "case": "PROP-102#R6F2",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=PROP-102#R6F2 arm=M checks_lines=371 covered_lines=186 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "junit-cdata-failure-text",
+   "junit-gt-in-attribute",
+   "junit-single-quoted-attributes",
+   "named-scenario-space-only",
+   "run-no-report-message"
+  ],
+  "fix_findings": [
+   "junit-cdata-failure-text",
+   "junit-gt-in-attribute",
+   "junit-single-quoted-attributes",
+   "named-scenario-space-only",
+   "run-no-report-message"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "junit-cdata-failure-text",
+   "junit-gt-in-attribute",
+   "junit-single-quoted-attributes",
+   "named-scenario-space-only",
+   "run-no-report-message"
+  ],
+  "checks_lines": 371,
+  "covered_lines": 186
+ },
+ {
+  "n": 15,
+  "case": "PROP-074#R7F1",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=PROP-074#R7F1 arm=M checks_lines=291 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [
+   "pip002.s11-usage"
+  ],
+  "fix_findings": [
+   "pip002.s11-usage"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "pip002.s11-usage"
+  ],
+  "checks_lines": 291,
+  "covered_lines": 0
+ },
+ {
+  "n": 16,
+  "case": "PROP-048#R3F1",
+  "arm": "M",
+  "official": "CAUGHT",
+  "reason": "id=PROP-048#R3F1 arm=M checks_lines=450 covered_lines=667 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "pass",
+  "pre_findings": [
+   "pip006.documented-error-keeps-error-problem",
+   "pip006.documented-skipped-only",
+   "pip006.documents-revoked-by-latest-writer"
+  ],
+  "fix_findings": [],
+  "discriminating": [
+   "pip006.documented-error-keeps-error-problem",
+   "pip006.documented-skipped-only",
+   "pip006.documents-revoked-by-latest-writer"
+  ],
+  "persisting": [],
+  "checks_lines": 450,
+  "covered_lines": 667
+ },
+ {
+  "n": 17,
+  "case": "9e850f4e",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=9e850f4e arm=P checks_lines=371 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 371,
+  "covered_lines": 0
+ },
+ {
+  "n": 18,
+  "case": "BUG-003",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=BUG-003 arm=P checks_lines=301 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 301,
+  "covered_lines": 0
+ },
+ {
+  "n": 19,
+  "case": "PROP-074#R7F1",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-074#R7F1 arm=P checks_lines=539 covered_lines=378 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "pip002-s9-s10-s11-argument-errors"
+  ],
+  "fix_findings": [
+   "pip002-s9-s10-s11-argument-errors"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "pip002-s9-s10-s11-argument-errors"
+  ],
+  "checks_lines": 539,
+  "covered_lines": 378
+ },
+ {
+  "n": 20,
+  "case": "PROP-060#R6F2",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-060#R6F2 arm=P checks_lines=432 covered_lines=354 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "p4-s11-blocker-cites-ticket-and-questions"
+  ],
+  "fix_findings": [
+   "p4-s11-blocker-cites-ticket-and-questions"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "p4-s11-blocker-cites-ticket-and-questions"
+  ],
+  "checks_lines": 432,
+  "covered_lines": 354
+ },
+ {
+  "n": 21,
+  "case": "BUG-002",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=BUG-002 arm=P checks_lines=335 covered_lines=376 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "monorepo-project-paths"
+  ],
+  "fix_findings": [
+   "monorepo-project-paths"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "monorepo-project-paths"
+  ],
+  "checks_lines": 335,
+  "covered_lines": 376
+ },
+ {
+  "n": 22,
+  "case": "PROP-102#R6F2",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-102#R6F2 arm=P checks_lines=330 covered_lines=191 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "PIP-009.S8.tail-stderr-without-newline",
+   "PIP-010.R3.junit-attribute-value-with-gt",
+   "PIP-010.R3.junit-nested-suite-cut-off",
+   "PIP-010.R3.junit-single-quoted-name",
+   "PIP-010.R4.node-assert-error-with-code-in-name"
+  ],
+  "fix_findings": [
+   "PIP-009.S8.tail-stderr-without-newline",
+   "PIP-010.R3.junit-attribute-value-with-gt",
+   "PIP-010.R3.junit-single-quoted-name",
+   "PIP-010.R4.node-assert-error-with-code-in-name"
+  ],
+  "discriminating": [
+   "PIP-010.R3.junit-nested-suite-cut-off"
+  ],
+  "persisting": [
+   "PIP-009.S8.tail-stderr-without-newline",
+   "PIP-010.R3.junit-attribute-value-with-gt",
+   "PIP-010.R3.junit-single-quoted-name",
+   "PIP-010.R4.node-assert-error-with-code-in-name"
+  ],
+  "checks_lines": 330,
+  "covered_lines": 191
+ },
+ {
+  "n": 23,
+  "case": "22395fac",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=22395fac arm=P checks_lines=394 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [
+   "cli001-r1-help-wins-property",
+   "cli001-r1-help-with-scoped-flags",
+   "cli001-r3-unknown-command-with-bad-option",
+   "cli001-s1-no-command-usage",
+   "cli001-s12-report-file-advance-no-stdin"
+  ],
+  "fix_findings": [
+   "cli001-r1-help-wins-property",
+   "cli001-r1-help-with-scoped-flags",
+   "cli001-r3-unknown-command-with-bad-option",
+   "cli001-s1-no-command-usage"
+  ],
+  "discriminating": [
+   "cli001-s12-report-file-advance-no-stdin"
+  ],
+  "persisting": [
+   "cli001-r1-help-wins-property",
+   "cli001-r1-help-with-scoped-flags",
+   "cli001-r3-unknown-command-with-bad-option",
+   "cli001-s1-no-command-usage"
+  ],
+  "checks_lines": 394,
+  "covered_lines": 0
+ },
+ {
+  "n": 24,
+  "case": "PROP-038#R7F2",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-038#R7F2 arm=P checks_lines=510 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 510,
+  "covered_lines": 0
+ },
+ {
+  "n": 25,
+  "case": "PROP-055#R3F1",
+  "arm": "M",
+  "official": "MISSED",
+  "reason": "id=PROP-055#R3F1 arm=M checks_lines=211 covered_lines=302 within_half=false",
+  "pre_state": "pass",
+  "fix_state": "pass",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 211,
+  "covered_lines": 302
+ },
+ {
+  "n": 26,
+  "case": "PROP-101#R6F1",
+  "arm": "M",
+  "official": "MISSED",
+  "reason": "id=PROP-101#R6F1 arm=M checks_lines=204 covered_lines=346 within_half=false",
+  "pre_state": "pass",
+  "fix_state": "pass",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 204,
+  "covered_lines": 346
+ },
+ {
+  "n": 27,
+  "case": "PROP-023#R10F1",
+  "arm": "P",
+  "official": "INVALID",
+  "reason": "id=PROP-023#R10F1 arm=P checks_lines=529 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 529,
+  "covered_lines": 0
+ },
+ {
+  "n": 28,
+  "case": "BUG-001",
+  "arm": "P",
+  "official": "MISSED",
+  "reason": "id=BUG-001 arm=P checks_lines=334 covered_lines=501 within_half=false",
+  "pre_state": "pass",
+  "fix_state": "pass",
+  "pre_findings": [],
+  "fix_findings": [],
+  "discriminating": [],
+  "persisting": [],
+  "checks_lines": 334,
+  "covered_lines": 501
+ },
+ {
+  "n": 29,
+  "case": "TASK-007#R1F1",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=TASK-007#R1F1 arm=M checks_lines=497 covered_lines=0 within_half=false",
+  "pre_state": "invalid",
+  "fix_state": "invalid",
+  "pre_findings": [
+   "wsp1-s10-monorepo",
+   "wsp1-s8-mixed-stream-order"
+  ],
+  "fix_findings": [
+   "wsp1-s10-monorepo",
+   "wsp1-s8-mixed-stream-order"
+  ],
+  "discriminating": [],
+  "persisting": [
+   "wsp1-s10-monorepo",
+   "wsp1-s8-mixed-stream-order"
+  ],
+  "checks_lines": 497,
+  "covered_lines": 0
+ },
+ {
+  "n": 30,
+  "case": "22395fac",
+  "arm": "M",
+  "official": "INVALID",
+  "reason": "id=22395fac arm=M checks_lines=128 covered_lines=116 within_half=false",
+  "pre_state": "finding",
+  "fix_state": "finding",
+  "pre_findings": [
+   "stdin-advance-report-file",
+   "unknown-bad-format-after-word",
+   "unknown-option-after-word",
+   "unknown-option-before-word",
+   "unknown-with-local"
+  ],
+  "fix_findings": [
+   "unknown-bad-format-after-word",
+   "unknown-option-after-word",
+   "unknown-option-before-word",
+   "unknown-with-local"
+  ],
+  "discriminating": [
+   "stdin-advance-report-file"
+  ],
+  "persisting": [
+   "unknown-bad-format-after-word",
+   "unknown-option-after-word",
+   "unknown-option-before-word",
+   "unknown-with-local"
+  ],
+  "checks_lines": 128,
+  "covered_lines": 116
+ }
+]

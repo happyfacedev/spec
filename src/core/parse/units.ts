@@ -1,6 +1,8 @@
 // Modules, decisions (ADRs) and screens: frontmatter plus fixed sections.
+import { directiveLines } from '../citations';
 import { type Finding, finding } from '../findings';
 import { parseFrontmatter } from '../frontmatter';
+import { classifyId } from '../ids';
 import { parseMarkdown, sectionText, splitSections } from '../markdown';
 import type { Decision, Module, Screen } from '../model';
 import { DecisionFrontmatter, ModuleFrontmatter, ScreenFrontmatter } from '../schemas';
@@ -17,6 +19,7 @@ import {
   rawStrings,
   refAt,
   refsAt,
+  splitList,
 } from './common';
 
 export function parseModule(file: string, text: string, folder: string): { module: Module; findings: Finding[] } {
@@ -88,6 +91,9 @@ export function parseDecision(file: string, text: string): { decision: Decision;
     const s = top.sections.find((x) => x.title === t);
     return s ? sectionText(doc, s) : '';
   };
+  const context = top.sections.find((s) => s.title === 'Context');
+  const prefix = 'Explains:';
+  const explains = directiveLines(context?.blocks ?? [], false).find((l) => l.visible.startsWith(prefix));
   const rawStat = rawString(fm.raw, 'status');
   const decision: Decision = {
     type: 'decision',
@@ -99,6 +105,9 @@ export function parseDecision(file: string, text: string): { decision: Decision;
     supersedes: refsAt(fm, 'supersedes', d ? d.supersedes : rawStrings(fm.raw, 'supersedes')),
     supersededBy: refAt(fm, 'superseded_by', d ? d.superseded_by : rawString(fm.raw, 'superseded_by')),
     questions: ownedQuestions(fm, file, id, d ? d.questions : null),
+    explains: explains ? splitList(explains.visible.slice(prefix.length).replace(/\.$/, ''))
+      .filter((id) => classifyId(id) !== null)
+      .map((id) => ({ id, line: explains.line })) : [],
     decisionText: sec('Decision'),
     consequencesText: sec('Consequences'),
     text,

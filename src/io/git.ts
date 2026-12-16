@@ -1,7 +1,9 @@
 // Git, called with argument arrays: nothing reaches a shell.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstatSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { gitEnvironment } from './git-environment';
+import { realPath } from './fs';
 import type { SourceFile } from '../core/source';
 import { type FileHunks, parseUnifiedDiff } from '../core/stubs';
 
@@ -16,6 +18,56 @@ const GIT_MAX_BUFFER = 1024 * 1024 * 1024;
 const commandGitCache = new AsyncLocalStorage<Map<string, GitResult>>();
 const FIXED_REPOSITORY_FACTS = ['--git-dir', '--git-common-dir', '--show-toplevel', '--show-prefix'] as const;
 const FIXED_REPOSITORY_FACT_SET = new Set<string>(FIXED_REPOSITORY_FACTS);
+
+interface HookEnvironment {
+  readonly env: NodeJS.ProcessEnv;
+  readonly root: string;
+  readonly gitDir: string | null;
+  readonly matches: Map<string, boolean>;
+}
+
+const hookEnvironment = new AsyncLocalStorage<HookEnvironment>();
+
+function readLocation(cwd: string, option: string, env: NodeJS.ProcessEnv): string | null {
+  const { spawnSync } = process.getBuiltinModule('node:child_process');
+  const r = spawnSync('git', ['rev-parse', option], { cwd, env, encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.replace(/\n$/, '') : null;
+}
+
+/** Git hooks run at the worktree root. Anchor any relative paths before serving a nested project. */
+export function withGitHookEnvironment<T>(cwd: string, inherited: NodeJS.ProcessEnv, command: () => T): T {
+  const clean = gitEnvironment('target', inherited);
+  if (Object.keys(inherited).length === Object.keys(clean).length) return command();
+  const root = readLocation(cwd, '--show-toplevel', inherited);
+  if (root === null) return command();
+  const env = { ...inherited };
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE']) {
+    const path = env[name];
+    if (path) env[name] = resolve(cwd, path);
+  }
+  if (env.GIT_DIR && !env.GIT_WORK_TREE) env.GIT_WORK_TREE = root;
+  const gitDir = readLocation(cwd, '--absolute-git-dir', clean);
+  return hookEnvironment.run({ env, root, gitDir, matches: new Map() }, command);
+}
+
+/** Apply per-call overrides after selecting the environment, e.g. for a spec-owned temporary index. */
+export function gitProcessEnvironment(
+  cwd: string, overrides?: NodeJS.ProcessEnv, inherited: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const hook = hookEnvironment.getStore();
+  if (hook) {
+    const dir = realPath(resolve(cwd));
+    let same = hook.matches.get(dir);
+    if (same === undefined) {
+      const rel = relative(hook.root, dir);
+      const inside = rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+      same = inside && readLocation(cwd, '--absolute-git-dir', gitEnvironment('target')) === hook.gitDir;
+      hook.matches.set(dir, same);
+    }
+    if (same) return { ...gitEnvironment('hook', hook.env), ...overrides };
+  }
+  return Object.assign(gitEnvironment('target', inherited), overrides);
+}
 
 /** Scope repository-fact reuse to one CLI invocation. */
 export function withCommandGitCache<T>(command: () => T): T {
@@ -34,7 +86,7 @@ function populateFixedRepositoryFacts(cwd: string, cache: Map<string, GitResult>
   // The sentinel records one combined attempt; it is not a repository fact.
   cache.set(key, { code: 1, stdout: '', stderr: '' });
   const { spawnSync } = process.getBuiltinModule('node:child_process');
-  const r = spawnSync('git', ['rev-parse', ...FIXED_REPOSITORY_FACTS], { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
+  const r = spawnSync('git', ['rev-parse', ...FIXED_REPOSITORY_FACTS], { cwd, env: gitProcessEnvironment(cwd), encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
   if (r.status !== 0) return;
 
   const values = r.stdout.split('\n');
@@ -77,7 +129,7 @@ export function git(cwd: string, args: readonly string[], env?: Readonly<Record<
   // Loaded on first use: most commands never call git, and child_process costs ~5 ms to load.
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   // The whole index or tree of a large repository is listed in one call, far beyond Node's 1 MiB default.
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, ...(env ? { env: { ...process.env, ...env } } : {}) });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, env: gitProcessEnvironment(cwd, env) });
   const result = { code: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
   if (!env && cache && key !== null && result.code === 0) cache.set(key, result);
   return result;
@@ -86,7 +138,7 @@ export function git(cwd: string, args: readonly string[], env?: Readonly<Record<
  /** Run a batched Git command that reads its requests from stdin. */
 export function gitWithInput(cwd: string, args: readonly string[], input: string, env?: Readonly<Record<string, string | undefined>>): GitResult {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
-  const r = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, ...(env ? { env: { ...process.env, ...env } } : {}) });
+  const r = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, env: gitProcessEnvironment(cwd, env) });
   return { code: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -145,7 +197,7 @@ export function resolveCommit(cwd: string, ref: string): string | null {
  */
 export function filesAt(cwd: string, ref: string, dir: string): SourceFile[] | null {
   const prefix = dir === '' || dir === '.' ? '' : `${dir.replace(/\/+$/, '')}/`;
-  const ls = git(cwd, ['ls-tree', '-r', '-z', '--name-only', ref, '--', prefix === '' ? '.' : prefix]);
+  const ls = git(cwd, ['--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', ref, '--', prefix === '' ? '.' : prefix]);
   if (ls.code !== 0) return null;
   const paths = ls.stdout.split('\0').filter((p) => p !== '');
   // ls-tree names paths relative to cwd; `<ref>:./<path>` reads them the same way (monorepos).
@@ -210,7 +262,7 @@ export function parseCatFileBatchOutput(stdout: Uint8Array, specs: readonly stri
 export function catFileBatch(cwd: string, specs: readonly string[]): GitObjectBatch {
   if (specs.length === 0) return { code: 0, stderr: '', objects: [] };
   const { spawnSync } = process.getBuiltinModule('node:child_process');
-  const r = spawnSync('git', ['cat-file', '--batch'], { cwd, input: `${specs.join('\n')}\n`, maxBuffer: GIT_MAX_BUFFER });
+  const r = spawnSync('git', ['cat-file', '--batch'], { cwd, input: `${specs.join('\n')}\n`, env: gitProcessEnvironment(cwd), maxBuffer: GIT_MAX_BUFFER });
   return { code: r.status ?? 1, stderr: r.stderr.toString('utf8'), objects: parseCatFileBatchOutput(r.stdout, specs) };
 }
 
@@ -221,15 +273,21 @@ export function catFiles(cwd: string, specs: readonly string[]): (Uint8Array | n
   return batch.objects.map((object) => object?.type === 'blob' ? object.contents : null);
 }
 
+/** Untracked, unignored files under `pathspecs`, relative to `cwd`. NUL-delimited: git quotes a non-ASCII name otherwise. */
+function untrackedFiles(cwd: string, pathspecs: readonly string[]): string[] {
+  return git(cwd, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...pathspecs]).stdout.split('\0').filter((p) => p !== '');
+}
+
 /**
  * Uncommitted changes to `paths` against HEAD as hunks (`git diff -U0`); an untracked file is one
  * hunk of added lines.
  */
 export function uncommittedHunks(cwd: string, paths: readonly string[]): FileHunks[] {
   if (paths.length === 0) return [];
-  const untracked = new Set(git(cwd, ['ls-files', '--others', '--exclude-standard', '--', ...paths]).stdout.split('\n').filter((p) => p !== ''));
+  const untracked = new Set(untrackedFiles(cwd, paths));
   const tracked = paths.filter((p) => !untracked.has(p));
-  const out = tracked.length > 0 ? parseUnifiedDiff(git(cwd, ['diff', '-U0', '--no-color', '--no-renames', 'HEAD', '--', ...tracked]).stdout) : [];
+  // core.quotePath=false keeps a non-ASCII name literal in the diff headers parseUnifiedDiff reads.
+  const out = tracked.length > 0 ? parseUnifiedDiff(git(cwd, ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-renames', 'HEAD', '--', ...tracked]).stdout) : [];
   for (const p of untracked) out.push({ path: p, hunks: [{ removed: [], added: readFileSync(join(cwd, p), 'utf8').split('\n') }] });
   return out;
 }
@@ -250,9 +308,9 @@ export function addedLinesSince(cwd: string, base: string, globs: readonly strin
   const pathspecs = globs.map((g) => `:(glob)${g}`);
   const from = mergeBase(cwd, base, 'HEAD') ?? git(cwd, ['hash-object', '-t', 'tree', '/dev/null']).stdout.trim();
   // Explicit prefixes and no external diff: parseUnifiedDiff reads `+++ b/<path>`, whatever the user's config.
-  const diff = git(cwd, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--relative', '--src-prefix=a/', '--dst-prefix=b/', from, '--', ...pathspecs]);
+  const diff = git(cwd, ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--relative', '--src-prefix=a/', '--dst-prefix=b/', from, '--', ...pathspecs]);
   const out = diff.code === 0 ? parseUnifiedDiff(diff.stdout) : [];
-  const untracked = git(cwd, ['ls-files', '--others', '--exclude-standard', '--', ...pathspecs]).stdout.split('\n').filter((p) => p !== '');
+  const untracked = untrackedFiles(cwd, pathspecs);
   for (const p of untracked) {
     // A symlink or a folder made by worktreeSetup is not code anyone wrote.
     if (!lstatSync(join(cwd, p)).isFile()) continue;
@@ -265,8 +323,8 @@ export function addedLinesSince(cwd: string, base: string, globs: readonly strin
 export function filesContaining(cwd: string, text: string, globs: readonly string[]): string[] {
   if (globs.length === 0) return [];
   // submodule.recurse=true in a user's config implies --recurse-submodules, which git refuses with --untracked.
-  const r = git(cwd, ['-c', 'submodule.recurse=false', 'grep', '-l', '-F', '--untracked', text, '--', ...globs.map((g) => `:(glob)${g}`)]);
-  return r.code === 0 ? r.stdout.split('\n').filter((p) => p !== '').sort() : [];
+  const r = git(cwd, ['-c', 'submodule.recurse=false', 'grep', '-l', '-z', '-F', '--untracked', text, '--', ...globs.map((g) => `:(glob)${g}`)]);
+  return r.code === 0 ? r.stdout.split('\0').filter((p) => p !== '').sort() : [];
 }
 
 export const currentBranch = (cwd: string): string | null => {
@@ -281,11 +339,14 @@ export const branchExists = (cwd: string, branch: string): boolean =>
  * Paths with uncommitted changes against HEAD, split into tracked files (modified, staged, deleted,
  * unmerged) and untracked files one by one; ignored files are in neither. Both sorted.
  */
-export function dirtyPaths(cwd: string): { tracked: string[]; untracked: string[] } {
+export function dirtyPaths(cwd: string, strict = false, env?: Readonly<Record<string, string>>): { tracked: string[]; untracked: string[] } {
   const out = { tracked: [] as string[], untracked: [] as string[] };
   // --no-renames reports a rename as a deletion plus an addition, so both paths show.
-  const r = git(cwd, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']);
-  if (r.code !== 0) return out;
+  const r = git(cwd, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], env);
+  if (r.code !== 0) {
+    if (strict) throw new Error(`git could not read uncommitted paths in ${cwd}: ${r.stderr.trim()}`);
+    return out;
+  }
   for (const entry of r.stdout.split('\0')) {
     if (entry.length < 4) continue;
     (entry.startsWith('??') ? out.untracked : out.tracked).push(entry.slice(3));
@@ -296,9 +357,19 @@ export function dirtyPaths(cwd: string): { tracked: string[]; untracked: string[
 }
 
 /** Paths with uncommitted changes against HEAD, untracked files included. */
-export function changedPaths(cwd: string): string[] {
-  const { tracked, untracked } = dirtyPaths(cwd);
+export function changedPaths(cwd: string, strict = false): string[] {
+  const { tracked, untracked } = dirtyPaths(cwd, strict);
   return [...tracked, ...untracked].sort();
+}
+
+/**
+ * Repository-relative paths as relative to `cwd`, the project: a project below the repository's top
+ * drops its own prefix, and a path outside it keeps a `../` lead, so it matches no project rule.
+ */
+export function projectRelative(cwd: string, repoPaths: readonly string[]): string[] {
+  const prefix = git(cwd, ['rev-parse', '--show-prefix']).stdout.trim();
+  if (prefix === '') return [...repoPaths];
+  return repoPaths.map((p) => posix.relative(`/${prefix}`, `/${p}`));
 }
 
 /** Whether git in this repository compares paths without regard to case (`core.ignoreCase`). */

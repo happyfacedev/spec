@@ -1,8 +1,15 @@
 // A stage that blocked stashed its work; the next start of that stage on that ticket gets it back (PIP-002/R4).
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import * as stash from '../../src/io/stash';
+import * as gitModule from '../../src/io/git';
+import * as workspace from '../../src/io/workspace';
+import { FileTicketStore } from '../../src/io/ticket-store';
+import { lockPath, tryLock } from '../../src/io/lock';
+import { stageRecordPath } from './model-lists-helpers';
 import { gitFixture, tempDir } from '../helpers';
+import { invoke } from './next-waits-fixture';
 
 const entry = (role: string, result: string) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: null, assumed: [] }`;
 
@@ -63,8 +70,19 @@ describe('PIP-002/S18 A stage that blocked gets its work back', () => {
 
   it('PIP-002/S18 A stage that blocked gets its work back', async () => {
     expect(fx.git('stash', 'list').stdout).toContain('TASK-101 implementer: blocked');
-    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
+    expect(fx.git('status', '--porcelain').stdout).toBe('');
+    const observed: unknown[] = [];
+    const restore = stash.restoreStash;
+    const spy = vi.spyOn(stash, 'restoreStash').mockImplementation((root, name, ...rest) => {
+      if (name === 'TASK-101 implementer: blocked') {
+        const live = fx.ticket('TASK-101');
+        observed.push({ status: live?.status, stage: live?.stage, hasStartRecord: existsSync(stageRecordPath(fx, 'TASK-101')) });
+      }
+      return restore(root, name, ...rest);
+    });
+    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer').finally(() => { spy.mockRestore(); });
     expect(out.code, out.stderr).toBe(0);
+    expect(observed).toEqual([{ status: 'in_progress', stage: 'implementer', hasStartRecord: true }]);
     expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
     const status = lines(fx.git('status', '--porcelain').stdout);
     expect(status).toContain(' M src/app.ts');
@@ -72,6 +90,199 @@ describe('PIP-002/S18 A stage that blocked gets its work back', () => {
     expect(readFileSync(join(fx.repo, 'src/app.ts'), 'utf8')).toContain('// TASK-101 implementer: blocked');
     expect(readFileSync(join(fx.repo, 'src/extra.ts'), 'utf8')).toBe("export const extra = 'TASK-101 implementer: blocked';\n");
     expect(fx.git('stash', 'list').stdout).not.toContain('TASK-101 implementer: blocked');
+  });
+});
+
+describe('PIP-002/S18 a failed stash listing refuses the start', () => {
+  const fx = stashed('spec-stash-list-failure', { 'TASK-101': ticketText('TASK-101', 'task', [entry('implementer', 'blocked')]) }, [
+    { name: 'TASK-101 implementer: blocked', edit: 'src/app.ts', extra: 'src/extra.ts' },
+  ]);
+  afterAll(() => {
+    fx.cleanup();
+  });
+
+  it('PIP-002/S18 a failed stash listing refuses the start without changing the ticket', async () => {
+    const before = readFileSync(join(fx.repo, 'tickets/TASK-101.md'), 'utf8');
+    const git = gitModule.git;
+    const spy = vi.spyOn(gitModule, 'git').mockImplementation((root, args, env) => {
+      if (args[0] === 'stash' && args[1] === 'list') return { code: 1, stdout: '', stderr: 'simulated stash listing failure' };
+      return git(root, args, env);
+    });
+
+    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer').finally(() => { spy.mockRestore(); });
+
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain('simulated stash listing failure');
+    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('main');
+    expect(readFileSync(join(fx.repo, 'tickets/TASK-101.md'), 'utf8')).toBe(before);
+    expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
+    expect(fx.git('status', '--porcelain').stdout).toBe('');
+    expect(fx.git('stash', 'list').stdout).toContain('TASK-101 implementer: blocked');
+  });
+});
+
+describe('PIP-002/S5 refused starts restore the previous checkout', () => {
+  const admissionFx = stashed('spec-start-refusal-checkout', {
+    'TASK-101': ticketText('TASK-101', 'task', []),
+  }, []);
+  const timeoutFx = stashed('spec-start-refusal-timeout', {
+    'TASK-101': ticketText('TASK-101', 'task', []),
+  }, []);
+  afterAll(() => {
+    admissionFx.cleanup();
+    timeoutFx.cleanup();
+  });
+
+  it('PIP-002/S5 an admission refusal after switching restores the previous checkout', async () => {
+    const fx = admissionFx;
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const update = FileTicketStore.prototype.update;
+    const spy = vi.spyOn(FileTicketStore.prototype, 'update').mockImplementation(function (this: FileTicketStore, id, patch, note, expected) {
+      if (id === 'TASK-101' && patch.status === 'in_progress' && patch.stage === 'implementer') {
+        return Promise.resolve({ ok: false, error: 'simulated admission write failure' });
+      }
+      return update.call(this, id, patch, note, expected);
+    });
+
+    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer').finally(() => { spy.mockRestore(); });
+
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain('simulated admission write failure');
+    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('main');
+    expect(fx.ticket('TASK-101')).toMatchObject({ status: 'open', stage: null });
+    expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
+  });
+
+  it('PIP-002/S5 a start-lock timeout restores the previous checkout', async () => {
+    const fx = timeoutFx;
+    const startLock = lockPath(fx.repo, 'start.lock');
+    if (startLock === null) throw new Error('test fixture has no repository start lock path');
+    const lock = tryLock(startLock);
+    if (!lock.ok) throw new Error('test fixture start lock is already held');
+    try {
+      const out = await invoke(fx.repo, ['ticket', 'start', 'TASK-101', 'implementer'], { env: { SPEC_START_LOCK_TIMEOUT_MS: '5' } });
+      expect(out.code).toBe(1);
+      expect(out.stderr).toContain('another stage start');
+      expect(out.stderr).toContain(startLock);
+      expect(fx.git('branch', '--show-current').stdout.trim()).toBe('main');
+      expect(fx.ticket('TASK-101')).toMatchObject({ status: 'open', stage: null });
+      expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
+    } finally {
+      lock.release();
+    }
+  });
+});
+
+describe('PIP-002/S5 a refused start leaves another start on its branch', () => {
+  const fx = stashed('spec-start-raced-checkout', {
+    'TASK-101': ticketText('TASK-101', 'task', []),
+    'TASK-102': ticketText('TASK-102', 'task', []),
+  }, []);
+  afterAll(() => {
+    fx.cleanup();
+  });
+
+  it('PIP-002/S5 a refusal after another start moves the tree leaves that start on its branch', async () => {
+    let enteredReload!: () => void;
+    let resumeReload!: () => void;
+    const entered = new Promise<void>((resolve) => { enteredReload = resolve; });
+    const resume = new Promise<void>((resolve) => { resumeReload = resolve; });
+    const reload = workspace.reloadWorkspace;
+    let paused = false;
+    const spy = vi.spyOn(workspace, 'reloadWorkspace').mockImplementation(async (ws) => {
+      const loaded = await reload(ws);
+      if (!paused && ws.projectRoot === fx.repo && fx.git('branch', '--show-current').stdout.trim() === 'ticket/TASK-101') {
+        paused = true;
+        enteredReload();
+        await resume;
+      }
+      return loaded;
+    });
+    let first: Promise<{ code: number; stderr: string; stdout: string }> | undefined;
+    try {
+      first = fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
+      await entered;
+      const second = await fx.spec('', 'ticket', 'start', 'TASK-102', 'implementer');
+      expect(second.code, second.stderr).toBe(0);
+      expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-102');
+
+      resumeReload();
+      const refused = await first;
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain('ticket/TASK-101 is no longer checked out in this tree; try again');
+      expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-102');
+      expect(fx.ticket('TASK-101')).toMatchObject({ status: 'open', stage: null });
+    } finally {
+      resumeReload();
+      if (first) await Promise.allSettled([first]);
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('PIP-002/S5 a refused sync switches back to the previous branch', () => {
+  const fx = stashed('spec-start-sync-staged-refusal', {
+    'TASK-101': ticketText('TASK-101', 'task', []),
+    'TASK-102': ticketText('TASK-102', 'task', []),
+  }, []);
+  afterAll(() => {
+    fx.cleanup();
+  });
+
+  it('PIP-002/S5 staged changes refuse a sync and restore the previous checkout', async () => {
+    expect(fx.git('checkout', '-q', '-b', 'ticket/TASK-101').code).toBe(0);
+    expect(fx.git('checkout', '-q', 'main').code).toBe(0);
+    writeFileSync(join(fx.repo, 'src/app.ts'), 'export const synced = true;\n');
+    expect(fx.git('add', 'src/app.ts').code).toBe(0);
+    expect(fx.git('commit', '-q', '-m', 'base moves ahead').code).toBe(0);
+
+    const otherTicket = join(fx.repo, 'tickets/TASK-102.md');
+    writeFileSync(otherTicket, readFileSync(otherTicket, 'utf8') + '\n<!-- staged answer -->\n');
+    expect(fx.git('add', 'tickets/TASK-102.md').code).toBe(0);
+
+    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
+
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain('cannot sync ticket/TASK-101 with main: staged changes in tickets/TASK-102.md');
+    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('main');
+    expect(fx.git('diff', '--cached', '--name-only').stdout).toContain('tickets/TASK-102.md');
+    expect(fx.ticket('TASK-101')).toMatchObject({ status: 'open', stage: null });
+    expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
+  });
+});
+
+describe('PIP-002/S5 a failed withdraw never switches back after a stash-list failure', () => {
+  const fx = stashed('spec-stash-list-withdraw-failure', { 'TASK-101': ticketText('TASK-101', 'task', [entry('implementer', 'blocked')]) }, [
+    { name: 'TASK-101 implementer: blocked', edit: 'src/app.ts' },
+  ]);
+  afterAll(() => {
+    fx.cleanup();
+  });
+
+  it('PIP-002/S5 a failed withdraw reports both errors and leaves the admitted checkout in place', async () => {
+    const git = gitModule.git;
+    const gitSpy = vi.spyOn(gitModule, 'git').mockImplementation((root, args, env) => {
+      if (args[0] === 'stash' && args[1] === 'list') return { code: 1, stdout: '', stderr: 'simulated stash listing failure' };
+      return git(root, args, env);
+    });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const update = FileTicketStore.prototype.update;
+    const updateSpy = vi.spyOn(FileTicketStore.prototype, 'update').mockImplementation(function (this: FileTicketStore, id, patch, note, expected) {
+      if (id === 'TASK-101' && patch.status === 'open' && patch.stage === null) {
+        return Promise.resolve({ ok: false, error: 'simulated withdraw write failure' });
+      }
+      return update.call(this, id, patch, note, expected);
+    });
+
+    const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer').finally(() => { gitSpy.mockRestore(); updateSpy.mockRestore(); });
+
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain('simulated stash listing failure');
+    expect(out.stderr).toContain('simulated withdraw write failure');
+    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
+    expect(fx.ticket('TASK-101')).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+    expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(true);
+    expect(fx.git('stash', 'list').stdout).toContain('TASK-101 implementer: blocked');
   });
 });
 
@@ -179,6 +390,9 @@ describe('PIP-002/S22 A stash that does not apply blocks the ticket', () => {
     expect(fx.git('commit', '-q', '-am', 'branch moves on').code).toBe(0);
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
 
+    const before = fx.ticket('TASK-101');
+    expect(before?.questions).toContainEqual(expect.objectContaining({ kind: 'blocker', raised_by: 'implementer', answer: 'select' }));
+    expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
     const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
     expect(out.code).toBe(1);
     const start = 'git stash "TASK-101 implementer: blocked" does not apply to ticket/TASK-101: it conflicts in src/app.ts. It also holds new files that only git stash show --include-untracked lists: src/extra.ts.';
@@ -193,7 +407,8 @@ describe('PIP-002/S22 A stash that does not apply blocks the ticket', () => {
     expect(readFileSync(app, 'utf8')).toBe(`${original}export const mode = 'branch';\n`);
     const t = fx.ticket('TASK-101');
     expect(t).toMatchObject({ status: 'blocked', stage: null });
-    expect(t?.history).toHaveLength(history.length);
+    expect(t?.history).toEqual(before?.history);
+    expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
     expect(t?.questions.at(-1)).toMatchObject({ id: 'Q2', kind: 'blocker', raised_by: 'implementer', answer: null });
     expect(t?.questions.at(-1)?.text.startsWith(start)).toBe(true);
   });
@@ -215,6 +430,8 @@ describe('PIP-002/S22 A stash that does not apply blocks the ticket', () => {
       expect(out.stderr.startsWith('git stash "TASK-101 implementer: blocked" does not apply to ticket/TASK-101: it conflicts in src/app.ts')).toBe(true);
       expect(out.stderr).not.toContain('It also holds');
       expect(g.ticket('TASK-101')?.questions.at(-1)?.text).not.toContain('It also holds');
+      expect(g.ticket('TASK-101')).toMatchObject({ status: 'blocked', stage: null });
+      expect(existsSync(stageRecordPath(g, 'TASK-101'))).toBe(false);
     } finally {
       g.cleanup();
     }

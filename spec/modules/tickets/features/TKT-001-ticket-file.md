@@ -166,18 +166,21 @@ And the saved frontmatter still has the line "''2'': x", and Q1 still has the li
 
 ### S27: An absorbed ticket passes lint
 Given "tickets/PROP-202.md" is a valid proposal with tickets.Ticket.status "absorbed" and tickets.Ticket.absorbed_into "PROP-201", and "PROP-201" is an open proposal in the store
+And "tickets/PROP-203.md" is a valid absorbed proposal with "resolved_by: ADR-042" instead of absorbed_into
 When `spec lint` reads the store
-Then it reports no finding for "tickets/PROP-202.md" (R12)
+Then it reports no finding for either "tickets/PROP-202.md" or "tickets/PROP-203.md" (R12, TKT-013/R7)
 
 ### S28: absorbed_into that does not hold
-Given the store holds the open proposal "PROP-201", "PROP-203" absorbed into "PROP-201", and each ticket below with absorbed_into on line 6
+Given the store holds the open proposal "PROP-201", "PROP-203" absorbed into "PROP-201", and each ticket below with absorbed_into on line 6, including "PROP-208" and "PROP-209" absorbed into each other
 When `spec lint` reads the store
 Then it reports for each an L020 error at line 6 with this lint.Finding.message and lint.Finding.fix (R12):
 | ticket | status | absorbed_into | message | fix |
 | "PROP-204" | "absorbed" | "PROP-299" | "absorbed_into PROP-299, which is not a ticket" | "name the ticket it was combined into" |
-| "PROP-205" | "absorbed" | "PROP-203" | "absorbed_into PROP-203, which is itself absorbed into PROP-201" | "set absorbed_into to PROP-201" |
+| "PROP-205" | "absorbed" | "PROP-205" | "absorbed_into names the ticket itself" | "name the ticket it was combined into" |
 | "PROP-206" | "open" | "PROP-201" | "only an absorbed ticket has absorbed_into" | "remove absorbed_into" |
-And "PROP-207", with tickets.Ticket.status "absorbed" and no absorbed_into, gets the L020 error "an absorbed ticket names the ticket it went into" with the fix "add absorbed_into" (R12)
+| "PROP-208" | "absorbed" | "PROP-209" | "absorbed_into forms a cycle" | "break the cycle in absorbed_into" |
+| "PROP-209" | "absorbed" | "PROP-208" | "absorbed_into forms a cycle" | "break the cycle in absorbed_into" |
+And "PROP-207", with tickets.Ticket.status "absorbed" and neither close reason, gets the L020 error "an absorbed ticket needs absorbed_into or resolved_by" with the fix "add absorbed_into or resolved_by" (R12)
 
 ### S30: A recorded finding's marks and a recorded stage's keys are known
 Given "tickets/TASK-930.md" is a valid open task whose first tickets.Ticket.history record is a reviewer's with verdict "changes" and two pipeline.ReviewFinding, one with pipeline.ReviewFinding.spec true and pipeline.ReviewFinding.class "C1", the other with pipeline.ReviewFinding.tests true and pipeline.ReviewFinding.class "C2", and whose second record is a done spec-writer's with pipeline.StageRecord.checklist of one pipeline.ChecklistItem, pipeline.StageRecord.documents, pipeline.StageRecord.refusals and pipeline.StageRecord.cost_usd
@@ -217,7 +220,7 @@ And `spec gate PROP-935` through tickets.Gate gives one blocker of kind "schema"
 - R9: A string key the ticket schema does not know, in the frontmatter, in a question, in a history record or in any record inside them, is kept and ignored: the ticket parses, the gate, queue and plan read it as if the key were absent, and lint gives the ticket one L020 warning that lists every such key in file order, at the line of the first. Every known key keeps its checks
 - R10: When the CLI rewrites a ticket (`spec ticket advance`, `spec ticket answer`, or any other command that saves it), every unknown string key stays where it was, with its value
 - R11: A ticket file may not use YAML anchors, aliases or keys that are not strings (a bare number, boolean or null), at any depth; a quoted key is a string key. Lint reports each anchor, alias and such key as an L020 error at its line, with the fix "write the value out" for an anchor or an alias and "quote the key" for a key, and reports nothing else about that ticket's frontmatter; the gate refuses the ticket on these findings alone, one schema blocker each. `spec ticket new` and every CLI rewrite never write them, and a quoted key the CLI keeps stays quoted
-- R12: A ticket has absorbed_into exactly when its status is "absorbed", and it names another ticket in the store that is not itself absorbed; lint reports each break as an L020 error at the absorbed_into line (or the status line when it is missing). An absorbed ticket is otherwise checked like any ticket of its type
+- R12: A ticket with status "absorbed" has exactly one of absorbed_into and resolved_by; other tickets have neither. Without resolved_by, absorbed_into names another ticket in the store, even if it is now closed; the links never form a cycle. Lint reports each break as an L020 error at the absorbed_into line (or the status line when the reason is missing). TKT-013 covers resolved_by. An absorbed ticket is otherwise checked like any ticket of its type
 - R13: The members of pipeline.StageRecord are the known keys of a history record, and those of pipeline.ReviewFinding the known keys of a recorded finding, so lint warns about neither as unknown; each keeps its checks (R9)
 - R14: tickets.Ticket.lane is "full", "docs", "tests" or "build", and "full" when left out; a lane other than "full" is refused on a bug or a task with the fix "remove lane, or set lane: full" (PIP-021). A CLI refuses a lane it does not know (R6), so "build" is set only once every checkout's pinned CLI has it
 

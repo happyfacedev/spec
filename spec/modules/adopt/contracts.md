@@ -81,10 +81,10 @@ Type: string[]
 Type: string[]
 
 #### adopt.GapReport.scenariosWithoutTests
-Null when the tests did not run. Type: string[] | null
+Null when the tests did not run or gave no results. Type: string[] | null
 
 #### adopt.GapReport.testsWithoutScenario
-Null when the tests did not run. Type: string[] | null
+Null when the tests did not run or gave no results. Type: string[] | null
 
 #### adopt.GapReport.codeNotFound
 Null when `codeGlobs` in the config is empty. Type: adopt.CodeGap[] | null

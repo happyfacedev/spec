@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_SPEC, REPO, tempDir as makeTempDir, trackChild } from '../helpers';
 import { run } from '../../src/cli/run';
+import { testGitEnv } from '../git-environment';
 
 const PLUGIN = join(REPO, 'plugin/scripts/spec');
 const PACKAGE_VERSION = (JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { version: string }).version;
@@ -50,7 +51,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
       '',
     ].join('\n'));
     const argv = ['brief', '--stdin', '--format', 'json'];
-    const out = spawnSync(PLUGIN, argv, { cwd: repo, env: cleanEnv(), input: 'payload from hook\n', encoding: 'utf8' });
+    const out = spawnSync(PLUGIN, argv, { cwd: repo, env: testGitEnv(cleanEnv()), input: 'payload from hook\n', encoding: 'utf8' });
     expect(out.status).toBe(7);
     expect(JSON.parse(out.stdout)).toEqual({ argv, stdin: 'payload from hook\n', pluginVersion: PACKAGE_VERSION, delegated: '1' });
     expect(out.stderr).toBe('delegated stderr');
@@ -68,7 +69,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
       '',
     ].join('\n'));
     const argv = ['verify-history', '--since', 'HEAD', '--format', 'json'];
-    const out = spawnSync(PLUGIN, argv, { cwd: repo, env: cleanEnv(), encoding: 'utf8' });
+    const out = spawnSync(PLUGIN, argv, { cwd: repo, env: testGitEnv(cleanEnv()), encoding: 'utf8' });
     expect(JSON.parse(out.stdout)).toEqual({ argv, pluginVersion: PACKAGE_VERSION, delegated: '1', offenders: [] });
     expect(out.status).toBe(1);
   });
@@ -79,7 +80,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, 'spec.cjs'), '');
     writeFileSync(join(bin, 'spec'), "process.stdout.write('delegated next');");
-    const child = trackChild(spawn(PLUGIN, ['next', '--format', 'json'], { cwd: repo, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] }));
+    const child = trackChild(spawn(PLUGIN, ['next', '--format', 'json'], { cwd: repo, env: testGitEnv(cleanEnv()), stdio: ['pipe', 'pipe', 'pipe'] }));
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
@@ -106,7 +107,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
     const env = cleanEnv();
     env.SPEC_CLI_DELEGATED = '1';
     env.SPEC_PLUGIN_VERSION = NEWER_VERSION;
-    const out = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env, input: '{}', encoding: 'utf8' });
+    const out = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: testGitEnv(env), input: '{}', encoding: 'utf8' });
     expect(out.status).toBe(0);
     const parsed = JSON.parse(out.stdout) as { hookSpecificOutput: { additionalContext: string } };
     expect(parsed.hookSpecificOutput.additionalContext).toContain(`spec plugin ${NEWER_VERSION} is newer than this project's ${PACKAGE_VERSION}: edit/commit/history enforcement needs upgrade; run .spec/bin/spec upgrade`);
@@ -125,7 +126,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
       "else { process.stderr.write('unknown hook event ' + args[2] + '; events: session-start\\n'); process.exitCode = 1; }",
       '',
     ].join('\n'));
-    const unknown = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-edit'], { cwd: repo, env: cleanEnv(), input: '{}', encoding: 'utf8' });
+    const unknown = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-edit'], { cwd: repo, env: testGitEnv(cleanEnv()), input: '{}', encoding: 'utf8' });
     expect(unknown).toMatchObject({ status: 0, stdout: '', stderr: '' });
     // The new events stay silent too, for a payload that is not a spec stage request.
     const agent = (prompt: string) => JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt, subagent_type: 'general-purpose' } });
@@ -136,17 +137,17 @@ describe('INS-014 Claude Code plugin CLI', () => {
       ['subagent-stop', JSON.stringify({ hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'general-purpose', last_assistant_message: 'Done.' })],
     ];
     for (const [event, input] of unrelated) {
-      expect(spawnSync(PLUGIN, ['hook', 'claude-code', event], { cwd: repo, env: cleanEnv(), input, encoding: 'utf8' }), event).toMatchObject({ status: 0, stdout: '', stderr: '' });
+      expect(spawnSync(PLUGIN, ['hook', 'claude-code', event], { cwd: repo, env: testGitEnv(cleanEnv()), input, encoding: 'utf8' }), event).toMatchObject({ status: 0, stdout: '', stderr: '' });
     }
     // Except a before-agent spec stage request, which is refused and names the upgrade (INS-020/S20).
-    const stageRequest = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-agent'], { cwd: repo, env: cleanEnv(), input: agent('spec:TASK-101'), encoding: 'utf8' });
+    const stageRequest = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-agent'], { cwd: repo, env: testGitEnv(cleanEnv()), input: agent('spec:TASK-101'), encoding: 'utf8' });
     expect(stageRequest.status).toBe(0);
     expect(stageRequest.stdout, `a refusal on stdout; stderr: ${stageRequest.stderr}`).not.toBe('');
     const refusal = (JSON.parse(stageRequest.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
     expect(refusal.permissionDecision).toBe('deny');
     expect(refusal.permissionDecisionReason.startsWith('spec could not prepare TASK-101: ')).toBe(true);
     expect(refusal.permissionDecisionReason).toContain('.spec/bin/spec upgrade');
-    const session = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: cleanEnv(), input: '{}', encoding: 'utf8' });
+    const session = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: testGitEnv(cleanEnv()), input: '{}', encoding: 'utf8' });
     expect(session.status).toBe(0);
     const context = (JSON.parse(session.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
     expect(context).toContain('edit/commit/history enforcement needs upgrade');
@@ -217,33 +218,33 @@ describe('INS-014 Claude Code plugin CLI', () => {
     mkdirSync(bin, { recursive: true });
     cpSync(PLUGIN, join(bin, 'spec'));
     writeFileSync(join(bin, 'spec.cjs'), "process.kill(process.pid, 'SIGTERM');\n");
-    const hook = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: cleanEnv(), input: '{}', encoding: 'utf8' });
+    const hook = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: testGitEnv(cleanEnv()), input: '{}', encoding: 'utf8' });
     expect(hook).toMatchObject({ status: 0, stdout: '' });
     expect(hook.stderr).toContain('spec: could not run');
     expect(hook.stderr.trimEnd().split('\n')).toHaveLength(1);
     const agent = (prompt: string) => JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt, subagent_type: 'general-purpose' } });
-    const unrelated = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-agent'], { cwd: repo, env: cleanEnv(), input: agent('Explore the repo'), encoding: 'utf8' });
+    const unrelated = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-agent'], { cwd: repo, env: testGitEnv(cleanEnv()), input: agent('Explore the repo'), encoding: 'utf8' });
     expect(unrelated).toMatchObject({ status: 0, stdout: '' });
     expect(unrelated.stderr.trimEnd().split('\n')).toHaveLength(1);
     // A spec stage request is refused instead (INS-020/S20).
-    const stageRequest = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-agent'], { cwd: repo, env: cleanEnv(), input: agent('spec:TASK-101'), encoding: 'utf8' });
+    const stageRequest = spawnSync(PLUGIN, ['hook', 'claude-code', 'before-agent'], { cwd: repo, env: testGitEnv(cleanEnv()), input: agent('spec:TASK-101'), encoding: 'utf8' });
     expect(stageRequest.status).toBe(0);
     expect(stageRequest.stdout, `a refusal on stdout; stderr: ${stageRequest.stderr}`).not.toBe('');
     const refusal = (JSON.parse(stageRequest.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
     expect(refusal.permissionDecision).toBe('deny');
     expect(refusal.permissionDecisionReason.startsWith('spec could not prepare TASK-101: ')).toBe(true);
-    const command = spawnSync(PLUGIN, ['show', 'PRV-002/S3'], { cwd: repo, env: cleanEnv(), encoding: 'utf8' });
+    const command = spawnSync(PLUGIN, ['show', 'PRV-002/S3'], { cwd: repo, env: testGitEnv(cleanEnv()), encoding: 'utf8' });
     expect(command).toMatchObject({ status: 1, stdout: '' });
     expect(command.stderr).toContain('spec: could not run');
   });
 
   it('INS-014/S12 Old-layout hooks only ask to migrate on session-start', () => {
     const repo = fixtureProject();
-    const session = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: cleanEnv(), input: '{}', encoding: 'utf8' });
+    const session = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: testGitEnv(cleanEnv()), input: '{}', encoding: 'utf8' });
     expect(session.status).toBe(0);
     const context = (JSON.parse(session.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
     expect(context).toBe(`spec here uses an older layout; ask Claude to run "${realpathSync(PLUGIN)}" upgrade to migrate`);
-    const subagent = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: cleanEnv(), input: JSON.stringify({ agent: 'subagent', run_id: 'old-layout', cwd: repo }), encoding: 'utf8' });
+    const subagent = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: repo, env: testGitEnv(cleanEnv()), input: JSON.stringify({ agent: 'subagent', run_id: 'old-layout', cwd: repo }), encoding: 'utf8' });
     expect(subagent).toMatchObject({ status: 0, stdout: '', stderr: '' });
     const events: [string, string][] = [
       ['before-delegate', JSON.stringify({ tool_name: 'Agent', tool_input: { subagent_type: 'implementer', prompt: 'TASK-101' } })],
@@ -251,7 +252,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
       ['before-finish', JSON.stringify({ agent_type: 'implementer', last_assistant_message: 'done' })],
     ];
     for (const [event, input] of events) {
-      const out = spawnSync(PLUGIN, ['hook', 'claude-code', event], { cwd: repo, env: cleanEnv(), input, encoding: 'utf8' });
+      const out = spawnSync(PLUGIN, ['hook', 'claude-code', event], { cwd: repo, env: testGitEnv(cleanEnv()), input, encoding: 'utf8' });
       expect(out).toMatchObject({ status: 0, stdout: '', stderr: '' });
     }
     expect(readFileSync(join(repo, 'spec/config.json'), 'utf8')).toContain('formatVersion');
@@ -261,7 +262,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
   });
 
   it('INS-014/S10 A user-wide plugin hook with no project spec is silent', () => {
-    const out = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: tempDir(), env: cleanEnv(), input: '', encoding: 'utf8' });
+    const out = spawnSync(PLUGIN, ['hook', 'claude-code', 'session-start'], { cwd: tempDir(), env: testGitEnv(cleanEnv()), input: '', encoding: 'utf8' });
     expect(out).toMatchObject({ status: 0, stdout: '', stderr: '' });
   });
 });

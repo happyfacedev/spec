@@ -5,14 +5,14 @@
 // The stash list is one per repository, shared by every worktree, and its entries are addressed
 // by position. Every change the CLI makes to it runs under one repository-wide lock, and an entry
 // is dropped only once its position is checked to still hold it (ADR-002).
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { matchesAny } from '../core/glob';
 import type { Ticket } from '../core/model';
 import { isBuildStage } from '../core/pipeline';
 import type { Role } from '../core/schemas';
-import { changedPaths, git } from './git';
+import { changedPaths, git, projectRelative } from './git';
 import { lockPath, waitForLockSync } from './lock';
 import { loadSetupPaths } from './ticket-state';
 
@@ -27,10 +27,16 @@ export const blockedStashName = (id: string, role: Role, data: Pick<Ticket['data
 
 const inside = (path: string, dir: string) => dir !== '' && (path === dir || path.startsWith(`${dir}/`));
 
-/** Uncommitted paths that belong to a stage: everything but the tickets folder and the ticket's setup paths. */
-export function stageChanges(root: string, ticketsRel: string, id: string): string[] {
+/**
+ * Uncommitted paths that belong to a stage: everything but the tickets folder and the ticket's setup paths.
+ * The paths stay as git names them, from the repository's top, since callers pass them to `:(top,literal)`;
+ * `ticketsRel` is the project's, so a project below the repository's top compares each path by its project-relative form.
+ */
+export function stageChanges(root: string, ticketsRel: string, id: string, strict = false): string[] {
   const setup = new Set(loadSetupPaths(root, id));
-  return changedPaths(root).filter((p) => !inside(p, ticketsRel) && !setup.has(p));
+  const paths = changedPaths(root, strict).filter((p) => !setup.has(p));
+  const relative = projectRelative(root, paths);
+  return paths.filter((_, i) => !inside(relative[i] ?? '', ticketsRel));
 }
 
 /** Pathspecs that leave out the tickets folder and the ticket's setup paths. */
@@ -85,12 +91,122 @@ export function stashStage(root: string, ticketsRel: string, id: string, name: s
   return stashed;
 }
 
-export type RestoreResult = { ok: true; restored: boolean } | { ok: false; stash: string; files: string[]; added: string[] } | { ok: false; error: string };
+export const closeStashName = (id: string): string => `spec: ${id} closed`;
+export const restoreStashAdvice = (object: string): string => `restore the work in close stash ${object} before advancing`;
+
+type CloseStash = { stash: string | null; error?: string };
+
+const literal = (p: string): string => `:(top,literal)${p}`;
+
+/** The index in a pathspec-limited stash would still contain the excluded staged edits. */
+function pushCloseStash(root: string, name: string, keep: string[], staged: string[]): ReturnType<typeof git> {
+  const wanted = new Set(keep);
+  const excluded = staged.filter((p) => !wanted.has(p));
+  const args = ['stash', 'push', '-u', '-q', '-m', name, '--', ...keep.map(literal)];
+  if (excluded.length === 0) return git(root, args);
+
+  const actual = git(root, ['rev-parse', '--git-path', 'index']);
+  if (actual.code !== 0) return actual;
+  const index = resolve(root, actual.stdout.trimEnd());
+  const lock = `${index}.lock`;
+  closeSync(openSync(lock, 'wx'));
+  let published = false;
+  try {
+    const dir = mkdtempSync(join(dirname(index), 'spec-close-'));
+    try {
+      const filtered = { GIT_INDEX_FILE: join(dir, 'stash-index') };
+      const kept = { GIT_INDEX_FILE: join(dir, 'kept-index') };
+      copyFileSync(index, filtered.GIT_INDEX_FILE);
+      copyFileSync(index, kept.GIT_INDEX_FILE);
+      const reset = (paths: string[], env: typeof kept) =>
+        paths.length === 0 ? { code: 0, stdout: '', stderr: '' } : git(root, ['reset', '-q', 'HEAD', '--', ...paths.map(literal)], env);
+      const forStash = reset(excluded, filtered);
+      if (forStash.code !== 0) return forStash;
+      const afterStash = reset(staged.filter((p) => wanted.has(p)), kept);
+      if (afterStash.code !== 0) return afterStash;
+
+      copyFileSync(kept.GIT_INDEX_FILE, lock);
+      const pushed = git(root, args, filtered);
+      if (pushed.code === 0) {
+        renameSync(lock, index);
+        published = true;
+      }
+      return pushed;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    if (!published) rmSync(lock, { force: true });
+  }
+}
+
+/** Preserve a running stage's work without changing any excluded path, even if it is staged. */
+export function stashForClose(root: string, ticketsRel: string, id: string, generated: (path: string) => boolean): CloseStash {
+  let prior: string | null = null;
+  let tried = false;
+  const name = closeStashName(id);
+  const run = withStashLock(root, (): CloseStash => {
+    try {
+      const keep = stageChanges(root, ticketsRel, id, true).filter((p) => !generated(p));
+      if (keep.length === 0) return { stash: null };
+      const list = git(root, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
+      if (list.code !== 0) return { stash: null, error: `git could not read the stash index: ${list.stderr.trim()}` };
+      prior = findStash(root, name);
+      tried = true;
+      const pushed = pushCloseStash(root, name, keep, list.stdout.split('\0').filter(Boolean));
+      const found = findStash(root, name);
+      const stash = found !== prior ? found : null;
+      if (pushed.code !== 0 || stash === null) return { stash, error: `git could not stash the stage's changes: ${pushed.stderr.trim() || pushed.stdout.trim() || 'no close stash was created'}` };
+      return { stash };
+    } catch (error) {
+      const found = tried ? findStash(root, name) : null;
+      return { stash: found !== prior ? found : null, error: `git could not stash the stage's changes: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  });
+  return 'stash' in run ? run : { stash: null, error: run.error };
+}
+
+/** A close stash can hold work from a failed rollback, not work that advance may discard. */
+export const pendingCloseStash = (root: string, id: string): string | null => findStash(root, closeStashName(id));
+
+export const restoreCloseAdvice = (stash: string): string => `restore the work in close stash ${stash} before advancing`;
+
+/** Pop the exact stash with its index. Do not start an apply that could touch a later edit. */
+export function restoreCloseStash(root: string, stash: string): boolean {
+  return withStashLock(root, () => {
+    try {
+      const paths = (args: string[]): string[] => {
+        const result = git(root, args);
+        if (result.code !== 0) throw new Error(result.stderr);
+        return result.stdout.split('\0').filter(Boolean);
+      };
+      if (git(root, ['rev-parse', 'HEAD']).stdout.trim() !== git(root, ['rev-parse', `${stash}^1`]).stdout.trim()) return false;
+      const tracked = ['diff', '--name-only', '--no-renames', '-z', `${stash}^1`];
+      const touched = [...paths([...tracked, stash]), ...paths([...tracked, `${stash}^2`])];
+      const added = git(root, ['rev-parse', '--verify', '--quiet', `${stash}^3`]).code !== 0 ? []
+        : paths(['ls-tree', '-r', '-z', '--name-only', `${stash}^3`]);
+      const changes = changedPaths(root, true);
+      const overlaps = (a: string, b: string): boolean => a === b || inside(a, b) || inside(b, a);
+      if ([...touched, ...added].some((p) => changes.some((q) => overlaps(p, q)))) return false;
+      // Ignored files aren't in git status. In particular, don't let an apply try to add over one.
+      if (added.some((p) => lstatSync(join(root, p), { throwIfNoEntry: false }) !== undefined)) return false;
+      if (git(root, ['stash', 'apply', '--index', '-q', stash]).code !== 0) return false;
+      return dropEntry(root, stash, {});
+    } catch {
+      return false;
+    }
+  }) === true;
+}
+
+export type RestoreResult = { ok: true; restored: boolean } | { ok: false; stash: string; files: string[]; added: string[] } | { ok: false; error: string; kind?: 'stash_list' };
 
 /** The newest stash entry named `name`, as its commit. */
-function findStash(root: string, name: string): string | null {
+export function findStash(root: string, name: string, strict = false): string | null {
   const list = git(root, ['stash', 'list', '--format=%H %gs']);
-  if (list.code !== 0) return null;
+  if (list.code !== 0) {
+    if (strict) throw new Error(`git could not read stashes: ${list.stderr.trim()}`);
+    return null;
+  }
   for (const line of list.stdout.split('\n')) {
     const space = line.indexOf(' ');
     if (space < 0) continue;
@@ -100,14 +216,15 @@ function findStash(root: string, name: string): string | null {
   return null;
 }
 
-const lines = (s: string) => s.split('\n').filter((p) => p !== '');
+/** A NUL-delimited path list: git quotes a path with a quote, tab or newline otherwise. */
+const lines = (s: string) => s.split('\0').filter((p) => p !== '');
 
 /** The paths a stash entry changes in tracked files. */
-const trackedPaths = (root: string, sha: string): string[] => lines(git(root, ['diff', '--name-only', '--no-renames', `${sha}^1`, sha]).stdout);
+const trackedPaths = (root: string, sha: string): string[] => lines(git(root, ['diff', '--name-only', '--no-renames', '-z', `${sha}^1`, sha]).stdout);
 
 /** The new files a stash entry holds, which only `git stash show --include-untracked` lists. */
 const addedPaths = (root: string, sha: string): string[] =>
-  git(root, ['rev-parse', '--verify', '--quiet', `${sha}^3`]).code === 0 ? lines(git(root, ['ls-tree', '-r', '--name-only', '--full-tree', `${sha}^3`]).stdout) : [];
+  git(root, ['rev-parse', '--verify', '--quiet', `${sha}^3`]).code === 0 ? lines(git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', `${sha}^3`]).stdout) : [];
 
 /** Whether a stash entry named `name` exists. */
 export const hasStash = (root: string, name: string): boolean => findStash(root, name) !== null;
@@ -168,16 +285,16 @@ export interface StashSeams {
  * Drops the stash entry `sha`. Positions shift when an entry is pushed, by spec or anything else,
  * so the position is checked to hold `sha` right before the drop, and found again when it does not.
  */
-function dropEntry(root: string, sha: string, seams: StashSeams): void {
+function dropEntry(root: string, sha: string, seams: StashSeams): boolean {
   for (let attempt = 0; attempt < 5; attempt++) {
     const at = git(root, ['stash', 'list', '--format=%H']).stdout.split('\n').indexOf(sha);
-    if (at < 0) return;
+    if (at < 0) return true;
     if (attempt === 0) seams.beforeDrop?.();
     const ref = `stash@{${String(at)}}`;
     if (git(root, ['rev-parse', '--verify', '--quiet', ref]).stdout.trim() !== sha) continue;
-    git(root, ['stash', 'drop', '-q', ref]);
-    return;
+    return git(root, ['stash', 'drop', '-q', ref]).code === 0;
   }
+  return false;
 }
 
 /**
@@ -189,12 +306,17 @@ function dropEntry(root: string, sha: string, seams: StashSeams): void {
 export function restoreStash(root: string, name: string, seams: StashSeams = {}, projectGlobs: readonly string[] = []): RestoreResult {
   const generatedGlobs = [...projectGlobs, PINNED_CLI_GLOB];
   const r = withStashLock(root, (): RestoreResult => {
-    const sha = findStash(root, name);
+    let sha: string | null;
+    try {
+      sha = findStash(root, name, true);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error), kind: 'stash_list' };
+    }
     if (sha === null) return { ok: true, restored: false };
     const applied = git(root, ['stash', 'apply', '-q', withoutGenerated(root, sha, generatedGlobs)]);
     if (applied.code !== 0) {
       const touched = stashPaths(root, sha);
-      const unmerged = git(root, ['diff', '--name-only', '--no-renames', '--diff-filter=U']).stdout.split('\n').filter((p) => p !== '');
+      const unmerged = git(root, ['diff', '--name-only', '--no-renames', '--diff-filter=U', '-z']).stdout.split('\0').filter((p) => p !== '');
       // The tree was clean outside the tickets folder before the apply, so whatever is at these paths now came from it.
       putBackAsHead(root, touched);
       return { ok: false, stash: name, files: unmerged.length > 0 ? unmerged : touched, added: addedPaths(root, sha).sort() };
@@ -202,5 +324,5 @@ export function restoreStash(root: string, name: string, seams: StashSeams = {},
     dropEntry(root, sha, seams);
     return { ok: true, restored: true };
   });
-  return 'error' in r ? { ok: false, error: r.error } : r;
+  return 'error' in r ? { ok: false, error: r.error, ...('kind' in r ? { kind: r.kind } : {}) } : r;
 }

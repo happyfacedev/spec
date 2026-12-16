@@ -1,0 +1,111 @@
+diff --git a/models/workspace/bench.sh b/models/workspace/bench.sh
+index d687abf4..3805a8c1 100755
+--- a/models/workspace/bench.sh
++++ b/models/workspace/bench.sh
+@@ -31,9 +31,12 @@ v prefix_c3c4    inv_runningHasWorktree     2500 120 step     VIOLATED
+ v code_now       inv_runningHasWorktree     2500 120 step     holds
+ v code_now       w_pendingRerun             3000 150 step     VIOLATED    # witness reached: a pending worktree is set up again
+ v code_now       w_removeRefusedRunning     3000 150 step     VIOLATED    # witness reached: remove refused a running stage
+-# C2 (a start lock held by remove or close is reported "running", CLI-009/S22, PROP-210); an advance holder still reports running (C9), so inv_runningReportTrue stays known
++# C2 (a start lock held by remove or close is reported "running", CLI-009/S22, PROP-210); an advance holder still reports running (C9), C9 followed in PROP-212
+ v prefix_prop210 inv_busyNotRunning         2500 120 step     VIOLATED
+ v blind          inv_busyNotRunning         2500 120 step     VIOLATED
+ v code_now       inv_busyNotRunning         2500 120 step     holds
+ v code_now       w_raceReportsBusy          3000 150 step     VIOLATED    # witness reached: a request met a remove or a close and answered busy
+-v code_now       inv_runningReportTrue      2500 120 step     VIOLATED    # C9: the advance holder
++# C9 (an advance that has recorded its stage and holds the start lock is reported "running", CLI-009/S22, PROP-212)
++v prefix_prop212 inv_runningReportTrue      2500 120 step     VIOLATED
++v code_now       inv_runningReportTrue      2500 120 step     holds
++v code_now       w_raceReportsBusyAdvance   3000 150 step     VIOLATED    # witness reached: a request met an advance that had recorded its stage and answered busy
+diff --git a/models/workspace/check.sh b/models/workspace/check.sh
+index 1bbea444..1f69771c 100755
+--- a/models/workspace/check.sh
++++ b/models/workspace/check.sh
+@@ -24,7 +24,7 @@ for w in w_raceReportsRunning w_raceRereadRunning w_raceBothArrive w_olderYounge
+   wit $w 3000 200 stepSafe
+ done
+ for w in w_crashHoldingStart w_crashHoldingRepo w_crashHoldingMerge w_crashHoldingWt w_takeoverStart w_takeoverRepo w_takeoverMerge w_takeoverWt \
+-         w_closeBusy w_restart w_raceReportsBusy; do
++         w_closeBusy w_restart w_raceReportsBusy w_raceReportsBusyAdvance; do
+   wit $w 3000 150 step
+ done
+ # w_mergeLandedAfterReopen is reached by the scripted run mergeReopenedThenLandedTest in scenarios.qnt (random runs rarely get there).
+diff --git a/models/workspace/concurrency.qnt b/models/workspace/concurrency.qnt
+index 84e1f048..543413a9 100644
+--- a/models/workspace/concurrency.qnt
++++ b/models/workspace/concurrency.qnt
+@@ -18,6 +18,7 @@ module concurrency {
+   const SETUP_PENDING: bool    // C3 fix, WSP-001/R7: an add writes spec/setup/<ID>.pending before git makes the worktree and clears it with the outcome
+   const REMOVE_GUARD: bool     // C4 fix, WSP-002/R4: remove refuses (under the start lock) while the ticket's stage runs
+   const BUSY_REPORT: bool      // C2 fix, PROP-210, CLI-009/S22: a start lock held by remove or close is reported "busy", not "running"
++  const BUSY_ADVANCE: bool     // C9 fix, PROP-212, CLI-009/S22: a start lock held by an advance, once it has recorded the stage (the ticket is no longer in progress), is "busy" too
+   // ---------------- bounds and the abstract pipeline ----------------
+   pure val TICKETS = Set(1, 2, 3)
+   pure val PROCS = Set(1, 2, 3)
+@@ -142,7 +143,9 @@ module concurrency {
+     val h = s.pr.get(s.lkStart.get(t).p)
+     val starting = h.kind == "nx" or h.kind == "rst"           // the holder is a start: "concurrently starting" (CLI-009/R1)
+     val removing = h.kind == "rm" or h.kind == "cls"           // the holder is a remove or a close (WSP-002/R2, TKT-012/R13)
++    val recording = h.kind == "adv" and s.tk.get(t).status != "in_progress"   // the holder is an advance that has written the stage (CLI-009/S22, PROP-212)
+     if (BUSY_REPORT and removing) note(s, if (s.tk.get(t).status == "done") "rep:done" else "rep:busy", t)   // CLI-009/S22: busy (a done ticket keeps its done answer); no wait, no state change
++    else if (BUSY_ADVANCE and recording) note(s, if (s.tk.get(t).status == "done") "rep:done" else "rep:busyAdvance", t)   // CLI-009/S22: the same for an advance that has recorded its stage
+     else {
+       val s0 = if (removing) bad(s, "runningForRemoveClose") else s
+       val s1 = if (not(starting or running(s, t))) bad(s0, "runningNotTruthful") else s0
+@@ -687,6 +690,7 @@ module concurrency {
+   val w_restart = not(saw(st, "rep:restart"))
+   val w_pendingRerun = not(saw(st, "setup:rerun-pending"))                                       // reached only with SETUP_PENDING
+   val w_raceReportsBusy = not(saw(st, "rep:busy"))                                             // reached only with BUSY_REPORT: a request met a remove or a close
++  val w_raceReportsBusyAdvance = not(saw(st, "rep:busyAdvance"))                                // reached only with BUSY_ADVANCE: a request met an advance that had recorded its stage
+   val w_removeRefusedRunning = not(saw(st, "rm:refused-running"))                              // reached only with REMOVE_GUARD
+   // The BUG-005 shape: an older ticket open with a file-changing next stage, a younger overlapping ticket done and waiting to merge.
+   val w_youngerDoneOlderOpen = not(TICKETS.exists(a => TICKETS.exists(b => conflicts(st, a, b) and st.tk.get(a).ord > 0 and st.tk.get(a).ord < st.tk.get(b).ord
+@@ -704,22 +708,24 @@ module concurrency {
+ }
+ 
+ // The blind model: the rules read as written (a done ticket is "in flight", no merge exemption, no hook wait, no switch back).
+-module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
++module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+ // The code as it is on this branch: a done ticket does not hold a start (plan.ts inFlight, waitFor); an add writes the pending-setup
+ // marker before git makes the worktree (WSP-001/R7, C3 fixed); remove refuses a running stage (WSP-002/R4, C4 fixed); a start lock held by
+-// a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed).
+-module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true).* }
++// a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed).
++module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* }
++// The code before PROP-212 (what `code_now` was after PROP-210): an advance that has recorded its stage and still holds the start lock is reported "running" (C9).
++module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false).* }
+ // The code before the C3 and C4 fixes (what `code_now` was, apart from PROP-210): the pre-fix variant of the benchmark.
+-module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
++module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+ // The code before PROP-210 (what `code_now` was after the C3 and C4 fixes): a remove or a close holding the start lock is reported "running".
+-module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = false).* }
++module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+ // BUG-005 before its fix: older ticket held by the done younger one's merge; the younger refused behind the older. (Same cycle as `blind`.)
+-module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
++module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+ // BUG-005 as 0d35bc81 and f6de1033 fixed it: the younger may merge ahead of an idle older ticket it holds.
+-module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
++module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+ // PROP-136 round 15 finding 2: a request that waits for the start lock and then answers "running" without reloading.
+-module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
+-module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
++module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
++module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+ // BUG-009 before 9c3ab4b5: the refused start switches the tree back whatever branch it is on now.
+-module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
+-module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* }
++module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
++module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+diff --git a/models/workspace/scenarios.qnt b/models/workspace/scenarios.qnt
+index 6082a3c1..3c675f76 100644
+--- a/models/workspace/scenarios.qnt
++++ b/models/workspace/scenarios.qnt
+@@ -1,7 +1,7 @@
+ // Scripted scenarios for concurrency.qnt: each `run` replays one counterexample or witness step by step.
+ // `npx quint test models/workspace/scenarios.qnt` runs them all.
+ module scenarios {
+-  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false).* from "./concurrency"
++  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* from "./concurrency"
+ 
+   action setConf(c: Set[Set[int]]): bool = st' = { ...st, conf: c }
+   action sp(p: int, kind: str, t: int, mode: str): bool = all { idle(st, p), st' = spawn(st, p, kind, t, mode) }

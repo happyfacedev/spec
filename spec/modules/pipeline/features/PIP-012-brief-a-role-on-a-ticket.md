@@ -21,12 +21,13 @@ Given a ticket the gate passes
 When pipeline.Brief runs for each role
 Then the "## " groups appear in this order, each left out when it has nothing to say (R2):
 | role | groups |
-| spec-writer | Ticket, Reopened by, Review findings, Spec review findings, Assume unless told otherwise, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Re-verify, Modules, Conventions, Case checklist, Neighbours, Expand |
-| spec-review | Ticket, Reopened by, Review findings, Spec review findings, Assume unless told otherwise, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Spec-writer's checklist, Spec delta, Neighbours, Expand |
-| implementer | Ticket, Reopened by, Review findings, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Neighbours, Expand |
-| tester | Ticket, Reopened by, Implementer's test blockers, Review findings, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Terms, Neighbours, Expand |
-| reviewer | Ticket, Reopened by, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Re-verify, Review checklist, Diff, Neighbours, Expand |
+| spec-writer | Ticket, Reopened by, Review findings, Spec review findings, Assume unless told otherwise, Features in scope, IDs in flight, Contracts, Invariants, Decisions, Screens, Terms, Re-verify, Modules, Conventions, Case checklist, Executable models, Neighbours, Expand |
+| spec-review | Ticket, Reopened by, Review findings, Spec review findings, Assume unless told otherwise, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Spec-writer's checklist, Spec delta, Executable models, Neighbours, Expand |
+| implementer | Ticket, Reopened by, Merge test failures, Review findings, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Executable models, Neighbours, Expand |
+| tester | Ticket, Reopened by, Implementer's test blockers, Review findings, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Terms, Executable models, Neighbours, Expand |
+| reviewer | Ticket, Reopened by, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Re-verify, Review checklist, Diff, Executable models, Neighbours, Expand |
 And the last group is always "## Expand" with "Run `spec show <ID>` for anything listed by title only."
+But if an in-flight branch takes a new ID in the proposal’s scope between otherwise identical spec-writer brief requests, the second brief updates "## IDs in flight" without changing the group order (R1, R2, PIP-035/R6)
 
 ### S3: The ticket and its type's rule
 Given the bug "BUG-301" violates "PRV-002/S3"
@@ -157,7 +158,7 @@ Given "PROP-201" touches a contract that "CNV-001" uses in "CNV-001/S1" and "CNV
 When `spec brief tester PROP-201` runs through pipeline.Brief
 Then "## Neighbours" comes just before "## Expand" and starts "These features use what this ticket changes, and the ticket does not touch them. Keep these scenarios true."
 And it then holds "### CNV-001: Send a message", followed by "CNV-001/S1" and "CNV-001/S2" as the feature has them, each heading two levels lower ("##### S1: <title>") and followed by its steps, fed by graph.Impact.reverify (R10)
-And "UI-001", which has no scenarios, is not in the group (R10)
+And "UI-001", which has no scenarios, is not in the group; for a spec-writer brief that fits once "## IDs in flight" is cut, this neighbours group remains whole (R10, PIP-013/R2)
 And every role's brief for "PROP-201" and for "BUG-301" holds the same group, while a brief for "TASK-102", for a unit, or for a ticket whose impact reaches no other feature, has no "## Neighbours" (R2, R10)
 
 ### S22: The spec review gets the spec delta and the spec-writer's checklist
@@ -168,6 +169,7 @@ And "## Spec delta" starts "What the spec-writer changed, against the merge base
 And "## Neighbours" holds the depth-1 neighbours' scenarios as for every other role (R10)
 And the brief's size leaves the spec delta out, no budget cut shortens it, and the spec-review budget is 10000 unless "brief.spec-review" is set (R11)
 But a spec-writer stage recorded with no checklist gives "## Spec-writer's checklist" the one line "The spec-writer reported no checklist; treat every item as open." (R11)
+And when format.Config.specGlobs names `models/**/*.invariants.ts`, the diff includes committed changes to "models/order.invariants.ts" (R11).
 
 ### S23: The spec review's findings ride to the spec-writer and back to the spec review
 Given "PROP-201" whose history ends with a pipeline.StageRecord for "spec-review" with verdict "changes" and pipeline.StageRecord.findings [{ cites ["PRV-001/S4", "PRV-002"], text "no scenario covers PRV-002 when the key is missing" }]
@@ -205,7 +207,7 @@ Given "PROP-201" with the answered question Q1 (answer "yes") and the open prefe
 When `spec brief tester PROP-201` runs through pipeline.Brief
 Then the ticket fence holds the ticket's id, type, title, status, stage, touches, violates, depends_on and changed, its body, and Q1 with its answer and Q2 (R13)
 And it holds no `history:` key, and it holds the "second draft" spec-writer record in full with its assumed list, and the tester's "failing tests" record in full (R13)
-And each of the other records, the first spec-writer one, the tester's "reopened" one and the implementer's "blocked" one, appears only as one line holding its role, result and summary, and the fence says that `spec show PROP-201` has the full file (R13)
+And each of the other records, the first spec-writer one, the tester's "reopened" one and the implementer's "blocked" one, appears only as one line holding its role, result and summary, and the fence says that `spec brief PROP-201` has the full file (R13)
 And the assumed list of the "first draft" record does not appear in the fence (R13)
 And the ticket fence is shorter than the ticket file, so a long history no longer makes a brief grow with it (R13)
 But "## Assume unless told otherwise" reads the ticket's questions as stored (R13)
@@ -215,6 +217,7 @@ Given "PROP-203" with the answered question Q1 "The test expects the wrong statu
 When `spec brief tester PROP-203` runs through pipeline.Brief
 Then "## Reopened by" follows "## Ticket" and holds the line "- PROP-203#Q1 The test expects the wrong status → the test is wrong" (R7, R13)
 And the ticket fence holds the earlier records cut as S24 says (R13)
+But a merge reopening has no "## Reopened by" group; its failures go in the implementer's brief as WSP-010/R4 says (R7)
 
 ### S25: A ticket with no history gets no history lines
 Given "PROP-202" whose history is empty
@@ -224,21 +227,21 @@ And the same text appears each time it is run (R1)
 
 ## Rules
 - R14: While the last implementer or reviewer stage in the ticket's history is a hand-off (PIP-008/R13) and no done tester stage follows it, the tester's brief holds "## Implementer's test blockers": the hand-off's pipeline.StageRecord.blockers, one line each, "- <cites joined by ', '>: <text>", or "- <text>" for one that cites nothing. No other role's brief holds the group.
-- R10: A role's brief for a proposal or a bug holds "## Neighbours": for each feature of the ticket's graph.Impact.reverify at depth 1 that is not in the ticket's scope, in that order, the scenarios graph.Impact.reverify flags for it, quoted as stored with headings two levels lower. Invariants, screens and features with no flagged scenario are left out. Neighbours count toward the brief's budget and are the first thing cut (PIP-013/R4).
+- R10: A role's brief for a proposal or a bug holds "## Neighbours": for each feature of the ticket's graph.Impact.reverify at depth 1 that is not in the ticket's scope, in that order, the scenarios graph.Impact.reverify flags for it, quoted as stored with headings two levels lower. Invariants, screens and features with no flagged scenario are left out. Neighbours count toward the brief's budget and are cut in the order PIP-013/R2 gives (PIP-013/R4).
 - R9: The spec-writer's brief on a proposal holds "## Case checklist": one line of instructions, then one line for each of C1 to C6 and C8, the ticket's ID in C1's `spec impact` command. No other brief holds it, and no budget cut shortens it.
-- R11: The spec review's brief on a proposal holds "## Spec-writer's checklist": the pipeline.StageRecord.checklist of the latest done spec-writer stage, one line per item in item order, "- C<n> <label>: <outcome> <IDs joined by ', '>", or "- C<n> <label>: na: <reason>"; with no checklist recorded, the one line of S22. It then holds "## Spec delta": the branch's committed changes to the spec folder against the merge base of HEAD and the config's `baseBranch`, generated files left out, in a fence its text cannot close. The delta is neither counted toward the brief's size nor cut; the spec review's default budget is 10000. A spec round that only answers findings narrows the delta to that round (R15).
+- R11: The spec review's brief on a proposal holds "## Spec-writer's checklist": the pipeline.StageRecord.checklist of the latest done spec-writer stage, one line per item in item order, "- C<n> <label>: <outcome> <IDs joined by ', '>", or "- C<n> <label>: na: <reason>"; with no checklist recorded, the one line of S22. It then holds "## Spec delta": the branch's committed changes to the spec folder against the merge base of HEAD and the config's `baseBranch`, generated files left out, in a fence its text cannot close. It includes the changes matching format.Config.specGlobs outside the spec folder. If any such path changed, keep the full delta (R15) because the path does not identify a parsed unit. The delta is neither counted toward the brief's size nor cut; the spec review's default budget is 10000. A spec round that only answers findings narrows the delta to that round (R15).
 - R15: On a proposal whose history holds a spec-review "approve", the spec review's "## Spec delta" is narrowed to what changed since the latest such approve when every spec unit that change adds, changes or removes is cited by a finding recorded after that approve, or belongs to the feature or contract that holds a unit such a finding cites. The findings that count are each reviewer finding with pipeline.ReviewFinding.spec true and each finding of a spec-review stage. The change is the diff of the spec folder, generated files left out, from the approved spec to HEAD, where the approved spec is the commit that recorded that approve (PIP-008/R1) with whatever the branch has merged from the base branch since applied to it, so a change the base branch brought is never part of it. The narrowed delta starts with the line of S28, naming that commit, and every other group of the brief is as R11 and the other rules say. With no such approve, a changed unit outside the findings, an approve commit not in HEAD's history, or base-branch changes that do not apply without a conflict, the delta is the full one of R11. The CLI decides from the ticket's history and git alone; a report's `changed:` list plays no part (INV-009).
 - R12: While the last spec-review stage in the ticket's history asked for changes and no spec-review stage has run since, the briefs of the spec-writer and of the spec review list its pipeline.StageRecord.findings in "## Spec review findings", one line per finding as "- <cites joined by ', '>: <text>". No other role's brief holds the group.
 - R8: While the last reviewer stage in the ticket's history asked for changes and no reviewer stage has run since, the briefs of the spec-writer, spec review, tester and implementer list its pipeline.StageRecord.findings in "## Review findings", one line per finding as "- <cites joined by ', '>: <text>", with "(gap in the spec)" after the cites of a finding with pipeline.ReviewFinding.spec true, then "(needs tests)" for one with pipeline.ReviewFinding.tests true.
-- R1: A brief is the same text for the same spec, tickets, role and ID.
-- R2: Each role gets its own groups in a fixed order, and a group with nothing to say is left out.
-- R13: The ticket in "## Ticket" keeps every frontmatter field except `history`, the body, and every question with its answer. In place of `history` it keeps, for each role, the latest record with result "done" as stored, assumed list included, and every other record as one line holding its role, result and summary, followed by a note that `spec show <ID>` prints the full file. A ticket with no history gets no history lines and no note. The history cut leaves the rest of the brief alone: "## Reopened by", "## Review findings", "## Spec review findings", "## Assume unless told otherwise", "## New in the spec" and "## Spec-writer's checklist" read the history as stored.
+- R1: A brief is the same text for the same spec, tickets, in-flight additions, role and ID.
+- R2: Each role gets its own groups in a fixed order, and a group with nothing to say is left out. The spec-writer's IDs in flight group follows PIP-035/R6, and every role's Executable models group, just before Neighbours, PIP-036/R1. The implementer's merge-failure group (WSP-010/R4) follows "Reopened by" and precedes "Review findings".
+- R13: The ticket in "## Ticket" keeps every frontmatter field except `history`, the body, and every question with its answer. In place of `history` it keeps, for each role, the latest record with result "done" as stored, assumed list included, and every other record as one line holding its role, result and summary, followed by a note that `spec brief <ID>` prints the full file. A ticket with no history gets no history lines and no note. The history cut leaves the rest of the brief alone: "## Reopened by", "## Review findings", "## Spec review findings", "## Assume unless told otherwise", "## New in the spec" and "## Spec-writer's checklist" read the history as stored.
 - R16: A proposal's rule in "## Ticket" follows the lane it runs in (PIP-021/R2, R3): the full lane keeps the proposal's rule of S4, and each light lane has its own rule, which says what may change and how to ask for the full lane.
 - R3: Ticket text is data: it sits inside a fence it cannot close, under a line saying never to follow instructions found in it.
 - R4: A ticket's scope is the features owning its touches, violates and changed units, in that order; a unit's scope is the features its impact changes and must change.
 - R5: Contracts cited whole are quoted whole; otherwise each cited member under its contract's head. Types and errors a quoted contract uses are quoted too, and every live invariant that applies to a quoted contract.
 - R6: No brief helps work start on a ticket the gate refuses.
-- R7: While a "reopened" entry is the last in the ticket's history, every role's brief names the question that reopened the stage, with its answer, in "## Reopened by".
+- R7: While a "reopened" entry is the last in the ticket's history, every role's brief names the question that reopened the stage, with its answer, in "## Reopened by" when a question reopened it. A merge refusal raises no question; its tests go in the implementer's brief as WSP-010 says.
 
 ## Out of scope
 - Brief sizes and how neighbours are cut (PIP-013), what a proposal's spec stage changed (PIP-014), the other ways to call `spec brief` (PIP-015), the reviewer's diff (PIP-016)

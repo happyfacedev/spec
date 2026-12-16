@@ -17,8 +17,9 @@ Then format.Unit.kind is "feature" (R1)
 
 ### S2: Scenarios and rules are numbered inside their feature
 Given the feature "ALP-001" has the scenario heading "### S1: Widget made" and the rule line "- R1: Every widget has a size"
-When `spec show "ALP-001/S1" --format json` and `spec show "ALP-001/R1" --format json` run
-Then format.Unit.kind is "scenario" for the first and "rule" for the second (R1)
+And active feature "ALP-001" has "retired: [S2, R2]" and "moved: {S2: BET-001/S1, R2: BET-001/R1}"
+When `spec show "ALP-001/S1" --format json`, `spec show "ALP-001/R1" --format json`, `spec show "ALP-001/S2" --format json` and `spec show "ALP-001/R2" --format json` run
+Then format.Unit.kind is "scenario" for the first and third and "rule" for the second and fourth, and the old IDs "ALP-001/S2" and "ALP-001/R2" have status "removed" (R1)
 
 ### S3: Contracts and members
 Given "modules/alpha/contracts.md" defines "alpha.Widget" with the member "alpha.Widget.size"

@@ -8,6 +8,31 @@ The kinds of unit a spec holds, as `spec show --format json` prints them under `
 Kind: type · Status: active
 A unit's life: current, still served but not for new use, or a tombstone that keeps its ID from reuse. Type: "active" | "deprecated" | "removed"
 
+### format.Split
+Kind: operation · Status: active
+`spec split <feature> <scenario or rule IDs...> --into <new feature title>`: moves the named live scenarios and rules, in source-file order, to a new feature in the same module with the next free feature ID. The source feature retires their old numbers and records their new full IDs in `moved:`. Every live cite of a moved ID in spec/ is rewritten to the form that names the new ID: a full ID becomes the new full ID; a short cite inside a moved unit to a rule that moved with it becomes the new short number; a short cite to a rule that stayed behind becomes the full old-feature ID; a short cite from a unit that stayed behind to a rule that moved becomes the full new ID. It prints one `<old ID> -> <new ID>` line per moved unit in source-file order and changes no test or ticket file. The new feature file is `modules/<module>/features/<ID>-<slug>.md`, with slug formed by lowercasing the title, collapsing non-alphanumeric runs to single hyphens and trimming edge hyphens. It writes the new feature file first and the source feature last; if a write fails, it tries to remove or restore what it already wrote before failing as an internal error (CLI-005). The new feature number follows PIP-007/R11. Split itself has no ticket-stage gate; PIP-005 refuses spec edits by roles other than spec-writer.
+Output: format.SplitResult | format.SplitRefused | cli.UsageError | cli.InternalError
+
+#### format.Split.feature
+The feature being split. Type: string
+
+#### format.Split.units
+A non-empty list of distinct live scenario and rule IDs in the named feature. The list selects the units; source-file order determines their new numbers and output order. Type: string[]
+
+#### format.Split.title
+A non-empty, single-line title. It is always written as a double-quoted YAML string, escaping each backslash and double quote so its value reads back exactly. Type: string
+
+### format.SplitRefused
+Kind: error · Status: active
+An unknown feature, unknown unit ID, duplicate ID, ID that is not a live scenario or rule of the named feature, already-retired or already-moved ID, empty title, title with a line break, or a title with no letter or digit. The command validates all arguments before writing. It exits 1, prints `spec split: <reason>; nothing written` as the first stderr line, and changes no file.
+
+### format.SplitResult
+Kind: type · Status: active
+The old-to-new ID map printed by `spec split`.
+
+#### format.SplitResult.moved
+The old ID and its replacement, in source-file order. Type: map<string, string>
+
 ### format.Unit
 Kind: entity · Status: active
 One unit of the spec, as a file or a heading in a file defines it.
@@ -32,7 +57,7 @@ Kind: entity · Status: active
 `spec/config.json`: one JSON object. Unknown keys are refused.
 
 #### format.Config.formatVersion
-The spec format the files are written in. This CLI reads format 2. Type: int?
+The spec format the files are written in. This CLI writes format 3 and reads format 2 ticket definitions. Type: int?
 
 #### format.Config.name
 The project's name: lowercase letters, digits, hyphens and underscores, starting with a letter. The harness skill is `<name>-spec`. Type: string?
@@ -47,13 +72,16 @@ Where tickets live. Default: the `files` store in `tickets`. Type: format.Ticket
 The branch finished tickets merge into. Default: "main". Type: string?
 
 #### format.Config.checkCommands
-Shell commands, for example `["npm run lint", "npm run typecheck"]`, that `check-report` runs over the project when a tester or implementer stage reports done. Default: none. Type: string[]?
+Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). `spec merge` runs the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand)[]?
+
+#### format.Config.checkCache
+Stage cache tree policy. Use "strict" if check or test commands read the ticket directory. See PIP-008/R12 and PIP-037/R2. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
 
 #### format.Config.worktrees
 The folder ticket worktrees go in, relative to the project root. Type: string?
 
 #### format.Config.worktreeSetup
-A shell command run in each new worktree. Type: string?
+A shell command run in each new ticket worktree and each temporary merge worktree (WSP-011). Type: string?
 
 #### format.Config.afterMerge
 A shell command `spec merge` runs in the project root, on the base branch, after each successful merge, for example one that rebuilds and copies the bundled CLI. Default: none, and merge runs nothing after it. Type: string?
@@ -71,6 +99,9 @@ The most tickets `spec next --start` prepares at once when called without an ID:
 #### format.Config.maxTestRuns
 The most runs of the test command that spec lets run at once across the main checkout and every worktree of the repository: a whole number of 1 or more. A run beyond it waits for its turn. Any other value makes the config not match the schema. Default: 1. Type: int?
 
+#### format.Config.flakyRerun
+Whether test gates can clear a failure on one rerun (PIP-032, WSP-010). False skips stage reruns and keeps merge's diagnostic-only rerun. A present value other than a boolean makes the config not match the schema. Default: true. Type: bool?
+
 #### format.Config.models
 Status: deprecated · Superseded by: format.Config.delegation
 The legacy size-based model selector is accepted for old configs, ignored since X139, and lint warns with L028. Type: format.ModelsConfig?
@@ -79,10 +110,22 @@ The legacy size-based model selector is accepted for old configs, ignored since 
 Models selected by harness and stage role for `spec next`. Harness names are free-form; stage-role keys are `format.StageRole`. A text is one model, with no effort. A list of format.ModelChoice, best first, is accepted only under "claude-code". Default: none. Type: map<string, map<format.StageRole, string | format.ModelChoice[]>>?
 
 #### format.Config.testCommand
-The project's test command; the only key every config must have. Type: string
+The project's full test command; the only key every config must have. Type: string
+
+#### format.Config.testTimeout
+The test command's base time limit in seconds for stage runs, `spec test` and `spec gaps`: a whole number from 60 through 7200. Default: 600. Type: int?
+
+#### format.Config.mergeTestTimeout
+The base time limit in seconds for each test run of the merge gate: a whole number from 60 through 7200. Read from the attempt's base revision; when absent, use that revision's effective format.Config.testTimeout before environment settings. Type: int?
+
+#### format.Config.stageTestCommand
+An optional shell command for ticket stage checks. The project supplies a runner that runs every test the changed paths could affect and writes the same kind of test report as format.Config.testCommand. With the key omitted the stage checks use format.Config.testCommand alone. Type: string?
 
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
+
+#### format.Config.specGlobs
+Project-relative globs of additional files owned by the spec-writer and included in spec review. Default: empty. Type: string[]?
 
 #### format.Config.testGlobs
 The files the tester may change. Default: none. Type: string[]?
@@ -95,7 +138,7 @@ Status: deprecated · Superseded by: format.Config.generated
 An old config key accepted for compatibility: its globs are read as format.GeneratedConfig.globs without a command, and lint warns with L036. Default: none. Type: string[]?
 
 #### format.Config.budgets
-Positive whole numbers that override built-in limits: `brief.<role>` (a stage role's brief, in tokens: spec-writer 10000, spec-review 10000, implementer 6000, tester 4000, reviewer 8000) and `size.<kind>` (lines: skill 20, feature 250, contracts 600, invariant 15, adr 120, glossary 4). Default: none. Type: map<string, int>?
+Positive whole numbers that override built-in limits: `brief.<role>` (a stage role's brief, in tokens: spec-writer 10000, spec-review 10000, implementer 6000, tester 4000, reviewer 8000), `brief.reviewer.diff` (the reviewer's separate inline patch budget, 22500 tokens; PIP-013/R7), and `size.<kind>` (lines: skill 20, feature 250, contracts 600, invariant 15, adr 120, glossary 4). Default: none. Type: map<string, int>?
 
 #### format.Config.enforce
 The edit, commit and history enforcement switches, plus an optional agent-bypass policy. Omitted switches default to true. Type: format.EnforceConfig?
@@ -220,7 +263,7 @@ A feature file, `modules/<module>/features/<ID>-<slug>.md`: YAML frontmatter, th
 `<PREFIX>-<NNN>`: two to four capital letters and three or four digits. The file name starts with it. Type: string
 
 #### format.Feature.title
-At most 80 characters. Type: string
+The feature's title. Type: string
 
 #### format.Feature.module
 The module folder the file is in. Type: string
@@ -262,7 +305,10 @@ The decisions behind it. Type: string[]?
 The screens its steps show. Type: string[]?
 
 #### format.Feature.retired
-Scenario and rule numbers (`S3`, `R2`) it removed, never used again. Type: string[]?
+Scenario and rule numbers (`S3`, `R2`) removed from this feature and never used again, including moved units. Type: string[]?
+
+#### format.Feature.moved
+Maps each moved local scenario or rule number, such as `S2` or `R1`, to its new full ID. Every key is also in format.Feature.retired; a mapped retired ID is a removed tombstone. L038 reports a key not in retired or a value that does not name an existing unit of the same kind. Type: map<string, string>?
 
 #### format.Feature.questions
 Open points on the feature. Type: tickets.Question[]?
@@ -281,7 +327,7 @@ The text after `S<n>:`. Type: string
 Its steps, in order. Type: format.Step[]
 
 #### format.Scenario.cites
-Contract, member, screen, invariant and rule IDs its steps and their data name, in order of first appearance. Type: string[]
+Contract, member, screen, invariant and rule IDs its steps and their attached data name outside literal data, in order of first appearance. Type: string[]
 
 ### format.Step
 Kind: type · Status: active
@@ -304,7 +350,7 @@ A `- R<n>: <text>` line under `## Rules`.
 `<feature>/R<n>`. Type: string
 
 #### format.Rule.text
-The text after `R<n>:`. Every ID in it is a cite. Type: string
+The text after `R<n>:`. IDs outside literal data are cites. Type: string
 
 ### format.Contract
 Kind: entity · Status: active
@@ -404,6 +450,9 @@ Type: (string | null)?
 #### format.Decision.questions
 Type: tickets.Question[]?
 
+#### format.Decision.explains
+The optional `Explains:` line in `## Context` lists comma-separated unit IDs; a period may end the list (FMT-010/R5). Type: string[]?
+
 ### format.Screen
 Kind: entity · Status: active
 A screen file, `ui/UI-<NNN>-<slug>.md`: frontmatter, then `## Layout`, `## States` and an optional `## Copy`.
@@ -466,3 +515,13 @@ The heading text. Type: string
 
 #### format.Term.aliases
 Other words for it, comma-separated. Type: string[]
+
+### format.StageCheckCommand
+Kind: type · Status: active
+A configured shell check for every done stage.
+
+#### format.StageCheckCommand.command
+The shell command to run from the project root. Type: string
+
+#### format.StageCheckCommand.stages
+The roles that run the command. Type: "all"

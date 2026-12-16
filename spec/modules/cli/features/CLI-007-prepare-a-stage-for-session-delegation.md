@@ -21,17 +21,18 @@ And TASK-101's implementer stage is running before the command returns (R1)
 ### S2: An open question waits for a person
 Given "TASK-101" has an unanswered blocker question "Q2"
 When the main session runs `spec next TASK-101 --format json`
-Then cli.Next.action is "waiting", cli.Next.questions includes "Q2", and no stage starts (R2)
+Then cli.Next.action is "waiting", cli.Next.reason names kind "question" and the fully qualified question ID "TASK-101#Q2", cli.Next.questions includes "Q2", and no stage starts (R2)
 
 ### S3: No ticket lists all tickets safe to start now
-Given the plan says "TASK-101" and "TASK-103" can start now, and "TASK-102" must wait
-When the main session runs `spec next --format json`
-Then it returns one cli.Next per ticket that can start now, and none of their stages starts (R3)
-And when it runs `spec next --start --format json`, it starts those tickets in their own worktrees and returns their full tasks (R3)
+Given tickets.PlanResult.now contains "TASK-101" and "TASK-103", whose next stages use different configured models, and the plan excludes other tickets because of an open question, a dependency, or an overlap
+When the main session runs "spec next --format json" or "spec next --summary --format json"
+Then it lists only "TASK-101" and "TASK-103", exits 0, and starts nothing; there are no entries for the omitted tickets (R3)
+And "spec next --start --format json" starts only those two tickets in their own worktrees, returns their full cli.Next entries, and exits 0 (R3)
+But marking every supported model of "TASK-101" unavailable leaves both tickets in the listing, gives only "TASK-101" a reason of kind "models-unavailable", and exits 1 (R3, R18)
 
 ### S9: The configured wave cap limits a listing and its starts
 Given the plan has three safe tickets, TASK-101, TASK-103 and TASK-104, and TASK-102 waits for TASK-101
-And format.Config.maxParallel is 2
+And the wave cap format.Config.maxParallel is set to 2
 When the main session runs `spec next --format json`
 Then it lists TASK-101 and TASK-103, not TASK-104 or TASK-102 (R3)
 And when it runs `spec next --start --format json`, only those two safe tickets start, each with a refreshed workspace
@@ -39,12 +40,12 @@ And when it runs `spec next --start --format json`, only those two safe tickets 
 ### S4: A running stage needs an explicit restart
 Given "TASK-101" has its "implementer" stage running
 When the main session runs `spec next TASK-101` without `--restart`
-Then it refuses to delegate again and says that its implementer stage is already running (R4)
+Then it answers "waiting" with kind "running", says that its implementer stage is already running, and does not start or delegate anything again (R4, CLI-009/R2)
 
 ### S5: Finished and merged tickets are terminal
-Given "TASK-101" has completed all stages but its branch is not merged
+Given "TASK-101" has completed all stages, its branch is not merged, and no earlier overlap holds its merge
 When the main session runs `spec next TASK-101 --format json`
-Then cli.Next.action is "merge"
+Then cli.Next.action is "merge" (R5)
 And when "TASK-101" is already merged, cli.Next.action is "done" (R5)
 
 ### S6: Detect the harness for model selection
@@ -60,6 +61,7 @@ Given TASK-101 passes the gate but its project folder is not a git repository
 When the main session runs `spec next TASK-101 --format json`
 Then it returns one JSON cli.Next with action "error" and the start reason in blockers (R7)
 And when it runs `spec next TASK-101 --report - --format json`, it also returns a JSON cli.Next with action "error"
+But in a Git project where only an overlap holds the ticket, the first command returns "waiting" with cli.Next.reason of kind "overlap", not an error (R7, CLI-009/R1)
 
 ### S8: An unset model tells the main session to choose one
 Given no model is configured for the implementer under the selected harness
@@ -69,9 +71,11 @@ Then the text header says `model: (not set — choose one for implementer)` (R8)
 ### S10: Restart a stage after its delegate stops
 Given TASK-101 has its implementer stage in progress, the session confirms no subagent is running it, and its worktree has uncommitted stage changes
 When the main session runs `spec next TASK-101 --restart`
-Then the CLI stashes and restores those changes through the blocked-stage stash mechanism, reopens the implementer stage, and returns its delegate task again (R10)
+Then the CLI stashes the stage's changes through the blocked-stage stash mechanism after the gate, review-round and model checks pass and it finds no in-progress Git operation or unmerged paths, before the remaining start checks, so the edits do not cause an uncommitted-changes wait (R10, CLI-009/R1)
+And it reopens the implementer stage, restores the changes and returns its delegate task again (R10)
 And TASK-101 remains in progress with the implementer stage
 And the same restart works when the main session runs it from inside TASK-101's worktree
+But if the worktree is in a stopped rebase, cherry-pick or revert with its conflict resolved and staged, restart returns the "sync-conflict" wait in CLI-009/S20, leaves the resolution staged, changes no stash and returns no delegate task (R10)
 
 ### S11: Restart drops a kept refused report and refusal budget
 Given TASK-101's implementer stage is in progress and no subagent is running it
@@ -95,24 +99,27 @@ Then it returns a cli.NextSummary for TASK-101 with its action, role, worktree a
 ### S14: The main session advances from the project root through the relative CLI
 Given TASK-101 is started for its implementer in a ticket worktree
 When the main session prepares the delegate entry
-Then cli.Next.advance is `.spec/bin/spec ticket advance <ID> --report-file <report path>` with the absolute report path filled in, and the main session runs it from the project root as given
+Then the command in cli.Next.advance is `.spec/bin/spec ticket advance <ID> --report-file <report path>` with the absolute report path filled in, and the main session runs it from the project root as given
 And the CLI records the report into TASK-101's ticket worktree (R14)
 And the task's CLI is `.spec/bin/spec --root <absolute spec root inside TASK-101's worktree>`, run from the project root without cd (R14, PIP-017/R2)
 
-### S15: Restart gates against the base spec, not the spec-writer's partial work
+### S15: Restart ignores the spec-writer's uncommitted work
 Given PROP-201 has an in-progress spec-writer stage in a ticket worktree
-And that worktree contains a valid new feature the ticket does not touch, while the base spec does not contain it
+And the worktree has an uncommitted feature that writes a contract the ticket touches, but neither branch's committed spec contains that feature
 And the session confirms no subagent is still running
 When the main session runs `spec next PROP-201 --restart` from the project root
-Then cli.Next.action is "delegate" and the spec-writer restarts with its task, because its uncommitted feature is not a scope gap against the base spec (R15)
+Then cli.Next.action is "delegate" and the spec-writer restarts with its task, because the uncommitted feature does not create a scope gap (R15)
+And the brief in cli.Next.task is built from the ticket branch's committed spec and does not include the uncommitted feature (R10)
+And a later "spec next PROP-201" without "--restart" shows the rebuilt current task while the role is running (R4, CLI-009/R2)
 
-### S16: Restart still refuses a committed scope gap
-Given PROP-201 has an in-progress spec-writer stage in a ticket worktree
-And the base spec contains a valid feature the ticket does not touch
-And the session confirms no subagent is still running
-When the main session runs `spec next PROP-201 --restart` from the project root
-Then cli.Next.action is "error" and its blocker reports that the ticket is not ready (R15)
-And the running stage is not restarted (R15)
+### S16: Restart checks scope in the committed ticket branch only
+Given "PROP-201" has an in-progress spec-writer stage in a ticket worktree and the session confirms no subagent is still running
+And a feature writes a contract the ticket touches but that feature is not in scope; the feature is active on the base branch and removed in the committed ticket branch
+And the worktree contains an uncommitted edit belonging to that stage
+When the main session runs "spec next PROP-201 --restart --format json" from the project root
+Then cli.Next.action is "delegate" and the stage restarts; the active copy on the base branch does not create a scope gap (R15, TKT-008/S14)
+But if the feature is also active on the committed ticket branch, cli.Next.action is "waiting" with cli.Next.reason of kind "question" for that scope gap, even if all supported models of the selected role are marked unavailable (R2, R15, CLI-009/R1)
+And the stage is not restarted, the worktree and its uncommitted edit are untouched, and the stash list is unchanged (R10)
 
 ### S17: Delegate entries report every missing active-harness model
 Given TASK-101 is ready for implementer and `delegation.astro` selects a model only for implementer
@@ -139,8 +146,8 @@ Given "TASK-101" and "TASK-103" are safe to start now, both for their "implement
 And "TASK-103"'s worktree has an uncommitted change outside the tickets folder, so its start is refused (PIP-002/R3)
 When the main session runs "spec next --start --harness astro --format json"
 Then "TASK-101" starts and "spec/stages/TASK-101.json" holds "model" "claude-sonnet-5-5" (R17)
-And the entry for "TASK-103" has action "waiting" with the start's reason in its blockers, its stage is not running, and "spec/stages/TASK-103.json" is as it was before the call (R3, R17)
-And "spec next TASK-103 --harness astro --format json" alone fails the same way with cli.Next.action "error" and leaves "spec/stages/TASK-103.json" as it was (R7, R17)
+And the entry for "TASK-103" has action "waiting" with the start's diagnostic in its blockers and cli.Next.reason of kind "question" naming "src/uncommitted.ts"; its stage is not running, and "spec/stages/TASK-103.json" is as it was before the call (R3, R17, CLI-009/R1)
+And "spec next TASK-103 --harness astro --format json" alone returns the same wait and leaves "spec/stages/TASK-103.json" as it was (R17, CLI-009/R1)
 
 ### S21: The first model of the list is selected with its effort
 Given "TASK-101" is ready for its "implementer" stage, whose claude-code list is opus with effort medium, then haiku with effort high, and the installed Claude Code is 2.1.292 or later
@@ -160,8 +167,10 @@ And later stages skip opus too, and once it is unmarked the next start selects o
 Given "TASK-101" is ready for its "implementer" stage, whose claude-code list is opus, then haiku, both marked unavailable
 When the main session runs "spec next TASK-101 --harness claude-code --format json"
 Then cli.Next.action is "waiting", the exit code is 1, and cli.Next.blockers names opus and haiku with "marked unavailable" and, for each, the command ".spec/bin/spec config set unavailableModels.<model> false --local" (R18)
-And "spec next" with "--start" or "--summary" lists the ticket as waiting, and no stage starts (R3, R18)
-And when its implementer stage is in progress, "--restart" gives cli.Next.action "error" with the same blockers, and the stage, its worktree, its stage start record and its kept report are as they were (R17, R18)
+And cli.Next.reason has kind "models-unavailable" and names both marked models (R18)
+And "spec next" with no ID, "--start" or "--summary" lists the ticket as waiting with the same reason object, and no stage starts (R3, R13, R18)
+And when its implementer stage is in progress and the gate and review-round checks pass, "--restart" returns the same wait and exit code, and the stage, its worktree, its stage start record and its kept report are as they were (R17, R18)
+But when the gate passes and the running ticket has exhausted its review rounds as in PIP-002/R8, "--restart" returns cli.Next.action "waiting" and cli.Next.reason.kind "question" for the review-round hold, not "models-unavailable", and nothing changes (CLI-009/R1)
 
 ### S24: Effort is given only to a Claude Code known to take it
 Given the list of S21
@@ -170,25 +179,31 @@ Then cli.Next.model is "opus", cli.Next.effort is null, and stderr says "effort 
 And with "2.1.292 (Claude Code)" or "2.2.0 (Claude Code)", cli.Next.effort is "medium" and stderr says nothing of effort (R19)
 And when the selected entry sets no effort, or the harness is Astro, "claude" is not run, and "spec next --start" for several tickets runs it once (R19)
 
+### S25: Restart a spec review whose feature is committed only on the ticket branch
+Given "PROP-201" names "PRV-009", which its spec-writer committed on "ticket/PROP-201" and which is absent from the base branch
+And the spec-review stage is in progress and the session confirms no subagent is still running
+When the main session runs "spec next PROP-201 --restart --format json" from the main checkout
+Then cli.Next.action is "delegate", cli.Next.role is "spec-review", and cli.Next.task includes the resolved feature "PRV-009"; the restart does not report it missing (R15, CLI-009/R3)
+
 ## Rules
 - R1: A ready ticket's next stage is started before its task is returned.
-- R2: A gate that is not ready returns waiting with its open question IDs or blockers and starts nothing.
-- R3: Without a ticket ID, next lists only the plan's tickets safe to start in the current wave, capped by `format.Config.maxParallel` when set; it has no side effects unless `--start` is given, which starts each listed ticket and refreshes workspace state between starts.
-- R4: Without `--restart`, an in-progress ticket is never started or delegated twice; refusal names its running role. The explicit restart exception is R10.
-- R5: A done ticket whose branch is not merged returns merge; a merged ticket returns done.
+- R2: A gate that is not ready, including the restart gate, returns waiting with its open question IDs or blockers and the applicable cli.Next.reason (CLI-009/R1), and starts nothing.
+- R3: Without a ticket ID, `next`, `--summary` and `--start` take only the selected spec root's tickets.PlanResult.now, capped by format.Config.maxParallel when set, and list only its entries with a delegable next stage. No entries are added for tickets the plan already excludes for gates, dependencies, running stages or overlaps. A selected candidate that cannot prepare or start remains a waiting entry, with its reason; the wave exits 1 if any entry is waiting and 0 otherwise. Listing has no side effects; `--start` attempts each selected start and refreshes workspace state between attempts (CLI-009/R1, CLI-009/R3).
+- R4: Without `--restart`, an in-progress ticket is never started or delegated twice; its wait names the running role and shows the entry rebuilt from live state (CLI-009/R2). The explicit restart exception is R10.
+- R5: A merged ticket returns done. For a done, unmerged ticket, return merge only if no earlier overlap holds it back; otherwise report the merge-order wait (CLI-009/R1, PIP-027/R1). If the overlap order cannot be determined from the required start evidence, return an error, not merge (PIP-027/S8).
 - R6: Harness selection is `--harness`, then non-empty `SPEC_HARNESS`, then Astro when `CLAUDE_CODE_ENTRYPOINT=astro`, `ASTRO_RUN_ID` is set or `ASTRO_HOOK=1`, then `CLAUDECODE=1` as `claude-code`, else unset.
-- R7: With `--format json`, every failure returns a JSON cli.Next error object rather than plain text.
+- R7: With `--format json`, a single-ticket command failure returns a JSON cli.Next error object rather than plain text (CLI-009/R1).
 - R8: A missing role model is shown in the text header as `(not set — choose one for <role>)`.
 - R9: A delegate result exposes the exact stage-advance command outside the task; text output places it in the header and the task does not include it.
-- R10: The main session may use `--restart` only when its stage is in progress and it confirms no subagent is still running. The CLI stashes the stage's uncommitted changes using the blocked-stage stash, restarts the same role, restores its changes into that stage's worktree, and returns the delegate task again.
+- R10: The main session may use `--restart` only when its stage is in progress and it confirms no subagent is still running. After the ordinary gate, review-round and model checks pass, the CLI checks for an in-progress Git operation before any stash (CLI-009/R1). It stashes the stage's own uncommitted changes using the blocked-stage stash before the remaining start checks only if that check does not return a wait or error. A gate refusal or a wait on an in-progress operation leaves the worktree and stash untouched. On a successful restart it restores the changes into that stage's worktree and returns the same role's delegate task, built from the ticket branch's committed spec rather than the stage's uncommitted spec work (CLI-009/R2, CLI-009/R3).
 - R11: A successful `--restart` clears the kept report and refusal count for that ticket and role before returning the task, so `ticket advance` cannot consume a stale refused message.
 - R12: `--restart` requires exactly one existing ticket with an in-progress stage, and cannot be combined with `--start`; invalid requests make no changes.
-- R13: Without a ticket ID, `--summary` returns only each safe entry's ticket, action, role, worktree and selected model; it omits the task and brief.
-- R14: A delegate task directs the role never to cd and to run the relative project CLI from the project root with `--root` set to its worktree's spec root (PIP-017/R2); `cli.Next.advance` is the relative project CLI command, with the absolute report path filled in (PIP-017/R4), for the main session to run from the project root, and the CLI routes the report into the ticket worktree.
-- R15: Restart gates against the base spec while using the running ticket's committed state. Uncommitted spec changes owned by its interrupted spec-writer stage do not create scope gaps; committed scope gaps still refuse the restart.
+- R13: Without a ticket ID, `--summary` returns only each safe entry's ticket, action, role, worktree and selected model, with a reason for a waiting entry; it omits the task and brief.
+- R14: A delegate task directs the role never to cd and to run the relative project CLI from the project root with `--root` set to its worktree's spec root (PIP-017/R2); cli.Next.advance is the relative project CLI command, with the absolute report path filled in (PIP-017/R4), for the main session to run from the project root, and the CLI routes the report into the ticket worktree.
+- R15: Restart runs the same gate as an ordinary `spec next <ID>`, using the ticket branch's committed spec for unit lookup, status and scope (CLI-009/R3), with no extra base-branch check. Uncommitted spec changes do not create scope gaps.
 - R16: A delegate entry reports `missingModels` as every stage role lacking a model under its active harness; with no active harness it reports an empty list.
 - R17: Every start `spec next` makes (a ticket ID alone, each ticket of the listing with `--start`, and `--restart`) remembers the cli.Next.model of its entry, when it is a model within PIP-025/R3, in the stage start record the start writes (PIP-025/R2), for `spec ticket advance` to record. A start with no model selected remembers none, so a restart that selects none leaves no model from before. A start that is refused or fails writes nothing, whatever the other starts of the same call do; a listing without `--start` and a waiting result start nothing and remember nothing.
-- R18: The selected model and effort are those of the first usable entry of the role's list (FMT-015/R8), a usable entry being supported and not marked unavailable. When a role has supported entries and all are marked, a start or a listing returns waiting and a restart error, with each entry, why it was skipped and how to unmark it, and nothing starts or changes. Spec never detects a refused launch: only the local mark skips a model.
+- R18: The selected model and effort are those of the first usable entry of the role's list (FMT-015/R8), a usable entry being supported and not marked unavailable. When a role has supported entries and all are marked, a start, listing or restart returns waiting of kind models-unavailable, with each entry, why it was skipped and how to unmark it, and nothing starts or changes. Spec never detects a refused launch: only the local mark skips a model.
 - R19: A selected entry's effort is given only when `claude --version`, run as the `claude` on the PATH, prints a version of 2.1.292 or later within 3 seconds; that version counts as the session's. Otherwise, the version unknown included, the model is given without effort and one line on stderr says so. It runs at most once per command, and only when a selected entry sets an effort under claude-code, and it never fails a start.
 
 ## Out of scope
