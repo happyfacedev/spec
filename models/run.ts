@@ -46,7 +46,7 @@ function isExplorer(value: unknown): value is Explorer {
     && 'run' in value && typeof value.run === 'function'
     && 'outside' in value && Array.isArray(value.outside);
 }
-/** The completeness checks of models/completeness/: the contract-to-code map and the classified exports of src/. Neither rewrites a file. */
+/** The completeness checks of models/completeness/: the contract-to-code map and the classified exports of src/ (both kept in traceability/). Neither rewrites a file. */
 async function completenessRows(): Promise<Row[]> {
   const { checkCodeMap, codeMapPath } = await import('./completeness/code-map');
   const exportsCheck = await import('./completeness/exports');
@@ -55,13 +55,12 @@ async function completenessRows(): Promise<Row[]> {
   const [map, mapMs] = timed(() => checkCodeMap());
   const [exported, exportsMs] = timed(() => {
     const report = exportsCheck.build();
-    const stale = exportsCheck.generatedStale(report);
-    return { report, stale, problems: stale ? [...report.problems, `${exportsCheck.unownedPath} is stale: run npx tsx models/completeness/exports.ts and commit it`] : report.problems };
+    return { report, problems: report.problems };
   });
   return [
     { model: 'models/completeness/code-map.ts', property: 'Contract → code map (every live contract maps to a declared symbol)', result: map.problems.length ? 'FAIL' : 'PASS',
       states: '—', depth: 0, ms: mapMs, example: summary(map.problems, `${map.live} live contracts: ${map.mapped} mapped to a declared symbol, ${map.decidedNull} decided null (${codeMapPath})`) },
-    { model: 'models/completeness/exports.ts', property: 'Exports of src/ (each one a mapped symbol, or classified)', result: exported.problems.length ? 'FAIL' : 'PASS',
+    { model: 'models/completeness/exports.ts', property: 'Exports of src/ (each one a mapped symbol, reached from one, or classified)', result: exported.problems.length ? 'FAIL' : 'PASS',
       states: '—', depth: 0, ms: exportsMs, example: summary(exported.problems, `${exported.report.total} exports: ${exported.report.named} named by a mapped symbol, ${exported.report.unowned.length} classified (${JSON.stringify(exportsCheck.counts(exported.report))})`) },
   ];
 }
@@ -107,17 +106,17 @@ async function runModels(args: ReadonlySet<string>, skipQuint = false) {
   if (!child) {
     if (gate) rows.push(...gate.rows);
     else console.log('Quint gates: SKIPPED (no modelled unit touched)');
-    // The gate checks the index and never rewrites it: a stage's "no file changed" check must not trip on the gate itself.
+    // The impact index is computed from the models and the spec when a brief or the guard needs it, so it cannot be stale; this row only
+    // reports it. `--write-impact` writes the same text to the local, untracked report `models/_generated/impact.json`.
     const impact = writeImpact(process.cwd(), args.has('--write-impact'));
-    const stale = impact.changed && !args.has('--write-impact');
-    rows.push({ model: impact.path, property: 'Model impact index (spec unit → models)', result: stale ? 'FAIL' : 'PASS', states: '—', depth: 0, ms: 0,
-      example: `${impact.features} features cited by ${impact.models} models${stale ? '; stale: run npm run models -- --write-impact and commit it' : impact.changed ? '; rewritten, commit it' : ''}` });
+    rows.push({ model: impact.path, property: 'Model impact index (spec unit → models)', result: 'PASS', states: '—', depth: 0, ms: 0,
+      example: `${impact.features} features cited by ${impact.models} models, computed from the models and the spec${impact.written ? '; local report written' : ''}` });
     const surface = checkSurface(process.cwd(), args.has('--write-surface'));
-    rows.push({ model: surfacePath, property: 'CLI surface named in the spec', result: surface.stale || surface.unknown.length ? 'FAIL' : 'PASS',
+    rows.push({ model: surfacePath, property: 'CLI surface named in the spec', result: surface.unknown.length ? 'FAIL' : 'PASS',
       states: surface.surface.length, depth: 0, ms: surface.elapsedMs,
       example: [
         `${surface.surface.length - surface.uncovered.length} named, ${surface.uncovered.length} unnamed, ${surface.unknown.length} unlisted`,
-        ...(surface.stale ? ['stale: run npm run models -- --write-surface and commit the index'] : []),
+        ...surface.nowNamed.map(({ category, scope, name }) => `now named: remove from the baseline: ${[category, scope, name].filter(Boolean).join(' ')}`),
         ...surface.unknown.map(({ category, scope, name, code }) => `${[category, scope, name].filter(Boolean).join(' ')} (${code[0]?.file ?? '?'}:${code[0]?.line ?? '?'})`),
       ].join('; ') });
   }
