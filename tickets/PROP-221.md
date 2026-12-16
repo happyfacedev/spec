@@ -2,7 +2,7 @@
 id: PROP-221
 type: proposal
 title: Test the untested scenarios of TKT-009, TKT-003, TKT-008, CLI-004
-status: open
+status: done
 stage: null
 lane: tests
 touches: [TKT-009, TKT-003, TKT-008, CLI-004]
