@@ -2,6 +2,7 @@
   "name": "spec-skill",
   "version": "0.1.0",
   "description": "Spec skill PoC: a project spec as a graph of small units, plus the spec CLI.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {

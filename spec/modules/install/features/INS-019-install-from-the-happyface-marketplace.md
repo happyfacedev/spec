@@ -19,7 +19,6 @@ Given the setup skill template, README.md and docs/WORKFLOW.md
 When the repository is built
 Then install.PluginPackage.skills has plugin/skills/spec/SKILL.md, and it, README.md and docs/WORKFLOW.md each say to add the marketplace with `/plugin marketplace add happyfacedev/happyface-plugins` and to install with `/plugin install spec@happyface`, or with `claude plugin install spec@happyface --scope project` after trusting a project that registers the marketplace (R2)
 And each says to turn on auto-update once under /plugin > Marketplaces > happyface, or to ask an admin to set `autoUpdate` in managed settings (R2)
-And each says that these private repositories need stored git credentials, through `gh auth login` and `gh auth setup-git` (R2)
 And none of them tells the person to add `happyfacedev/spec` as a marketplace or to install `spec@spec` (R2)
 
 ### S3: The in-place build removes only the stale marketplace file
@@ -35,7 +34,7 @@ Then .claude-plugin/marketplace.json is gone and the .claude-plugin folder is go
 
 ## Rules
 - R1: The build writes no .claude-plugin/marketplace.json and the repository holds none; spec is listed only by the happyface marketplace. An in-place build removes a stale .claude-plugin/marketplace.json and nothing else in .claude-plugin: it removes the folder only when that leaves it empty, and keeps every other file in it.
-- R2: The setup skill, README.md and docs/WORKFLOW.md give the happyface marketplace add and install commands, the project-scope install after trust, the one-time auto-update step (or managed `autoUpdate`), and the git credential steps for private repositories; they name no other marketplace or plugin ID for spec.
+- R2: The setup skill, README.md and docs/WORKFLOW.md give the happyface marketplace add and install commands, the project-scope install after trust, and the one-time auto-update step (or managed `autoUpdate`); they name no other marketplace or plugin ID for spec.
 
 ## Out of scope
 - The happyface marketplace repository and how it lists spec: that repository is maintained outside this one

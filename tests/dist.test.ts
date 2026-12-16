@@ -196,8 +196,6 @@ describe('dist/spec', () => {
       expect(text, name).toContain('Marketplaces > happyface');
       expect(text, name).toContain('autoUpdate');
       expect(text, name).toMatch(/managed settings/i);
-      expect(text, name).toContain('gh auth login');
-      expect(text, name).toContain('gh auth setup-git');
       expect(text, name).not.toMatch(/marketplace add (https:\/\/github\.com\/)?happyfacedev\/spec(?![\w-])/);
       expect(text, name).not.toMatch(/install spec@spec(?![\w-])/);
     }
@@ -721,7 +719,7 @@ describe('in-place build of a copy', () => {
   const buildInPlace = (setup: (copy: string) => void): string => {
     const copy = tempDir('spec-inplace-build-');
     copies.push(copy);
-    for (const path of ['package.json', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs']) cpSync(join(REPO, path), join(copy, path), { recursive: true });
+    for (const path of ['package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs']) cpSync(join(REPO, path), join(copy, path), { recursive: true });
     symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'));
     setup(copy);
     execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts'], { env: testGitEnv(), cwd: copy });

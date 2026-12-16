@@ -10,7 +10,7 @@ Use the current repository only. Never ask for or switch to another path. Run on
 
 ## Install and keep spec up to date
 
-The happyface marketplace lists spec. When the person asks how to install or update it: add the marketplace once with `/plugin marketplace add happyfacedev/happyface-plugins`, then install with `/plugin install spec@happyface`. A project whose `.claude/settings.json` registers the happyface marketplace (init adds it) offers it once the person trusts the project; then `claude plugin install spec@happyface --scope project` installs it for that project. Claude Code leaves auto-update off for this marketplace: turn on auto-update once under /plugin > Marketplaces > happyface, or ask an admin to set `autoUpdate` in managed settings. These private repositories need stored git credentials: run `gh auth login` and then `gh auth setup-git`.
+The happyface marketplace lists spec. When the person asks how to install or update it: add the marketplace once with `/plugin marketplace add happyfacedev/happyface-plugins`, then install with `/plugin install spec@happyface`. A project whose `.claude/settings.json` registers the happyface marketplace (init adds it) offers it once the person trusts the project; then `claude plugin install spec@happyface --scope project` installs it for that project. Claude Code leaves auto-update off for this marketplace: turn on auto-update once under /plugin > Marketplaces > happyface, or ask an admin to set `autoUpdate` in managed settings.
 
 ## Phase 0: inspect this repository
 

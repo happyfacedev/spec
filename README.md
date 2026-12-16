@@ -24,9 +24,6 @@ Claude Code updates a plugin only when auto-update is on, and it is off for this
 default: turn on auto-update once under /plugin > Marketplaces > happyface, or ask an admin to set
 `autoUpdate` in managed settings. The plugin has no version, so every push reaches you.
 
-These private repositories need stored git credentials: run `gh auth login` and then
-`gh auth setup-git`.
-
 Then open a repository and ask Claude: "set up spec on this repo". The setup flow detects the current
 repository, installs spec and helps you build its initial specification. See
 [the setup guide](plugin/skills/spec/SKILL.md).

@@ -79,6 +79,9 @@ if (!outPath) {
   if (left !== null && left.length === 0) await rmdir('.claude-plugin');
 }
 
+// The installed plugin is this folder alone, and its bundle contains yaml and zod, so the licenses ship inside it.
+for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) await writeFile(join(pluginOutput, 'plugin', file), await readFile(file));
+
 await mkdir(join(pluginOutput, 'plugin/hooks'), { recursive: true });
 await writeFile(join(pluginOutput, 'plugin/hooks/hooks.json'), await readFile('plugin/hooks/hooks.json'));
 const docsOutput = join(pluginOutput, 'plugin/docs');
