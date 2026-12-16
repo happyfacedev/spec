@@ -2,8 +2,8 @@
 id: PROP-221
 type: proposal
 title: Test the untested scenarios of TKT-009, TKT-003, TKT-008, CLI-004
-status: in_progress
-stage: spec-writer
+status: open
+stage: null
 lane: tests
 touches: [TKT-009, TKT-003, TKT-008, CLI-004]
 violates: []
