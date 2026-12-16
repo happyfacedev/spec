@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     exclude: ['tests/core/lint-cases/**', 'node_modules/**'],
+    // Keep per-file isolation while avoiding a fresh Node process for every test file.
+    pool: 'threads',
     // Removes the temp folders and stops the child processes each file's tests made (tests/tmp.ts).
     setupFiles: ['tests/setup.ts'],
     // Removes what a file made while collecting when its tests were all filtered out, so its hook never ran.

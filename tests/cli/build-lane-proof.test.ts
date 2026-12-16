@@ -23,12 +23,12 @@ import {
   secondBuildStage,
   snapshot,
   ticketText,
+  timeOutProofRuns,
   type Case,
   type Fx,
 } from './build-lane-fixture';
 import { report } from '../helpers';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { withRunLimit } from './early-run-fixture';
 
 afterAll(cleanupAll);
 
@@ -240,19 +240,17 @@ describe('PIP-024 a build stage is held to test first', () => {
     const reportFile = join(c.scratch, 'final.md');
     writeFileSync(reportFile, c.implementer());
     const reason = 'the test command timed out after 2s';
-    await withRunLimit('2000', async () => {
-      const out = await c.fx.spec('', 'ticket', 'advance', c.id, '--report-file', reportFile);
-      expect(out.code, out.stderr).toBe(3);
-      expect(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + reason]);
-      unchanged();
-      expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
-      expect(c.runCount()).toBe(3); // Full stage run, proof run, proof timeout retry.
-      const checked = await c.check();
-      expect(checked.code).toBe(1);
-      expect(checked.problems).toEqual(['the test command gave no results: on the code before the build: ' + reason]);
-      expect(c.runCount()).toBe(6);
-      expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
-    });
+    const out = await timeOutProofRuns(c, () => c.fx.spec('', 'ticket', 'advance', c.id, '--report-file', reportFile));
+    expect(out.code, out.stderr).toBe(3);
+    expect(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + reason]);
+    unchanged();
+    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
+    expect(c.runCount()).toBe(3); // Full stage run, proof run, proof timeout retry.
+    const checked = await timeOutProofRuns(c, () => c.check());
+    expect(checked.code).toBe(1);
+    expect(checked.problems).toEqual(['the test command gave no results: on the code before the build: ' + reason]);
+    expect(c.runCount()).toBe(6);
+    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
     c.flag('proof-timeout', false);
     // worktreeSetup failing in the proof tree is the same.
     c.flag('setup-fail', true);

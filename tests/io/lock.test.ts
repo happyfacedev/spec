@@ -16,7 +16,7 @@ afterAll(async () => {
     children.map(
       (c) =>
         new Promise<void>((done) => {
-          if (c.exitCode !== null || c.signalCode !== null) {
+          if (c.pid === undefined || c.exitCode !== null || c.signalCode !== null) {
             done();
             return;
           }
@@ -31,7 +31,7 @@ afterAll(async () => {
 });
 
 const CHILD = join(REPO, 'tests/io/lock-child.ts');
-const TSX = join(REPO, 'node_modules/tsx/dist/cli.mjs');
+const TSX = import.meta.resolve('tsx');
 /** A pid no process has: far above any the system hands out. */
 const DEAD = 99_999_999;
 
@@ -42,18 +42,26 @@ async function contend(name: string, contenders: number, rounds: number): Promis
   const counter = join(dir, `${name}.counter`);
   writeFileSync(lock, `${String(DEAD)} stale\n`);
   const ready = Array.from({ length: contenders }, (_, i) => join(dir, `${name}.ready.${String(i)}`));
+  let startupError: Error | undefined;
   const runs = ready.map(
     (r) =>
       new Promise<number>((done) => {
-        const c = spawn(process.execPath, [TSX, CHILD, lock, log, counter, r, go, String(rounds)], { env: testGitEnv(), cwd: REPO, stdio: 'ignore' });
+        const c = spawn(process.execPath, ['--import', TSX, CHILD, lock, log, counter, r, go, String(rounds)], { env: testGitEnv(), cwd: REPO, stdio: 'ignore' });
         children.push(c);
+        c.once('error', (error) => { startupError = error; done(1); });
         c.on('close', (code) => {
           done(code ?? 1);
         });
       }),
   );
   // Let them all go at once, so each finds the dead pid.
-  while (!ready.every((r) => existsSync(r))) await new Promise((done) => setTimeout(done, 20));
+  while (!ready.every((r) => existsSync(r))) {
+    if (startupError) throw startupError;
+    if (children.some((child) => child.exitCode !== null || child.signalCode !== null)) {
+      throw new Error('a lock contender exited before all processes were ready');
+    }
+    await new Promise((done) => setTimeout(done, 20));
+  }
   writeFileSync(go, '');
   expect(await Promise.all(runs)).toEqual(ready.map(() => 0));
   return readFileSync(log, 'utf8')

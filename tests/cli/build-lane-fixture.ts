@@ -7,10 +7,12 @@
 // tree to `log`, and counts its runs in `count`, all in a folder outside the repository.
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { parseSpec } from '../../src/core/parse/spec';
 import { loadDir } from '../../src/io/fs';
 import { gitFixture, loadFixture, report, tempDir, validSpecWriterChecklist } from '../helpers';
+import { withRunLimit } from './early-run-fixture';
+import { waitFor } from './stage-selection-fixture';
 
 export type Fx = ReturnType<typeof gitFixture>;
 
@@ -49,13 +51,33 @@ const SCRIPT = [
   '  exit 0',
   'fi',
   '[ -f "$dir/proof-noreport" ] && exit 0',
-  '[ ! -f "$dir/proof-timeout" ] || exec sleep 30',
+  'if [ -f "$dir/proof-timeout" ]; then echo ready >> "$dir/proof-timeout-started"; exec sleep 30; fi',
   'if [ -f "$dir/proof-gate" ]; then echo "$$" > "$dir/proof-pid"; touch "$dir/proof-started"; while [ ! -f "$dir/proof-release" ]; do sleep 0.05; done; fi',
   'sed "s#__PWD__#$(pwd)#g" "$dir/proof.json" > "$out"',
   'if grep -q \'"status":"failed"\' "$dir/proof.json"; then exit 1; fi',
   'exit 0',
   '',
 ].join('\n');
+
+/** Expire each proof attempt after its actual subprocess has reached the timeout fixture. */
+export async function timeOutProofRuns<T>(c: Case, run: () => Promise<T>): Promise<T> {
+  const ready = join(c.scratch, 'proof-timeout-started');
+  const started = () => existsSync(ready) ? readFileSync(ready, 'utf8').split('\n').length - 1 : 0;
+  const before = started();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    return await withRunLimit('2000', async () => {
+      const running = run();
+      await waitFor(() => started() > before, running, 'the first proof command reached its stall', 60_000);
+      await vi.advanceTimersByTimeAsync(2000);
+      await waitFor(() => started() > before + 1, running, 'the proof retry reached its stall', 60_000);
+      await vi.advanceTimersByTimeAsync(2000);
+      return await running;
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 /** A check command that prints a lint line and exits 1 while the file `check-fail` exists. */
 const CHECK = ['if [ -f "$1/check-fail" ]; then echo "src/app.ts:3 unused"; exit 1; fi', 'exit 0', ''].join('\n');

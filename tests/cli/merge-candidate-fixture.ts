@@ -70,13 +70,13 @@ const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 const [state, label, report, filter] = process.argv.slice(2);
 const status = (file) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
 const root = fs.readFileSync(join(state, 'base-root'), 'utf8');
 const number = fs.readdirSync(state).filter((name) => /^event-[0-9]+$/.test(name)).length + 1;
+const [head, parents, message] = git('show', '-s', '--format=%H%x00%P%x00%B', 'HEAD').split('\\0');
 const snapshot = {
-  label, cwd: fs.realpathSync(process.cwd()), head: git('rev-parse', 'HEAD'),
-  main: git('rev-parse', 'main'), parents: git('show', '-s', '--format=%P', 'HEAD'),
-  trailers: git('show', '-s', '--format=%B', 'HEAD').split('\\n').filter((s) => s.startsWith('Spec-Ticket:')),
+  label, cwd: fs.realpathSync(process.cwd()), head, main: git('rev-parse', 'main').trim(), parents,
+  trailers: message.trim().split('\\n').filter((s) => s.startsWith('Spec-Ticket:')),
   app: status('src/app.ts'), baseApp: status(join(root, 'src/app.ts')), plan: status('docs/plan.md'),
   generated: status('src/generated/assets.ts'), pin: status('base-change.md'), dependency: status('node_modules/dependency.txt'),
   mainRoot: process.env.SPEC_MAIN_ROOT, ticket: process.env.SPEC_TICKET, timeoutMs: process.env.SPEC_TEST_TIMEOUT_MS, filter,

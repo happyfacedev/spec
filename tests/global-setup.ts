@@ -1,9 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { removeFolder } from './tmp';
 import { clearTestGitEnv, testGitEnv } from './git-environment';
+import { FIXTURE, LINT_BASE, REPO, prepareFixtureTemplate } from './fixture-template';
 
 function executable(path: string): boolean {
   try {
@@ -41,34 +42,33 @@ function useXcodeGit(): void {
   if (path.split(delimiter)[0] !== directory) process.env.PATH = `${directory}${delimiter}${path}`;
 }
 
-const REPO = join(import.meta.dirname, '..');
-const FIXTURE = join(REPO, 'fixtures/chat-mini');
-
 /**
- * Runs once per vitest run, in the main process. It gives the workers a manifest to list every temp
- * folder they make (tests/tmp.ts), and on teardown, after every file is done, removes whatever the
- * per-file hook left: the folders made while collecting a file whose tests were all filtered out.
- * The shared Git fixture is prepared here once, then copied by each test that needs an isolated repo.
+ * Run-scoped temp folders and prepared Git fixtures, shared by all workers. The manifest tracks
+ * folders tests explicitly create elsewhere. Teardown handles leftovers from file collection and
+ * files whose tests were all filtered out.
  */
 export default function setup(): () => void {
   clearTestGitEnv();
   useXcodeGit();
   const home = mkdtempSync(join(tmpdir(), 'spec-run-'));
   const manifest = join(home, 'folders');
-  const template = join(home, 'fixture-template');
-  cpSync(FIXTURE, template, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (src) => !/\/(node_modules|\.dart_tool)(\/|$)/.test(src) && !src.includes('/.claude/agents/') });
-  const bin = join(template, '.spec/bin');
-  mkdirSync(bin, { recursive: true });
-  for (const file of ['spec', 'spec.cjs']) cpSync(join(REPO, 'plugin/scripts', file), join(bin, file));
-  symlinkSync(join(REPO, 'node_modules'), join(template, 'node_modules'), 'dir');
-  for (const args of [['init', '-q', '-b', 'main'], ['config', '--local', 'user.name', 'test'], ['config', '--local', 'user.email', 'test@example.com'], ['add', '-A'], ['commit', '-q', '-m', 'fixture']]) {
-    execFileSync('git', args, { env: testGitEnv(), cwd: template, stdio: 'ignore' });
-  }
+  const chatTemplate = join(home, 'chat-fixture');
+  prepareFixtureTemplate(FIXTURE, chatTemplate, true);
+  const fixtures = [LINT_BASE, join(REPO, 'fixtures/dart-mini')];
+  const templates = fixtures.map((fixture, index) => {
+    const template = join(home, `fixture-${index}`);
+    prepareFixtureTemplate(fixture, template, true);
+    return [fixture, template];
+  });
+  process.env['SPEC_TMP_HOME'] = home;
   process.env['SPEC_TMP_MANIFEST'] = manifest;
-  process.env['SPEC_FIXTURE_TEMPLATE'] = template;
+  process.env['SPEC_FIXTURE_TEMPLATE'] = chatTemplate;
+  process.env['SPEC_FIXTURE_TEMPLATES'] = JSON.stringify(Object.fromEntries([[FIXTURE, chatTemplate], ...templates]));
   return () => {
+    delete process.env['SPEC_TMP_HOME'];
     delete process.env['SPEC_TMP_MANIFEST'];
     delete process.env['SPEC_FIXTURE_TEMPLATE'];
+    delete process.env['SPEC_FIXTURE_TEMPLATES'];
     if (process.env['SPEC_KEEP_TMP'] === '1') return;
     if (existsSync(manifest)) {
       for (const dir of new Set(readFileSync(manifest, 'utf8').split('\n'))) if (dir) removeFolder(dir);

@@ -75,8 +75,10 @@ it('WSP-011/S8 A waiting merge says who holds the lock', async () => {
         if (mode !== 'lowered') {
           await vi.advanceTimersByTimeAsync(1000);
           expect(done, 'invalid or absent wait override leaves the default in force').toBeUndefined();
+          // Keep the first poll and the deadline poll without replaying every intervening lock attempt.
+          vi.setSystemTime(Date.now() + waitLimit - 2000);
         }
-        await vi.advanceTimersByTimeAsync(mode === 'lowered' ? 1000 : waitLimit);
+        await vi.advanceTimersByTimeAsync(1000);
         expect(done, 'the shortened/default lock wait has expired').toBeDefined();
         expect(done?.code).toBe(1);
         const limit = mode === 'lowered' ? '100 ms' : '30 minutes';

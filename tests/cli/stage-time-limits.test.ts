@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { expect, it } from 'vitest';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
 import { report } from '../helpers';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { NO_RESULTS, CANNOT_CHECK, withRunLimit } from './early-run-fixture';
-import { advance, append, check, failed, message, passed, selectionFixture, start, tester, TASK, TIMEOUT } from './stage-selection-fixture';
+import { advance, append, check, failed, message, passed, selectionFixture, start, tester, waitFor, TASK, TIMEOUT } from './stage-selection-fixture';
 
 const TIMEOUT_REASON = 'the test command timed out after 2s';
 const RETRY = 'timed out after 2s; retrying once';
@@ -24,9 +25,25 @@ it('PIP-034/S7 A second timeout cannot accept or refuse an otherwise valid stage
       const priorRuns = f.calls().length;
       f.sequence('full', { body: body('discard this pass'), code: 0, timeout: true },
         { body: body('usable retry pass'), code: 0, timeout: !retryFinishes });
-      const out = await withRunLimit('2000', () => command === 'check-report'
-        ? f.fx.spec(message('implementer'), 'check-report', 'implementer', TASK)
-        : invoke(f));
+      const ready = join(f.scratch, 'timeout-ready');
+      const timedOutRuns = () => existsSync(ready) ? readFileSync(ready, 'utf8').split('\n').length - 1 : 0;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const out = await withRunLimit('2000', async () => {
+        const running = command === 'check-report'
+          ? f.fx.spec(message('implementer'), 'check-report', 'implementer', TASK)
+          : invoke(f);
+        try {
+          await waitFor(() => timedOutRuns() >= 1, running, 'the first command wrote its partial report');
+          await vi.advanceTimersByTimeAsync(2000);
+          if (!retryFinishes) {
+            await waitFor(() => timedOutRuns() >= 2, running, 'the retry wrote its partial report');
+            await vi.advanceTimersByTimeAsync(2000);
+          }
+          return await running;
+        } finally {
+          vi.useRealTimers();
+        }
+      });
       expect.soft(f.modes().slice(priorRuns)).toEqual(['full', 'full']);
       expect.soft(out.stderr.split('\n').filter((s) => s.includes(RETRY))).toHaveLength(1);
       expect.soft(timings(out.stderr)).toHaveLength(2);

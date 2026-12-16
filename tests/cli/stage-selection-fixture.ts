@@ -84,7 +84,9 @@ const proof = requestedMode === 'full' && stageRoot !== undefined
     : !readFileSync('src/providers/config.ts', 'utf8').includes('gemini'));
 const mode = proof ? 'proof' : requestedMode;
 let merge = '';
-try { merge = execFileSync('git', ['log', '-1', '--format=%P'], { encoding: 'utf8' }).trim(); } catch {}
+if (existsSync(join(scratch, 'record-merge-parents'))) {
+  merge = execFileSync('git', ['log', '-1', '--format=%P'], { encoding: 'utf8' }).trim();
+}
 const sequence = join(scratch, mode + '-steps');
 const steps = existsSync(sequence) ? JSON.parse(readFileSync(sequence, 'utf8')) : [];
 const next = steps.shift();
@@ -95,11 +97,15 @@ const held = () => existsSync(gate) || (next?.hold && existsSync(join(scratch, n
 for (let n = 0; held() && n < 1000; n++) await setTimeout(20);
 if (next) writeFileSync(sequence, JSON.stringify(steps));
 const state = next ?? JSON.parse(readFileSync(join(scratch, mode + '-state'), 'utf8'));
-if (state.timeout && !next) await setTimeout(20000);
+const stall = async () => {
+  appendFileSync(join(scratch, 'timeout-ready'), 'ready\\n');
+  await setTimeout(20000);
+};
+if (state.timeout && !next) await stall();
 if (state.body !== undefined) writeFileSync(report, state.body);
 else if (state.report === 'bad') writeFileSync(report, 'not a report');
 else if (state.report !== 'none') copyFileSync(join(scratch, mode + '.json'), report);
-if (state.timeout && next) await setTimeout(20000);
+if (state.timeout && next) await stall();
 if (state.flipTo) {
   copyFileSync(join(scratch, mode + '-rerun.json'), join(scratch, mode + '.json'));
   writeFileSync(join(scratch, mode + '-state'), JSON.stringify({ code: 0 }));
@@ -110,11 +116,13 @@ process.exitCode = state.code;
 export function selectionFixture(opts: {
   setup?: (repo: string) => void;
   select?: boolean;
+  recordMergeParents?: boolean;
   configure?: (cfg: Record<string, unknown>, selected: string, full: string, scratch: string) => void;
 } = {}) {
   const scratch = realpathSync(tempDir('spec-stage-selection-'));
   const script = join(scratch, 'runner.mjs');
   writeFileSync(script, RUNNER);
+  if (opts.recordMergeParents) writeFileSync(join(scratch, 'record-merge-parents'), '');
   const command = (mode: string) => `${quote(process.execPath)} ${quote(script)} ${quote(scratch)} ${mode} "$0"`;
   const selected = `${command('selected')} {report} {base} {files}`;
   const full = `${command('full')} "{report}" '{filter}'`;
@@ -215,9 +223,9 @@ export function names(dir: string, features: string[]) {
     .filter((f) => features.includes(f.id)).flatMap((f) => f.scenarios.map((s) => `${s.id} ${s.title}`));
 }
 
-export async function waitFor(ready: () => boolean, orFinished: Promise<unknown>, what: string) {
+export async function waitFor(ready: () => boolean, orFinished: Promise<unknown>, what: string, timeout = 10_000) {
   const stop = orFinished.then(() => true, () => true);
-  for (let i = 0; !ready() && i < 500; i++) {
+  for (let i = 0; !ready() && i < timeout / 20; i++) {
     if (await Promise.race([stop, setTimeout(20, false)])) break;
   }
   expect(ready(), what).toBe(true);

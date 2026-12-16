@@ -23,6 +23,13 @@ export function partitionedIt(count: number): typeof baseIt {
     };
   }) as typeof baseIt.each;
 
+  register.skipIf = ((condition: boolean) => {
+    const skipIf = baseIt.skipIf(condition);
+    return (...args: Parameters<typeof baseIt>) => {
+      if (selected(args[0])) skipIf(...args);
+    };
+  }) as typeof baseIt.skipIf;
+
   return register;
 }
 

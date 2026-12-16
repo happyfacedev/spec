@@ -1,8 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
-import { run } from '../src/cli/run';
 import type { Ticket } from '../src/core/model';
 import type { Role } from '../src/core/schemas';
 import { git } from '../src/io/git';
@@ -13,12 +12,13 @@ import { buildIndex } from '../src/core/units';
 import { loadDir } from '../src/io/fs';
 import { removeFolder, tempDir } from './tmp';
 import { testGitEnv } from './git-environment';
+import { FIXTURE_COPY, FIXTURE, LINT_BASE, REPO, prepareFixtureTemplate } from './fixture-template';
+
+export { FIXTURE, LINT_BASE, REPO, installPinnedCli } from './fixture-template';
 
 // Every test's temp folder comes from tempDir and every child process it starts goes through
 // trackChild: both are cleaned up when the test or its file ends, on failure too (SPEC_KEEP_TMP=1 keeps the folders).
 export { tempDir, trackChild } from './tmp';
-
-export const REPO = join(import.meta.dirname, '..');
 
 /** Build dist for CLI tests while keeping committed plugin outputs read-only. */
 export function buildForTests(): void {
@@ -29,7 +29,6 @@ export function buildForTests(): void {
     rmSync(output, { recursive: true, force: true });
   }
 }
-export const FIXTURE = join(REPO, 'fixtures/chat-mini');
 export const FIXTURE_SPEC = join(FIXTURE, 'spec');
 
 export function traceChild<T>(command: string, args: readonly string[], action: () => T): T {
@@ -42,12 +41,6 @@ export function traceChild<T>(command: string, args: readonly string[], action: 
   }
 }
 
-export function installPinnedCli(repo: string): void {
-  const bin = join(repo, '.spec/bin');
-  mkdirSync(bin, { recursive: true });
-  for (const file of ['spec', 'spec.cjs']) cpSync(join(REPO, 'plugin/scripts', file), join(bin, file));
-}
-
 /** The fixture spec with some files replaced or added, in memory. */
 export function fixtureWith(overrides: Record<string, string>) {
   const files = new Map(loadDir(FIXTURE_SPEC).map((f) => [f.path, f]));
@@ -55,8 +48,6 @@ export function fixtureWith(overrides: Record<string, string>) {
   const spec = parseSpec([...files.values()]);
   return { spec, index: buildIndex(spec) };
 }
-
-export const LINT_BASE = join(REPO, 'tests/core/lint-cases/_base');
 
 /** The minimal lint-case spec with files replaced, added, or (null) removed, in memory. */
 export function baseWith(files: Record<string, string | null> = {}) {
@@ -87,30 +78,28 @@ export function ticketOf(tickets: { tickets: readonly Ticket[] }, id: string): T
 
 const fixtureTemplates = new Map<string, string>();
 
-function fixtureTemplate(fixture: string): string {
-  if (fixture === FIXTURE) {
-    const shared = process.env['SPEC_FIXTURE_TEMPLATE'];
-    if (shared && existsSync(shared)) return shared;
-  }
+function fixtureTemplate(fixture: string): { path: string; shared: boolean } {
+  const shared = JSON.parse(process.env['SPEC_FIXTURE_TEMPLATES'] ?? '{}') as Record<string, string>;
+  const saved = shared[fixture];
+  if (saved && existsSync(saved)) return { path: saved, shared: true };
 
   const cached = fixtureTemplates.get(fixture);
-  if (cached && existsSync(cached)) return cached;
+  if (cached && existsSync(cached)) return { path: cached, shared: false };
 
   const template = tempDir('spec-fixture-template-');
-  cpSync(fixture, template, { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (src) => !/\/(node_modules|\.dart_tool)(\/|$)/.test(src) && !src.includes('/.claude/agents/') });
-  if (fixture === FIXTURE) {
-    installPinnedCli(template);
-    symlinkSync(join(REPO, 'node_modules'), join(template, 'node_modules'), 'dir');
-  }
-
-  const g = (...args: string[]) => git(template, args);
-  g('init', '-q', '-b', 'main');
-  g('config', '--local', 'user.name', 'test');
-  g('config', '--local', 'user.email', 'test@example.com');
-  g('add', '-A');
-  g('commit', '-q', '-m', 'fixture');
+  prepareFixtureTemplate(fixture, template);
   fixtureTemplates.set(fixture, template);
-  return template;
+  return { path: template, shared: false };
+}
+
+function copyFixture(fixture: string, repo: string): void {
+  const template = fixtureTemplate(fixture);
+  if (template.shared && process.platform === 'darwin') {
+    // Let macOS traverse and clone the prepared tree in one command.
+    const copied = spawnSync('/bin/cp', ['-cRP', `${template.path}/.`, repo], { stdio: 'pipe' });
+    if (copied.status === 0) return;
+  }
+  cpSync(template.path, repo, FIXTURE_COPY);
 }
 
 /**
@@ -121,7 +110,7 @@ function fixtureTemplate(fixture: string): string {
 export function gitFixture(prefix: string, opts: { fixture?: string; patches?: string; setup?: (dir: string) => void } = {}) {
   const fixture = opts.fixture ?? FIXTURE;
   const repo = tempDir(`${prefix}-`);
-  cpSync(fixtureTemplate(fixture), repo, { recursive: true, mode: constants.COPYFILE_FICLONE });
+  copyFixture(fixture, repo);
   const g = (...args: string[]) => traceChild('git', args, () => git(repo, args));
   if (opts.setup) {
     const gitDir = join(repo, '.git');
@@ -137,8 +126,10 @@ export function gitFixture(prefix: string, opts: { fixture?: string; patches?: s
     const committed = g('commit', '--amend', '--no-edit', '-q');
     if (committed.code !== 0) throw new Error(`could not commit fixture setup: ${committed.stderr}`);
   }
-  const spec = (stdin: string, ...argv: string[]) =>
-    run({ argv: [...argv, '--root', join(repo, 'spec')], env: {}, cwd: repo, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => '2026-10-27T12:00:00.000Z' });
+  const spec = async (stdin: string, ...argv: string[]) => {
+    const { run } = await import('../src/cli/run');
+    return run({ argv: [...argv, '--root', join(repo, 'spec')], env: {}, cwd: repo, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => '2026-10-27T12:00:00.000Z' });
+  };
   const ticket = (id: string) => parseTicket(`tickets/${id}.md`, readFileSync(join(repo, 'tickets', `${id}.md`), 'utf8')).ticket?.data;
   const apply = (patch: string) => {
     const r = git(repo, ['apply', join(REPO, opts.patches ?? 'evals', patch)]);

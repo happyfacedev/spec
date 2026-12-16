@@ -8,8 +8,7 @@ import type * as ChildProcess from 'node:child_process';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { report } from '../helpers';
-import { withRunLimit } from './early-run-fixture';
-import { buildStage, cleanupAll, history, lines, safeJson, snapshot, type Case } from './build-lane-fixture';
+import { buildStage, cleanupAll, history, lines, safeJson, snapshot, timeOutProofRuns, type Case } from './build-lane-fixture';
 
 const repos = new Map<string, string>();
 
@@ -90,7 +89,8 @@ async function couldNotRun(c: Case, way: Way): Promise<void> {
   const ticketFile = join(c.fx.repo, 'tickets', `${c.id}.md`);
   const before = { git: snapshot(c.fx), ticket: readFileSync(ticketFile, 'utf8'), history: history(c).length, folders: proofFolders(c).length };
   way.arm(c);
-  const out = await c.fx.spec(c.implementer(), 'ticket', 'advance', c.id, '--report', '-');
+  const advance = () => c.fx.spec(c.implementer(), 'ticket', 'advance', c.id, '--report', '-');
+  const out = await (way === TIMEOUT ? timeOutProofRuns(c, advance) : advance());
   expect(out.code, `${way.name}: ${out.stderr}`).toBe(3);
   expect(lines(out.stderr, `${NOT_RUN}${way.reason}`), way.name).toHaveLength(1);
   expect(snapshot(c.fx), `${way.name}: git`).toEqual(before.git);
@@ -115,7 +115,7 @@ describe('PIP-022/S3 Every way a run gives no results is a check that could not 
     const implementation = vi.mocked(process).getBuiltinModule.getMockImplementation();
     vi.mocked(process).getBuiltinModule.mockRestore();
     try {
-      await withRunLimit('2000', () => couldNotRun(c, TIMEOUT));
+      await couldNotRun(c, TIMEOUT);
       expect(c.runCount()).toBe(3); // Full stage run, proof run, proof timeout retry.
     } finally {
       if (implementation) vi.spyOn(process, 'getBuiltinModule').mockImplementation(implementation);

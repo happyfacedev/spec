@@ -26,7 +26,11 @@ writeFileSync(ready, '');
 while (!existsSync(go)) sleep(1);
 for (let i = 0; i < Number(rounds); i++) {
   for (;;) {
-    if (!tryLock(lock).ok) continue;
+    if (!tryLock(lock).ok) {
+      // Let the process holding the takeover guard finish its filesystem operations.
+      sleep(1);
+      continue;
+    }
     const seen = existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0;
     sleep(5);
     writeFileSync(counter, String(seen + 1));

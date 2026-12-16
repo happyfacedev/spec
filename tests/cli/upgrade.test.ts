@@ -5,14 +5,21 @@ import { describe, expect, it } from 'vitest';
 import { FIXTURE_SPEC, REPO, tempDir as makeTempDir } from '../helpers';
 import { COMMANDS, expandCommand } from '../../src/core/commands';
 import { testGitEnv } from '../git-environment';
+import { runCli } from '../run-cli';
 
 const BIN = join(REPO, 'plugin/scripts/spec');
 const VERSION = (JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { version: string }).version;
 const tempDir = (): string => makeTempDir('spec-ins013-');
-const upgrade = (cwd: string, ...args: string[]) => {
+// Keep a subprocess smoke test for the plugin launcher and the newly pinned executable.
+const upgradeBinary = (cwd: string, ...args: string[]) => {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: tempDir() };
   delete env.SPEC_PLUGIN_ROOT;
   return spawnSync(BIN, ['upgrade', ...args], { cwd, env: testGitEnv(env), encoding: 'utf8' });
+};
+const upgrade = (cwd: string, ...args: string[]) => {
+  const env = testGitEnv({ ...process.env, HOME: tempDir() });
+  delete env.SPEC_PLUGIN_ROOT;
+  return runCli(cwd, BIN, ['upgrade', ...args], env);
 };
 const installVersion = (bin: string, version: string, bundle: string): void => {
   mkdirSync(bin, { recursive: true });
@@ -87,7 +94,7 @@ const upgradeFromRegistry = (repo: string, home: string, entries: readonly Recor
 describe('INS-013 upgrade the project CLI', () => {
   it('INS-013/S1 Installs the pinned CLI when it is missing', () => {
     const repo = tempDir();
-    const out = upgrade(repo, '.');
+    const out = upgradeBinary(repo, '.');
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).toBe(`upgraded .spec/bin/spec not installed → ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     for (const file of ['spec', 'spec.cjs']) {
@@ -96,16 +103,16 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(execFileSync(join(repo, '.spec/bin/spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
   });
 
-  it('INS-013/S2 Replaces a different pinned version', () => {
+  it('INS-013/S2 Replaces a different pinned version', async () => {
     const repo = tempDir();
     installOld(repo);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'))).toEqual(readFileSync(join(REPO, 'plugin/scripts/spec.cjs')));
   });
 
-  it('INS-013/S3 Leaves an up-to-date CLI alone', () => {
+  it('INS-013/S3 Leaves an up-to-date CLI alone', async () => {
     const repo = tempDir();
     const bin = join(repo, '.spec/bin');
     mkdirSync(bin, { recursive: true });
@@ -113,20 +120,20 @@ describe('INS-013 upgrade the project CLI', () => {
     chmodSync(join(bin, 'spec'), 0o755);
     const old = new Date('2020-01-01T00:00:00Z');
     for (const file of ['spec', 'spec.cjs']) utimesSync(join(bin, file), old, old);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(firstLine(out.stdout)).toBe(`up to date ${VERSION}`);
     expect(out.stdout).toBe(`up to date ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
     expectCopiesOf(bin, SOURCE);
     expect(readFileSync(join(repo, '.gitattributes'), 'utf8')).toBe('*.events.jsonl merge=union\n');
-    expect(upgrade(repo).stdout).not.toContain('updated .gitattributes');
+    expect((await upgrade(repo)).stdout).not.toContain('updated .gitattributes');
     for (const file of ['spec', 'spec.cjs']) expect(statSync(join(bin, file)).mtimeMs, file + ' was not rewritten').toBe(old.getTime());
   });
 
-  it('INS-013/S4 JSON reports the old and current versions', () => {
+  it('INS-013/S4 JSON reports the old and current versions', async () => {
     const repo = tempDir();
     installOld(repo);
-    const out = upgrade(repo, '--format', 'json');
+    const out = await upgrade(repo, '--format', 'json');
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ upgraded: true, downgraded: false, oldVersion: '0.0.1', version: VERSION, removed: [], updated: ['.gitattributes', '.claude/settings.json (permissions and plugin merged)', 'CLAUDE.md (spec guidance)', 'AGENTS.md (spec guidance)'], keptEdited: [], notes: ['git hooks not installed: not a git repository'] });
   });
@@ -185,10 +192,10 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(out.stderr).toContain(`no newer spec found; run "${realpathSync(join(repo, '.spec/bin/spec'))}" upgrade from a Claude Code session`);
   });
 
-  it('INS-013/S9 Upgrade removes only generated old-layout files and replaces old settings rules', () => {
+  it('INS-013/S9 Upgrade removes only generated old-layout files and replaces old settings rules', async () => {
     const repo = tempDir();
     makeOldLayout(repo);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     for (const path of [
       '.claude/skills/shop-spec/SKILL.md',
@@ -217,7 +224,7 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(settings.hooks).toBeUndefined();
   });
 
-  it('Ignores unrelated folders that end in -spec', () => {
+  it('Ignores unrelated folders that end in -spec', async () => {
     const repo = tempDir();
     makeOldLayout(repo);
     const unrelated = join(repo, '.claude/skills/unrelated-spec');
@@ -228,7 +235,7 @@ describe('INS-013 upgrade the project CLI', () => {
     settings.hooks.UserPromptSubmit = [{ hooks: [{ command: '"$CLAUDE_PROJECT_DIR"/.claude/skills/unrelated-spec/scripts/spec hook claude-code session-start' }] }];
     settings.permissions.allow.push('Bash(.claude/skills/unrelated-spec/scripts/spec *)', 'Skill(unrelated-spec)');
     writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).not.toContain('unrelated-spec');
     expect(readFileSync(join(unrelated, 'SKILL.md'), 'utf8')).toBe('A user skill, not a spec install.\n');
@@ -238,7 +245,7 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(migrated.permissions.allow).toContain('Skill(unrelated-spec)');
   });
 
-  it('FMT-002/S20 Legacy dispatch keys are accepted but warned about', () => {
+  it('FMT-002/S20 Legacy dispatch keys are accepted but warned about', async () => {
     const repo = tempDir();
     makeOldLayout(repo);
     const configPath = join(repo, 'spec/config.json');
@@ -246,7 +253,7 @@ describe('INS-013 upgrade the project CLI', () => {
     const oldModels = { small: 'sonnet', large: 'opus', threshold: 4 };
     const original = readFileSync(configPath, 'utf8').replace('  "baseBranch": "main",\n', '  "baseBranch": "main",\n  "dispatchCommand": ' + JSON.stringify(oldDispatch) + ',\n  "models": ' + JSON.stringify(oldModels) + ',\n');
     writeFileSync(configPath, original);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(readFileSync(configPath, 'utf8')).toBe(original);
     const lint = spawnSync(BIN, ['lint', '--root', 'spec'], { env: testGitEnv(), cwd: repo, encoding: 'utf8' });
@@ -272,27 +279,27 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'))).toEqual(readFileSync(join(REPO, 'plugin/scripts/spec.cjs')));
   });
 
-  it('INS-013/S14 Removes an unchanged generated orchestrate skill', () => {
+  it('INS-013/S14 Removes an unchanged generated orchestrate skill', async () => {
     const repo = tempDir();
     makeOldLayout(repo);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).toContain('removed .claude/skills/orchestrate/SKILL.md');
     expect(existsSync(join(repo, '.claude/skills/orchestrate'))).toBe(false);
   });
 
-  it('INS-013/S15 Keeps and reports an edited generated orchestrate skill', () => {
+  it('INS-013/S15 Keeps and reports an edited generated orchestrate skill', async () => {
     const repo = tempDir();
     makeOldLayout(repo, true);
     const path = join(repo, '.claude/skills/orchestrate/SKILL.md');
     const before = readFileSync(path, 'utf8');
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).toContain('kept (edited): .claude/skills/orchestrate/SKILL.md');
     expect(readFileSync(path, 'utf8')).toBe(before);
   });
 
-  it('INS-013/S16 Strips removed hooks that invoke the pinned CLI', () => {
+  it('INS-013/S16 Strips removed hooks that invoke the pinned CLI', async () => {
     const repo = tempDir();
     installOld(repo);
     const cli = '"$CLAUDE_PROJECT_DIR"/.spec/bin/spec hook claude-code ';
@@ -307,7 +314,7 @@ describe('INS-013 upgrade the project CLI', () => {
     const settingsPath = join(repo, '.claude/settings.json');
     mkdirSync(join(repo, '.claude'), { recursive: true });
     writeFileSync(settingsPath, JSON.stringify({ permissions: { defaultMode: 'default' }, hooks }, null, 2) + '\n');
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     const settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as { permissions: { defaultMode: string }; hooks: Record<string, { hooks: { command: string }[] }[]> };
     expect(settings.hooks.PreToolUse).toBeUndefined();
@@ -434,7 +441,7 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('newest update bundle');
   });
 
-  it('INS-013/S19 Upgrade preserves invalid shared and local delegation values', () => {
+  it('INS-013/S19 Upgrade preserves invalid shared and local delegation values', async () => {
     const repo = tempDir();
     cpSync(FIXTURE_SPEC, join(repo, 'spec'), { recursive: true });
     const configPath = join(repo, 'spec/config.json');
@@ -446,111 +453,111 @@ describe('INS-013 upgrade the project CLI', () => {
     writeFileSync(localPath, JSON.stringify(local, null, 2) + '\n');
     const sharedBefore = readFileSync(configPath, 'utf8');
     const localBefore = readFileSync(localPath, 'utf8');
-    const out = upgrade(repo, '.', '--from', join(REPO, 'plugin/scripts'));
+    const out = await upgrade(repo, '.', '--from', join(REPO, 'plugin/scripts'));
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(readFileSync(configPath, 'utf8')).toBe(sharedBefore);
     expect(readFileSync(localPath, 'utf8')).toBe(localBefore);
   });
 
-  it('INS-013/S21 A different build at the same version is replaced', () => {
+  it('INS-013/S21 A different build at the same version is replaced', async () => {
     const repo = tempDir();
     const bin = installCurrent(repo, '\n// an older build\n');
     expect(execFileSync(join(bin, 'spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expectCopiesOf(bin, SOURCE);
     expect(firstLine(out.stdout)).toBe(`rebuilt .spec/bin/spec ${VERSION}`);
   });
 
-  it('INS-013/S22 A different launcher at the same version is replaced', () => {
+  it('INS-013/S22 A different launcher at the same version is replaced', async () => {
     const repo = tempDir();
     const bin = installCurrent(repo, '', '\n// a pinned launcher\n');
     expect(execFileSync(join(bin, 'spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe(`spec ${VERSION}\n`);
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expectCopiesOf(bin, SOURCE);
     expect(firstLine(out.stdout)).toBe(`rebuilt .spec/bin/spec ${VERSION}`);
   });
 
-  it('INS-013/S23 A rebuild at the same version is named in JSON', () => {
+  it('INS-013/S23 A rebuild at the same version is named in JSON', async () => {
     const repo = tempDir();
     installCurrent(repo, '\n// an older build\n');
-    const out = upgrade(repo, '--format', 'json');
+    const out = await upgrade(repo, '--format', 'json');
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ upgraded: true, rebuilt: true, downgraded: false, oldVersion: VERSION, version: VERSION });
   });
 
-  it('INS-013/S24 A rebuild at the same version needs no --force', () => {
+  it('INS-013/S24 A rebuild at the same version needs no --force', async () => {
     const repo = tempDir();
     const bin = installCurrent(repo);
     const source = tempDir();
     installCurrent(source, '\n// the source build\n');
     const from = join(source, '.spec/bin');
-    const out = upgrade(repo, '--from', from);
+    const out = await upgrade(repo, '--from', from);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expectCopiesOf(bin, from);
     expect(firstLine(out.stdout)).toBe(`rebuilt .spec/bin/spec ${VERSION}`);
     expect(out.stdout.startsWith('downgraded')).toBe(false);
   });
 
-  it('INS-013/S25 A launcher left without its bundle is restored', () => {
+  it('INS-013/S25 A launcher left without its bundle is restored', async () => {
     const repo = tempDir();
     const bin = installCurrent(repo);
     rmSync(join(bin, 'spec.cjs'));
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(readFileSync(join(bin, 'spec.cjs')).equals(readFileSync(join(SOURCE, 'spec.cjs')))).toBe(true);
     expect(statSync(join(bin, 'spec.cjs')).mode & 0o777).toBe(0o755);
     expect(readFileSync(join(bin, 'spec')).equals(readFileSync(join(SOURCE, 'spec')))).toBe(true);
   });
 
-  it('INS-013/S28 A replacement leaves only the two pinned files', () => {
+  it('INS-013/S28 A replacement leaves only the two pinned files', async () => {
     const repo = tempDir();
     installOld(repo);
     const bin = join(repo, '.spec/bin');
     expect(execFileSync(join(bin, 'spec'), ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toBe('spec 0.0.1\n');
-    const out = upgrade(repo);
+    const out = await upgrade(repo);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(readdirSync(bin).sort()).toEqual(['spec', 'spec.cjs']);
     for (const file of ['spec', 'spec.cjs']) expect(statSync(join(bin, file)).mode & 0o777, file + ' mode').toBe(0o755);
     expectCopiesOf(bin, SOURCE);
   });
 
-  it('INS-013/S26 A different version is still reported by version', () => {
+  it('INS-013/S26 A different version is still reported by version', async () => {
     const text = tempDir();
     installVersion(join(text, '.spec/bin'), '0.0.1', 'a bundle unlike the running one\n');
-    const out = upgrade(text);
+    const out = await upgrade(text);
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(firstLine(out.stdout)).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}`);
     const json = tempDir();
     installVersion(join(json, '.spec/bin'), '0.0.1', 'a bundle unlike the running one\n');
-    const result = upgrade(json, '--format', 'json');
+    const result = await upgrade(json, '--format', 'json');
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ upgraded: true, rebuilt: false });
   });
 
-  it('INS-013/S27 An unreadable pinned version is replaced', () => {
+  it('INS-013/S27 An unreadable pinned version is replaced', async () => {
     const repo = tempDir();
     const bin = join(repo, '.spec/bin');
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, 'spec'), '#!/usr/bin/env node\nprocess.exit(1);\n');
     chmodSync(join(bin, 'spec'), 0o755);
-    const out = upgrade(repo, '--format', 'json');
+    const out = await upgrade(repo, '--format', 'json');
     expect(out.status, out.stdout + out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ upgraded: true, oldVersion: 'unknown', version: VERSION });
     expectCopiesOf(bin, SOURCE);
   });
 
-  it('INS-013/S8 A downgrade needs --force and is reported', () => {
+  it('INS-013/S8 A downgrade needs --force and is reported', async () => {
     const repo = tempDir();
     installVersion(join(repo, '.spec/bin'), '0.2.0', 'new bundle');
     const oldSource = tempDir();
     installVersion(oldSource, '0.1.0', 'old source bundle');
-    const refused = upgrade(repo, '--from', oldSource);
+    const refused = await upgrade(repo, '--from', oldSource);
     expect(refused.status).toBe(2);
     expect(refused.stderr).toContain('pass --force to downgrade');
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('new bundle');
-    const forced = upgrade(repo, '--from', oldSource, '--force');
+    const forced = await upgrade(repo, '--from', oldSource, '--force');
     expect(forced.status, forced.stdout + forced.stderr).toBe(0);
     expect(forced.stdout).toBe('downgraded .spec/bin/spec 0.2.0 → 0.1.0\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n');
     expect(readFileSync(join(repo, '.spec/bin/spec.cjs'), 'utf8')).toBe('old source bundle');
