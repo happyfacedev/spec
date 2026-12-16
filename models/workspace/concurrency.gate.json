@@ -6,7 +6,8 @@
                      "inv_noDoubleAgent", "inv_startsOnlyWhatItRead", "inv_mergeOrder", "inv_noLockDeadlock", "inv_noLeftCandidate",
                      "inv_noHalfWorktree", "inv_runningHasWorktree", "inv_busyNotRunning", "inv_runningReportTrue"] },
     { "step": "stepSafe", "samples": 300, "steps": 150,
-      "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] }
+      "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] },
+    { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] }
   ],
   "known": {
     "inv_runningReportStrict": "by design (CLI-009/R1): a loser of a start race reports running before the winner marks the ticket",
@@ -16,6 +17,10 @@
   },
   "witnesses": [
     { "name": "w_pendingRerun", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_movedSetupRetries", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
+    { "name": "w_recreatedSetupIgnored", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
+    { "name": "w_unmatchedSetupIgnored", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
+    { "name": "w_stageRetriesSetup", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
     { "name": "w_removeRefusedRunning", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
     { "name": "w_raceReportsBusy", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
     { "name": "w_raceReportsBusyAdvance", "step": "step", "samples": 3000, "steps": 150, "seed": "1" }
