@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { z } from 'zod';
 import { parse as parseYaml } from 'yaml';
 import { gateSchema } from './quint';
+import { knownUnspecifiedPath, knownUnspecifiedSchema } from './completeness/coverage';
 
 const gapsPath = 'models/known-gaps.json';
 const approvalsPath = 'models/approvals.json';
@@ -22,7 +23,7 @@ const approvalsSchema = z.array(z.strictObject({
 
 type Files = ReadonlyMap<string, string>;
 type PropertyKind = 'invariant' | 'witness' | 'known gap' | 'variant config'
-  | 'gate main' | 'gate test' | 'gate known' | 'gate invariant' | 'gate samples' | 'gate steps'
+  | 'known unspecified' | 'gate main' | 'gate test' | 'gate known' | 'gate invariant' | 'gate samples' | 'gate steps'
   | 'gate witness' | 'gate witness samples' | 'gate witness steps';
 interface Property {
   path: string;
@@ -37,7 +38,7 @@ interface Property {
 }
 
 /** Known findings: ADDING one weakens the gate and needs approval; rewording a reason or removing one is review-visible only. */
-const isFinding = (kind: PropertyKind) => kind === 'known gap' || kind === 'gate known';
+const isFinding = (kind: PropertyKind) => kind === 'known gap' || kind === 'known unspecified' || kind === 'gate known';
 
 /** Kinds whose change or removal is review-visible, not a weakening: findings (see above) and the variant config (constants of the gate's main module). */
 const isReviewOnly = (kind: PropertyKind) => isFinding(kind) || kind === 'variant config';
@@ -352,6 +353,10 @@ function readProperties(files: Files): Map<string, Property> {
   for (const { model, invariant, shape, finding } of gapsSchema.parse(JSON.parse(files.get(gapsPath) ?? '[]'))) {
     add({ path: gapsPath, kind: 'known gap', name: `${model} / ${invariant} / ${shape}`, identity: [model, invariant, shape], body: digest(finding) });
   }
+  for (const { category, scope, name, reason } of knownUnspecifiedSchema.parse(JSON.parse(files.get(knownUnspecifiedPath) ?? '[]'))) {
+    const label = [category, scope, name].filter(Boolean).join(' / ');
+    add({ path: knownUnspecifiedPath, kind: 'known unspecified', name: label, identity: [category, scope, name], body: digest(reason) });
+  }
   return result;
 }
 
@@ -429,7 +434,7 @@ export function revision(ref: string, cwd = process.cwd()): string {
 }
 
 function isGuarded(path: string, decisions: boolean): boolean {
-  return invariantFile.test(path) || quintFile.test(path) || gateFile.test(path) || path === gapsPath || path === approvalsPath
+  return invariantFile.test(path) || quintFile.test(path) || gateFile.test(path) || path === gapsPath || path === knownUnspecifiedPath || path === approvalsPath
     || decisions && /^spec\/decisions\/ADR-\d{3,4}-[^/]+\.md$/.test(path);
 }
 

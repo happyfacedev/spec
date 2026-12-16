@@ -1,0 +1,46 @@
+{
+  "main": "code_now",
+  "test": true,
+  "runs": [
+    {
+      "step": "step",
+      "samples": 90,
+      "steps": 90,
+      "invariants": [
+        "inv_noRecordWithoutFolder",
+        "inv_noLeakedRecord",
+        "inv_noOwnRecordWhenWaiting",
+        "inv_nestedDoesNotPublish"
+      ]
+    }
+  ],
+  "known": {
+    "inv_startHasRecord": "T1 (spec gap): a person's removal frees a turn before its run starts the test command, and the run starts without one",
+    "inv_gateExcludes": "T2 (code bug, PIP-009/R3): a stale-gate reclaimer can displace a live replacement gate before checking its owner",
+    "inv_recordCapacity": "T2 (code bug, PIP-009/R3): the two runs the displaced gate let in both publish a valid record",
+    "inv_restoreBeforeFallback": "T3 (code bug, PIP-009/R3, S25): ENOENT during record publication reaches the turnless fallback before the folder is made again",
+    "inv_prebootGateCanBeReaped": "T4 (code bug, PIP-009/S25, R4): the gate's staleness check is PID liveness only and ignores boot age",
+    "inv_interruptStopsDescendants": "T5 (code bug, PIP-009/R3, S24): an interrupt signals the command's process group, and a detached descendant survives the release"
+  },
+  "witnesses": [
+    {
+      "name": "w_waiterAfterRelease",
+      "step": "stepProgress",
+      "samples": 220,
+      "steps": 80
+    },
+    {
+      "name": "w_waiterAfterReap",
+      "step": "stepReap",
+      "samples": 220,
+      "steps": 80
+    },
+    {
+      "name": "w_waiterAfterRestore",
+      "step": "stepProgress",
+      "samples": 220,
+      "steps": 80
+    }
+  ],
+  "full": "npx quint run models/workspace/turns.qnt --main=code_now --step step --max-samples 20000 --max-steps 150 --seed 1 --invariant <name>"
+}
