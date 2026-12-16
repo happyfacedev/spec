@@ -6,3 +6,10 @@ evals/record/out/
 *.log
 .claude/settings.local.json
 _apalache-out/
+
+# Local reports of models/completeness/, written by --write-surface and exports.ts; never tracked
+models/_generated/surface.json
+models/_generated/unowned-exports.json
+
+# The model impact index is computed from the models and the spec; `npm run models -- --write-impact` writes this local report
+models/_generated/impact.json

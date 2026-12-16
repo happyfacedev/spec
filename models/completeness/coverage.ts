@@ -1,5 +1,5 @@
-import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { listItems, parseMarkdown, splitSections } from '../../src/core/markdown';
@@ -8,6 +8,7 @@ import { sourceFromText } from '../../src/core/source';
 import { type SurfaceElement, type SurfaceKey, categories, compare, extractSurface, identity } from './surface';
 
 export const knownUnspecifiedPath = 'models/completeness/known-unspecified.json';
+/** A local report of which units name each item: ignored by git, written only by `--write-surface`. */
 export const surfacePath = 'models/_generated/surface.json';
 export const knownUnspecifiedSchema = z.array(z.strictObject({
   category: z.enum(categories),
@@ -192,19 +193,32 @@ function readFiles(root: string, glob: string): Map<string, string> {
   return new Map(globSync(glob, { cwd: root }).sort(compare).map((path) => [path, readFileSync(join(root, path), 'utf8')]));
 }
 
+/** Baseline entries a unit now names: the spec-writer who specified one removes it from the baseline (the file is spec-owned). */
+export function namedBaseline(surface: readonly CoveredElement[], baseline: readonly SurfaceKey[]): SurfaceKey[] {
+  const named = new Set(surface.filter(({ units }) => units.length > 0).map(identity));
+  return baseline.filter((entry) => named.has(identity(entry)));
+}
+
+/**
+ * Checks the surface against the spec. Only an item that no unit names and the baseline does not list (`unknown`) fails. The
+ * index of which units name which item is a local report, written with `write` and never tracked, so no spec edit makes it stale.
+ */
 export function checkSurface(root: string, write = false) {
   const start = performance.now();
   const surface = linkSurface(extractSurface(readFiles(root, 'src/**/*.ts')), readFiles(root, 'spec/modules/**/*.md'));
   const baseline = knownUnspecifiedSchema.parse(JSON.parse(readFileSync(join(root, knownUnspecifiedPath), 'utf8')));
   const unknown = unexpectedSurface(surface, baseline);
   const uncovered = surface.filter(({ units }) => units.length === 0);
-  const previous = join(root, surfacePath);
-  const compact = (items: readonly object[]) => items.map((item) => JSON.stringify(item)).join(', ');
-  const entries = surface.map(({ category, scope, name, code, units }) =>
-    '  { ' + JSON.stringify({ category, scope, name }).slice(1, -1) +
-    ',\n    "code": [' + compact(code) + '],\n    "units": [' + compact(units) + ']\n  }');
-  const json = entries.length ? '[\n' + entries.join(',\n') + '\n]\n' : '[]\n';
-  const changed = !existsSync(previous) || readFileSync(previous, 'utf8') !== json;
-  if (changed && write) writeFileSync(previous, json);
-  return { surface, uncovered, unknown, stale: changed && !write, elapsedMs: Math.round(performance.now() - start) };
+  const nowNamed = namedBaseline(surface, baseline);
+  if (write) {
+    const compact = (items: readonly object[]) => items.map((item) => JSON.stringify(item)).join(', ');
+    const entries = surface.map(({ category, scope, name, code, units }) =>
+      '  { ' + JSON.stringify({ category, scope, name }).slice(1, -1) +
+      ',\n    "code": [' + compact(code) + '],\n    "units": [' + compact(units) + ']\n  }');
+    const json = entries.length ? '[\n' + entries.join(',\n') + '\n]\n' : '[]\n';
+    const target = join(root, surfacePath);
+    mkdirSync(dirname(target), { recursive: true });
+    if (!existsSync(target) || readFileSync(target, 'utf8') !== json) writeFileSync(target, json);
+  }
+  return { surface, uncovered, unknown, nowNamed, elapsedMs: Math.round(performance.now() - start) };
 }
