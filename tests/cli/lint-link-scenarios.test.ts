@@ -40,8 +40,9 @@ interface Finding {
   message: string;
   fix: string;
 }
-const findingsOf = async (fx: Fx): Promise<Finding[]> => {
+const findingsOf = async (fx: Fx, expectedExit?: number): Promise<Finding[]> => {
   const out = await fx.spec('', 'lint', '--format', 'json');
+  if (expectedExit !== undefined) expect(out.code, out.stderr).toBe(expectedExit);
   return (JSON.parse(out.stdout) as { findings: Finding[] }).findings;
 };
 const l004Of = async (fx: Fx) => (await findingsOf(fx)).filter((f) => f.rule === 'L004');
@@ -199,5 +200,21 @@ describe('LNT-008: Report links that do not resolve or do not fit (L004)', () =>
     expect(await findingsOf(fx)).toEqual([
       l004('ui/UI-001-widget-card.md', 5, 'UI-001', 'UI-001 shows alpha.MakeWidget, which is an operation', 'list alpha.MakeWidget under calls; shows takes entity or type or event or error contracts'),
     ]);
+  });
+
+  it('LNT-008/S22 A screen image path already starts with ui/', async () => {
+    const fx = base((dir) => {
+      replaceIn(dir, UI, 'status: active\n', 'status: active\nimage: ui/card.png\n');
+      writeFileSync(join(dir, 'spec/ui/card.png'), 'Card image data');
+    });
+
+    expect(await findingsOf(fx, 0)).not.toContainEqual(expect.objectContaining({
+      rule: 'L004', file: 'ui/UI-001-widget-card.md', id: 'UI-001',
+    }));
+
+    rmSync(join(fx.repo, 'spec/ui/card.png'));
+    expect(await findingsOf(fx, 1)).toContainEqual(
+      l004('ui/UI-001-widget-card.md', 1, 'UI-001', 'image ui/card.png does not exist', 'add the image at ui/card.png, or remove image:'),
+    );
   });
 });
