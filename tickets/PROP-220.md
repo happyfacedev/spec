@@ -2,8 +2,8 @@
 id: PROP-220
 type: proposal
 title: Test the untested scenarios of FMT-014, FMT-013, FMT-012, FMT-007
-status: in_progress
-stage: spec-writer
+status: open
+stage: null
 lane: tests
 touches: [FMT-014, FMT-013, FMT-012, FMT-007]
 violates: []
