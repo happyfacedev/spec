@@ -438,3 +438,106 @@ PROP-212 changed CLI-009/S22 and R1: while an advance that has **recorded its st
 - **New witness** `w_raceReportsBusyAdvance` (a request met an advance that had recorded its stage and answered busy), reached on `code_now` (3000 traces of 150 steps).
 - **`inv_runningReportTrue` moved from `known` into the gated `step` run** of `concurrency.gate.json`. Seeds `0x5902`, `0x359f`, `0x84b9`, 2500 traces of 120 steps, profile `step` (`models/workspace/run.sh`): it holds on `code_now` at all three and is violated on `prefix_prop212` at all three. The invariant was not weakened; its body is unchanged.
 - **Guard.** Both gate moves and the variant change are review-visible, none needs a signature (APPROVALS.md). The trial showed why the rules changed: the same update was refused by the old guard (trial 2, friction 2).
+
+## turns.qnt (PIP-009/R3, R4, R5, S14–S28, INV-016, PIP-032/R6, PIP-034/R2, WSP-006/R5)
+
+Model: `models/workspace/turns.qnt` (see `models/workspace/README.md`, "Test-run turns model"). Replays: `python3 -I models/repro/test_run_turns.py`
+from the repository root, which bundles the real CLI and runs six scenarios in disposable Git repositories (exit 0 and six lines when all
+reproduce). The first commit of the model (`0f6c1270`) was written from the rules alone; `turns.qnt` was then extended with the gate protocol
+of `src/io/test-run-turn.ts` (`code_now`). T1 to T5 are the model's `known` entries (T2 has two), each with a scripted run in `turns.qnt`.
+T6 is not a finding: see below.
+
+| # | Verdict | Rule | Repro line |
+|---|---|---|---|
+| T1 | **Spec gap** | PIP-009/R3, S25 | `T1 reproduced: maxTestRuns=1, two live test commands after rm -rf, one live record` |
+| T2 | **Code bug** | PIP-009/R3 | `T2 reproduced: maxTestRuns=1, two live test commands and two live records after stale-gate takeover` |
+| T3 | **Code bug** | PIP-009/R3, S25 | `T3 reproduced: removal between write and rename starts the command without restoring the folder` |
+| T4 | **Code bug** | PIP-009/R4, S25 | `T4 reproduced: a pre-boot gate naming a live unrelated PID blocks silently until its removal` |
+| T5 | **Code bug** | PIP-009/R3, S24 | `T5 reproduced: SIGTERM releases the turn while a detached test descendant is still alive` |
+| T6 | **Not a bug** (as specified) | PIP-009/R5 | `T6 confirmed: the checkout limit of 2 admits a run while a holder from a checkout with limit 1 is active` |
+
+### T1 · Spec gap · a turn freed by a person before its run starts the command
+
+Invariant `inv_startHasRecord` (known), scripted `missingRecordAtStartTest`, `newWaiterRecordDeletedTest`.
+Rule text, PIP-009/R3: "removing the file frees the turn"; "A run that finds the folder gone, also while it waits (a person removed it, which
+frees every turn), makes it again once before deciding anything"; S25: "when the person instead removes the whole folder … the waiting run makes it
+again, takes the turn with a record of its own there". Nothing says what a run does whose own record is gone **before its test command starts**.
+Interleaving (the repro): holder H ends and unlinks its record; waiter F takes the gate, counts no holder, publishes its record and releases the gate;
+a person runs `rm -rf .git/spec-test-runs` (F's record goes with it); F reaches `mkdtempSync(spec-tests-)` in `invoke` and starts its command with no
+record (`runTestCommandWithTurn` keeps `heldRecord` as a path and never reads it again); waiter S now counts no holder, publishes, and starts. Two live
+commands at `maxTestRuns` 1, one record. The second admission is exactly what R3 and S25 promise (the turn is free). What is open is F: it started
+without a turn, and R3's "first takes a turn" does not say whether a freed turn must be taken again. A removal that runs while a run publishes (the
+rm enumerates after the publication; `w_rmDeletesNewWaiter`) is the same gap, because no rule says the removal is atomic.
+`inv_capacity` used to be listed for this and was too strong: it counted a run whose record a person removed while it ran, which the rules free on
+purpose (the notice of S25 tells the person to remove records). It now ignores a run whose record a person removed (`freed`), so it holds apart from
+T2. Fix direction (a spec change first, then code): state either (a) a run looks for its own record immediately before it starts its test command
+and takes a turn again when it is gone (a removal after the start stays an override), or (b) that a removed turn is an override whenever it happens
+and the limit may then be exceeded. The code for (a): one `existsSync(heldRecord)` and a loop before `execute()`.
+
+### T2 · Code bug · a stale-gate reclaimer can displace a live gate; two runs take the last turn
+
+Invariants `inv_gateExcludes`, `inv_recordCapacity` (known); `inv_capacity` fails the same way but only a scripted run reaches it
+(`reclaimerDisplacesLiveGateTest`, `displacedLiveGatePrefixTest`). Rule, PIP-009/R3: "two runs that ask at the same moment never both take the last
+free turn" and "At most format.Config.maxTestRuns runs hold a turn at once". Interleaving (`src/io/test-run-turn.ts` `reclaimStaleGate`, line 312),
+with a gate left by a dead process: F and R both read the gate as stale. F renames it away, removes it and takes a new gate (owner F), counts no
+holder, and stops before publishing. R then executes its rename of the **path** `.turn-gate`, which is now F's live gate, and stops before it checks
+the owner again. A third run T takes the free path, counts no holder, publishes. R's check finds the gate live and renames it back, which fails
+because T's gate is there. F and T both publish: two valid records, two commands. The stale decision and the rename are two steps, and a rename
+by path cannot tell the stale gate from its replacement. Fix direction: stop relying on the gate alone for the count: after publishing, count the
+valid records again (oldest first by mtime) and withdraw when over the limit; or make the reclaim name the directory it judged, for example by a token
+in the gate's owner file that the reclaimer's rename must still find after it.
+
+### T3 · Code bug · a removal between the temporary record and its rename skips the folder restore
+
+Invariant `inv_restoreBeforeFallback` (known), scripted `directoryRemovedBetweenWriteAndRenameTest`. Rule, PIP-009/R3: "A run that finds the
+folder gone, also while it waits (a person removed it, which frees every turn), makes it again once before deciding anything"; S25: the run "makes
+it again, takes the turn with a record of its own there, and prints no 'no turn can be kept' line". Interleaving: the gate holder writes
+`.tmp-<pid>` (`writeRecord`, line 255), a person removes the folder, `renameSync(temporary, path)` (line 267) fails with ENOENT inside the gate's action,
+the error reaches the outer `catch` (line 718), which finds the folder unreadable and writes the "no turn can be kept" line, then runs the test
+command with no turn. The restore exists at two other places (`mkdtempSync` and the gate rename, lines 354 and 367) and is never tried here. Fix
+direction: ENOENT from the action recreates the folder once (the flag `restoredMissingDirectory` already exists) and retries the whole acquisition.
+
+### T4 · Code bug · a leftover gate whose owner PID was reused blocks every run silently
+
+Invariant `inv_prebootGateCanBeReaped` (known), scripted `staleGateWithReusedPidTest`. Rule, PIP-009/S25: "a record whose file was last modified before
+the machine last started … is free and taken over, so a process number reused after a restart does not hold a turn" (R3 says the same); R4: a run
+that must wait prints its notice. The gate is the code's own device and is in no rule, so this is the part of the verdict that could be read as a spec
+gap; it is a bug because the two observable promises break: `staleGate` (line 297) looks at the owner PID only (`processAlive`), so a gate whose owner
+PID names an unrelated live process after a reboot is never stale; and the wait for the gate (the `await wait(pollIntervalMs)` branch of `underGate`)
+prints nothing, because the notice is written only once a run has the gate and finds holders. The run waits for ever, silently, and the remedy the
+notice would give (remove a turn file) does not apply to a gate. Fix direction: apply the record rule to the gate (owner file modified before boot is
+stale) and print the notice, naming the gate directory, once a run has waited on the gate for a notice interval.
+
+### T5 · Code bug · an interrupt frees the turn while a detached descendant of the test command lives
+
+Invariant `inv_interruptStopsDescendants` (known), scripted `interruptLeavesDescendantTest`; the model of the detached process is the `orphan` flag. Rule,
+PIP-009/R3: "a run interrupted by Ctrl-C, SIGTERM or SIGHUP first stops its test command and every process that command started"; S24: "No process of
+the stopped test command is still running once the merge's test command has started". Interleaving: the test command starts a process with
+`detached: true` (its own session), the run gets SIGTERM, `stop` signals the command's process group (`signalGroup(child.pid, …)`, line 517) and waits
+for that group, `finally` removes the record, the waiter starts. The detached process is still running, so two test commands run at `maxTestRuns` 1.
+Only SIGKILL is a known limit in R3. The timeout path already follows descendants across groups (`stopTimedOutTree` in `src/io/test-process-tree.ts`);
+the interrupt path does not use it. Fix direction: stop the interrupted command with the same tree walk and release the turn only when the tree is gone.
+Processes that reparent to init before the walk are out of reach; the rule's "every process" should say so.
+
+### T6 · Not a bug · the checkout limit applies to the run that asks
+
+Scripted `mixedCheckoutLimitsTest` (a holder of a checkout with limit 1 and a run of a checkout with limit 2 both run). PIP-009/R5: "each run reads it from the
+config of the checkout or worktree it runs in". The code admits a run when the holders it sees number fewer than the limit it read: a run with limit 2
+joins one holder. That is the rule as written; a later run of the limit-1 checkout waits until no holder is left. R3's "at most maxTestRuns runs hold a
+turn" reads per run when the values differ. The model's first capacity invariant used one global limit and so flagged the scenario; the random profile
+never mixes limits (every `overrides` entry is 0), and the scripted test records the reading. Optional wording: add to R5 that with different values the
+limit of the run that asks decides.
+
+### What the model checks, and what it cannot
+
+The rules-only model (`blind`, no gate, one atomic admission) holds `inv_capacity`, `inv_recordCapacity` and the four gated invariants in 2,000 traces of 80
+steps (seed 1) and violates only `inv_startHasRecord`: T1 follows from the rules before any code is read. T2 to T5 appear only in `code_now`; they
+are the gate (T2, T4), the folder restore (T3) and the process group (T5).
+
+Holds (`npm run models`, seed `0x5902`): a record exists only while its folder does, no record stays after a run is done, no run holds a record while it waits,
+a nested run takes no record. Witnesses reached: a waiter after a release, after a reap of a dead holder, after a folder restore. Scripted (16 runs plus the
+three prefix checks): the races above, a reap of preboot and malformed records, a limit of 2, nested reruns, a stopped waiter. Not modelled: time and the
+notice text, the read of `SPEC_TEST_RUN_PARENT` beyond a live parent, the unreadable-folder fallback's wait (`waitWithoutTurn`), lock-file permissions, the five
+command names, the timeout retry's cleanup, a SIGKILL'd holder's descendants (a known limit of R3), and pid reuse beyond the preboot and live-unrelated cases.
+Random sampling does not reach T2's double record in 300 traces from the plain starts, so `init` also starts at reachable prefixes of each race
+(setups 8 to 13; each is replayed from the plain start by a scripted run that checks the state is equal), as the README says.
