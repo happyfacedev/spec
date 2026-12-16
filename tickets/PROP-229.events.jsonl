@@ -1,0 +1,1 @@
+{"at":"2026-12-16T18:41:22.728Z","role":"spec-writer","result":"blocked","summary":"Specified setup tokens, rebuild locking and indexes. The gate requires tester-owned generated indexes.","verdict":null,"assumed":[],"duration_s":1737,"model":"gpt-6.2-sol","kind":"stage"}

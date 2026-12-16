@@ -2,13 +2,20 @@
 id: PROP-229
 type: proposal
 title: Specify the setup-failure token, the generated-check lock and the temporary index handling no rule states
-status: open
+status: blocked
 stage: null
 touches: [WSP-001, WSP-009]
 violates: []
 depends_on: []
 changed: []
-questions: []
+questions:
+  - id: Q1
+    kind: blocker
+    text: 'The all-stage model check requires refreshed models/_generated/impact.json and models/_generated/surface.json. The project classifies both as tester-owned, so the spec-writer cannot refresh them to pass the check. Its changes are kept in git stash "PROP-229 spec-writer: blocked"; the next spec-writer stage gets them back.'
+    default: null
+    cites: [WSP-001/R5, WSP-009/R7, WSP-009/R8, WSP-009/R9, PIP-036/R1, format.Config.specGlobs, format.Config.testGlobs]
+    answer: null
+    raised_by: spec-writer
 ---
 Specify behaviour the code already has and no rule states, so the spec is complete. Change no code. Each item below is current behaviour; write it as rules and scenarios in the owning feature (or a new feature where none fits), and keep each scenario true of today's code.
 
