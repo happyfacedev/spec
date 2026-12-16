@@ -2,7 +2,7 @@
 id: PROP-148
 type: proposal
 title: A test run waits for the machine's load to fall below a configured threshold before it starts
-status: open
+status: blocked
 stage: null
 touches: [PIP-009, FMT-002]
 violates: []
@@ -36,6 +36,13 @@ questions:
     default: null
     cites: [FMT-002/S28, PIP-009/S31, WSP-011/S23, PIP-036/S3, PIP-036/S4]
     answer: "Resolved on main by 93a8dfdc: generated inventories are no longer committed or checked for staleness, an export reached from a mapped symbol counts as a helper, and the code map moved to traceability/ (the implementer adds format.Config.testLoad there). The next stage's sync brings it in."
+    raised_by: implementer
+  - id: Q5
+    kind: blocker
+    text: 'The surface completeness check in models/completeness/coverage.ts flags testLoad.max1m, testLoad.max5m and testLoad.maxWaitSeconds as unnamed. Its configContracts table needs to resolve testLoad to format.TestLoadConfig, where the spec defines all three members. The matcher is under testGlobs. Its changes are kept in git stash "PROP-148 implementer: blocked"; the next implementer stage gets them back.'
+    default: null
+    cites: [FMT-002/S28, format.Config.testLoad, format.TestLoadConfig, PIP-036/R1]
+    answer: null
     raised_by: implementer
 ---
 Field report from astro (notes item 26a) and seen again on this repository on 2026-11-30: with other projects' Flutter test runs on the machine, the 1-minute load average was 26 on 12 cores, and PROP-134's merge was refused by two timing tests that passed on the rerun. Astro's lead started waiting for the 1-minute load below 3.5 and the 5-minute below 4.5 before any record or merge, and records that kept failing on load passed on their first gated try. The owner is away; decisions are written here.
