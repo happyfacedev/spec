@@ -3,7 +3,7 @@ id: WSP-009
 title: Rebuild a project's own generated files when they conflict
 module: workspace
 status: active
-invariants: [INV-002]
+invariants: [INV-002, INV-012, INV-028]
 ---
 ## Intent
 A project may build some of its files from others, for example a source file generated from templates by its build. Two tickets that change the templates then conflict in that file, although nothing there needs a person. When the project names those files in `spec/config.json`, `spec merge` and the sync at a stage's start take one side of such a conflict; when it also names the command that builds them, they run it, so the files are built from the merged source before lint and the tests see them. A blocked stage's stash leaves those files out for the same reason: while the ticket waits, the sync rebuilds them on the branch, so a stashed copy could only conflict. The stage gets its other work back, new files included, and the command rebuilds the generated files from it. The project's pinned CLI under `.spec/bin/`, which a merge already treats as generated, is left out of the stash the same way, whether or not the project names any generated files.
@@ -64,6 +64,42 @@ Then that stash holds "src/app.ts" but not ".spec/bin/spec.cjs", and nothing is 
 And when "main" then changes ".spec/bin/spec.cjs", and `spec ticket start TASK-101 implementer` runs through pipeline.StartStage once the question is answered, the exit code is 0, the stash is dropped, "src/app.ts" is uncommitted as it was stashed, and ".spec/bin/spec.cjs" is as "ticket/TASK-101" has it after the sync (R6)
 But when the stash was made by an earlier version and also holds ".spec/bin/spec.cjs", which "main" has since changed, the start does not conflict: ".spec/bin/spec.cjs" is as "ticket/TASK-101" has it, and "src/app.ts" comes back (R6)
 
+### S8: Two stage checks serialize rebuilds in one checkout
+Given an implementer has changed a source file and submitted a structurally valid done report, and a generated file has different staged and working copies
+And format.GeneratedConfig.command reads the staged contents using Git, then rewrites and stages the generated file
+And one pipeline.CheckReport holds the checkout's generated-files lock while the command is still running
+When a second pipeline.CheckReport for the same report reaches the generated-files check in that checkout
+Then the second check waits until the first has compared and restored its output, and each reports the generated file as stale and names the command to run (R7, R8)
+And both commands see the original staged contents, both restore the working copy, and neither changes what is staged in the real index (R8, INV-028)
+
+### S9: A stage check cannot acquire the rebuild lock in time
+Given an implementer has changed a source file, has a structurally valid done report and has a configured format.GeneratedConfig.command
+And a live process holds the checkout's generated-files lock throughout the ten-minute wait
+When pipeline.CheckReport checks the done report
+Then the exit code is 1 and the problems include "could not check generated files: another rebuild is running; run <command>", with the configured format.GeneratedConfig.command in place of "<command>" (R7)
+And the waiting check runs no generator, test or check command and leaves the existing lock alone (R7, INV-028)
+
+### S10: A failing generator's output and staging are discarded by the check
+Given an implementer has changed a source file and has a structurally valid done report, and a generated file has different staged and working copies
+And format.GeneratedConfig.command rewrites and stages that file, prints "build-broke" and exits 1
+When the done report is submitted through pipeline.CheckReport or pipeline.AdvanceTicket
+Then the report is refused with the problem "generated command failed: build-broke; run <command>", with the actual command in place of "<command>" (R8)
+And the generated file has its previous working content and the index retains its original staged content when the generated-files check ends (R8, INV-028)
+
+### S11: A close stash preserves excluded staged edits in a linked worktree
+Given a running ticket eligible for close has a linked worktree with a staged source edit and a staged generated edit, both tracked
+When the running ticket is closed from the base checkout through tickets.TicketClose
+Then the close stash's index contains the staged source edit and the generated file as it was at the worktree's HEAD (R9, INV-012, INV-028)
+And the worktree's real index retains the staged generated edit and has the source file as it was at HEAD (R9)
+And the generated edit's working copy stays as it was and the index lock is gone (R9)
+
+### S12: A concurrent Git index update prevents a filtered close stash
+Given a running ticket eligible for close has a linked worktree with a staged source edit and a staged generated edit, both tracked
+And another Git writer holds that worktree's index lock
+When tickets.TicketClose tries to stash the source edit while the other writer still holds the lock
+Then it fails with tickets.CloseRefused, and stderr starts with "git could not stash the stage's changes: " and includes the reason the index lock could not be created (R9)
+And the ticket and its running stage remain as they were, only the other writer owns the lock, and the close leaves the staged edits and stash list as they were (R9, INV-012, INV-028)
+
 ## Rules
 - R1: A file that format.GeneratedConfig.globs matches is generated, as the spec's own generated files are (WSP-006/R2, PIP-002/R6), whether or not format.GeneratedConfig.command is set: a conflict in it takes the side being merged in, the ticket's branch in a merge and the base branch in a sync, and never needs a person. Without format.Config.generated such a conflict needs a person, as any other does
 - R2: When such a file conflicted and format.GeneratedConfig.command is set, the command runs once in the project root, after the spec's own files are rebuilt and before lint and the tests, and the merge commit or the sync commit holds what it wrote to the files the globs match. When none of them conflicted, or no command is set, nothing runs and the side taken stands
@@ -71,6 +107,10 @@ But when the stash was made by an earlier version and also holds ".spec/bin/spec
 - R4: An old config's `generatedGlobs` is read as more format.GeneratedConfig.globs without a command (FMT-002/R9): a conflict in its paths takes one side as R1 says, and the command runs only when a file the `generated` globs match conflicted
 - R5: When a blocked stage's changes are stashed (PIP-008/R9), the stash leaves out every file a generated glob matches, an old `generatedGlobs` among them, and every file under `.spec/bin/`, tracked or new, and those files are put back as the branch's HEAD has them, so nothing is left uncommitted. The stash keeps everything else, new files included
 - R6: When the stage's stash is applied at its next start (PIP-002/R4), a file in it that a generated glob matches or that is under `.spec/bin/`, in a stash made by an earlier version, is put back as the branch has it and never conflicts. Then, when format.GeneratedConfig.command is set, it runs once in the project root, and its output stays uncommitted with the rest of the stage's work. A command that exits non-zero refuses nothing: the generated files are put back as the branch has them, the restored files stay, the stash is dropped, the start succeeds, and stderr is "<ID>: the generated files do not rebuild after the stash: <its last three lines of output, joined by " | ">; they are as ticket/<ID> has them". When no stash was applied, or no command is set, nothing runs
+
+- R7: The stage generated-files check (PIP-005/R8) holds "spec/generated-stage.lock" in the checkout's Git administrative directory (".git/spec/generated-stage.lock" for the primary checkout) from before it takes its first comparison snapshot until after it compares and restores the outputs. Checks in the same checkout therefore run one at a time. Each check waits up to 10 minutes for the lock. If it is still held at the deadline, the check reports "could not check generated files: another rebuild is running; run <command>" and runs no generator, test or check command. The caller follows its ordinary report refusal or hand-off rules (PIP-008/R13, PIP-018/R3, INS-020/R7). A failed check releases a lock it acquired.
+- R8: The stage generated-files check finds the checkout's real Git index (".git/index" for the primary checkout) using Git. It gives the configured command a temporary GIT_INDEX_FILE seeded with a copy of that index when one exists. It compares the tracked and unignored working tree after the command, even when the command failed. It restores changed generated outputs to their earlier working contents, recreates deleted outputs and removes new outputs, then discards the temporary index. The staging in the real index stays as it was. Stale outputs report "generated files are stale: <paths>; run <command>". A failed command reports "generated command failed: <detail>; run <command>", using its last three nonblank output lines joined by " | " when available. PIP-005/R8 governs changes outside the permitted outputs. If the check itself cannot prepare, compare or restore the outputs, its problem identifies the failure and the command, and includes the available error detail.
+- R9: When closing a running ticket needs a stash and some staged edits are excluded (TKT-013), the close exclusively creates "<index>.lock" beside the worktree's real Git index. It uses two copies of that index. The copy used for the stash resets excluded paths to the worktree's HEAD. The copy for the worktree resets the stashed paths to HEAD and retains the excluded staging. On a successful close, Git creates the stash and then the close installs the worktree's filtered copy by renaming the lock over the real index. A failure to read staged paths reports "git could not read the stash index: <Git's message>". If the close cannot acquire the index lock, prepare the copies or establish that a stash was made, it refuses with "git could not stash the stage's changes: <reason>". Failure to acquire the lock leaves the real index and pre-existing lock alone. A preparation or Git stash command error before index publication leaves the real index in place and releases the lock held by the close. A later close failure after the stash is handled under TKT-013/R6.
 
 ## Out of scope
 - Which other conflicts need a person and what a refused merge leaves untouched (WSP-006)

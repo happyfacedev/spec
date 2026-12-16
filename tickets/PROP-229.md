@@ -2,19 +2,19 @@
 id: PROP-229
 type: proposal
 title: Specify the setup-failure token, the generated-check lock and the temporary index handling no rule states
-status: blocked
+status: open
 stage: null
 touches: [WSP-001, WSP-009]
 violates: []
 depends_on: []
-changed: []
+changed: [INV-027, INV-028, WSP-001, WSP-001/R5, WSP-001/S8, WSP-001/S16, WSP-001/S26, WSP-001/S27, WSP-001/S28, WSP-001/S29, WSP-009, WSP-009/R7, WSP-009/R8, WSP-009/R9, WSP-009/S8, WSP-009/S9, WSP-009/S10, WSP-009/S11, WSP-009/S12]
 questions:
   - id: Q1
     kind: blocker
     text: 'The all-stage model check requires refreshed models/_generated/impact.json and models/_generated/surface.json. The project classifies both as tester-owned, so the spec-writer cannot refresh them to pass the check. Its changes are kept in git stash "PROP-229 spec-writer: blocked"; the next spec-writer stage gets them back.'
     default: null
     cites: [WSP-001/R5, WSP-009/R7, WSP-009/R8, WSP-009/R9, PIP-036/R1, format.Config.specGlobs, format.Config.testGlobs]
-    answer: null
+    answer: "Resolved on main by 93a8dfdc: generated indexes (surface, unowned exports, model impact) are no longer committed or checked for staleness; the surface baseline models/completeness/known-unspecified.json is now in specGlobs, so remove the entries your spec now names; the impact index is computed when needed. Rerun the stage checks; nothing generated needs refreshing."
     raised_by: spec-writer
 ---
 Specify behaviour the code already has and no rule states, so the spec is complete. Change no code. Each item below is current behaviour; write it as rules and scenarios in the owning feature (or a new feature where none fits), and keep each scenario true of today's code.
