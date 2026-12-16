@@ -52,7 +52,7 @@ export interface ModelImpact {
   readonly models: Readonly<Record<string, { readonly gate?: string }>>;
 }
 
-/** Where the project's model impact index lives, relative to the project root (PIP-012/R17). */
+/** Where the project's local report of the model impact index is written, relative to the project root (PIP-012/R17); the index itself is computed from the models and the spec. */
 export const MODEL_IMPACT_PATH = 'models/_generated/impact.json';
 const MODELS_SHOWN = 8;
 
@@ -76,7 +76,7 @@ export interface BriefInput {
   /** Other tickets' status and merge state, for `depends_on`. */
   readonly deps?: Dependencies | null;
   readonly memberOnly?: MemberOnlyFor;
-  /** The project's model impact index, read by the caller; no index, no "## Executable models" (PIP-012/R17). */
+  /** The project's model impact index, computed by the caller from its models and spec; no model cites a feature, no "## Executable models" (PIP-012/R17). */
   readonly models?: ModelImpact | null;
   /** The whole argument text the skill was loaded with; searched when it names no role or ID. */
   readonly query?: string;

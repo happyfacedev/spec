@@ -1,6 +1,6 @@
 # CLI surface completeness
 
-The model inventories observable names from TypeScript source without importing or executing the CLI. It records every extracted name with its source locations and the spec rules, scenarios, contract fields, and module Owns entries that name it. The model row fails if the index is stale or an unmatched item has no baseline entry. Only the explicit write flag regenerates the index.
+The model inventories observable names from TypeScript source without importing or executing the CLI. It records every extracted name with its source locations and the spec rules, scenarios, contract fields, and module Owns entries that name it. The model row fails only for an unmatched item that has no baseline entry; a baseline entry that a unit now names is listed in the row ("now named: remove from the baseline") and does not fail. The index is a local report that git ignores; only the explicit write flag (`--write-surface`) writes it.
 
 ## Reproduce
 
@@ -13,7 +13,7 @@ npm run models -- --guard "$(git merge-base HEAD main)"
 
 The timed command above exited 0 twice. The first run took **51.55 s** wall time and reported **5,350 ms** in the new surface row. The second took **116.24 s** wall time under heavier machine load and reported **8,839 ms** in that row. The row covers collection, matching, and the index freshness check.
 
-For counts from the checked-in index, run this from the checkout.
+For counts, run `npm run models -- --write-surface` first, then this from the checkout.
 
 ```sh
 node --input-type=module - <<'JS'
@@ -158,7 +158,8 @@ JS
 ## Files
 
 - Source inventory and supporting readers · [surface.ts](surface.ts), [ast.ts](ast.ts), [paths.ts](paths.ts), [coverage.ts](coverage.ts)
-- Generated inventory and exceptions · [surface.json](../_generated/surface.json), [known-unspecified.json](known-unspecified.json)
+- Local inventory report (git ignores it; `--write-surface` writes it) · `models/_generated/surface.json`
+- Baseline of unnamed items (spec-owned, in `specGlobs`) · [known-unspecified.json](known-unspecified.json)
 - Check integration · [run.ts](../run.ts), [guard.ts](../guard.ts)
 - Regression tests and model-runner fixture · [surface.test.ts](../../tests/models/surface.test.ts), [guard.test.ts](../../tests/models/guard.test.ts), [quint.test.ts](../../tests/models/quint.test.ts)
 
