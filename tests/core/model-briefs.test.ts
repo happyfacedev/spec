@@ -93,19 +93,44 @@ describe('PIP-036 executable models in a brief', () => {
     }
   });
 
-  it('PIP-036/S2 reads the index from the project root and ignores one that does not read', () => {
+  it('PIP-036/S2 computes the index from the models and the spec of the project root, and ignores a report file that is stale or does not read', () => {
     const root = tempDir('model-index-');
-    expect(readModelImpact(root)).toBeNull();
-    const put = (text: string) => {
-      const file = join(root, 'models/_generated/impact.json');
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, text);
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
     };
-    put('not json');
     expect(readModelImpact(root)).toBeNull();
-    put('{"units": [], "models": {}}');
-    expect(readModelImpact(root)).toBeNull();
-    put(JSON.stringify({ formatVersion: 1, ...index }));
-    expect(readModelImpact(root)).toEqual(index);
+    put('spec/modules/providers/features/PRV-001-lock.md', '');
+    put('spec/modules/settings/features/SET-001-settings.md', '');
+    put('models/workspace/lock.qnt', '// PRV-001/S1, S2 and SET-001\nmodule lock {}\n');
+    put('models/workspace/lock.gate.json', '{}');
+    put('models/order.invariants.ts', "export const invariants = [check('a', 'CNV-003/R2', () => true)];\n");
+    const computed = readModelImpact(root);
+    expect(computed).toMatchObject({
+      units: { 'PRV-001': ['models/workspace/lock.qnt'], 'PRV-001/S1': ['models/workspace/lock.qnt'], 'PRV-001/S2': ['models/workspace/lock.qnt'], 'SET-001': ['models/workspace/lock.qnt'] },
+      models: { 'models/workspace/lock.qnt': { gate: 'models/workspace/lock.gate.json' } },
+    });
+    // CNV-003 has no feature file here, so the intent file cites nothing the spec has.
+    expect(Object.keys(computed?.models ?? {})).toEqual(['models/workspace/lock.qnt']);
+    // The local report is never read: a missing, unreadable or stale one changes nothing.
+    for (const report of ['not json', '{"units": [], "models": {}}', JSON.stringify({ formatVersion: 1, ...index })]) {
+      put('models/_generated/impact.json', report);
+      expect(readModelImpact(root)).toEqual(computed);
+    }
+  });
+
+  it('PIP-036/S1 a citation added to an invariants file is in the next brief, with nothing regenerated', () => {
+    const root = tempDir('model-index-live-');
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    put('spec/modules/providers/features/PRV-001-lock.md', '');
+    put('models/order.invariants.ts', "export const invariants = [check('a', 'PRV-001/R1', () => true)];\n");
+    const before = readModelImpact(root);
+    const text = (models: ModelImpact | null) => group(brief('spec-writer', 'PROP-201', { models }), 'Executable models');
+    expect(text(before)).toContain('- models/order.invariants.ts: PRV-001/R1');
+    put('models/order.invariants.ts', "export const invariants = [check('a', 'PRV-001/R1', () => true)];\n// PRV-001/S2 is also checked here\n");
+    expect(text(readModelImpact(root))).toContain('- models/order.invariants.ts: PRV-001/R1, S2');
   });
 });

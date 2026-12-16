@@ -1,5 +1,5 @@
-// The contract-to-code map: which declaration of `src/` implements each live contract of the spec. The map lives here
-// (`models/completeness/code-map.json`), not in the spec: the spec stays free of code names, and tests keep driving behaviour
+// The contract-to-code map: which declaration of `src/` implements each live contract of the spec. The map lives in
+// `traceability/code-map.json` (the implementer keeps it current with the code, see traceability/README.md), not in the spec: the spec stays free of code names, and tests keep driving behaviour
 // through the CLI entry point. This check keeps the map honest.
 //
 //   npx tsx models/completeness/code-map.ts
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const defaultRoot = resolve(fileURLToPath(import.meta.url), '../../..');
-export const codeMapPath = 'models/completeness/code-map.json';
+export const codeMapPath = 'traceability/code-map.json';
 
 export interface MapEntry {
   /** `Name` for a top-level declaration, `Owner.member` for a member of one; `null` when no symbol implements the contract. */
