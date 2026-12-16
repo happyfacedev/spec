@@ -2,7 +2,7 @@
 id: PROP-218
 type: proposal
 title: Test the untested scenarios of GRF-011, GRF-004, GRF-009, GRF-012
-status: open
+status: done
 stage: null
 lane: tests
 touches: [GRF-011, GRF-004, GRF-009, GRF-012]
