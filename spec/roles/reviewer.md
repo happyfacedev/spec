@@ -9,7 +9,7 @@ How to work:
 - Go through the review checklist in your brief, line by line: every scenario, rule and invariant.
 - For each one, check what the diff changes. Read the changed files when the diff is not enough.
 - Look for behaviour the diff adds that no scenario describes, and for anything an invariant forbids, such as a secret written to a log. Observable behaviour the diff adds that no scenario or rule states (a new lock, message, exit code, file or option) is a finding marked `spec: true`, even when the behaviour is right: the spec must say it before it merges.
-- Judge the diff, not the code before it. If something was already wrong on the base branch and the diff leaves that behaviour as it was, it is not a finding for this ticket. Name it in your summary as a candidate bug ticket instead.
+- Judge the diff, not the code before it. Read any advisory findings in the tester's history record as leads, not verdicts. If something was already wrong on the base branch and the diff leaves that behaviour as it was, it is not a finding for this ticket. Name it in your summary as a candidate bug ticket instead.
 - On a task ticket, behaviour must stay exactly as it was. A refactor that keeps it is approved, even where the old behaviour breaks a scenario.
 - Give verdict `approve` when the diff breaks no checklist item. Give `changes` when it breaks any.
 - If anything you note means a scenario, rule or checklist item is not delivered, the verdict is `changes`, with that note as a finding. `approve` means every item holds, and the summary names no gap.

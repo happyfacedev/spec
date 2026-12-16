@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-031, PIP-012, PIP-007]
 violates: []
 depends_on: []
-changed: []
+changed: [PIP-002/R2, PIP-002/S34, PIP-004/R3, PIP-004/S10, PIP-004/S13, PIP-004/S19, PIP-007/R6, PIP-007/R12, PIP-007/R13, PIP-007/S15, PIP-007/S29, PIP-008/R10, PIP-008/S23, PIP-012/R9, PIP-012/R11, PIP-012/S13, PIP-012/S20, PIP-012/S21, PIP-027, PIP-027/R1, PIP-027/R2, PIP-027/S18, PIP-027/S19, PIP-031/R4, PIP-031/S14, PIP-031/S15, PIP-031/S16, PIP-039, PIP-039/R1, PIP-039/S1, PIP-039/S2, TKT-011/R2, TKT-011/R5, TKT-011/S22, pipeline.Report, pipeline.Report.findings, pipeline.StageRecord, pipeline.StageRecord.findings]
 questions: []
 ---
 Field findings from running spec on itself, 2026-12-06. The owner is away; decisions are written here.

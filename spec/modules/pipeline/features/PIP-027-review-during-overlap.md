@@ -6,7 +6,7 @@ status: active
 invariants: [INV-003, INV-017]
 ---
 ## Intent
-An overlap holds back work that can change files and preserves merge order, but it does not hold back a review. The review judges the synced base plus its own ticket's change, not the overlapping ticket's unmerged work. After that work lands, the usual merge gate checks the combined result (WSP-011, INV-002).
+An overlap preserves merge order and can hold back work that changes files, but it does not hold back a review. A further spec-writer stage waits only for direct overlaps, not for reach. The review judges the synced base plus its own ticket's change, not the overlapping ticket's unmerged work. After that work lands, the usual merge gate checks the combined result (WSP-011, INV-002).
 
 ## Behaviour
 ### S1: Either review starts on its own synced branch
@@ -144,9 +144,22 @@ Given two proposals with usable first-start evidence add different new features 
 When the session runs `spec next <ID>` for the younger proposal while the older branch is unmerged
 Then it offers "merge" rather than an "overlap" wait; the plan lists no merge predecessor for that ID (R1, TKT-011/R1, TKT-011/R3)
 And if its merge is run and passes the ordinary gate, it may land first; the older branch remains as it was until its own sync (R1, PIP-035/R5)
+But before it was done, if the younger ticket had a further spec-writer round next while the older ticket was running tester, the shared new numbered ID held that start under R2, without changing either ticket's merge priority (R1)
+
+### S19: Reach does not put a further spec-writer round in a later wave
+Given "PROP-201" has an unmerged done spec-writer stage and its spec review has asked for changes, so spec-writer is next again
+And "PROP-202" started later in another worktree, has recorded an edit to a contract member that a scenario edited by "PROP-201" uses, has no direct spec edit or new-number collision with it, and is running tester
+When the session runs `spec plan --format json PROP-202 PROP-201` through tickets.Plan and lists the startable wave with `spec next`
+Then "PROP-201" is in tickets.PlanResult.now with no after entry for "PROP-202", and the wave offers its spec-writer stage (TKT-011/R5, TKT-011/R8, R2)
+And the same reach-only result holds if the only recorded spec-writer stage was blocked, its blocker has been answered, and its declared feature work is reached but its branch has no intersecting edit (R2)
+But if "PROP-201" has not recorded a spec-writer stage and declares work on the feature that uses the member, the plan holds it after "PROP-202" for reach and the wave does not offer it (TKT-011/R2, R2)
+And with the recorded spec-writer round but with both branches editing the same existing scenario, or adding different scenarios under the same new numbered ID, the plan holds "PROP-201" after "PROP-202" and names that ID in the reason (R2)
+And if the two branches instead have an unreadable comparison for a feature both work on, the plan retains the whole-feature overlap; if the only hold is an explicit dependency on "PROP-202", it retains the dependency (TKT-011/R6, R2)
 
 ## Rules
-- R1: A skipped review overlap is not permission to merge out of order. An independently added ID that TKT-011/R3 exempts from overlap neither holds a merge nor reserves a number that holds a stage; the merge candidate handles a collision under PIP-035/R5. Using the same footprints (TKT-011/R9) and first-stage order (PIP-002/R2), `spec merge` refuses a ticket while an earlier-started conflicting ticket has an unmerged branch, whether running, idle, blocked or done, and reports "merge <ID> first". If required first-start evidence stays missing or unreadable after the fallback in PIP-002/R2, refuse instead of guessing the order and identify the ticket whose evidence is unavailable (S8, S17). Overlap merge order is only as trustworthy as that start evidence (INV-017). Absorbed tickets do not hold merges, and explicit dependencies take precedence over overlap order (TKT-011/R6, TKT-011/R8).
+- R1: An overlap skipped at stage admission is not permission to merge out of order. An independently added ID that TKT-011/R3 exempts from overlap does not hold a merge; the merge candidate handles a collision under PIP-035/R5. Such an ID holds a stage only in the case of R2. Using the same footprints (TKT-011/R9) and first-stage order (PIP-002/R2), `spec merge` refuses a ticket while an earlier-started conflicting ticket has an unmerged branch, whether running, idle, blocked or done, and reports "merge <ID> first". If required first-start evidence stays missing or unreadable after the fallback in PIP-002/R2, refuse instead of guessing the order and identify the ticket whose evidence is unavailable (S8, S17). Overlap merge order is only as trustworthy as that start evidence (INV-017). Absorbed tickets do not hold merges, and explicit dependencies take precedence over overlap order (TKT-011/R6, TKT-011/R8).
+
+- R2: When the next stage is spec-writer and the ticket branch holds an unmerged recorded spec-writer stage, done or blocked (a reopen entry by itself does not count), hold the stage for overlap only for intersecting spec edits or a proved collision between independent additions under the same new numbered spec ID on the unmerged branches; name the shared ID. This is a stage-admission exception to TKT-011/R2 and TKT-011/R3, not a change to merge order, report checks or sync. Reach in either direction and declarations alone are not direct edits. Whole-unit fallbacks under PIP-031/R1 and PIP-031/R4 still count as edits where the required comparison is unavailable. Use this same restriction for wave placement, after reasons and person waits (TKT-011/R5, TKT-011/R7, TKT-011/R8). A first spec-writer stage, other file-changing roles, dependencies and the ordinary gate are unchanged; both review roles still skip overlap (PIP-002/R2).
 
 ## Out of scope
 - Calculating footprints or changing stage order.

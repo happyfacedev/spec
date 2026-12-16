@@ -92,6 +92,7 @@ And a C8 entry with outcome question and ids ["PRV-001/S4"] gives "checklist C8 
 Given the "PROP-201" of S11, whose C1 entry cites "PRV-001/S9" and whose C8 entry cites "PROP-201#Q7", while the spec has no "PRV-001/S9" and the ticket has no question Q7
 When the spec-writer's done report is checked through pipeline.CheckReport
 Then the problems are "checklist C1 cites PRV-001/S9, which does not exist" and "checklist C8 cites PROP-201#Q7, which does not exist" (R6)
+And a number already retired in the merge base is not accepted as a C1 scenario ID under R12 (R6)
 
 ### S16: An unverified external fact holds the stage
 Given the "PROP-201" of S11, but "PROP-201#Q1" has no answer yet
@@ -179,13 +180,25 @@ Then the problems of "BUG-301" are "only proposals change the spec; BUG-301 is a
 And the only problem of "TASK-101" is "only proposals change the spec; TASK-101 is a task" (R5)
 But a bug's report that holds a complete checklist gives the stage problem alone (R5, PIP-005/S9)
 
+### S29: Only an explicit proposal change may change a flagged scenario
+Given "PROP-201" and "PROP-202" each touch the same contract, and impact flags "CNV-001/S1" and "CNV-001/S2" for re-verify on both proposals
+And only the body of "PROP-201" explicitly removes the second-confirmation requirement that "CNV-001/S1" checks; neither proposal changes the behaviour checked by "CNV-001/S2"
+When the session obtains each spec-writer task with `spec next` from its own ready state, then checks the report for the resulting "PROP-201" change through pipeline.CheckReport
+Then the task says to change a flagged scenario only when the proposal body explicitly changes or removes its behaviour, to list each such ID in pipeline.Report.changed, and to cite it in C1 with one line of reason (R12, R13)
+And the "PROP-201" report listing "CNV-001/S1" in changed and C1 is accepted whether the branch updates the scenario or retires it under R1; "CNV-001/S2" stays unchanged (R6, R12, PIP-004/R3)
+And the spec-review task for "PROP-201" shows the C1 reason and asks the reviewer to check the delta against the proposal body (R12, PIP-012/R11)
+And with the C1 reason "CNV-001/S1: The proposal removes the requirement for a second confirmation." for that exception, that brief, including when part of the task from `spec next`, shows "  - CNV-001/S1: The proposal removes the requirement for a second confirmation." immediately below the C1 entry (R12, PIP-012/R11)
+But the same flagged scenario is frozen on "PROP-202"; if its delta changes that scenario without explicit support in the body, the spec-review prompt calls for a changes finding about it, even if the checklist claims the change is needed (R12)
+
 ## Rules
+- R13: The spec-writer's re-verify instructions state the exception and reporting requirement of R12. The neighbours instructions do not require preserving behaviour the proposal body explicitly removes or changes; the flagged scenarios and their order are otherwise unchanged (PIP-012/R10).
+- R12: A proposal's spec-writer leaves each flagged re-verify scenario unchanged unless the proposal body explicitly changes or removes its behaviour. For each exception, list the scenario under pipeline.Report.changed and in the C1 scenarios IDs, and give one line in the C1 reason with the scenario ID and the change to its behaviour that the proposal body explicitly asks for. Normal scenario retirement rules still apply. A C1 scenarios entry may cite a scenario that this branch retires, if it existed at the Git merge base with the configured base and is also listed in changed. The CLI checks the ID, not the meaning of the proposal or checklist prose. Spec review checks each such change against the body and the recorded reason, and asks for changes with a finding citing the scenario when the exception is unsupported or unreported; for a retired scenario, cite its feature and name the scenario in the finding (PIP-012/R11, R13).
 - R1: A unit in the base spec stays in the spec: a scenario or rule by its number in `retired:`, any other unit as a tombstone with status removed.
 - R2: Nothing comes off `retired:`, and a removed unit is never live again.
 - R3: A rule, an invariant or a screen that the branch added or changed has at least one changed or added scenario among those that show it, when any scenario shows it.
 - R4: A scenario's behaviour is its steps and their data; a screen's is its states and copy. A change to the rest is a rewording.
 - R5: A done spec-writer report holds exactly one pipeline.ChecklistItem for each of C1, C2, C3, C4, C5, C6 and C8, the case checklist of its brief (PIP-012/R9). Each item left out is one problem, and each item given more than once is one problem, in item order. The checklist is owed by the done spec-writer report of a proposal and of a bug, not of a task: a task has no spec stage and changes no spec file in any stage (PIP-005/R2), so it has no case to cover, while a bug's stage is refused as PIP-005/S9 says and its report is still checked like a proposal's, so each problem shows at once.
-- R6: An item with outcome na has a reason that is not blank. An item with any other outcome cites at least one ID, and each ID it cites exists and fits the outcome: a scenario for scenarios, an invariant for invariant, a question of the ticket or of a spec unit, written `<owner>#Q<n>`, for question. One problem per ID.
+- R6: An item with outcome na has a reason that is not blank. An item with any other outcome cites at least one ID, and each ID it cites exists and fits the outcome, with the C1 retirement exception of R12: a scenario for scenarios, an invariant for invariant, a question of the ticket or of a spec unit, written `<owner>#Q<n>`, for question. One problem per ID.
 - R7: A C8 item cites no question that is still open, whatever its kind: an external fact the stage could not verify ends the stage blocked, with a blocker marked pipeline.Blocker.external (INV-006).
 - R8: R5 to R7 hold a done spec-writer report only. A blocked one need not give a checklist, and one it gives is not checked; no other role's report is asked for one.
 - R9: A done spec-review report sets pipeline.Report.verdict to "approve" or "changes"; "changes" needs at least one finding. Each spec-review finding, under either verdict, cites at least one ID, each ID a unit of the spec or a question of the ticket that exists, and carries neither pipeline.ReviewFinding.spec nor pipeline.ReviewFinding.tests true. A blocked spec-review report is not asked for a verdict.
