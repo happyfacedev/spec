@@ -2,8 +2,8 @@
 id: PROP-213
 type: proposal
 title: Test every scenario of LNT-016 (types outside the spec's notation)
-status: in_progress
-stage: spec-writer
+status: open
+stage: null
 lane: tests
 touches: [LNT-016]
 violates: []
