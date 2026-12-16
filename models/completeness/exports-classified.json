@@ -1,0 +1,3196 @@
+{
+  "formatVersion": 1,
+  "exports": {
+    "src/adapters/claude-code/hooks.ts#HookEvent": {
+      "class": "internal-helper",
+      "reason": "type alias of the HOOK_EVENTS list that install.HookEvent names"
+    },
+    "src/adapters/claude-code/hooks.ts#HookOps": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/adapters/claude-code/hooks.ts#Recorded": {
+      "class": "internal-helper",
+      "reason": "reached from beforeAgent (install.AgentToolDecision)"
+    },
+    "src/adapters/claude-code/hooks.ts#STAGE_HOOK_EVENTS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/adapters/claude-code/hooks.ts#StageDecision": {
+      "class": "internal-helper",
+      "reason": "reached from beforeAgent (install.AgentToolDecision)"
+    },
+    "src/adapters/claude-code/hooks.ts#StageOps": {
+      "class": "internal-helper",
+      "reason": "reached from beforeAgent (install.AgentToolDecision)"
+    },
+    "src/adapters/claude-code/hooks.ts#couldNotPrepare": {
+      "class": "internal-helper",
+      "reason": "reached from beforeAgent (install.AgentToolDecision)"
+    },
+    "src/adapters/claude-code/hooks.ts#handleHook": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/adapters/claude-code/hooks.ts#handleStageHook": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/adapters/claude-code/hooks.ts#isShellPayload": {
+      "class": "internal-helper",
+      "reason": "read a hook payload when `run` fails, so a shell command or stage request is handled as cli.InternalError and install.Hook say"
+    },
+    "src/adapters/claude-code/hooks.ts#lastAssistantText": {
+      "class": "internal-helper",
+      "reason": "reached from subagentStop (install.StopHookOutput)"
+    },
+    "src/adapters/claude-code/hooks.ts#namesShellTool": {
+      "class": "internal-helper",
+      "reason": "read a hook payload when `run` fails, so a shell command or stage request is handled as cli.InternalError and install.Hook say"
+    },
+    "src/adapters/claude-code/hooks.ts#stageRequestIn": {
+      "class": "internal-helper",
+      "reason": "read a hook payload when `run` fails, so a shell command or stage request is handled as cli.InternalError and install.Hook say"
+    },
+    "src/adapters/claude-code/hooks.ts#stageRequestOf": {
+      "class": "internal-helper",
+      "reason": "reached from beforeAgent (install.AgentToolDecision)"
+    },
+    "src/cli/adopt.ts#codeFiles": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/cli/args.ts#CLOSE_COMMAND": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/args.ts#COMMANDS": {
+      "class": "internal-helper",
+      "reason": "reached from parseArgs (cli.UnknownOption, cli.MissingValue)"
+    },
+    "src/cli/args.ts#HELP_USAGE": {
+      "class": "candidate",
+      "owner": "cli",
+      "reason": "the text `spec --help` prints; cli.UsageError covers the usage that follows an error, no contract covers the help output"
+    },
+    "src/cli/args.ts#SPLIT_COMMAND": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/args.ts#USAGE": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/brief.ts#briefFor": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/brief.ts#specFolderDiff": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/commands.ts#writeGenerated": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBuild (graph.Build, graph.BuildSummary)"
+    },
+    "src/cli/committed-spec.ts#committedSpec": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/committed-spec.ts#commonAncestors": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/committed-spec.ts#specFolder": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/config-set.ts#configSetArguments": {
+      "class": "internal-helper",
+      "reason": "parses the arguments of `spec config set` for cmdConfigSet (cli.ConfigSet)"
+    },
+    "src/cli/config-set.ts#setJsonPath": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/cli/config-warnings.ts#afterMergeGeneratedGlobsWarning": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/cli/config-warnings.ts#afterMergeUpgradeNote": {
+      "class": "internal-helper",
+      "reason": "reached from cmdUpgrade (install.Upgrade, install.UpgradeResult)"
+    },
+    "src/cli/config-warnings.ts#legacyGeneratedGlobsWarning": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/cli/detect.ts#DetectedState": {
+      "class": "internal-helper",
+      "reason": "reached from Detection (cli.Detection)"
+    },
+    "src/cli/detect.ts#roleModels": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/cli/enforcement.ts#BYPASS_REASON_LIMIT": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/cli/enforcement.ts#BYPASS_TTL_MS": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/cli/enforcement.ts#BypassStatus": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/cli/enforcement.ts#CommitContext": {
+      "class": "internal-helper",
+      "reason": "reached from commitRolePrompts (install.RolesCommitRefused)"
+    },
+    "src/cli/enforcement.ts#CommitPurpose": {
+      "class": "internal-helper",
+      "reason": "reached from commitFiles (tickets.CommitRefused)"
+    },
+    "src/cli/enforcement.ts#beforeEditReason": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/enforcement.ts#beforeShellReason": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/enforcement.ts#bypassStatus": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/cli/enforcement.ts#cancelBypass": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/cli/enforcement.ts#cmdBypass": {
+      "class": "candidate",
+      "owner": "install",
+      "reason": "`spec bypass` opens, cancels and shows a bypass that lets an edit or commit past enforcement and writes the bypass log; no contract names its inputs, output or refusals (INS-015/INS-016 describe it in scenarios only)"
+    },
+    "src/cli/enforcement.ts#cmdGitHook": {
+      "class": "candidate",
+      "owner": "install",
+      "reason": "`spec hook git <hook>` is the git hook entry point that refuses commits, merges and pushes outside the ticket workflow; no contract covers its input, output or refusals"
+    },
+    "src/cli/enforcement.ts#cmdVerifyHistory": {
+      "class": "candidate",
+      "owner": "install",
+      "reason": "`spec verify-history` scans base-branch commits and prints or returns the violations with its own exit code; no contract covers its output or JSON shape"
+    },
+    "src/cli/enforcement.ts#commitFromObject": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/cli/enforcement.ts#commitWithToken": {
+      "class": "internal-helper",
+      "reason": "reached from commitFiles (tickets.CommitRefused)"
+    },
+    "src/cli/enforcement.ts#governedPaths": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/cli/enforcement.ts#inTicketWorktree": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/enforcement.ts#installGitHooks": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/enforcement.ts#isGovernedPath": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/enforcement.ts#openBypass": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/cli/enforcement.ts#sharedConfigWriteRefusal": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/cli/enforcement.ts#treeEntryFromListing": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/cli/enforcement.ts#verifyHistory": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/cli/enforcement.ts#writeProjectMarker": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/generated.ts#conflictedPaths": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/cli/generated.ts#generatedPaths": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/generated.ts#incomingDeletions": {
+      "class": "internal-helper",
+      "reason": "reached from rebuildGenerated (workspace.MergedSpecDoesNotBuild)"
+    },
+    "src/cli/generated.ts#isGenerated": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/cli/generated.ts#isProjectGenerated": {
+      "class": "internal-helper",
+      "reason": "reached from rebuildProjectGenerated (workspace.GeneratedRebuildFails)"
+    },
+    "src/cli/generated.ts#mergedWorkspace": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/generated.ts#projectGlobs": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/generated.ts#rebuildAfterStash": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/generated.ts#specGenerated": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/cli/generated.ts#stageGeneratedProblem": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/generated.ts#unmergedPaths": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/cli/git-hooks.ts#GIT_HOOK_NAMES": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/git-hooks.ts#SPEC_HOOK_MARKER": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/git-hooks.ts#missingGitHookIntegrations": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/cli/ids-in-flight.ts#idsInFlight": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/legacy-install.ts#LegacyMigration": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/legacy-install.ts#migrateLegacyInstall": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/legacy-install.ts#migrateLegacyOverseerPrompt": {
+      "class": "internal-helper",
+      "reason": "reached from updateRoles (install.UpdateRoles, install.RoleUpdate)"
+    },
+    "src/cli/lint-base.ts#BaseComparison": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/cli/lint-base.ts#compareWithBase": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/cli/lint-base.ts#featureAllocationIndexes": {
+      "class": "internal-helper",
+      "reason": "reached from cmdSplit (format.Split, format.SplitResult)"
+    },
+    "src/cli/lint-base.ts#takenNumberProblems": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/merge-candidate.ts#Candidate": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/cli/merge-candidate.ts#GIT_LOCALE": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-candidate.ts#cleanAbandonedCandidates": {
+      "class": "internal-helper",
+      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+    },
+    "src/cli/merge-candidate.ts#createCandidate": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-candidate.ts#gitDetail": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/cli/merge-candidate.ts#gitTip": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-candidate.ts#inside": {
+      "class": "internal-helper",
+      "reason": "reached from cmdMerge (workspace.Merge)"
+    },
+    "src/cli/merge-candidate.ts#mergeGit": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-candidate.ts#restoreCandidate": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-candidate.ts#shellIssue": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-progress.ts#MergeProgress": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-progress.ts#mergeLine": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-progress.ts#mergeProgress": {
+      "class": "internal-helper",
+      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+    },
+    "src/cli/merge-progress.ts#mergeStatus": {
+      "class": "internal-helper",
+      "reason": "reached from cmdMergeStatus (workspace.MergeStatus)"
+    },
+    "src/cli/merge-publish.ts#addedPaths": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-publish.ts#indexLockIssue": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-publish.ts#pathsInCheckout": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/merge-publish.ts#publishCandidate": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/next-reason.ts#SyncConflict": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/next-reason.ts#describeWait": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/next-reason.ts#gateReason": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/next-reason.ts#quoteRecovery": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/cli/next-reason.ts#syncConflict": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/next-reason.ts#syncReason": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/cli/next.ts#DelegateEntry": {
+      "class": "internal-helper",
+      "reason": "reached from NextEntry (cli.Next, cli.NextQuestion)"
+    },
+    "src/cli/next.ts#NextAction": {
+      "class": "internal-helper",
+      "reason": "reached from NextEntry (cli.Next, cli.NextQuestion)"
+    },
+    "src/cli/next.ts#OneNext": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/next.ts#cmdNext": {
+      "class": "candidate",
+      "owner": "cli",
+      "reason": "`spec next` starts a stage and prepares the delegation; cli.Next names only the shape of one result, not the operation (its ticket, --start, --summary, --harness and --restart inputs, nor its exit codes)"
+    },
+    "src/cli/next.ts#detectHarness": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/cli/next.ts#nextFailure": {
+      "class": "internal-helper",
+      "reason": "prints the error entry of cli.Next (action \"error\") for cmdNext"
+    },
+    "src/cli/next.ts#nextForStageRequest": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/next.ts#previewNext": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/cli/next.ts#projectCli": {
+      "class": "internal-helper",
+      "reason": "reached from localRoleText (install.LocalRoleFile)"
+    },
+    "src/cli/next.ts#taskFilePath": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/output.ts#json": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/output.ts#ok": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/output.ts#renderFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBuild (graph.Build, graph.BuildSummary)"
+    },
+    "src/cli/overlap.ts#memberOnlyFor": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/cli/overlap.ts#mergeGitState": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/cli/overlap.ts#mergeOrderFor": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/overlap.ts#recordedScope": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/cli/overlap.ts#startOf": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/cli/overlap.ts#withRecordedScopeCache": {
+      "class": "internal-helper",
+      "reason": "runs the whole command with a cache or environment set (cli.Run)"
+    },
+    "src/cli/report.ts#TestRunUse": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/report.ts#checkStage": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/report.ts#handoffBlocks": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/reviewer-diff.ts#reviewDiff": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/run.ts#RunEnv": {
+      "class": "internal-helper",
+      "reason": "the input of cli.Run and its root resolution (cli.Run, cli.NoSpecRoot, cli.SkillPointer)"
+    },
+    "src/cli/spec-delta.ts#ticketDelta": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/spec-delta.ts#ticketSpecEdits": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/cli/spec-round.ts#narrowedSpecDiff": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/cli/stacks.ts#STACK_NAMES": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/stacks.ts#StackName": {
+      "class": "internal-helper",
+      "reason": "reached from StackInfo (cli.DetectedStack)"
+    },
+    "src/cli/stacks.ts#defaultsForStack": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/cli/stacks.ts#detectStacks": {
+      "class": "internal-helper",
+      "reason": "reached from Detection (cli.Detection)"
+    },
+    "src/cli/stats.ts#isRealDay": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/cli/stats.ts#pendingAttempts": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/cli/sync-renumber.ts#RenumberIssue": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/sync-renumber.ts#RenumberPlan": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/sync-renumber.ts#additionResolution": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/sync-renumber.ts#prepareRenumber": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/sync-renumber.ts#stageRenumber": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/ticket-storage.ts#archiveTickets": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/ticket-storage.ts#cmdArchiveTickets": {
+      "class": "candidate",
+      "owner": "tickets",
+      "reason": "`spec ticket archive` moves finished tickets into a year folder, writing and deleting ticket files and printing the archived IDs; no contract covers it (TKT-003 scenarios only)"
+    },
+    "src/cli/ticket-storage.ts#cmdMigrateTickets": {
+      "class": "candidate",
+      "owner": "tickets",
+      "reason": "`spec migrate tickets [--write]` rewrites ticket files to the event layout; it writes files and prints a plan, and no contract covers either"
+    },
+    "src/cli/tickets.ts#StartResult": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/tickets.ts#busyTicketStart": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/tickets.ts#cmdTicket": {
+      "class": "internal-helper",
+      "reason": "dispatches `spec ticket <subcommand>`; each subcommand has its own contract"
+    },
+    "src/cli/tickets.ts#committedGateSpec": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/tickets.ts#depsOf": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/cli/tickets.ts#gateFor": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGate (tickets.Gate)"
+    },
+    "src/cli/tickets.ts#manualSync": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/tickets.ts#overlapSpec": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/tickets.ts#planFor": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/cli/tickets.ts#restartTicketStage": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/tickets.ts#stageOverlap": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/cli/tickets.ts#startLockTimeout": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/cli/tickets.ts#syncWithBase": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/cli/version.ts#VERSION": {
+      "class": "internal-helper",
+      "reason": "reached from updateRoles (install.UpdateRoles, install.RoleUpdate)"
+    },
+    "src/cli/worktree.ts#SETUP_LOCK_WAIT_MS": {
+      "class": "internal-helper",
+      "reason": "reached from addWorktree (workspace.AddWorktree, workspace.NotARepository)"
+    },
+    "src/cli/worktree.ts#WorktreeResult": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/cli/worktree.ts#copyLocalPinnedCli": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/cli/worktree.ts#repoOf": {
+      "class": "internal-helper",
+      "reason": "reached from addWorktree (workspace.AddWorktree, workspace.NotARepository)"
+    },
+    "src/cli/worktree.ts#worktreeDir": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/cli/worktree.ts#worktreeProjectPath": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/adopt.ts#CodeFile": {
+      "class": "internal-helper",
+      "reason": "reached from codeNotFound (adopt.CodeGap)"
+    },
+    "src/core/adopt.ts#codePointerFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/adopt.ts#confirmInText": {
+      "class": "internal-helper",
+      "reason": "reached from cmdConfirm (adopt.Confirm, adopt.ConfirmResult)"
+    },
+    "src/core/adopt.ts#findGaps": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/core/adopt.ts#renderGaps": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/core/advance.ts#AdvanceOptions": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/advance.ts#AdvancePlan": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/advance.ts#Measured": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/advance.ts#planAdvance": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/advance.ts#planInvalid": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/advance.ts#stashNote": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/advance.ts#withBlocker": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/brief.ts#BUDGETS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#BriefInput": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#MODEL_IMPACT_PATH": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#ModelImpact": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#ReviewDiff": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#ReviewOmission": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#USAGE_LINE": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#buildBrief": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#demote": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#estimateTokens": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/brief.ts#fenced": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/citations.ts#CiteMode": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/citations.ts#LegacyCite": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/citations.ts#codeCiteMode": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/citations.ts#directiveLines": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/citations.ts#maskLiteralCites": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/citations.ts#maskProseCites": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/citations.ts#readCitations": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/citations.ts#shortRuleCites": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/citations.ts#uniqueCites": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/commands.ts#COMMANDS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/core/commands.ts#expandCommand": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/core/delegation-findings.ts#delegationFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/delegation-findings.ts#requiredDelegationFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/delegation.ts#ModelSelection": {
+      "class": "internal-helper",
+      "reason": "reached from RoleModel (cli.RoleModel)"
+    },
+    "src/core/delegation.ts#REQUIRED_MODEL_ROLES": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/core/delegation.ts#allMarkedUnavailable": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/delegation.ts#describeRoleModel": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/core/delegation.ts#hasSupportedModel": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/delegation.ts#isClaudeCodeModel": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/delegation.ts#isSupportedModel": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/delegation.ts#mergeDelegation": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/delegation.ts#missingDelegationModels": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/core/delegation.ts#modelChoices": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/delegation.ts#selectModel": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/core/delta.ts#EMPTY_DELTA": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/delta.ts#SpecDelta": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/delta.ts#deltaScenarios": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/delta.ts#deltaUnits": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/delta.ts#memberOnlyContracts": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/delta.ts#removedScenarios": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/delta.ts#specDelta": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/delta.ts#wordingCandidates": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/derive.ts#AUTHORED_LINKS": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/derive.ts#DERIVED_LINKS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/derive.ts#DerivedLink": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/derive.ts#StepLink": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/derive.ts#derivedStepLinks": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/derive.ts#derivedVerb": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/derive.ts#withDerivedLinks": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/diff.ts#lineDiff": {
+      "class": "internal-helper",
+      "reason": "reached from updateRoles (install.UpdateRoles, install.RoleUpdate)"
+    },
+    "src/core/find.ts#FIND_LIMIT": {
+      "class": "internal-helper",
+      "reason": "reached from cmdFind (graph.Find, graph.FindResult)"
+    },
+    "src/core/find.ts#findUnits": {
+      "class": "internal-helper",
+      "reason": "reached from cmdFind (graph.Find, graph.FindResult)"
+    },
+    "src/core/findings.ts#RuleId": {
+      "class": "internal-helper",
+      "reason": "reached from Finding (lint.Finding)"
+    },
+    "src/core/findings.ts#compareFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/findings.ts#countErrors": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/findings.ts#countWarnings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBuild (graph.Build, graph.BuildSummary)"
+    },
+    "src/core/findings.ts#finding": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/findings.ts#normalizeFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/findings.ts#unreadableEntryFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/finish-report.ts#FinishReportOps": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/finish-report.ts#FinishReportResult": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/finish-report.ts#MAX_BOUNCES": {
+      "class": "internal-helper",
+      "reason": "reached from RunningStageStats (pipeline.RunningStageStats)"
+    },
+    "src/core/finish-report.ts#finishReport": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/frontmatter.ts#ParsedFrontmatter": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/frontmatter.ts#invalidIdMessage": {
+      "class": "internal-helper",
+      "reason": "reached from prepareNewTicket (tickets.InvalidTicket)"
+    },
+    "src/core/frontmatter.ts#parseFrontmatter": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/gate.ts#Dependencies": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/gate.ts#MemberOnlyFor": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/gate.ts#UNBLOCK": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGate (tickets.Gate)"
+    },
+    "src/core/gate.ts#dependencies": {
+      "class": "internal-helper",
+      "reason": "reached from ticketCombine (tickets.TicketCombine, tickets.CombineResult)"
+    },
+    "src/core/gate.ts#gateTicket": {
+      "class": "internal-helper",
+      "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/gate.ts#renderGate": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGate (tickets.Gate)"
+    },
+    "src/core/gate.ts#scopeQuestions": {
+      "class": "internal-helper",
+      "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/glob.ts#globToRegExp": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/glob.ts#isProjectRelativeGlob": {
+      "class": "internal-helper",
+      "reason": "reached from ConfigSchema (format.Config, format.EnforceConfig)"
+    },
+    "src/core/glob.ts#isSpecPath": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/glob.ts#matchesAny": {
+      "class": "internal-helper",
+      "reason": "reached from Detection (cli.Detection)"
+    },
+    "src/core/glob.ts#matchesGlob": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/core/graph.ts#moduleDependencies": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/graph.ts#toJson": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/ids.ts#ContractRef": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/ids.ts#IdKind": {
+      "class": "internal-helper",
+      "reason": "reached from cmdImpact (graph.NotAnImpactTarget)"
+    },
+    "src/core/ids.ts#PATTERNS": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/ids.ts#RESERVED_PREFIXES": {
+      "class": "internal-helper",
+      "reason": "reached from cmdImpact (graph.NotAnImpactTarget)"
+    },
+    "src/core/ids.ts#classifyId": {
+      "class": "internal-helper",
+      "reason": "reached from cmdImpact (graph.NotAnImpactTarget)"
+    },
+    "src/core/ids.ts#closestId": {
+      "class": "internal-helper",
+      "reason": "reached from cmdConfirm (adopt.Confirm, adopt.ConfirmResult)"
+    },
+    "src/core/ids.ts#compareIds": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/ids.ts#compareStrings": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/ids.ts#contractModule": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/ids.ts#idOccurrences": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/ids.ts#idsInText": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/ids.ts#isFeatureId": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/ids.ts#levenshtein": {
+      "class": "internal-helper",
+      "reason": "reached from unknownTicketCommand (cli.UnknownTicketCommand)"
+    },
+    "src/core/ids.ts#parseContractRef": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/ids.ts#refsMatch": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/ids.ts#sortIds": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/ids.ts#uniqueSorted": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/impact.ts#IMPACT_TARGETS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdImpact (graph.NotAnImpactTarget)"
+    },
+    "src/core/impact.ts#ImpactOptions": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/impact.ts#reachedScenarios": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/impact.ts#renderImpact": {
+      "class": "internal-helper",
+      "reason": "reached from cmdImpact (graph.NotAnImpactTarget)"
+    },
+    "src/core/impact.ts#scenariosShowing": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/impact.ts#usersOf": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/index-md.ts#GRAPH_PATH": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBuild (graph.Build, graph.BuildSummary)"
+    },
+    "src/core/index-md.ts#INDEX_PATH": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBuild (graph.Build, graph.BuildSummary)"
+    },
+    "src/core/legacy-config.ts#legacyConfigFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/base.ts#baseFindings": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/base.ts#nextFreeIds": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/lint/base.ts#screenCollisions": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/lint/index.ts#LintOptions": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/index.ts#PER_FILE_RULES": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/index.ts#lintSpec": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/index.ts#lintTickets": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/legacy-cites.ts#checkLegacyCites": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#GRANULARITY_THRESHOLD": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#RuleContext": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#SIZE_LIMITS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#configRule": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#deprecated": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#generatedFresh": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#glossary": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#granularity": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#idUnique": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#invariantShown": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#memberDrafts": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#modulePrefix": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#movedEntries": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#orphan": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#proseRefs": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#questionKind": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#refActive": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#refResolves": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#ruleShown": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#size": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#stepsMatchLinks": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#ticketSchema": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/lint/rules.ts#typeRefs": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/markdown.ts#Block": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/markdown.ts#Frontmatter": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/markdown.ts#MdDoc": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/markdown.ts#Section": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/markdown.ts#blockLines": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/markdown.ts#blocksText": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/markdown.ts#fenceTag": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/markdown.ts#isNone": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/markdown.ts#listItems": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/markdown.ts#parseMarkdown": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/markdown.ts#sectionText": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/markdown.ts#splitSections": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/model.ts#CODE_LINKS": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/model.ts#CONSUMER_LINKS": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/model.ts#CONTRACT_KINDS": {
+      "class": "internal-helper",
+      "reason": "reached from ContractKind (format.ContractKind)"
+    },
+    "src/core/model.ts#CONTRACT_LINKS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/core/model.ts#ContractLink": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/model.ts#Draft": {
+      "class": "internal-helper",
+      "reason": "reached from Contract (format.Contract)"
+    },
+    "src/core/model.ts#LINK_KINDS": {
+      "class": "internal-helper",
+      "reason": "reached from LinkKind (format.LinkKind)"
+    },
+    "src/core/model.ts#LINK_TARGET_KINDS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/model.ts#Loc": {
+      "class": "internal-helper",
+      "reason": "reached from Contract (format.Contract)"
+    },
+    "src/core/model.ts#OwnedQuestion": {
+      "class": "internal-helper",
+      "reason": "reached from Decision (format.Decision)"
+    },
+    "src/core/model.ts#PRODUCER_LINKS": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/model.ts#Ref": {
+      "class": "internal-helper",
+      "reason": "reached from Contract (format.Contract)"
+    },
+    "src/core/model.ts#Spec": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/model.ts#Ticket": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/model.ts#TicketSet": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/model.ts#TypeExpr": {
+      "class": "internal-helper",
+      "reason": "reached from Contract (format.Contract)"
+    },
+    "src/core/parse/common.ts#ExpectedSection": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#META_SEP": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#basename": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/parse/common.ts#checkListOrNone": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#checkSections": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#fileStartsWithId": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#ownedQuestions": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/parse/common.ts#parseMetaLine": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#rawField": {
+      "class": "internal-helper",
+      "reason": "reached from draftOf (adopt.DraftMarker)"
+    },
+    "src/core/parse/common.ts#rawStatus": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#rawString": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#rawStrings": {
+      "class": "internal-helper",
+      "reason": "reached from draftOf (adopt.DraftMarker)"
+    },
+    "src/core/parse/common.ts#refAt": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#refsAt": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/common.ts#splitList": {
+      "class": "internal-helper",
+      "reason": "reached from draftValue (adopt.StatusDraft)"
+    },
+    "src/core/parse/contracts.ts#optionalStatusLine": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/contracts.ts#parseContracts": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/core-files.ts#parseGlossary": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/core-files.ts#parseInvariants": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/feature.ts#parseFeature": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/feature.ts#stepCites": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/parse/spec.ts#parseSpec": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/spec.ts#placeOf": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/parse/tickets.ts#parseConfig": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/parse/tickets.ts#parseLocalConfig": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/tickets.ts#parseTicket": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/parse/tickets.ts#parseTickets": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/parse/units.ts#parseDecision": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/units.ts#parseModule": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/parse/units.ts#parseScreen": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#LIGHT_PIPELINES": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/pipeline.ts#MAX_HANDOFFS": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#MAX_REVIEW_ROUNDS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/pipeline.ts#MAX_SPEC_ROUNDS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/pipeline.ts#Next": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/pipeline.ts#PIPELINES": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/pipeline.ts#activeMergeFailures": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/pipeline.ts#backRefusal": {
+      "class": "internal-helper",
+      "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/pipeline.ts#changesFiles": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/pipeline.ts#compareStarts": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/pipeline.ts#hasImplementerRecord": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#hasSpecFinding": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#implementerRan": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#isBuildRecord": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#isBuildStage": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#isHandoff": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#laneOf": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#missingStartEvidence": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/pipeline.ts#nextStage": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/pipeline.ts#pipelineOf": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/pipeline.ts#testerDocuments": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#testerOwnsTests": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/pipeline.ts#testerPending": {
+      "class": "internal-helper",
+      "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/pipeline.ts#writerDocuments": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/plan.ts#RecordedScope": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#admissionOverlap": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#buildPlan": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#conflict": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#footprint": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#mergeOrder": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/plan.ts#renderPlan": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#stageOverlaps": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/queue.ts#QUEUE_LIMIT": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/queue.ts#buildQueue": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/queue.ts#renderQueue": {
+      "class": "internal-helper",
+      "reason": "reached from cmdQueue (tickets.Queue)"
+    },
+    "src/core/renumber.ts#AdditionBlock": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/renumber.ts#additionBlocks": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/renumber.ts#collidingAdditions": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/renumber.ts#replacement": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/renumber.ts#rewriteCitations": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/renumber.ts#splitLines": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/report.ts#APPROVAL_GAP_WORDS": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#BLOCKED_REVIEW_JUDGES": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#PROBLEM_CLASSES": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/report.ts#Problem": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/report.ts#ProblemClass": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/report.ts#ProblemKind": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/report.ts#SPEC_FINDING_FOLLOW_UP": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#StageContext": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#approvalGap": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#checkReport": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/report.ts#checkReportEvidence": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#checkReportStructure": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#couldNotRun": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#extractReport": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#failedRunProblem": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#followsHandoff": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#givesUpBuild": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#handoffCandidate": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#handoffProblems": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#hasReportBlock": {
+      "class": "internal-helper",
+      "reason": "reached from subagentStop (install.StopHookOutput)"
+    },
+    "src/core/report.ts#hasStructuralProblem": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#inScopeScenarios": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#needsTests": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#noResults": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#proofProblems": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#refuseWith": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#renderReportCheck": {
+      "class": "internal-helper",
+      "reason": "reached from cmdCheckReport (pipeline.CheckReport, pipeline.UnknownRole)"
+    },
+    "src/core/report.ts#requiredMutations": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#stagePaths": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#testerClaims": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#treePasses": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/report.ts#uncheckedDiagnostic": {
+      "class": "internal-helper",
+      "reason": "reached from checkCouldNotRun (pipeline.CheckCouldNotRun)"
+    },
+    "src/core/report.ts#writerClaims": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/role-manifest.ts#manifestHasVersion": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/core/role-manifest.ts#manifestListsRole": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/core/role-manifest.ts#stageRoleOfPath": {
+      "class": "internal-helper",
+      "reason": "reached from commitFiles (tickets.CommitRefused)"
+    },
+    "src/core/roles.ts#Capability": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/roles.ts#RoleFile": {
+      "class": "internal-helper",
+      "reason": "reached from parseRoleFile (install.RoleFile)"
+    },
+    "src/core/roles.ts#expandRole": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/core/roles.ts#projectCliPath": {
+      "class": "internal-helper",
+      "reason": "reached from localRoleText (install.LocalRoleFile)"
+    },
+    "src/core/schemas.ts#BUG_NEEDS_VIOLATES": {
+      "class": "internal-helper",
+      "reason": "reached from prepareNewTicket (tickets.InvalidTicket)"
+    },
+    "src/core/schemas.ts#CHECKLIST_LABELS": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/schemas.ts#CHECKLIST_OUTCOMES": {
+      "class": "internal-helper",
+      "reason": "reached from ChecklistItemSchema (pipeline.ChecklistItem)"
+    },
+    "src/core/schemas.ts#CLAUDE_CODE_MODELS": {
+      "class": "internal-helper",
+      "reason": "reached from LocalConfigSchema (format.LocalConfig)"
+    },
+    "src/core/schemas.ts#CaseItem": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/schemas.ts#ChecklistItem": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/schemas.ts#Config": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/core/schemas.ts#Delegation": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/core/schemas.ts#DelegationSchema": {
+      "class": "internal-helper",
+      "reason": "reached from ConfigSchema (format.Config, format.EnforceConfig)"
+    },
+    "src/core/schemas.ts#DelegationSetting": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/schemas.ts#EFFORTS": {
+      "class": "internal-helper",
+      "reason": "reached from Effort (format.Effort)"
+    },
+    "src/core/schemas.ts#FINDING_CLASSES": {
+      "class": "internal-helper",
+      "reason": "reached from FindingClass (pipeline.FindingClass)"
+    },
+    "src/core/schemas.ts#FINDING_CLASS_LABELS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/schemas.ts#FORMAT_VERSION": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/schemas.ts#FeatureFrontmatter": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/schemas.ts#ID_FORMAT": {
+      "class": "internal-helper",
+      "reason": "reached from prepareNewTicket (tickets.InvalidTicket)"
+    },
+    "src/core/schemas.ts#LANES": {
+      "class": "internal-helper",
+      "reason": "reached from Lane (tickets.Lane)"
+    },
+    "src/core/schemas.ts#ModuleFrontmatter": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/schemas.ts#Mutation": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/schemas.ts#Question": {
+      "class": "internal-helper",
+      "reason": "reached from ShownQuestion (graph.ShownQuestion)"
+    },
+    "src/core/schemas.ts#ROLES": {
+      "class": "internal-helper",
+      "reason": "reached from ReportSchema (pipeline.Result, pipeline.Verdict)"
+    },
+    "src/core/schemas.ts#Report": {
+      "class": "internal-helper",
+      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
+    },
+    "src/core/schemas.ts#STAGE_ROLES": {
+      "class": "internal-helper",
+      "reason": "reached from StageRole (format.StageRole)"
+    },
+    "src/core/schemas.ts#STATUSES": {
+      "class": "internal-helper",
+      "reason": "reached from Status (format.Status)"
+    },
+    "src/core/schemas.ts#ScreenFrontmatter": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/schemas.ts#TICKET_EVENTS_FORMAT": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/schemas.ts#TICKET_TYPES": {
+      "class": "internal-helper",
+      "reason": "reached from TicketType (tickets.TicketType)"
+    },
+    "src/core/schemas.ts#TicketQuestionSchema": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/schemas.ts#UnknownKey": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/schemas.ts#contractRef": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#decisionId": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#featureId": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#invariantId": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#moduleId": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#prefixId": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#questionId": {
+      "class": "internal-helper",
+      "reason": "reached from QuestionSchema (tickets.Question)"
+    },
+    "src/core/schemas.ts#retiredNumber": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#scenarioId": {
+      "class": "internal-helper",
+      "reason": "reached from ReportSchema (pipeline.Result, pipeline.Verdict)"
+    },
+    "src/core/schemas.ts#screenId": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/schemas.ts#status": {
+      "class": "internal-helper",
+      "reason": "reached from Status (format.Status)"
+    },
+    "src/core/schemas.ts#ticketId": {
+      "class": "internal-helper",
+      "reason": "reached from ReportSchema (pipeline.Result, pipeline.Verdict)"
+    },
+    "src/core/schemas.ts#ticketQuestionCite": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/schemas.ts#ticketTypeProblems": {
+      "class": "internal-helper",
+      "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/schemas.ts#unitId": {
+      "class": "internal-helper",
+      "reason": "reached from ReportSchema (pipeline.Result, pipeline.Verdict)"
+    },
+    "src/core/schemas.ts#unknownEventKeys": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/schemas.ts#unknownTicketKeys": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/scope.ts#TicketScope": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/scope.ts#isContractRef": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/scope.ts#owningFeature": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/scope.ts#scopeGaps": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/scope.ts#ticketScope": {
+      "class": "internal-helper",
+      "reason": "reached from computeImpact (graph.ComputeImpact)"
+    },
+    "src/core/shell-writes.ts#plainWrites": {
+      "class": "internal-helper",
+      "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
+    },
+    "src/core/show.ts#findTerm": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/show.ts#linksInto": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/show.ts#renderShown": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/show.ts#renderShownTicket": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/show.ts#showTicket": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/show.ts#showUnit": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/core/source.ts#SourceFile": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/source.ts#isAuthoredPath": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/source.ts#isGeneratedPath": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/source.ts#isVersionedPath": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/source.ts#lineCount": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/source.ts#sourceFromText": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/source.ts#specVersion": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/source.ts#textOf": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/spec-additions.ts#AllocationScope": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/spec-additions.ts#allocationKinds": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/spec-additions.ts#allocationLabel": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/spec-additions.ts#allocationScope": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/spec-additions.ts#nextAdditionId": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/spec-additions.ts#occupiedIds": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/stage-claims.ts#editBacks": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stage-claims.ts#ledgerProblem": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stage-claims.ts#nameSome": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stage-claims.ts#neighbourProblem": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stage-claims.ts#reachedFeatures": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stage-claims.ts#unbackedChanges": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stage-command.ts#stageCommandSlots": {
+      "class": "internal-helper",
+      "reason": "reached from ConfigSchema (format.Config, format.EnforceConfig)"
+    },
+    "src/core/stats.ts#UNCLASSIFIED": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stats.ts#buildStats": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stats.ts#countsText": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stats.ts#renderStats": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stats.ts#roundStats": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stats.ts#ticketStats": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stats.ts#totalsOf": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
+    "src/core/stubs.ts#FileHunks": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stubs.ts#Hunk": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stubs.ts#STUB_MARKER": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stubs.ts#filesAddingStubs": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stubs.ts#parseUnifiedDiff": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/stubs.ts#unmarkedChanges": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/terms.ts#TermFinder": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/terms.ts#termMatcher": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/terms.ts#termsUsedIn": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/core/terms.ts#wordsOf": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/test-report.ts#FailedFile": {
+      "class": "internal-helper",
+      "reason": "reached from TestRun (pipeline.TestRun)"
+    },
+    "src/core/test-report.ts#ReportEntry": {
+      "class": "internal-helper",
+      "reason": "reached from TestRun (pipeline.TestRun)"
+    },
+    "src/core/test-report.ts#TestIdentity": {
+      "class": "internal-helper",
+      "reason": "reached from TestCase (pipeline.TestCase)"
+    },
+    "src/core/test-report.ts#claimedScenario": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/core/test-report.ts#coversScenario": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/core/test-report.ts#failedFileDiagnostic": {
+      "class": "internal-helper",
+      "reason": "reached from testFailure (workspace.MergedTestsFail)"
+    },
+    "src/core/test-report.ts#flakyNotices": {
+      "class": "internal-helper",
+      "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/core/test-report.ts#parseTestReport": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/core/test-report.ts#scenarioOfTest": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/core/test-report.ts#singleLineDiagnostic": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/test-report.ts#slowFileNotices": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/core/test-report.ts#terminalLine": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/test-report.ts#testRunPassed": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTest (pipeline.RunTests, pipeline.InvalidScenarioFilter)"
+    },
+    "src/core/test-report.ts#testTimingLine": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/core/ticket-absorption.ts#absorptionEnd": {
+      "class": "internal-helper",
+      "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/ticket-close.ts#CloseFacts": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-close.ts#CloseReason": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-close.ts#canClose": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-close.ts#checkClose": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-close.ts#closeCleanup": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-close.ts#closedTicketText": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-close.ts#exactClose": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/core/ticket-close.ts#renderClose": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/core/ticket-combine.ts#CombineContext": {
+      "class": "internal-helper",
+      "reason": "reached from combineProblems (tickets.CombineRefused)"
+    },
+    "src/core/ticket-combine.ts#CombinePlan": {
+      "class": "internal-helper",
+      "reason": "reached from ticketCombine (tickets.TicketCombine, tickets.CombineResult)"
+    },
+    "src/core/ticket-combine.ts#distinct": {
+      "class": "internal-helper",
+      "reason": "reached from combineProblems (tickets.CombineRefused)"
+    },
+    "src/core/ticket-combine.ts#planCombine": {
+      "class": "internal-helper",
+      "reason": "reached from ticketCombine (tickets.TicketCombine, tickets.CombineResult)"
+    },
+    "src/core/ticket-combine.ts#renderCombine": {
+      "class": "internal-helper",
+      "reason": "reached from ticketCombine (tickets.TicketCombine, tickets.CombineResult)"
+    },
+    "src/core/ticket-edit.ts#TicketPatch": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/ticket-edit.ts#bodyText": {
+      "class": "internal-helper",
+      "reason": "reached from ticketCombine (tickets.TicketCombine, tickets.CombineResult)"
+    },
+    "src/core/ticket-edit.ts#patchTicketText": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/ticket-events.ts#EVENTS_SUFFIX": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/ticket-events.ts#TICKET_EVENT_ATTRIBUTE": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/core/ticket-events.ts#eventPath": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/ticket-events.ts#hasInlineHistory": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/ticket-events.ts#readStageLines": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/ticket-events.ts#renumberHistory": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/core/ticket-events.ts#splitInlineHistory": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/ticket-events.ts#stageLines": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/core/ticket-new.ts#TICKET_PREFIXES": {
+      "class": "internal-helper",
+      "reason": "reached from ticketNew (tickets.TicketNew, tickets.TicketNewResult)"
+    },
+    "src/core/ticket-new.ts#nextTicketId": {
+      "class": "internal-helper",
+      "reason": "reached from ticketNew (tickets.TicketNew, tickets.TicketNewResult)"
+    },
+    "src/core/transcript.ts#StageUsage": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/transcript.ts#isRecordedCost": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/transcript.ts#isRecordedModel": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/transcript.ts#readUsage": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/types.ts#PRIMITIVES": {
+      "class": "internal-helper",
+      "reason": "reached from checkType (format.TypeExpression)"
+    },
+    "src/core/types.ts#TypeProblem": {
+      "class": "internal-helper",
+      "reason": "reached from checkType (format.TypeExpression)"
+    },
+    "src/core/types.ts#typeRefs": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/core/units.ts#LinkKindAll": {
+      "class": "internal-helper",
+      "reason": "reached from Link (format.Link)"
+    },
+    "src/core/units.ts#UnitIndex": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/units.ts#backlinks": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/core/units.ts#buildIndex": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/units.ts#contractKindOf": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/units.ts#isLive": {
+      "class": "internal-helper",
+      "reason": "reached from planSplit (format.SplitRefused)"
+    },
+    "src/core/units.ts#sameKind": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/core/units.ts#statusOf": {
+      "class": "internal-helper",
+      "reason": "reached from buildGraph (graph.Graph)"
+    },
+    "src/core/units.ts#titleOf": {
+      "class": "internal-helper",
+      "reason": "reached from cmdImpact (graph.NotAnImpactTarget)"
+    },
+    "src/generated/assets.ts#ASSETS": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/generated/role-manifest.ts#ROLE_MANIFEST": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/io/bypass-log.ts#BYPASS_LOG": {
+      "class": "internal-helper",
+      "reason": "reached from commitFiles (tickets.CommitRefused)"
+    },
+    "src/io/bypass-log.ts#BypassRecord": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/io/bypass-log.ts#LOG_BYPASS_ID": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/io/bypass-log.ts#bypassRecordIssue": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/io/bypass-log.ts#clearPendingBypassRecord": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/io/bypass-log.ts#loggedBypass": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/io/bypass-log.ts#stageBypassRecord": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); it has no contract of its own until `spec bypass` has one"
+    },
+    "src/io/check-command-store.ts#StageCheckCache": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/check-command-store.ts#withKeptCheck": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/check-commands.ts#runCheckCommands": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/claude-version.ts#EFFORT_NOT_SENT": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/io/claude-version.ts#EffortGate": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/io/claude-version.ts#effortGate": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/io/close-resolution.ts#closeResolution": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/io/fs.ts#UnreadableEntry": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/fs.ts#isReplacementFile": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/fs.ts#listFiles": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/fs.ts#loadDir": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/fs.ts#realPath": {
+      "class": "internal-helper",
+      "reason": "reached from cmdConfigSet (cli.ConfigSet)"
+    },
+    "src/io/fs.ts#relativeInside": {
+      "class": "internal-helper",
+      "reason": "reached from cmdSplit (format.Split, format.SplitResult)"
+    },
+    "src/io/fs.ts#replaceFileSync": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/fs.ts#toPosix": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/fs.ts#writeIfChanged": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBuild (graph.Build, graph.BuildSummary)"
+    },
+    "src/io/git-environment.ts#gitEnvironment": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/io/git-operation.ts#StoppedOperation": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/git-operation.ts#inProgressOperation": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/git-operation.ts#readRebaseState": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/git-operation.ts#worktreeGitDir": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/git.ts#GitContext": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/io/git.ts#GitObject": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#GitObjectBatch": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#GitResult": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#addedLinesSince": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/git.ts#branchExists": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/git.ts#catFileBatch": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#catFiles": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#changedPaths": {
+      "class": "internal-helper",
+      "reason": "reached from cmdDetect (cli.Detect)"
+    },
+    "src/io/git.ts#commonDir": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#currentBranch": {
+      "class": "internal-helper",
+      "reason": "reached from cmdUpgrade (install.Upgrade, install.UpgradeResult)"
+    },
+    "src/io/git.ts#dirtyPaths": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/git.ts#filesAt": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/io/git.ts#filesContaining": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/io/git.ts#git": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#gitContext": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/io/git.ts#gitProcessEnvironment": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#gitWithInput": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/git.ts#ignoresCase": {
+      "class": "internal-helper",
+      "reason": "reached from cmdMerge (workspace.Merge)"
+    },
+    "src/io/git.ts#isRepo": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/git.ts#mergeBase": {
+      "class": "internal-helper",
+      "reason": "reached from cmdLint (lint.Lint, lint.Report)"
+    },
+    "src/io/git.ts#parseCatFileBatchOutput": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#projectRelative": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/git.ts#resolveCommit": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/git.ts#uncommittedHunks": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/git.ts#withCommandGitCache": {
+      "class": "internal-helper",
+      "reason": "runs the whole command with a cache or environment set (cli.Run)"
+    },
+    "src/io/git.ts#withGitHookEnvironment": {
+      "class": "internal-helper",
+      "reason": "runs the whole command with a cache or environment set (cli.Run)"
+    },
+    "src/io/lock.ts#ADVANCE_COMMAND": {
+      "class": "internal-helper",
+      "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/io/lock.ts#CLOSE_COMMAND": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/io/lock.ts#Lock": {
+      "class": "internal-helper",
+      "reason": "reached from acquireMergeLock (workspace.MergeLockTimeout)"
+    },
+    "src/io/lock.ts#REMOVE_COMMAND": {
+      "class": "internal-helper",
+      "reason": "reached from cmdWorktree (workspace.WorktreeAdded, workspace.ListWorktrees)"
+    },
+    "src/io/lock.ts#busyCommand": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/io/lock.ts#lockHeld": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/io/lock.ts#lockOwner": {
+      "class": "internal-helper",
+      "reason": "reached from acquireMergeLock (workspace.MergeLockTimeout)"
+    },
+    "src/io/lock.ts#lockPath": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/lock.ts#startLockPath": {
+      "class": "internal-helper",
+      "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/io/lock.ts#tryLock": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/lock.ts#waitForLock": {
+      "class": "internal-helper",
+      "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/io/lock.ts#waitForLockSync": {
+      "class": "internal-helper",
+      "reason": "reached from addWorktree (workspace.AddWorktree, workspace.NotARepository)"
+    },
+    "src/io/lock.ts#withLockDetails": {
+      "class": "internal-helper",
+      "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/io/model-impact.ts#readModelImpact": {
+      "class": "internal-helper",
+      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+    },
+    "src/io/proof-tests.ts#changedProofTests": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/proof-tree.ts#ProofTreeSource": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/proof-tree.ts#makeProofFolder": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/proof-tree.ts#removeProofFolder": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/proof-tree.ts#writeProofTree": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/report-store.ts#beginReportRefusals": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "persists the finished stage report, its transcript and the count of refused reports in <git folder>/spec/reports; pipeline.NoReport and pipeline.InvalidReport name the refusal, no contract describes what is kept, for how long or when it is cleared"
+    },
+    "src/io/report-store.ts#bumpReportRefusal": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "persists the finished stage report, its transcript and the count of refused reports in <git folder>/spec/reports; pipeline.NoReport and pipeline.InvalidReport name the refusal, no contract describes what is kept, for how long or when it is cleared"
+    },
+    "src/io/report-store.ts#clearReport": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/report-store.ts#clearReportRefusals": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "persists the finished stage report, its transcript and the count of refused reports in <git folder>/spec/reports; pipeline.NoReport and pipeline.InvalidReport name the refusal, no contract describes what is kept, for how long or when it is cleared"
+    },
+    "src/io/report-store.ts#clearSavedReport": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "persists the finished stage report, its transcript and the count of refused reports in <git folder>/spec/reports; pipeline.NoReport and pipeline.InvalidReport name the refusal, no contract describes what is kept, for how long or when it is cleared"
+    },
+    "src/io/report-store.ts#loadReport": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/report-store.ts#loadReportRefusals": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/report-store.ts#loadTranscriptPath": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/report-store.ts#pendingReportRefusals": {
+      "class": "internal-helper",
+      "reason": "reached from cmdShow (graph.Show)"
+    },
+    "src/io/report-store.ts#saveReport": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "persists the finished stage report, its transcript and the count of refused reports in <git folder>/spec/reports; pipeline.NoReport and pipeline.InvalidReport name the refusal, no contract describes what is kept, for how long or when it is cleared"
+    },
+    "src/io/root.ts#RootInputs": {
+      "class": "internal-helper",
+      "reason": "the input of cli.Run and its root resolution (cli.Run, cli.NoSpecRoot, cli.SkillPointer)"
+    },
+    "src/io/root.ts#resolveProjectRoot": {
+      "class": "internal-helper",
+      "reason": "reached from setConfig (cli.ConfigWrite)"
+    },
+    "src/io/root.ts#resolveSpecRoot": {
+      "class": "internal-helper",
+      "reason": "the input of cli.Run and its root resolution (cli.Run, cli.NoSpecRoot, cli.SkillPointer)"
+    },
+    "src/io/stage-command.ts#StageCommandArguments": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/stage-command.ts#prepareStageCommand": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/stage-selection.ts#StageSelection": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stage-selection.ts#selectionContext": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stage-selection.ts#selectionPaths": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#RestoreResult": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/io/stash.ts#StashSeams": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/io/stash.ts#blockedStashName": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#closeStashName": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#findStash": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#hasStash": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/io/stash.ts#pendingCloseStash": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/io/stash.ts#putBackAsHead": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#restoreCloseAdvice": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/io/stash.ts#restoreCloseStash": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/io/stash.ts#restoreStash": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/io/stash.ts#restoreStashAdvice": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#stageChanges": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/io/stash.ts#stageExcludes": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#stashForClose": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/io/stash.ts#stashStage": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/stash.ts#withStashLock": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-command.ts#ShellResult": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-command.ts#TEST_TIMEOUT_MS": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-command.ts#isSignalExit": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-command.ts#runShellSync": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-command.ts#runTestCommand": {
+      "class": "internal-helper",
+      "reason": "no caller in src/: exported for tests or unused"
+    },
+    "src/io/test-command.ts#testRunFromOutput": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-command.ts#testTimeoutReason": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-gate.ts#failedEntryDiagnostics": {
+      "class": "internal-helper",
+      "reason": "reached from testFailure (workspace.MergedTestsFail)"
+    },
+    "src/io/test-gate.ts#resolveTestGate": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/test-gate.ts#runTestGate": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/test-process-tree.ts#groupAbsent": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-process-tree.ts#signalGroup": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-process-tree.ts#stopTimedOutTree": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-run-store.ts#KeptKind": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#KeptRun": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#RunContext": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#StageRunContext": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#dropTestRun": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "keeps the result of a stage test run in <git folder>/spec/test-runs/<ticket>.json and reuses it for the next check; pipeline.TestRunTurn describes the turn files only, no contract says when a kept run stands in for a new one"
+    },
+    "src/io/test-run-store.ts#keepTestRun": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "keeps the result of a stage test run in <git folder>/spec/test-runs/<ticket>.json and reuses it for the next check; pipeline.TestRunTurn describes the turn files only, no contract says when a kept run stands in for a new one"
+    },
+    "src/io/test-run-store.ts#needsFullRun": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#readTestRun": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#reusable": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#runContext": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#sameRunContext": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-store.ts#snapshotTree": {
+      "class": "candidate",
+      "owner": "pipeline",
+      "reason": "keeps the result of a stage test run in <git folder>/spec/test-runs/<ticket>.json and reuses it for the next check; pipeline.TestRunTurn describes the turn files only, no contract says when a kept run stands in for a new one"
+    },
+    "src/io/test-run-store.ts#treeKey": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/test-run-turn.ts#PlainShell": {
+      "class": "internal-helper",
+      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
+    },
+    "src/io/test-run-turn.ts#TEST_RUN_COMMANDS": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-run-turn.ts#TestRetry": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-run-turn.ts#TestRunCommand": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-run-turn.ts#TestRunTurnOptions": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-run-turn.ts#TestRunTurnResult": {
+      "class": "internal-helper",
+      "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
+    },
+    "src/io/test-run-turn.ts#testRunLocation": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/io/test-run-turn.ts#testRunTicket": {
+      "class": "internal-helper",
+      "reason": "reached from cmdGaps (adopt.GapReport, adopt.Gaps)"
+    },
+    "src/io/test-run-turn.ts#withInterruptCleanup": {
+      "class": "internal-helper",
+      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+    },
+    "src/io/ticket-archive.ts#ArchiveMove": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/ticket-archive.ts#applyArchive": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/ticket-archive.ts#archiveIssue": {
+      "class": "internal-helper",
+      "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/io/ticket-archive.ts#archivePlan": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/ticket-archive.ts#terminalTicket": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/ticket-attributes.ts#registerTicketAttributes": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/io/ticket-attributes.ts#ticketAttributeUpdate": {
+      "class": "internal-helper",
+      "reason": "reached from cmdInit (install.Installation, install.Init)"
+    },
+    "src/io/ticket-git.ts#LiveTicket": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/ticket-git.ts#NO_TICKET_GIT": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/ticket-git.ts#TicketGitState": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/ticket-git.ts#commitToBranch": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/ticket-git.ts#rebasingWorktree": {
+      "class": "internal-helper",
+      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
+    },
+    "src/io/ticket-git.ts#ticketAt": {
+      "class": "internal-helper",
+      "reason": "reached from cmdTicketClose (tickets.TicketClose, tickets.CloseRefused)"
+    },
+    "src/io/ticket-git.ts#ticketBranch": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-git.ts#ticketGitState": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/ticket-git.ts#withTicketTrailer": {
+      "class": "internal-helper",
+      "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/io/ticket-state.ts#StageStartRecord": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/ticket-state.ts#clearSetupFailed": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#clearSetupMarkers": {
+      "class": "internal-helper",
+      "reason": "reached from removeLocked (workspace.RemoveWorktree, workspace.NoWorktree)"
+    },
+    "src/io/ticket-state.ts#clearSetupPending": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#clearSetupState": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#clearStageStart": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/io/ticket-state.ts#forgetStageStartModel": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/ticket-state.ts#isAlive": {
+      "class": "internal-helper",
+      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+    },
+    "src/io/ticket-state.ts#loadSetupPaths": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/ticket-state.ts#loadStageStart": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/io/ticket-state.ts#loadStageStartRecord": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/ticket-state.ts#markSetupFailed": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#markSetupPending": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#rememberedModel": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/ticket-state.ts#saveSetupPaths": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#saveStageStart": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
+    "src/io/ticket-state.ts#setupFailed": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#setupPending": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-state.ts#setupUnfinished": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/ticket-store.ts#StoreResult": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/io/ticket-store.ts#TRACKER_DIR": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/io/ticket-store.ts#TicketStore": {
+      "class": "internal-helper",
+      "reason": "reached from CommandTicketStore (tickets.CommandStore, tickets.TrackerList)"
+    },
+    "src/io/workspace.ts#Workspace": {
+      "class": "internal-helper",
+      "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
+    },
+    "src/io/workspace.ts#loadWorkspace": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/workspace.ts#projectUsesLegacyCli": {
+      "class": "internal-helper",
+      "reason": "reached from localRoleText (install.LocalRoleFile)"
+    },
+    "src/io/workspace.ts#reloadWorkspace": {
+      "class": "internal-helper",
+      "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/io/workspace.ts#reloadWorkspaceSpec": {
+      "class": "internal-helper",
+      "reason": "reached from cmdConfirm (adopt.Confirm, adopt.ConfirmResult)"
+    }
+  }
+}

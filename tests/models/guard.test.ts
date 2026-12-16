@@ -36,6 +36,23 @@ function approve(base: Map<string, string>, after: Map<string, string>, status =
 }
 
 describe('model intent: weakenings need approval, the rest is review-visible', () => {
+  it('requires an exact approval for new known unspecified surface and permits removing an entry', () => {
+    const manifest = 'models/completeness/known-unspecified.json';
+    const entry = { category: 'option', scope: 'find', name: '--fixture', reason: 'known gap in the fixture' };
+    const before = files();
+    const after = files(source, [[manifest, JSON.stringify([entry])]]);
+    const addition = compareIntent(before, after);
+    expect(addition.failed).toBe(true);
+    expect(addition.lines).toEqual([expect.stringContaining('known unspecified "option / find / --fixture" [approval required;')]);
+    expect(compareIntent(before, approve(before, after)).failed).toBe(false);
+    expect(compareIntent(after, before)).toEqual({
+      failed: false, lines: [], review: ['- removed ' + manifest + ': known unspecified "option / find / --fixture"'],
+    });
+    const reworded = files(source, [[manifest, JSON.stringify([{ ...entry, reason: 'edited reason' }])]]);
+    expect(compareIntent(after, reworded)).toEqual({
+      failed: false, lines: [], review: ['~ changed ' + manifest + ': known unspecified "option / find / --fixture"'],
+    });
+  });
   it('accepts a new invariant and witness and lists them for review', () => {
     const added = source.replace("check('finishes'", "check('opens', 'S3', (edge) => edge.status),\n  check('finishes'")
       .replace("{ name: 'resumes'", "{ name: 'can close', rule: 'S4', reached: (edge) => edge.status },\n  { name: 'resumes'");
