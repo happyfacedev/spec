@@ -64,11 +64,19 @@ export default function setup(): () => void {
   process.env['SPEC_TMP_MANIFEST'] = manifest;
   process.env['SPEC_FIXTURE_TEMPLATE'] = chatTemplate;
   process.env['SPEC_FIXTURE_TEMPLATES'] = JSON.stringify(Object.fromEntries([[FIXTURE, chatTemplate], ...templates]));
+  const previousCache = process.env.NODE_COMPILE_CACHE;
+  const previousDisable = process.env.NODE_DISABLE_COMPILE_CACHE;
+  // Each copied CLI has a unique path. Keep its cache entries in the home this run cleans up.
+  process.env.NODE_COMPILE_CACHE = join(home, 'node-compile-cache');
+  delete process.env.NODE_DISABLE_COMPILE_CACHE;
   return () => {
     delete process.env['SPEC_TMP_HOME'];
     delete process.env['SPEC_TMP_MANIFEST'];
     delete process.env['SPEC_FIXTURE_TEMPLATE'];
     delete process.env['SPEC_FIXTURE_TEMPLATES'];
+    if (previousCache === undefined) delete process.env.NODE_COMPILE_CACHE;
+    else process.env.NODE_COMPILE_CACHE = previousCache;
+    if (previousDisable !== undefined) process.env.NODE_DISABLE_COMPILE_CACHE = previousDisable;
     if (process.env['SPEC_KEEP_TMP'] === '1') return;
     if (existsSync(manifest)) {
       for (const dir of new Set(readFileSync(manifest, 'utf8').split('\n'))) if (dir) removeFolder(dir);
