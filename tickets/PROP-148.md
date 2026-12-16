@@ -2,7 +2,7 @@
 id: PROP-148
 type: proposal
 title: A test run waits for the machine's load to fall below a configured threshold before it starts
-status: open
+status: done
 stage: null
 touches: [PIP-009, FMT-002]
 violates: []
