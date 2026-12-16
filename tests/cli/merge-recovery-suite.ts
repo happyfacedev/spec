@@ -1,8 +1,7 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, vi } from 'vitest';
-import { REPO } from '../helpers';
 import { parseMarkdown } from '../../src/core/markdown';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { DART_PARTIAL, MISSING_DONE, rawResult, withRunLimit } from './early-run-fixture';
@@ -17,6 +16,7 @@ import {
 } from './stage-selection-fixture';
 import { testGitEnv } from '../git-environment';
 import { partitionedIt } from './partitioned-it';
+import { preSettingsBundle } from '../pinned-cli';
 
 const it = partitionedIt(3);
 
@@ -545,10 +545,7 @@ it('FMT-002/S24 Flaky reruns are enabled unless disabled', async () => {
 
   config(invalid.fx.repo, (cfg) => { cfg.flakyRerun = true; });
   // An actually pinned bundle predating this config key must still refuse it.
-  const bundle = execFileSync('git', ['show', '0ca7c31cf70d85f78e55368876b41b2be926d369:plugin/scripts/spec.cjs'], {
-    env: testGitEnv(),
-    cwd: REPO, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
-  });
+  const bundle = preSettingsBundle().toString('utf8');
   const pinnedPath = join(invalid.scratch, 'old-spec.cjs');
   put(invalid.scratch, 'old-spec.cjs', bundle);
   const old = spawnSync(process.execPath, [pinnedPath, 'lint', '--root', join(invalid.fx.repo, 'spec')], {

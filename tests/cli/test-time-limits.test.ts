@@ -1,12 +1,13 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { gitFixture, REPO, tempDir } from '../helpers';
+import { gitFixture, tempDir } from '../helpers';
 import { configCli, ticketCheckout } from './config-set-helpers';
 import { withRunLimit } from './early-run-fixture';
 import { cli, config, quote, setTicket, TIMEOUT, waitFor } from './stage-selection-fixture';
 import { testGitEnv } from '../git-environment';
+import { preSettingsBundle } from '../pinned-cli';
 
 const PASS = JSON.stringify({ testResults: [{ assertionResults: [{ title: 'passes', status: 'passed' }] }] });
 const keys = ['testTimeout', 'mergeTestTimeout'] as const;
@@ -35,10 +36,7 @@ it('FMT-002/S25 Test limits are optional and bounded', async () => {
   expect.soft(seen()).toEqual(['600000']);
   const scratch = tempDir('spec-pre-time-limit-');
   const old = join(scratch, 'spec.cjs');
-  writeFileSync(old, execFileSync('git', ['show', '0ca7c31cf70d85f78e55368876b41b2be926d369:plugin/scripts/spec.cjs'], {
-    env: testGitEnv(),
-    cwd: REPO, maxBuffer: 8 * 1024 * 1024,
-  }));
+  writeFileSync(old, preSettingsBundle());
   for (const key of keys) {
     for (const value of [60, 7200, 59, 7201, 60.5, '60', false, null]) {
       config(fx.repo, (cfg) => { cfg[key] = value; });

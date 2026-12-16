@@ -1,14 +1,14 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { REPO } from '../helpers';
 import { saveReport } from '../../src/io/report-store';
 import {
   advance, append, check, checkJson, cli, commit, config, failed, gitOk, message, missing, passed, proposal, put, quote,
   selectionFixture, setTicket, start, testsDone, withHistory, PROP, PRV, SET, SMOKE, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import { testGitEnv } from '../git-environment';
+import { preSettingsBundle } from '../pinned-cli';
 
 const edit = (dir: string) => { append(dir, 'src/app.ts', '\n// Ticket edit\n'); };
 const running = 'tests: running the test command';
@@ -30,10 +30,7 @@ it('FMT-002/S23 Stage test selection is opt-in', async () => {
   const lint = await selected.fx.spec('', 'lint');
   expect(lint.code, lint.stdout + lint.stderr).toBe(0);
   // Pin an actual pre-selection bundle so an afterMerge rebuild cannot change this assertion.
-  const oldBundle = execFileSync('git', ['show', '0ca7c31cf70d85f78e55368876b41b2be926d369:plugin/scripts/spec.cjs'], {
-    env: testGitEnv(),
-    cwd: REPO, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
-  });
+  const oldBundle = preSettingsBundle().toString('utf8');
   put(selected.scratch, 'old-spec.cjs', oldBundle);
   const pinned = spawnSync(process.execPath, [join(selected.scratch, 'old-spec.cjs'), 'lint', '--root', join(selected.fx.repo, 'spec')], {
     cwd: selected.fx.repo, encoding: 'utf8', env: testGitEnv({ ...process.env, SPEC_CLI_DELEGATED: '1' }),
