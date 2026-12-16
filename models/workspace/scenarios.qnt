@@ -1,9 +1,11 @@
 // Scripted scenarios for concurrency.qnt: each `run` replays one counterexample or witness step by step.
 // `npx quint test models/workspace/scenarios.qnt` runs them all.
 module scenarios {
-  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* from "./concurrency"
+  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* from "./concurrency"
 
-  action setConf(c: Set[Set[int]]): bool = st' = { ...st, conf: c }
+  action setConf(c: Set[Set[int]]): bool = st' = { ...st, conf: c, edits: c }
+  action setEdits(e: Set[Set[int]]): bool = st' = { ...st, edits: e }
+  action setDeps(d: Set[(int, int)]): bool = st' = { ...st, deps: d }
   action sp(p: int, kind: str, t: int, mode: str): bool = all { idle(st, p), st' = spawn(st, p, kind, t, mode) }
   // run process p one step, or stand still when it cannot move
   action go(p: int): bool = any {
@@ -22,22 +24,39 @@ module scenarios {
     sp(1, "nx", t, "id").then(drive(1, 14)).then(fin(t)).then(sp(1, "adv", t, "")).then(drive(1, 4))
   action merge(t: int): bool = sp(1, "mrg", t, "").then(drive(1, 12))
 
-  // BUG-005 shape. Tickets 1 and 2 overlap. Ticket 2 starts first (it is the older), ticket 1 is the younger.
-  // Younger ticket 1 runs all its stages while ticket 2 sits between stages, and is done. Its merge waits for ticket 2
-  // (PIP-027/R1). Ticket 2's next stage is file-changing and waits, in the plan, for the in-flight ticket 1 (TKT-011/R8).
+  // PIP-027/S20: the older ticket's writer needs the younger ticket to merge, even though they share a committed edit.
   run waveCycleTest = init.then(setConf(Set(Set(1, 2)))).then(stage(2))   // ticket 2: stage 0 (spec-writer) recorded
     .then(stage(1)).then(stage(1)).then(stage(1))                       // ticket 1: all its stages
     .then(stage(2))                                                     // ticket 2: stage 1 (a review)
     .then(all {
       st.tk.get(1).status == "done", st.tk.get(2).status == "open", st.tk.get(2).next == 2,
-      planHolders(st, 2) == Set(1), mergeHolders(st, 1) == Set(2), not(planNow(st, 2)),
-      hasCycle(waitMap(st, waitsWave)), not(hasCycle(waitMap(st, waitsDirect))),
+      planHolders(st, 2) == Set(1), mergeHolders(st, 1) == Set(), not(planNow(st, 2)), not(admitted(st, 2)),
+      not(hasCycle(waitMap(st, waitsWave))), not(hasCycle(waitMap(st, waitsDirect))),
       st' = st })
-    .then(merge(1))                                                     // merge of ticket 1 refused: "merge 2 first"
-    .then(all { not(st.tk.get(1).merged), saw(st, "merge:refused-order"), st' = st })
-    // the by-ID start admits ticket 2 (ticket 1 is not running), which is the only way out
+    .then(merge(1))
+    .then(all { st.tk.get(1).merged, admitted(st, 2), planNow(st, 2), st' = st })
     .then(stage(2))
     .then(all { st.tk.get(2).status == "done", not(hasCycle(waitMap(st, waitsWave))), st' = st })
+
+  // PIP-027/S21: an admission overlap alone adds no merge hold. The same recorded stages with a shared edit do.
+  run sharedEditTest = init.then(setConf(Set(Set(1, 2)))).then(stage(2))
+    .then(stage(1)).then(stage(1)).then(stage(1))
+    .then(all { mergeHolders(st, 1) == Set(2), st' = st })
+    .then(setEdits(Set()))
+    .then(all { mergeHolders(st, 1) == Set(), st' = st })
+    .then(merge(1))
+    .then(all { st.tk.get(1).merged, not(st.tk.get(2).merged), st' = st })
+
+  // PIP-027/S25: the shared code edit and stage admission concern different pairs.
+  run transitiveWaitTest = init.then(setConf(Set(Set(1, 2)))).then(setEdits(Set(Set(1, 3))))
+    .then(stage(3)).then(stage(2)).then(stage(2)).then(stage(1)).then(stage(1)).then(stage(1))
+    .then(setDeps(Set((3, 2))))
+    .then(all {
+      waitsDirect(st, 3) == Set(2), waitsDirect(st, 2) == Set(1), waitsDirect(st, 1) == Set(),
+      not(hasCycle(waitMap(st, waitsDirect))), st' = st,
+    })
+    .then(merge(1))
+    .then(all { st.tk.get(1).merged, waitsDirect(st, 2) == Set(), waitsDirect(st, 3) == Set(2), st' = st })
 
   // F-C2: ticket 3 is open and nobody starts it, but a `spec next 3` that meets its busy start lock (held by a remove) says "running".
   run runningReportByRemoveTest = init.then(setConf(Set()))
