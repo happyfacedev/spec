@@ -168,6 +168,12 @@ Then it gives no finding for "alpha.Widget.colour", which is between the first a
 But it reports the two "L004" errors of S2 for "alpha.Widget.colour" if "And the label is ''last''" starts a new step line instead of sharing the first line (R2, R5)
 And both outcomes still hold for the line "`And the message is "first \"item beside alpha.Widget.colour and the label is "last"`": one backslash escapes the double quote before "item", and the intended closing quote after "alpha.Widget.colour" is missing
 
+### S22: A screen image path already starts with ui/
+Given the base spec with "image: ui/card.png" in the frontmatter of "UI-001", an image at "ui/card.png" and no file at "ui/ui/card.png"
+When lint.Lint runs
+Then lint.Report.findings contains no "L004" for the screen image (R7)
+And after removing "ui/card.png" and running lint.Lint again, lint.Report.findings contains an "L004" error at "ui/UI-001-widget-card.md" line 1, id "UI-001", message "image ui/card.png does not exist", fix "add the image at ui/card.png, or remove image:" (R7)
+
 ## Rules
 - R1: Every L004 finding is an error
 - R2: A step that cites a missing contract or member is reported twice: once for the link the step derives, once for the cite
@@ -175,6 +181,7 @@ And both outcomes still hold for the line "`And the message is "first \"item bes
 - R4: A screen's fix names shows or calls, never writes, provides or observes, which a screen does not have
 - R5: Lint does not look for unresolved cites inside literal data as defined by FMT-005/R8. It cannot tell that an author meant a quote to close earlier than the pairing rule closes it, and it reports no unresolved cite hidden in that value.
 - R6: On a format 2 spec, ordinary lint reports one L004 error for each resolving link the old reading of the same authored spec would have found but the literal-data rule removes, identified by source, kind and target. The location is the first occurrence inside literal data that contributed to the lost link. An unmasked cite that preserves the same link prevents the error. The old reading is used only to find losses: it cannot create a current link, satisfy a written link or report old unresolved targets or prose warnings. The check needs neither Git history nor a generated graph.
+- R7: For a screen image path that starts with `ui/`, lint uses the path as written from the spec root. If the image is missing, the L004 fix gives that same path.
 
 ## Out of scope
 - Which link takes which contract kind: format
