@@ -2,8 +2,9 @@
 id: PROP-218
 type: proposal
 title: Test the untested scenarios of GRF-011, GRF-004, GRF-009, GRF-012
-status: open
-stage: null
+status: in_progress
+stage: spec-writer
+lane: tests
 touches: [GRF-011, GRF-004, GRF-009, GRF-012]
 violates: []
 depends_on: []
