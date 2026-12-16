@@ -91,7 +91,12 @@ it('PIP-034/S16 A refusal or a check that could not run shows the starting load'
     append(f.fx.repo, 'tests/PRV-002.test.ts', '\n// Add the reproduction\n');
     const input = tester(id, 'PRV-002/S3');
     const problem = "the test for PRV-002/S3 passes on the current code; a bug's test must fail before the fix";
-    f.results('full', [passed('PRV-002/S3 Fallback provider also rate-limits')]);
+    f.results('full', [
+      passed('PRV-002/S1 Fallback enabled'),
+      passed('PRV-002/S2 Fallback disabled'),
+      passed('PRV-002/S3 Fallback provider also rate-limits'),
+      passed('PRV-002/S4 Fallback provider not enabled'),
+    ]);
     let sample: [number, number, number] = [3, 4, 99];
     const restore = virtualLoad(() => sample);
     try {
