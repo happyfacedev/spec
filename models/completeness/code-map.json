@@ -1,0 +1,1145 @@
+{
+  "formatVersion": 1,
+  "contracts": {
+    "adopt.CodeGap": {
+      "symbol": "Gaps.codeNotFound",
+      "file": "src/core/adopt.ts"
+    },
+    "adopt.Confirm": {
+      "symbol": "cmdConfirm",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.ConfirmResult": {
+      "symbol": "cmdConfirm",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.ConfirmedWithOwner": {
+      "symbol": "cmdConfirm",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.DraftGap": {
+      "symbol": "Gaps.drafts",
+      "file": "src/core/adopt.ts"
+    },
+    "adopt.DraftMarker": {
+      "symbol": "draftOf",
+      "file": "src/core/parse/common.ts"
+    },
+    "adopt.DraftMarkerNotFound": {
+      "symbol": "cmdConfirm",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.Gap": {
+      "symbol": "Gaps",
+      "file": "src/core/adopt.ts"
+    },
+    "adopt.GapKind": {
+      "symbol": "Gaps",
+      "file": "src/core/adopt.ts"
+    },
+    "adopt.GapReport": {
+      "symbol": "cmdGaps",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.Gaps": {
+      "symbol": "cmdGaps",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.NotADraft": {
+      "symbol": "cmdConfirm",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.NotAUnit": {
+      "symbol": "cmdConfirm",
+      "file": "src/cli/adopt.ts"
+    },
+    "adopt.QuestionGap": {
+      "symbol": "Gaps.questions",
+      "file": "src/core/adopt.ts"
+    },
+    "adopt.StatusDraft": {
+      "symbol": "draftValue",
+      "file": "src/core/parse/contracts.ts"
+    },
+    "cli.CommandResult": {
+      "symbol": "Out",
+      "file": "src/cli/output.ts"
+    },
+    "cli.ConfigSet": {
+      "symbol": "cmdConfigSet",
+      "file": "src/cli/config-set.ts"
+    },
+    "cli.ConfigWrite": {
+      "symbol": "setConfig",
+      "file": "src/cli/config-set.ts"
+    },
+    "cli.Detect": {
+      "symbol": "cmdDetect",
+      "file": "src/cli/detect.ts"
+    },
+    "cli.DetectedStack": {
+      "symbol": "StackInfo",
+      "file": "src/cli/stacks.ts"
+    },
+    "cli.Detection": {
+      "symbol": "Detection",
+      "file": "src/cli/detect.ts"
+    },
+    "cli.Format": {
+      "symbol": "Format",
+      "file": "src/cli/args.ts"
+    },
+    "cli.InternalError": {
+      "symbol": "runInCommand",
+      "file": "src/cli/run.ts"
+    },
+    "cli.InvalidDepth": {
+      "symbol": "parseArgs",
+      "file": "src/cli/args.ts"
+    },
+    "cli.InvalidFormat": {
+      "symbol": "parseArgs",
+      "file": "src/cli/args.ts"
+    },
+    "cli.InvalidSkillPointer": {
+      "symbol": "InvalidSkillPointer",
+      "file": "src/io/root.ts"
+    },
+    "cli.MissingValue": {
+      "symbol": "parseArgs",
+      "file": "src/cli/args.ts"
+    },
+    "cli.Next": {
+      "symbol": "NextEntry",
+      "file": "src/cli/next.ts"
+    },
+    "cli.NextBlocker": {
+      "symbol": "NextEntry.blockers",
+      "file": "src/cli/next.ts"
+    },
+    "cli.NextQuestion": {
+      "symbol": "NextEntry.questions",
+      "file": "src/cli/next.ts"
+    },
+    "cli.NextReason": {
+      "symbol": "NextReason",
+      "file": "src/cli/next-reason.ts"
+    },
+    "cli.NextSummary": {
+      "symbol": "NextSummary",
+      "file": "src/cli/next.ts"
+    },
+    "cli.NoSpecRoot": {
+      "symbol": "runCommand",
+      "file": "src/cli/run.ts"
+    },
+    "cli.Options": {
+      "symbol": "Args",
+      "file": "src/cli/args.ts"
+    },
+    "cli.RoleModel": {
+      "symbol": "RoleModel",
+      "file": "src/core/delegation.ts"
+    },
+    "cli.Run": {
+      "symbol": "run",
+      "file": "src/cli/run.ts"
+    },
+    "cli.SkillPointer": {
+      "symbol": "SkillPointer",
+      "file": "src/io/root.ts"
+    },
+    "cli.SkippedModel": {
+      "symbol": "SkippedModel",
+      "file": "src/core/delegation.ts"
+    },
+    "cli.SpecRootMissing": {
+      "symbol": "runCommand",
+      "file": "src/cli/run.ts"
+    },
+    "cli.UnknownCommand": {
+      "symbol": "runCommand",
+      "file": "src/cli/run.ts"
+    },
+    "cli.UnknownOption": {
+      "symbol": "parseArgs",
+      "file": "src/cli/args.ts"
+    },
+    "cli.UnknownTicketCommand": {
+      "symbol": "unknownTicketCommand",
+      "file": "src/cli/tickets.ts"
+    },
+    "cli.UsageError": {
+      "symbol": "usageError",
+      "file": "src/cli/output.ts"
+    },
+    "format.Config": {
+      "symbol": "ConfigSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Contract": {
+      "symbol": "Contract",
+      "file": "src/core/model.ts"
+    },
+    "format.ContractKind": {
+      "symbol": "ContractKind",
+      "file": "src/core/model.ts"
+    },
+    "format.Decision": {
+      "symbol": "Decision",
+      "file": "src/core/model.ts"
+    },
+    "format.DecisionStatus": {
+      "symbol": "DecisionFrontmatter",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Effort": {
+      "symbol": "Effort",
+      "file": "src/core/schemas.ts"
+    },
+    "format.EnforceConfig": {
+      "symbol": "ConfigSchema.enforce",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Feature": {
+      "symbol": "Feature",
+      "file": "src/core/model.ts"
+    },
+    "format.GeneratedConfig": {
+      "symbol": "ConfigSchema.generated",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Invariant": {
+      "symbol": "Invariant",
+      "file": "src/core/model.ts"
+    },
+    "format.Link": {
+      "symbol": "Link",
+      "file": "src/core/units.ts"
+    },
+    "format.LinkKind": {
+      "symbol": "LinkKind",
+      "file": "src/core/model.ts"
+    },
+    "format.LocalConfig": {
+      "symbol": "LocalConfigSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Member": {
+      "symbol": "ContractField",
+      "file": "src/core/model.ts"
+    },
+    "format.ModelChoice": {
+      "symbol": "ModelChoice",
+      "file": "src/core/schemas.ts"
+    },
+    "format.ModelsConfig": {
+      "symbol": "ConfigSchema.models",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Module": {
+      "symbol": "Module",
+      "file": "src/core/model.ts"
+    },
+    "format.Rule": {
+      "symbol": "FeatureRule",
+      "file": "src/core/model.ts"
+    },
+    "format.Scenario": {
+      "symbol": "Scenario",
+      "file": "src/core/model.ts"
+    },
+    "format.Screen": {
+      "symbol": "Screen",
+      "file": "src/core/model.ts"
+    },
+    "format.Split": {
+      "symbol": "cmdSplit",
+      "file": "src/cli/split.ts"
+    },
+    "format.SplitRefused": {
+      "symbol": "planSplit",
+      "file": "src/core/split.ts"
+    },
+    "format.SplitResult": {
+      "symbol": "cmdSplit",
+      "file": "src/cli/split.ts"
+    },
+    "format.StageCheckCommand": {
+      "symbol": "ConfigSchema.checkCommands",
+      "file": "src/core/schemas.ts"
+    },
+    "format.StageRole": {
+      "symbol": "StageRole",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Status": {
+      "symbol": "Status",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Step": {
+      "symbol": "Step",
+      "file": "src/core/model.ts"
+    },
+    "format.StepKeyword": {
+      "symbol": "STEP_KEYWORDS",
+      "file": "src/core/parse/feature.ts"
+    },
+    "format.Term": {
+      "symbol": "Term",
+      "file": "src/core/model.ts"
+    },
+    "format.TicketsConfig": {
+      "symbol": "ConfigSchema.tickets",
+      "file": "src/core/schemas.ts"
+    },
+    "format.TypeExpression": {
+      "symbol": "checkType",
+      "file": "src/core/types.ts"
+    },
+    "format.Unit": {
+      "symbol": "Unit",
+      "file": "src/core/model.ts"
+    },
+    "format.UnitKind": {
+      "symbol": "UnitType",
+      "file": "src/core/units.ts"
+    },
+    "graph.Backlink": {
+      "symbol": "ShownUnit.usedBy",
+      "file": "src/core/show.ts"
+    },
+    "graph.Build": {
+      "symbol": "cmdBuild",
+      "file": "src/cli/commands.ts"
+    },
+    "graph.BuildSummary": {
+      "symbol": "cmdBuild",
+      "file": "src/cli/commands.ts"
+    },
+    "graph.Citation": {
+      "symbol": "ShownUnit.citedBy",
+      "file": "src/core/show.ts"
+    },
+    "graph.ComputeImpact": {
+      "symbol": "computeImpact",
+      "file": "src/core/impact.ts"
+    },
+    "graph.Edge": {
+      "symbol": "Graph.edges",
+      "file": "src/core/graph.ts"
+    },
+    "graph.EdgeKind": {
+      "symbol": "Graph.edges",
+      "file": "src/core/graph.ts"
+    },
+    "graph.Find": {
+      "symbol": "cmdFind",
+      "file": "src/cli/commands.ts"
+    },
+    "graph.FindHit": {
+      "symbol": "FindHit",
+      "file": "src/core/find.ts"
+    },
+    "graph.FindResult": {
+      "symbol": "cmdFind",
+      "file": "src/cli/commands.ts"
+    },
+    "graph.Graph": {
+      "symbol": "buildGraph",
+      "file": "src/core/graph.ts"
+    },
+    "graph.GraphQuestion": {
+      "symbol": "Graph.questions",
+      "file": "src/core/graph.ts"
+    },
+    "graph.GraphScenario": {
+      "symbol": "Graph.scenarios",
+      "file": "src/core/graph.ts"
+    },
+    "graph.GraphTerm": {
+      "symbol": "Graph.terms",
+      "file": "src/core/graph.ts"
+    },
+    "graph.Impact": {
+      "symbol": "Impact",
+      "file": "src/core/impact.ts"
+    },
+    "graph.ImpactItem": {
+      "symbol": "ImpactItem",
+      "file": "src/core/impact.ts"
+    },
+    "graph.Index": {
+      "symbol": "renderIndex",
+      "file": "src/core/index-md.ts"
+    },
+    "graph.IndexDomain": {
+      "symbol": "renderIndex",
+      "file": "src/core/index-md.ts"
+    },
+    "graph.IndexModule": {
+      "symbol": "renderIndex",
+      "file": "src/core/index-md.ts"
+    },
+    "graph.Node": {
+      "symbol": "GraphNode",
+      "file": "src/core/graph.ts"
+    },
+    "graph.NodeType": {
+      "symbol": "GraphNode",
+      "file": "src/core/graph.ts"
+    },
+    "graph.NotAnImpactTarget": {
+      "symbol": "cmdImpact",
+      "file": "src/cli/commands.ts"
+    },
+    "graph.ScopeGap": {
+      "symbol": "ScopeGap",
+      "file": "src/core/scope.ts"
+    },
+    "graph.Show": {
+      "symbol": "cmdShow",
+      "file": "src/cli/show.ts"
+    },
+    "graph.ShownNext": {
+      "symbol": "ShownNext",
+      "file": "src/core/show.ts"
+    },
+    "graph.ShownQuestion": {
+      "symbol": "ShownQuestion",
+      "file": "src/core/show.ts"
+    },
+    "graph.ShownStage": {
+      "symbol": "ShownStage",
+      "file": "src/core/show.ts"
+    },
+    "graph.ShownTicket": {
+      "symbol": "ShownTicket",
+      "file": "src/core/show.ts"
+    },
+    "graph.ShownType": {
+      "symbol": "ShownUnit",
+      "file": "src/core/show.ts"
+    },
+    "graph.ShownUnit": {
+      "symbol": "ShownUnit",
+      "file": "src/core/show.ts"
+    },
+    "graph.ShownWait": {
+      "symbol": "ShownWait",
+      "file": "src/core/show.ts"
+    },
+    "graph.SpecDoesNotParse": {
+      "symbol": "cmdBuild",
+      "file": "src/cli/commands.ts"
+    },
+    "graph.UnknownId": {
+      "symbol": "unknownArg",
+      "file": "src/cli/commands.ts"
+    },
+    "install.AgentToolDecision": {
+      "symbol": "beforeAgent",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.AgentToolInput": {
+      "symbol": "AgentCall",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.Capability": {
+      "symbol": "CAPABILITIES",
+      "file": "src/core/roles.ts"
+    },
+    "install.ClaudeSettings": {
+      "symbol": "mergeSettings",
+      "file": "src/cli/init.ts"
+    },
+    "install.HandbackToolInput": {
+      "symbol": "HandbackCall",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.Hook": {
+      "symbol": "cmdHook",
+      "file": "src/cli/claude-code.ts"
+    },
+    "install.HookCommand": {
+      "symbol": null,
+      "reason": "One command of plugin/hooks/hooks.json, a data file the plugin ships; no symbol in src/ declares it."
+    },
+    "install.HookEvent": {
+      "symbol": "HOOK_EVENTS",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.HookGroup": {
+      "symbol": null,
+      "reason": "One entry of plugin/hooks/hooks.json, a data file the plugin ships; no symbol in src/ declares it."
+    },
+    "install.HookInput": {
+      "symbol": "PreToolUse",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.HookInputNotJson": {
+      "symbol": "cmdHook",
+      "file": "src/cli/claude-code.ts"
+    },
+    "install.HookOutput": {
+      "symbol": "HookResult",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.HookSpecificOutput": {
+      "symbol": "deny",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.Init": {
+      "symbol": "cmdInit",
+      "file": "src/cli/init.ts"
+    },
+    "install.Installation": {
+      "symbol": "cmdInit",
+      "file": "src/cli/init.ts"
+    },
+    "install.InvalidName": {
+      "symbol": "cmdInit",
+      "file": "src/cli/init.ts"
+    },
+    "install.KnownMarketplace": {
+      "symbol": "mergeSettings",
+      "file": "src/cli/init.ts"
+    },
+    "install.LoadSkill": {
+      "symbol": "cmdBrief",
+      "file": "src/cli/brief.ts"
+    },
+    "install.LocalClaudeSettings": {
+      "symbol": "writePersonalSettings",
+      "file": "src/cli/init.ts"
+    },
+    "install.LocalRoleFile": {
+      "symbol": "localRoleText",
+      "file": "src/cli/next.ts"
+    },
+    "install.MarketplaceSource": {
+      "symbol": "mergeSettings",
+      "file": "src/cli/init.ts"
+    },
+    "install.NotADirectory": {
+      "symbol": "cmdInit",
+      "file": "src/cli/init.ts"
+    },
+    "install.Permissions": {
+      "symbol": "mergeSettings",
+      "file": "src/cli/init.ts"
+    },
+    "install.PluginPackage": {
+      "symbol": null,
+      "reason": "The plugin folder (plugin/) as a whole, a set of files; no symbol in src/ declares it."
+    },
+    "install.ProjectCli": {
+      "symbol": "replacePinnedCli",
+      "file": "src/cli/init.ts"
+    },
+    "install.RoleChange": {
+      "symbol": "updateRoles",
+      "file": "src/cli/init.ts"
+    },
+    "install.RoleFile": {
+      "symbol": "parseRoleFile",
+      "file": "src/core/roles.ts"
+    },
+    "install.RoleUpdate": {
+      "symbol": "updateRoles",
+      "file": "src/cli/init.ts"
+    },
+    "install.RolesCommitRefused": {
+      "symbol": "commitRolePrompts",
+      "file": "src/cli/enforcement.ts"
+    },
+    "install.StopHookOutput": {
+      "symbol": "subagentStop",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.SubagentStopInput": {
+      "symbol": "SubagentStop",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.ToolInput": {
+      "symbol": "PreToolUse",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.UnknownHarness": {
+      "symbol": "cmdHook",
+      "file": "src/cli/claude-code.ts"
+    },
+    "install.UnknownHookEvent": {
+      "symbol": "unknownEvent",
+      "file": "src/adapters/claude-code/hooks.ts"
+    },
+    "install.UpdateRoles": {
+      "symbol": "updateRoles",
+      "file": "src/cli/init.ts"
+    },
+    "install.Upgrade": {
+      "symbol": "cmdUpgrade",
+      "file": "src/cli/init.ts"
+    },
+    "install.UpgradeResult": {
+      "symbol": "cmdUpgrade",
+      "file": "src/cli/init.ts"
+    },
+    "lint.Finding": {
+      "symbol": "Finding",
+      "file": "src/core/findings.ts"
+    },
+    "lint.Lint": {
+      "symbol": "cmdLint",
+      "file": "src/cli/commands.ts"
+    },
+    "lint.Report": {
+      "symbol": "cmdLint",
+      "file": "src/cli/commands.ts"
+    },
+    "lint.RuleCode": {
+      "symbol": "RULES",
+      "file": "src/core/findings.ts"
+    },
+    "lint.Severity": {
+      "symbol": "Severity",
+      "file": "src/core/findings.ts"
+    },
+    "pipeline.AdvanceTicket": {
+      "symbol": "cmdAdvance",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.Advanced": {
+      "symbol": "advanceStage",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.AssumedNew": {
+      "symbol": "Assumption",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.AssumedPreference": {
+      "symbol": "Assumption",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.Assumption": {
+      "symbol": "Assumption",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.Blocker": {
+      "symbol": "ReportSchema.blockers",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.Brief": {
+      "symbol": "cmdBrief",
+      "file": "src/cli/brief.ts"
+    },
+    "pipeline.CaseItem": {
+      "symbol": "CASE_ITEMS",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.CheckCouldNotRun": {
+      "symbol": "checkCouldNotRun",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.CheckReport": {
+      "symbol": "cmdCheckReport",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.ChecklistItem": {
+      "symbol": "ChecklistItemSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.ChecklistOutcome": {
+      "symbol": "ChecklistOutcome",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.FindingClass": {
+      "symbol": "FindingClass",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.InvalidReport": {
+      "symbol": "advanceStage",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.InvalidScenarioFilter": {
+      "symbol": "cmdTest",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.MissingTestCommand": {
+      "symbol": "cmdTest",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.Mutation": {
+      "symbol": "MutationSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.NoReport": {
+      "symbol": "advanceStage",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.NoStageRunning": {
+      "symbol": "advanceStage",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.NoTestResults": {
+      "symbol": "cmdTest",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.RecordFailed": {
+      "symbol": "recordStage",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.Report": {
+      "symbol": "ReportSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.ReportCheck": {
+      "symbol": "ReportCheck",
+      "file": "src/core/report.ts"
+    },
+    "pipeline.Result": {
+      "symbol": "ReportSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.ReviewFinding": {
+      "symbol": "ReviewFinding",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.Role": {
+      "symbol": "Role",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.RoleStats": {
+      "symbol": "RoleStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.RoundStats": {
+      "symbol": "RoundStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.RunTests": {
+      "symbol": "cmdTest",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.RunningStageStats": {
+      "symbol": "RunningStageStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.StageRecord": {
+      "symbol": "HistoryEntry",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.StageRefused": {
+      "symbol": "startTicket",
+      "file": "src/cli/tickets.ts"
+    },
+    "pipeline.StageStarted": {
+      "symbol": "ticketStart",
+      "file": "src/cli/tickets.ts"
+    },
+    "pipeline.StartStage": {
+      "symbol": "ticketStart",
+      "file": "src/cli/tickets.ts"
+    },
+    "pipeline.Stats": {
+      "symbol": "cmdStats",
+      "file": "src/cli/stats.ts"
+    },
+    "pipeline.StatsResult": {
+      "symbol": "StatsResult",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.StatsTotals": {
+      "symbol": "StatsTotals",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.TestCase": {
+      "symbol": "TestCase",
+      "file": "src/core/test-report.ts"
+    },
+    "pipeline.TestFailureKind": {
+      "symbol": "TestFailureKind",
+      "file": "src/core/test-report.ts"
+    },
+    "pipeline.TestRun": {
+      "symbol": "TestRun",
+      "file": "src/core/test-report.ts"
+    },
+    "pipeline.TestRunSettings": {
+      "symbol": "runTestCommandWithTurn",
+      "file": "src/io/test-run-turn.ts"
+    },
+    "pipeline.TestRunTurn": {
+      "symbol": "TurnRecord",
+      "file": "src/io/test-run-turn.ts"
+    },
+    "pipeline.TestStatus": {
+      "symbol": "TestStatus",
+      "file": "src/core/test-report.ts"
+    },
+    "pipeline.TicketStats": {
+      "symbol": "TicketStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.UnknownRole": {
+      "symbol": "cmdCheckReport",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.UnknownTicket": {
+      "symbol": "findTicket",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.UnreadableReportFile": {
+      "symbol": "readReportFile",
+      "file": "src/cli/report.ts"
+    },
+    "pipeline.Verdict": {
+      "symbol": "ReportSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.AbsorbedTicket": {
+      "symbol": "AbsorbedTicket",
+      "file": "src/core/ticket-combine.ts"
+    },
+    "tickets.AnswerResult": {
+      "symbol": "ticketAnswer",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.BackRefused": {
+      "symbol": "ticketAnswer",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.BlockerKind": {
+      "symbol": "BlockerKind",
+      "file": "src/core/gate.ts"
+    },
+    "tickets.CloseRefused": {
+      "symbol": "cmdTicketClose",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.CloseResult": {
+      "symbol": "CloseResult",
+      "file": "src/core/ticket-close.ts"
+    },
+    "tickets.CombineRefused": {
+      "symbol": "combineProblems",
+      "file": "src/core/ticket-combine.ts"
+    },
+    "tickets.CombineResult": {
+      "symbol": "ticketCombine",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.CommandStore": {
+      "symbol": "CommandTicketStore",
+      "file": "src/io/ticket-store.ts"
+    },
+    "tickets.CommitRefused": {
+      "symbol": "commitFiles",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.FilesStore": {
+      "symbol": "FileTicketStore",
+      "file": "src/io/ticket-store.ts"
+    },
+    "tickets.Gate": {
+      "symbol": "cmdGate",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.GateBlocker": {
+      "symbol": "GateBlocker",
+      "file": "src/core/gate.ts"
+    },
+    "tickets.GatePreference": {
+      "symbol": "GatePreference",
+      "file": "src/core/gate.ts"
+    },
+    "tickets.GateResult": {
+      "symbol": "GateResult",
+      "file": "src/core/gate.ts"
+    },
+    "tickets.InvalidTicket": {
+      "symbol": "prepareNewTicket",
+      "file": "src/core/ticket-new.ts"
+    },
+    "tickets.KeptStash": {
+      "symbol": "KeptStash",
+      "file": "src/core/ticket-close.ts"
+    },
+    "tickets.Lane": {
+      "symbol": "Lane",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.MissingFile": {
+      "symbol": "ticketNew",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.MovedQuestion": {
+      "symbol": "MovedQuestion",
+      "file": "src/core/ticket-combine.ts"
+    },
+    "tickets.NewQuestion": {
+      "symbol": "NewTicketInput",
+      "file": "src/core/ticket-new.ts"
+    },
+    "tickets.NewTicket": {
+      "symbol": "NewTicketInput",
+      "file": "src/core/ticket-new.ts"
+    },
+    "tickets.NotJson": {
+      "symbol": "ticketNew",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.NotOnBaseBranch": {
+      "symbol": "offBase",
+      "file": "src/cli/enforcement.ts"
+    },
+    "tickets.Plan": {
+      "symbol": "cmdPlan",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.PlanEntry": {
+      "symbol": "PlanEntry",
+      "file": "src/core/plan.ts"
+    },
+    "tickets.PlanGroup": {
+      "symbol": "PlanGroup",
+      "file": "src/core/plan.ts"
+    },
+    "tickets.PlanResult": {
+      "symbol": "Plan",
+      "file": "src/core/plan.ts"
+    },
+    "tickets.Question": {
+      "symbol": "QuestionSchema",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.QuestionKind": {
+      "symbol": "QUESTION_KINDS",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.Queue": {
+      "symbol": "cmdQueue",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.QueueEntry": {
+      "symbol": "QueueEntry",
+      "file": "src/core/queue.ts"
+    },
+    "tickets.QueueResult": {
+      "symbol": "Queue",
+      "file": "src/core/queue.ts"
+    },
+    "tickets.StoreConfig": {
+      "symbol": "ConfigSchema.tickets",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.StoreRefused": {
+      "symbol": "ticketNew",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.Ticket": {
+      "symbol": "TicketFrontmatter",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.TicketAnswer": {
+      "symbol": "ticketAnswer",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.TicketClose": {
+      "symbol": "cmdTicketClose",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.TicketCombine": {
+      "symbol": "ticketCombine",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.TicketNew": {
+      "symbol": "ticketNew",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.TicketNewResult": {
+      "symbol": "ticketNew",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.TicketReason": {
+      "symbol": "Plan.blocked",
+      "file": "src/core/plan.ts"
+    },
+    "tickets.TicketStatus": {
+      "symbol": "TicketFrontmatter",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.TicketType": {
+      "symbol": "TicketType",
+      "file": "src/core/schemas.ts"
+    },
+    "tickets.TrackerList": {
+      "symbol": "ListReply",
+      "file": "src/io/ticket-store.ts"
+    },
+    "tickets.TrackerPut": {
+      "symbol": "CommandTicketStore",
+      "file": "src/io/ticket-store.ts"
+    },
+    "tickets.TrackerReply": {
+      "symbol": "PutReply",
+      "file": "src/io/ticket-store.ts"
+    },
+    "tickets.TrackerTicket": {
+      "symbol": "ListReply",
+      "file": "src/io/ticket-store.ts"
+    },
+    "tickets.UnitQuestion": {
+      "symbol": "ticketAnswer",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.UnknownQuestion": {
+      "symbol": "ticketAnswer",
+      "file": "src/cli/tickets.ts"
+    },
+    "tickets.UnknownTicket": {
+      "symbol": "unknownTicket",
+      "file": "src/cli/tickets.ts"
+    },
+    "workspace.AddWorktree": {
+      "symbol": "addWorktree",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.AfterMergeFails": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.AlreadyMerged": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.BaseBranchDirty": {
+      "symbol": "dirtyMessage",
+      "file": "src/cli/merge-publish.ts"
+    },
+    "workspace.BranchMoved": {
+      "symbol": "branchMoved",
+      "file": "src/io/ticket-git.ts"
+    },
+    "workspace.GeneratedRebuildFails": {
+      "symbol": "rebuildProjectGenerated",
+      "file": "src/cli/generated.ts"
+    },
+    "workspace.GitRefused": {
+      "symbol": "addLocked",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.ListWorktrees": {
+      "symbol": "cmdWorktree",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.Merge": {
+      "symbol": "cmdMerge",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.MergeBaseMoved": {
+      "symbol": "mergeTicket",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.MergeConflict": {
+      "symbol": "prepareCandidate",
+      "file": "src/cli/merge-candidate.ts"
+    },
+    "workspace.MergeLockTimeout": {
+      "symbol": "acquireMergeLock",
+      "file": "src/cli/merge-progress.ts"
+    },
+    "workspace.MergeResult": {
+      "symbol": "MergeResult",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.MergeStatus": {
+      "symbol": "cmdMergeStatus",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.MergedCheckFails": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.MergedLintFails": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.MergedSpecDoesNotBuild": {
+      "symbol": "rebuildGenerated",
+      "file": "src/cli/generated.ts"
+    },
+    "workspace.MergedTestsFail": {
+      "symbol": "testFailure",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.NoTestCommand": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.NoTicketBranch": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.NoWorktree": {
+      "symbol": "removeLocked",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.NotARepository": {
+      "symbol": "addWorktree",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.NotOnBaseBranch": {
+      "symbol": "branchIssue",
+      "file": "src/cli/merge-publish.ts"
+    },
+    "workspace.OwnWorktree": {
+      "symbol": "removeLocked",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.PublishRefused": {
+      "symbol": "publishError",
+      "file": "src/cli/merge-publish.ts"
+    },
+    "workspace.RemoveWorktree": {
+      "symbol": "removeLocked",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.SetupFailed": {
+      "symbol": "addLocked",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.StageRunning": {
+      "symbol": "removeLocked",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.TicketNotDone": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.TicketNotFound": {
+      "symbol": "mergeAttempt",
+      "file": "src/cli/merge.ts"
+    },
+    "workspace.UnknownTicket": {
+      "symbol": "cmdWorktree",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.Worktree": {
+      "symbol": "worktreeBranches",
+      "file": "src/io/ticket-git.ts"
+    },
+    "workspace.WorktreeAdded": {
+      "symbol": "cmdWorktree",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.WorktreeBusy": {
+      "symbol": "busyMessage",
+      "file": "src/cli/worktree.ts"
+    },
+    "workspace.WorktreeRow": {
+      "symbol": "cmdWorktree",
+      "file": "src/cli/worktree.ts"
+    }
+  }
+}
