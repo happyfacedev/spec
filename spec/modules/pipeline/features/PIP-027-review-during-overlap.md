@@ -49,12 +49,12 @@ Then only one call starts and delegates the review and the second returns cli.Ne
 But if the review request arrives while a close holds that same lock and the close absorbs the ticket before releasing it, the review neither starts nor delegates (PIP-002/R7, TKT-013/R5, TKT-013/R6)
 
 ### S6: Starting the review does not change merge order
-Given the proposals in S1 both touch "providers.ProviderId", the earlier "PROP-201" still has that contract in tickets.Ticket.changed, and neither branch is merged
-And "PROP-202" is done after its reviewer approved while "PROP-201" was still running, and the base checkout is clean
-When the session tries to land the younger ticket with `spec merge PROP-202` through workspace.Merge
-Then stdout is "PROP-202: not merged, merge PROP-201 first" and the exit code is 1; the base and the younger ticket's branch are unchanged (R1)
-And with `--format json`, workspace.MergeResult.error is "merge PROP-201 first" and workspace.MergeResult.ok is false (R1)
-And the same refusal holds once the older ticket is done but not yet merged, regardless of either ticket's recorded model or cost (R1, INV-017)
+Given the unmerged proposals in S1 both edit the existing spec unit "providers.ProviderId" in their committed branch diffs, and both have usable first-start evidence
+And "PROP-202" is done after its reviewer approved while the earlier "PROP-201" was still running, and the base checkout is clean
+When the session tries to land the younger ticket with `spec merge PROP-202` through workspace.Merge while "PROP-201" is running
+Then stdout is "PROP-202: not merged, merge PROP-201 first: both change providers.ProviderId" and the exit code is 1; the base and the younger ticket's branch are unchanged (R1)
+And with `--format json`, workspace.MergeResult.error is "merge PROP-201 first: both change providers.ProviderId" and workspace.MergeResult.ok is false (R1)
+And the same refusal holds once the older ticket is done and has no wait of its own, regardless of either ticket's recorded model or cost (R1, INV-017)
 But after the older ticket lands, the younger ticket merges if the ordinary merge checks pass (R1)
 
 ### S7: Exactly one of two concurrent conflicting writers starts
@@ -83,8 +83,8 @@ But once "PROP-202" has its own worktree, requesting the review there starts it 
 ### S10: A done ticket reports the merge-order wait
 Given "PROP-202" is done and its merge is held by the earlier unmerged "PROP-201" in S6
 When the main session runs `spec next PROP-202 --format json` and `spec plan` through tickets.Plan
-Then the next result exits 1 with cli.Next.action "waiting", cli.Next.reason.kind "overlap", and cli.Next.reason.tickets naming "PROP-201"; it does not offer a merge of "PROP-202" (CLI-007/R5, CLI-009/R1)
-And text and JSON plans list "PROP-202" under Later only, both with no arguments and when asked only for "PROP-202"; tickets.PlanResult.later has an entry with tickets.PlanEntry.stage null and a tickets.PlanEntry.after entry naming "PROP-201" with reason "merge after PROP-201" (TKT-011/R1)
+Then the next result exits 1 with cli.Next.action "waiting", cli.Next.reason.kind "overlap", and cli.Next.reason.tickets naming "PROP-201"; a diagnostic in cli.Next.blockers names the shared edit "providers.ProviderId" and no merge is offered (R1, CLI-007/R5, CLI-009/R1)
+And text and JSON plans list "PROP-202" under Later only, both with no arguments and when asked only for "PROP-202"; tickets.PlanResult.later has an entry with tickets.PlanEntry.stage null and a tickets.PlanEntry.after entry naming "PROP-201" with reason "merge after PROP-201: both change providers.ProviderId" (R1, TKT-011/R1, TKT-011/R9)
 And the no-ID wave, with or without `--start`, omits "PROP-202" (CLI-007/R3)
 But once "PROP-201" lands, the next result is "merge" and the done ticket is no longer in the plan (CLI-007/R5, TKT-011/R1)
 
@@ -145,8 +145,60 @@ When the session runs `spec next <ID>` for the younger proposal while the older 
 Then it offers "merge" rather than an "overlap" wait; the plan lists no merge predecessor for that ID (R1, TKT-011/R1, TKT-011/R3)
 And if its merge is run and passes the ordinary gate, it may land first; the older branch remains as it was until its own sync (R1, PIP-035/R5)
 
+### S19: The PROP-148 tester waits for the done PROP-193 to merge
+Given "PROP-148" started first, has an approved spec review and has tester next; "PROP-193" started later, is approved and done but unmerged, and both have usable first-start evidence
+And "PROP-148" adds "format.Config.testLoad", which reaches "FMT-002", while "PROP-193" edits "FMT-002/S12" and "FMT-002/S13"; their branch edits are disjoint, and neither ticket has an explicit dependency on the other
+And the merge-order decision receives the admission wait from the case recorded in ADR-074: the tester check for "PROP-148" reports cli.Next.action "waiting" and cli.Next.reason.kind "overlap", with cli.Next.reason.tickets including "PROP-193"
+When the session requests `spec next PROP-193` or attempts `spec merge PROP-193 --format json` through workspace.Merge with the ordinary merge checks passing
+Then next offers cli.Next.action "merge", or workspace.MergeResult.ok is true and "PROP-193" lands without an explicit dependency or an owner bypass (R1)
+And no tester starts as part of deciding that order; a later tester start checks and syncs the base as usual (R1, PIP-002/R6)
+
+### S20: A start-admission wait cannot hold the merge it needs
+Given earlier-started "PROP-201" has tester next, "PROP-203" is done, both have usable first-start evidence and edit the existing spec unit "providers.ProviderId" on their unmerged branches, and neither depends explicitly on the other
+And in the direct case the read-only admission result for "PROP-201" is an overlap wait naming "PROP-203"; in the chained case "PROP-202" starts between the two and has tester next with an unmerged edit to "providers.ProviderId", and the read-only results are overlap waits naming "PROP-202" for "PROP-201" and "PROP-203" for "PROP-202"
+When the session requests `spec next PROP-203` or runs `spec merge PROP-203 --format json` through workspace.Merge with the ordinary merge checks passing
+Then next offers cli.Next.action "merge", or workspace.MergeResult.ok is true, in both the direct and chained cases, without starting either tester (R1)
+But if "PROP-202" instead runs its tester, edits a second existing unit shared only with "PROP-201", and does not edit "providers.ProviderId", the ordinary overlap check names "PROP-202" for "PROP-201"; that wait still prevents "PROP-201" from holding "PROP-203" (R1, PIP-002/R2)
+And if a separate earlier-started ticket also edits "providers.ProviderId" and is running, the merge still waits for that ticket, not for "PROP-201" (R1)
+
+### S21: A shared code or test path counts; reach or disjoint numbered edits do not
+Given the otherwise startable earlier proposal and done later ticket in WSP-007/S28, but their spec diffs change different scenarios of the same feature and also overlap through reach
+When the session requests `spec next PROP-202` or runs `spec merge PROP-202 --format json` through workspace.Merge with the ordinary merge checks passing
+Then next offers cli.Next.action "merge", or workspace.MergeResult.ok is true (R1)
+But if both branch diffs also change the same test file "tests/app.test.ts", or in a separate case the same code file "src/app.ts", next reports a merge-order wait and merge refuses; both diagnostics name "PROP-201" and the shared path (R1)
+
+### S22: A later dependency or merge wait releases an earlier branch's hold
+Given "PROP-164" started before the done "PROP-127", which started before "PROP-176", and all three are unmerged with usable first-start evidence
+And "PROP-164" and "PROP-127" edit the same existing spec unit, "PROP-127" has no dependency or other wait, and "PROP-164" has a next stage held on the unmerged explicit dependency "PROP-176"
+When the session requests `spec next PROP-127` or runs `spec merge PROP-127 --format json` through workspace.Merge with the ordinary merge checks passing
+Then next offers cli.Next.action "merge", or workspace.MergeResult.ok is true, leaving "PROP-164" unmerged (R1)
+But the same decision holds if "PROP-164" is itself done and its merge must wait for "PROP-176" (R1)
+
+### S23: The plan shows which merge releases the waiting tester
+Given the pre-merge state of "PROP-148" and "PROP-193" in S19
+When the session runs `spec plan` through tickets.Plan, with no arguments, with both IDs in either order, or with only one of the two IDs
+Then whenever "PROP-148" is in the plan it is in Later, not Start now, with an after entry for "PROP-193" saying it has to merge; "PROP-193" is not in Later behind "PROP-148" (R1, TKT-011/R1, TKT-011/R9)
+And text shows that "PROP-148" waits for "PROP-193" to merge and that "PROP-193" may merge before "PROP-148"; with `--format json` tickets.PlanResult.mergeNotes carries the same reason under id "PROP-193" (TKT-011/R9)
+But if "PROP-147" is also running its reviewer, started before "PROP-148", and edits "PIP-009/S1" on its unmerged branch, which "PROP-148" also edits in this case, the tester is in Later at one more than the latest blocker wave; its tickets.PlanEntry.after names both "PROP-147" for the running overlap and "PROP-193" for the admission wait to merge (TKT-011/R8, TKT-011/R9)
+And if "PROP-148" also depends on a ticket in a later numbered wave, its own wave is one more than that dependency's wave, with a third after entry for the dependency and both overlap reasons kept (TKT-011/R6, TKT-011/R8)
+And once "PROP-193" lands, its wait and note disappear; "PROP-148" is in Start now only when otherwise startable (TKT-011/R9)
+
+### S24: The plan explains why a shared edit does not hold a merge
+Given the shared-edit cases of S20 and S22 or the person-blocked case of WSP-007/S29
+When the session runs `spec plan` through tickets.Plan for the two tickets that edit the same unit, in text or JSON
+Then the done ticket is not listed behind the earlier ticket, and the merge-order note names both tickets and the reason the earlier one cannot progress: the start-admission wait, with the chain of IDs when indirect, the dependency or merge wait, or the question or blocker that needs a person, respectively (R1, TKT-011/R1, TKT-011/R9)
+And the note adds no wave or after entry for the done ticket (TKT-011/R9)
+
+### S25: A three-ticket wait loop does not hold a done ticket's merge
+Given the three overlapping branches, two pending tester stages and read-only admission results in the chained case of S20, with no explicit dependencies
+And placing the done "PROP-203" after earlier "PROP-201" would close the loop from "PROP-203" through "PROP-201" and "PROP-202" back to "PROP-203"
+When the session runs `spec plan` through tickets.Plan, requests `spec next PROP-203`, or runs `spec merge PROP-203 --format json` through workspace.Merge with the ordinary checks passing
+Then the plan keeps the two admission waits and shows a merge-order note naming all three tickets in the loop, without a merge wait for "PROP-203" on either earlier ticket (R1, TKT-011/R9)
+And next offers cli.Next.action "merge", or workspace.MergeResult.ok is true for "PROP-203"; neither admission wait is waived by the merge-order decision (R1)
+But if the admission result for "PROP-202" also names "PROP-201", following that route stops at the repeated ID; the other route to "PROP-203" still releases the merge-order hold and the plan keeps both waits for "PROP-202" (R1, TKT-011/R9)
+
 ## Rules
-- R1: A skipped review overlap is not permission to merge out of order. An independently added ID that TKT-011/R3 exempts from overlap neither holds a merge nor reserves a number that holds a stage; the merge candidate handles a collision under PIP-035/R5. Using the same footprints (TKT-011/R9) and first-stage order (PIP-002/R2), `spec merge` refuses a ticket while an earlier-started conflicting ticket has an unmerged branch, whether running, idle, blocked or done, and reports "merge <ID> first". If required first-start evidence stays missing or unreadable after the fallback in PIP-002/R2, refuse instead of guessing the order and identify the ticket whose evidence is unavailable (S8, S17). Overlap merge order is only as trustworthy as that start evidence (INV-017). Absorbed tickets do not hold merges, and explicit dependencies take precedence over overlap order (TKT-011/R6, TKT-011/R8).
+- R1: `spec plan`, `spec next` and `spec merge` use the same merge-order decision for a done, unmerged ticket (TKT-011/R9). An earlier-started ticket with an unmerged branch holds its merge only if both branches edit the same spec unit or both change the same code or test path, and the earlier ticket can progress now. Use the committed branch edits at the granularity of PIP-031/R1, PIP-031/R2 and PIP-031/R3, and the first-stage order of PIP-002/R2. Reach, declared work and disjoint numbered edits are not shared edits. An independently added ID exempt under TKT-011/R3 is not a shared edit; the ordinary merge candidate handles collisions under PIP-035/R5. If required first-start evidence is still missing or unreadable after the fallback in PIP-002/R2, report the evidence error, naming the ticket whose evidence is unavailable, rather than deciding the order or offering a merge (S8, S17, INV-017). An earlier ticket can progress now if it is running, its next stage is admissible now under the same checks as `spec next`, or it is done and its merge has no order or dependency wait of its own. Use the live waits, not just the first wait a command displays. A question, blocker, or unresolved start, dependency or merge wait prevents an idle ticket from holding a merge. A ticket waits by admission for another ticket when the read-only start-admission check for its next file-changing stage, the same check `spec next` uses (PIP-002/R2), returns an overlap wait whose ticket IDs include that other ticket. Follow each chain of such waits, from one ticket to the next, without revisiting any ticket on that chain. If following waits from an earlier ticket reaches the done ticket, do not put that merge behind the earlier ticket. Tickets in a wait cycle do not hold each other's merges by overlap order; a done ticket may merge first among them if its other waits and ordinary checks permit. At a repeated ticket stop that chain; do not remove any live admission wait or waive any explicit dependency. Absorbed tickets do not hold; explicit dependencies take precedence and still have to land (TKT-011/R6). A merge-order refusal reports "merge <ID> first: both change <unit-or-path>" for the earliest qualifying predecessor; next reports the same reason as an overlap wait, and the plan shows the order and reasons (TKT-011/R1, TKT-011/R9). Passing this decision does not bypass the ordinary merge checks or the other branch's later sync.
 
 ## Out of scope
 - Calculating footprints or changing stage order.

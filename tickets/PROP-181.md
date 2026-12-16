@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-027, TKT-011, WSP-007]
 violates: []
 depends_on: [BUG-005]
-changed: []
+changed: [PIP-027/R1, PIP-027/S6, PIP-027/S10, PIP-027/S19, PIP-027/S20, PIP-027/S21, PIP-027/S22, PIP-027/S23, PIP-027/S24, PIP-027/S25, TKT-011/R1, TKT-011/R8, TKT-011/R9, TKT-011/S17, WSP-007/R5, WSP-007/S28, WSP-007/S29, tickets.PlanEntry, tickets.PlanEntry.wave, tickets.PlanResult, tickets.PlanResult.mergeNotes]
 questions: []
 ---
 Refiled from PROP-178 (which absorbed PROP-171) on 2026-12-06, because `ticket combine` carried PROP-171's stale dependency on PROP-144 (absorbed into the merged PROP-173) into PROP-178, and a ticket's dependencies cannot be edited on main. The owner is away; decisions are written here.

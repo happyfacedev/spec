@@ -187,11 +187,17 @@ And while it runs, after it has checked "main" for uncommitted changes and befor
 Then merging "TASK-103" fails with workspace.BaseBranchDirty, stdout is "TASK-103: not merged, main has uncommitted changes: plugin/generated/extra.js", and the exit code is 1 (R4)
 And "npm run build --silent" did not run, "main" is still at "a1b2c3d" with no merge in progress, and "plugin/generated/extra.js" is still untracked with the content it had (INV-002, R4)
 
-### S28: An earlier unmerged ticket holds the merge even while not running
-Given the two branches and recorded contract change in PIP-027/S6, but the earlier proposal is blocked or is open between stages with no stage running
+### S28: An earlier unmerged ticket holds the merge when its next stage can start
+Given the shared edit and unmerged branches in PIP-027/S6, but the earlier proposal "PROP-201" is open between stages and its spec review can start now
 When the person runs `spec merge PROP-202 --format json` through workspace.Merge from a clean base checkout
-Then workspace.MergeResult.ok is false, workspace.MergeResult.error is "merge PROP-201 first", the exit code is 1, and the base branch does not move (R5)
+Then workspace.MergeResult.ok is false, workspace.MergeResult.error is "merge PROP-201 first: both change providers.ProviderId", the exit code is 1, and the base branch does not move (R5, PIP-027/R1)
 But if they only independently added different features under one shared feature ID, there is no merge-order refusal (R5, PIP-027/S18)
+
+### S29: A question or blocker on the earlier branch does not hold the merge
+Given the shared edit and unmerged branches in S28, except the earlier proposal's next stage is held by an unanswered question or, in a separate case, another gate blocker that a person must resolve
+When the person requests `spec next PROP-202` or runs `spec merge PROP-202 --format json` through workspace.Merge and the ordinary merge checks pass
+Then next offers cli.Next.action "merge", or workspace.MergeResult.ok is true and the base takes the change from "PROP-202", while the earlier ticket's branch and wait are unchanged (R5, PIP-027/R1)
+And after the person resolves that wait, starting the earlier stage follows the ordinary rules for syncing with the new base (PIP-002/R6)
 
 ## Rules
 - R1: A done ticket whose branch is already merged is refused (S6), wherever its tickets live: whether the branch is merged is read from the repository's own branches, also when the ticket files are in a folder outside the repository, through tickets.FilesStore.dir or "--tickets" (S18). But first the merge does what WSP-006/R8 does after a merge, so what a merge that ended between its commit and that cleanup left is gone once merge runs again: holding the merge lock, it takes the ticket's lock, "spec/worktree-<ID>.lock" (WSP-001/R6, WSP-002/R2), taking over one whose process has ended as PIP-002/R7 says, removes the ticket's worktree and its "spec/setup/<ID>.failed" file, and releases the lock. git keeps a tree with uncommitted changes, and then the ".failed" file stays too; the setup record "spec/setup/<ID>.txt" is kept, as every remove keeps it. The line adds "; removed its worktree <path>" when a tree was removed, and "; its worktree was not removed: " with the workspace.WorktreeBusy message when the lock is still held after 15 minutes; otherwise it is S6's line. It stays a refusal, with exit code 1

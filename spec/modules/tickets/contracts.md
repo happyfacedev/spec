@@ -441,6 +441,9 @@ Waiting for a person, by ID. Type: tickets.TicketReason[]
 #### tickets.PlanResult.together
 Tickets that could be combined into one, by first ID: advice that changes no wave. Type: tickets.PlanGroup[]
 
+#### tickets.PlanResult.mergeNotes
+Why a done ticket may merge before an earlier ticket it overlaps or shares edits with, each note keyed by the done ticket's ID (TKT-011/R9). Omitted when there are no notes. Type: tickets.TicketReason[]?
+
 ### tickets.PlanGroup
 Kind: type · Status: active
 Open, unstarted tickets of one type that share a module and a contract, with a small combined reach.
@@ -480,7 +483,7 @@ Type: string
 Running: the stage in progress. Otherwise the next stage. Type: pipeline.Role | null
 
 #### tickets.PlanEntry.wave
-1 is now; each later wave starts once the earlier ones land. Null for an entry waiting on an earlier running review or on a ticket that review holds back (TKT-011/R8). Type: int | null
+1 is now; each later wave starts once the earlier ones land. Multiple waits use one more than the latest blocker wave. Null when TKT-011/R8 gives no wave. Type: int | null
 
 #### tickets.PlanEntry.after
 The tickets it waits for, each with why. Type: tickets.TicketReason[]
