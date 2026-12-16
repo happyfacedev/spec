@@ -2,7 +2,7 @@
 id: PROP-216
 type: proposal
 title: Test the untested scenarios of LNT-015, LNT-011, LNT-002, LNT-013
-status: open
+status: done
 stage: null
 lane: tests
 touches: [LNT-015, LNT-011, LNT-002, LNT-013]
