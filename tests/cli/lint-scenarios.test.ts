@@ -49,6 +49,9 @@ const lintJson = async (fx: Fx, ...flags: string[]) => {
 
 const REFUNDED = (dir: string) => { patch(dir, 'spec/modules/beta/contracts.md', (t) => `${t.trimEnd()}\n\n### beta.Refunded\nKind: event · Status: active\nA refund was made.\n`); };
 const FORMAT4 = (dir: string) => { setConfig(dir, (cfg) => (cfg.formatVersion = 4)); };
+const MISPLACED_CONTRACTS = (dir: string) => {
+  patch(dir, 'spec/modules/beta/contracts.md', (t) => `${t.trimEnd()}\n\n#### alpha.Widget.colour\nThe colour. Type: string\n\n### alpha.Gizmo\nKind: event · Status: active\nA gizmo.\n`);
+};
 
 describe('LNT-001: Lint the spec and the tickets', () => {
   it('LNT-001/S1 The base spec lints clean', async () => {
@@ -78,9 +81,8 @@ describe('LNT-001: Lint the spec and the tickets', () => {
     expect(out.code).toBe(0);
   });
 
-  it('LNT-006/S14 A contract in another module contracts file (LNT-001/S5)', async () => {
-    const fx = base((dir) => { patch(dir, 'spec/modules/beta/contracts.md', (t) => `${t.trimEnd()}\n\n#### alpha.Widget.colour\nThe colour. Type: string\n\n### alpha.Gizmo\nKind: event · Status: active\nA gizmo.\n`); },
-    );
+  it('LNT-001/S5 Findings are sorted by file, then line, then rule', async () => {
+    const fx = base(MISPLACED_CONTRACTS);
     const out = await fx.spec('', 'lint');
     const { report } = await lintJson(fx);
     expect(report.findings.map((f) => [f.rule, f.severity, f.file, f.line, f.id])).toEqual([
@@ -88,7 +90,16 @@ describe('LNT-001: Lint the spec and the tickets', () => {
       ['L012', 'warning', 'modules/beta/contracts.md', 13, 'alpha.Gizmo'],
       ['L019', 'error', 'modules/beta/contracts.md', 13, 'alpha.Gizmo'],
     ]);
-    expect(out.stdout.trimEnd().split('\n').at(-1)).toBe('2 errors, 1 warning');
+    expect(out.stdout.replace(/\n$/, '').split('\n').at(-1)).toBe('2 errors, 1 warning');
+  });
+
+  it("LNT-006/S14 A contract in another module's contracts file", async () => {
+    const { report } = await lintJson(base(MISPLACED_CONTRACTS));
+    expect(report.findings).toContainEqual({
+      rule: 'L019', severity: 'error', file: 'modules/beta/contracts.md', line: 13, id: 'alpha.Gizmo',
+      message: 'alpha.Gizmo is defined in the beta contracts file',
+      fix: 'move it to modules/alpha/contracts.md, or rename it beta.Gizmo',
+    });
   });
 
   it('LNT-001/S6 JSON keys of a finding', async () => {
