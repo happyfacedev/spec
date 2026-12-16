@@ -3,6 +3,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { buildImpact, impactPath, render } from '../../models/impact';
+import { knownUnspecifiedPath, surfacePath } from '../../models/completeness/coverage';
 import { tempDir } from '../tmp';
 import { testGitEnv } from '../git-environment';
 
@@ -38,6 +39,8 @@ function fixture() {
   put(modelled, 'Modelled feature\n');
   put(uncited, 'Uncited feature\n');
   put('models/MUTATION.md', '');
+  put(knownUnspecifiedPath, '[]\n');
+  put(surfacePath, '[]\n');
   put('models/pipeline/demo.explore.ts', `export default { name: 'fixture explorer', outside: [], run: () => ({
     states: 1, transitions: 0, maxDepth: 0, elapsedMs: 0, properties: [], interruptedProbes: [],
   }) };\n`);
