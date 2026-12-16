@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildBrief } from '../../src/core/brief';
 import { parseTicket } from '../../src/core/parse/tickets';
-import { baseWith, loadFixture } from '../helpers';
+import { baseWith, fixtureFile, fixtureWith, loadFixture } from '../helpers';
 
 const fx = loadFixture();
 const brief = (role: string, id: string) => buildBrief({ ...fx, role, id });
@@ -89,9 +89,18 @@ describe('PIP-012 briefs', () => {
     const parsed = parseTicket('tickets/PROP-296.md', text).ticket;
     if (!parsed) throw new Error('ticket does not parse');
     const tickets = { ...fx.tickets, tickets: [...fx.tickets.tickets, parsed] };
-    const features = group(buildBrief({ ...fx, tickets, role: 'implementer', id: 'PROP-296', budgets: { 'brief.implementer': 1 } }), 'Features in scope');
+    // The largest budget at which both features list what the ticket does not name (steps 5 and 6 of PIP-013/S4 are made, step 9 is not).
+    const at = (budget: number) => group(buildBrief({ ...fx, tickets, role: 'implementer', id: 'PROP-296', budgets: { 'brief.implementer': budget } }), 'Features in scope');
+    let lo = 1;
+    let hi = 100_000;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (at(mid).includes('- PRV-002/S1 Fallback enabled')) lo = mid;
+      else hi = mid;
+    }
+    const features = at(lo);
     const a = features.indexOf('### PRV-001: Stream a reply from the active provider\nFile: modules/providers/features/PRV-001-stream-a-reply.md\n');
-    // With every cut made, only the first feature keeps its File line (PIP-013/S5).
+    // With these cuts made, only the first feature keeps its File line (PIP-013/S5).
     const b = features.indexOf('### PRV-002: Fall back when a provider rate-limits\n');
     expect(features).not.toContain('File: modules/providers/features/PRV-002');
     expect(a).toBeGreaterThanOrEqual(0);
@@ -203,8 +212,15 @@ None
   it('PIP-012/S11 Invariants that apply to a quoted contract', () => {
     const b = alpha({ 'core/invariants.md': '# Invariants\n\n### INV-001: A widget always has a size\nStatus: active\nApplies to: alpha.Widget\nNo widget is stored without a size.\n' });
     const text = buildBrief({ ...b, role: 'implementer', id: 'TASK-001' });
-    expect(group(text, 'Invariants')).toContain('### INV-001: A widget always has a size');
-    expect(group(text, 'Invariants')).toContain('No widget is stored without a size.');
+    // The ticket cites no contract: the invariant is its line, under the heading of the lines (R5).
+    expect(group(text, 'Invariants')).toContain('Also bind this work; listed by title, run `spec show <ID>` for the full text:\n- INV-001 A widget always has a size');
+    expect(group(text, 'Invariants')).not.toContain('No widget is stored without a size.');
+    // A ticket that cites the contract, and a feature that lists the invariant, get it in full.
+    const cited = alpha({ 'core/invariants.md': '# Invariants\n\n### INV-001: A widget always has a size\nStatus: active\nApplies to: alpha.Widget\nNo widget is stored without a size.\n' }, 'Change alpha.Widget.');
+    expect(group(buildBrief({ ...cited, role: 'implementer', id: 'TASK-001' }), 'Invariants')).toContain('No widget is stored without a size.');
+    const listed = group(brief('implementer', 'TASK-101'), 'Invariants');
+    expect(listed).toContain('### INV-002: API keys never appear in logs, exports or error messages\n');
+    expect(listed).toContain('### INV-001: A conversation goes only to enabled providers\n');
   });
 
   it('PIP-012/S12 Terms used, at most 12', () => {
@@ -219,7 +235,12 @@ None
   it("PIP-012/S13 The spec-writer's re-verify ring, modules and conventions", () => {
     const text = brief('spec-writer', 'PROP-201');
     expect(group(text, 'Re-verify')).toContain('These depend on what changes. Keep their flagged scenarios true.');
-    expect(group(text, 'Re-verify')).toContain('- CNV-001 Send a message: CNV-001/S1, CNV-001/S2');
+    expect(group(text, 'Neighbours')).toContain('### CNV-001: Send a message\n');
+    // The features "## Neighbours" quotes are not listed again; the invariants and screens it does not quote are.
+    expect(group(text, 'Neighbours')).toContain('### PRV-003: Track token usage per message\n');
+    expect(group(text, 'Re-verify')).toContain('- UI-001 : no scenario cites the change');
+    expect(group(text, 'Re-verify')).not.toContain('- CNV-001 Send a message');
+    expect(group(text, 'Re-verify')).not.toContain('- PRV-003 Track token usage');
     expect(group(text, 'Modules')).toContain('### providers (PRV, ai)\nRuns the fake model providers.');
     const conventions = group(text, 'Conventions');
     expect(conventions).toContain('- Every step starts with Given, When, Then, And or But; each scenario has at least one When and one Then.');
@@ -229,9 +250,13 @@ None
   it("PIP-012/S14 The reviewer's checklist", () => {
     const text = group(brief('reviewer', 'TASK-101'), 'Review checklist');
     expect(text.startsWith('Cite these IDs in findings.')).toBe(true);
-    expect(text).toContain('- [ ] PRV-002/S3 Fallback provider also rate-limits');
-    expect(text).toContain('- [ ] PRV-002/R2 One fallback per reply. No chains.');
-    expect(text).toContain('- [ ] INV-002 API keys never appear in logs, exports or error messages');
+    expect(text).toContain('\n- PRV-002: S1 S2 S3 S4 R1 R2\n');
+    expect(text).toContain('\n- Invariants: INV-001 INV-002');
+    expect(text).not.toContain('- [ ]');
+    // The units the branch added carry their title (R9).
+    const added = buildBrief({ ...fx, role: 'reviewer', id: 'PROP-201', delta: { base: 'main', added: ['PRV-001/S1'], changed: [], removed: [], reworded: [], unretired: [] } });
+    expect(group(added, 'Review checklist')).toContain('- [ ] PRV-001/S1 Streams tokens');
+    expect(group(added, 'Review checklist')).toContain('- PRV-001: S2 S3');
   });
 
   it('PIP-012/S15 A ticket the gate refuses gets only the gate', () => {
@@ -312,6 +337,25 @@ describe('PIP-012/R13 the ticket in the brief carries the latest record per role
     `    answer: ${answer}`,
     '    raised_by: implementer',
   ];
+
+  it('PIP-012/S24 A done record\'s lists are left out of the ticket, and the reviewer keeps the tester\'s mutations', () => {
+    const rich = (role: string, extra: string) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: "${role} record", verdict: null, ${extra}assumed: [] }`;
+    const { input } = withTicket('PROP-290', [
+      rich('spec-writer', 'checklist: [{ item: C1, outcome: scenarios, ids: [PRV-001/S1], reason: "a long reason" }], documents: [PRV-001/S1], changed: [PRV-001/S1], '),
+      rich('tester', 'mutations: [{ scenario: PRV-001/S1, wrong: "returns nothing" }], '),
+    ], []);
+    const fence = (role: string) => fenceOf(buildBrief({ ...input, role, id: 'PROP-290' }));
+    for (const role of ['tester', 'implementer', 'spec-review']) {
+      const text = fence(role);
+      expect(text, role).toContain('summary: spec-writer record');
+      for (const key of ['checklist:', 'documents:', 'a long reason', 'mutations:', 'returns nothing']) expect(text, `${role} ${key}`).not.toContain(key);
+    }
+    // The reviewer checks the tester's mutations, so its copy of the record keeps them; the checklist stays out.
+    expect(fence('reviewer')).toContain('returns nothing');
+    expect(fence('reviewer')).not.toContain('a long reason');
+    // The spec review reads the spec-writer's checklist in a group of its own.
+    expect(buildBrief({ ...input, role: 'spec-review', id: 'PROP-290' })).toContain("## Spec-writer's checklist\n- C1");
+  });
 
   it('PIP-012/S24 The ticket\'s stage history is cut to the latest record of each role', () => {
     const questions = [
@@ -557,3 +601,15 @@ describe('PIP-014 what the spec stage changed', () => {
     expect(groupsOf(text).at(-1)).toBe('Expand');
   });
 });
+describe('PIP-014/R8 a rule is named by its first sentence', () => {
+  it('PIP-014/S13 A rule or a contract is named by its first sentence', () => {
+    const first = 'One fallback per reply, however often the provider rate-limits while it streams, and never a chain of fallbacks';
+    const rules = fixtureFile('modules/providers/features/PRV-002-fall-back-on-rate-limit.md').replace('- R2: One fallback per reply. No chains.', `- R2: ${first}. A second sentence that the list must not hold.`);
+    const spec = fixtureWith({ 'modules/providers/features/PRV-002-fall-back-on-rate-limit.md': rules });
+    const added = group(buildBrief({ ...fx, ...spec, role: 'tester', id: 'PROP-201', delta: { base: 'main', added: ['PRV-002/R1', 'PRV-002/R2'], changed: [], removed: [], reworded: [], unretired: [] } }), 'New in the spec');
+    expect(added).toContain('- PRV-002/R1 The fallback is used only when it is enabled in this workspace (INV-001) (added)');
+    expect(added).toContain(`- PRV-002/R2 ${first.slice(0, 99).trimEnd()}… (added)`);
+    expect(added).not.toContain('A second sentence');
+  });
+});
+

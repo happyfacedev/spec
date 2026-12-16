@@ -5,7 +5,7 @@ module: pipeline
 status: active
 ---
 ## Intent
-A brief that grows with the spec stops being small. Each role has a token budget, and a brief over it drops optional detail in a fixed order until it fits, the neighbours' scenarios first. A ticket whose scope spans many features would still hand every stage the full text of all of them, so as a last resort the scenarios and rules the ticket neither changed nor cites shrink to one line each, ID and title, feature by feature, and the contracts only they needed follow. What a role must have (the ticket, what it changed or cites, the invariants) is never dropped, and a brief still over budget says so in its second line. A project may set its own budgets. The reviewer's inline patches have a separate budget. The omitted-file listing counts toward the warning, but does not displace any other part of the brief.
+A brief that grows with the spec stops being small. Each role has a token budget, and a brief over it drops detail in a fixed order until it fits, the neighbours' scenarios first. What a ticket's branch changed is what the work is about, as the CLI compares it (PIP-014/R1); a spec-writer's own `changed:` list is a claim and reads as no part of it. A ticket whose scope spans many features would still hand every stage the full text of all of them, so the scenarios and rules the ticket neither changed nor cites shrink to one line each, ID and title, feature by feature, then to a count; the contracts, invariants, decisions and the re-verify ring that only that context needed shrink with them, and only then the text of what the branch changed, the last feature first. A role then reads the rest with `spec show <ID>`. What a role must have (the ticket and the ID and title of everything the branch changed) is never dropped, and a brief still over budget says so in its second line. A project may set its own budgets. The reviewer's inline patches have a separate budget. The omitted-file listing counts toward the warning, but does not displace any other part of the brief.
 
 ## Behaviour
 ### S1: The default budgets
@@ -39,20 +39,28 @@ Then it applies these cuts one at a time, in order, stopping as soon as it fits 
 | 1 | each neighbour feature, from the last, is cut to one line (R4) |
 | 2 | each module keeps only its first paragraph |
 | 3 | each decision keeps its Decision and loses its Consequences |
-| 4 | a contract no scenario step cites is listed as "### <ID> (title only)", unless the ticket cites it or its branch changed it (R5) |
+| 4 | a contract no scenario step cites is listed by ID, unless the ticket cites it or its branch changed it (R5) |
 | 5 | every feature after the first keeps only its scenarios and its kept rules (R5) |
 | 6 | each feature in scope, from the first, lists every scenario and rule that is not kept by ID and title (R6) |
-| 7 | each contract that no kept scenario or rule needs is listed as "### <ID> (title only)" (R6) |
+| 7 | each contract that no kept scenario or rule needs is listed by ID (R6) |
 | 8 | the implementer's merge failures are cut from the end, one entry at a time, keeping at least the first three (R3) |
+| 9 | a kept scenario or rule that is not core, cited by the ticket's text alone, is listed by ID and title (R9) |
+| 10 | the listing of the units that are not kept is one count line for each feature, and the contracts listed by ID that no cited or kept unit needs are one count line (R9) |
+| 11 | invariants that no core unit cites and the ticket does not touch or violate, and every decision, are listed by title; the re-verify ring is one line with its count; answered questions in the ticket are one line each; the contracts only a kept unit needs are listed by ID (R9) |
+| 12 | the core units of each feature after the first are listed by title, from the last feature (R9) |
+| 13 | each contract that only a core unit's steps need, and the ticket does not touch or violate and its branch did not change, is listed by ID, one at a time in the group's order (R9) |
+| 14 | every invariant is listed by ID and title, and every stage record in the ticket by one line (R9) |
+| 15 | the core units of the first feature are listed by title (R9) |
+| 16 | every contract is listed by ID (R9) |
 But for a spec-writer brief that fits once the IDs-in-flight group is removed, its neighbours and every later group remain in full (R2, R4)
 
 ### S5: Still over budget after every cut
 Given the implementer budget is 300 tokens
 When `spec brief implementer TASK-101` runs through pipeline.Brief
 Then the second line starts "> Warning: this brief is about " followed by the token count and " tokens, over the implementer budget of 300. Nothing required was dropped."
-And the brief still holds the "ticket" fence and "### INV-002" (R3)
-And every scenario of "PRV-001" and "PRV-002" is still there at least as its one line, such as "- PRV-002/S4 Fallback provider not enabled", since "TASK-101" names no scenario (R3, R6)
-And only the first feature keeps its "File: " line
+And the brief still holds the "ticket" fence and the line "- INV-002 API keys never appear in logs, exports or error messages" (R3, R9)
+And each feature of "PRV-001" and "PRV-002" says how many scenarios and rules it does not list, with the line "run `spec show PRV-002`", since "TASK-101" names no scenario (R3, R9)
+And no scenario is quoted, and only the first feature keeps its "File: " line
 
 ### S6: The reviewer warning counts listings, not inline patches
 Given the reviewer's brief outside "## Diff" fits the base tip's "brief.reviewer" budget, but would exceed it with the omitted-file listing
@@ -66,9 +74,9 @@ And when "brief.reviewer" is then lowered below the required text, the brief war
 ### S7: Neighbours are cut first, each to a spec show line
 Given the tester's brief for "PROP-201" holds "## Neighbours" with "CNV-001" and then "PRV-003", and its budget lies between the brief's size with "PRV-003" cut and its size with neither cut
 When `spec brief tester PROP-201` runs through pipeline.Brief
-Then "## Neighbours" still holds "### CNV-001: Send a message" with its scenarios, and in place of "PRV-003" the one line "- PRV-003 <title>: cut to fit the budget; run `spec show PRV-003`" (R4)
+Then "## Neighbours" still holds "### CNV-001: Send a message" with its scenarios, and in place of "PRV-003" the one line "Cut to fit the budget; run `spec show <ID>`: PRV-003" (R4)
 And nothing else in the brief is cut, and it has no "> Warning" (R2)
-And with a budget so small that every cut is made, every neighbour is such a line, and the warning still ends "Nothing required was dropped." (R3, R4)
+And with a budget so small that every cut is made, every neighbour is in that line, and the warning still ends "Nothing required was dropped." (R3, R4)
 
 ### S8: The scenario a bug violates stays whole while the rest are listed by title
 Given the tester's brief for "BUG-301", which violates "PRV-002/S3", and a tester budget below that brief's size after the first five cuts
@@ -78,11 +86,11 @@ And after them the feature holds the line "Listed by title to fit the budget; ru
 And the brief holds no "##### S1: Fallback enabled", "##### S2: Fallback disabled" or "##### S4: Fallback provider not enabled" (R6)
 
 ### S9: Contracts follow the scenarios that stay
-Given the tester's brief for "BUG-301" with a budget so small that every cut is made
+Given the tester's brief for "BUG-301" with a budget just below its size after the cuts of steps 1 to 8
 When `spec brief tester BUG-301` runs through pipeline.Brief
 Then "## Contracts" still quotes in full "providers.ProviderConfig", "providers.RateLimited" and "conversation.Message.meta", which "PRV-002/S3" names, and "conversation.DeliveryMeta" and "providers.ProviderId", which those use (R6)
-And "providers.FallbackTriggered", which only "PRV-002/S1" names, is the line "### providers.FallbackTriggered (title only)" (R6)
-And "### INV-001: A conversation goes only to enabled providers" is still quoted in full, and the second line is the warning ending "Nothing required was dropped." (R3)
+And "providers.FallbackTriggered", which only "PRV-002/S1" names, is in the line "Listed by ID to fit the budget; run `spec show <ID>` for the full text:" (R6)
+And "### INV-001: A conversation goes only to enabled providers" is still quoted in full (R3)
 
 ### S10: Features are listed by title one at a time, from the first
 Given "TASK-101", which touches the features "PRV-001" and "PRV-002" and names none of their scenarios, and an implementer budget at least the brief's size with only "PRV-001" listed by title, and below its size after the first five cuts
@@ -90,15 +98,16 @@ When `spec brief implementer TASK-101` runs through pipeline.Brief
 Then the scenarios of "PRV-001" are lines such as "- PRV-001/S1 Streams tokens", since a feature named whole keeps none of its scenarios (R5, R6)
 And "PRV-002" still quotes "##### S4: Fallback provider not enabled" with its steps, and the brief has no "> Warning" (R2, R6)
 
-### S11: What the ticket's branch changed stays whole in every role's brief
+### S11: What the ticket's branch changed is the last text to go in every role's brief
 Given the spec-writer of "PROP-201" added PRV-001/S4, titled "Streams from gemini", on its branch, and every role's budget is 1 token, including the base config's reviewer budget
 And an ordinary code patch on that branch exceeds the reviewer's separate diff budget
 When pipeline.Brief runs on "PROP-201" for the spec-writer, the spec review, the tester, the implementer and the reviewer
-Then each brief quotes "##### S4: Streams from gemini" with its steps, and holds "PRV-001/S1" only as the line "- PRV-001/S1 Streams tokens" (R5, R6)
+Then the spec-writer's "## Features in scope" holds the line "- PRV-001/S4 Streams from gemini", and the tester's, the implementer's and the reviewer's "## New in the spec" holds "- PRV-001/S4 Streams from gemini (added)" (R3, R9)
 And the spec review's "## Spec delta" is whole, and the reviewer's "## Diff" still lists the omitted code patch with its counts and command (R2, R7, PIP-016/R5)
+And with a budget that holds the brief after the cut of step 11, each of the five briefs quotes "##### S4: Streams from gemini" with its steps, and holds "PRV-001/S1" only as the line "- PRV-001/S1 Streams tokens" (R5, R6)
 But when the project is not a git repository or the base branch cannot be found, nothing counts as changed (R5)
-And with no base tip, the reviewer uses the 8,000-token default and quotes PRV-001/S4 in full, with no title-only line for it (R7)
-And the other roles still use the checkout's budgets and show "- PRV-001/S4 Streams from gemini" in place of the full scenario (R1, R6)
+And with no base tip, the reviewer uses the 8,000-token default and quotes PRV-001/S4 in full, with no line for it by title (R7)
+And the other roles still use the checkout's budgets and, with nothing changed, list PRV-001's scenarios and rules only as a count, with no full scenario (R1, R9)
 
 ### S12: The default inline diff budget
 Given the base revision's format.Config.budgets has no "brief.reviewer.diff" key
@@ -114,14 +123,58 @@ Then the first four entries remain inside "## Merge test failures" in report ord
 And with a budget so small that all cuts are made, the first three entries and their data fence remain, and the brief warns that it is still over budget (R3)
 But when the merge-failure group is absent, the brief gives no merge-failure notice or pointer (R2)
 
+### S14: The branch's changes stand in for the ticket's own list
+Given a proposal "PROP-296" that touches "PRV-001", whose `changed:` names "PRV-002/S1", and whose branch added "PRV-001/S4" and changed nothing else
+When `spec brief tester PROP-296` runs through pipeline.Brief
+Then "## Ticket" has no `changed:` line, and holds the line "# changed: 1 units, not listed; the branch's own delta is under "## New in the spec"" (R8, PIP-012/R13)
+And "## Features in scope" holds "### PRV-001" and no "### PRV-002", which only the list named (R8)
+But when the branch changed no spec unit, the ticket's `changed: [PRV-002/S1]` stays and "### PRV-002" is in scope (R8)
+And a spec-writer's brief still holds the `changed:` list (R8)
+
+### S15: What the ticket's text merely cites is listed before what the branch changed is cut
+Given the implementer's brief for "PROP-295", a proposal that touches "PRV-001" and "PRV-002", whose body names "PRV-002/S1", and whose branch added "PRV-001/S4"
+When pipeline.Brief shrinks it past the cuts of steps 1 to 8
+Then at the first such budget "PRV-002/S1", which is kept but not core, is the line "- PRV-002/S1 Fallback enabled" and "##### S4: Streams from gemini" is whole (R9)
+And at a lower budget "PRV-002" holds no line for its other scenarios and says "<n> more scenarios and rules are not listed to fit the budget; run `spec show PRV-002`" instead, and "##### S4: Streams from gemini" is still whole (R9)
+
+### S16: What the ticket's text merely names is listed by ID or title
+Given an implementer's brief for "PROP-294", a proposal that touches "PRV-001" and "PRV-002", whose branch added "PRV-001/S4" with a Then step that cites "INV-002", and whose ticket holds an answered question "Q1" and an open question "Q2"
+When pipeline.Brief shrinks it by the cuts of step 11
+Then "## Invariants" quotes "INV-002", which that core scenario cites, and holds "- INV-001 A conversation goes only to enabled providers" under "Also bind this work; listed by title, run `spec show <ID>` for the full text:" (R9)
+And "## Decisions" lists each decision as "- <ID> <title>", and "Q1" is the one line "# Q1 answered: <the first sentence of its answer>" while "Q2" stays whole (R9)
+And the spec-writer's "## Re-verify" is the one line "<n> features depend on what changes; run `spec impact PROP-294`" (R9)
+
+### S17: The text of what the branch changed goes last, the last feature first
+Given the implementer's brief for "PROP-293", a proposal that touches "PRV-001" and "PRV-002", whose branch added "PRV-001/S4" and "PRV-002/S5"
+When pipeline.Brief shrinks it past the cut of step 11
+Then step 12 first lists "PRV-002/S5" by ID and title while "##### S4: Streams from gemini" is whole (R9)
+And steps 13 and 14 then list every contract the ticket does not touch, violate or change by ID, every invariant by ID and title, and every stage record in the ticket by one line, while "##### S4: Streams from gemini" is still whole (R9)
+And step 15 lists "PRV-001/S4" by ID and title too, and "## New in the spec" still names both units with their titles (R3, R9)
+
+### S19: A contract the ticket touches is the last to be listed by ID
+Given the implementer's brief for "PROP-290", a proposal that touches "PRV-001" and "providers.ProviderId", whose branch added "PRV-001/S4"
+When pipeline.Brief shrinks it past the cut of step 12
+Then step 13 lists "providers.ProviderConfig" by ID and still quotes "providers.ProviderId" in full (R9)
+And step 16, after the core units of the first feature are listed, lists "providers.ProviderId" by ID too (R9)
+
+### S18: A contract changed only through its members is quoted by those members
+Given "PROP-292", a proposal that touches "CNV-003", and a branch that changed "providers.RateLimited.retryAfterMs" and, as its only other change, the contract "providers.RateLimited" through its members
+When pipeline.Brief runs for the tester with the contracts whose only change is to their members
+Then "## Contracts" holds "#### providers.RateLimited.retryAfterMs" under the head of "providers.RateLimited" and no "#### providers.RateLimited.providerId" (R10)
+But without that mark the whole of "providers.RateLimited" is quoted (R10)
+
 ## Rules
-- R4: Neighbours (PIP-012/R10) are optional: they count toward the size, are cut after the optional IDs-in-flight group, one feature at a time from the last, and each cut feature leaves only "- <ID> <title>: cut to fit the budget; run `spec show <ID>`". So once a brief is over budget, a neighbour costs it one line, and a brief that is over budget without them carries no neighbour scenario.
+- R4: Neighbours (PIP-012/R10) are optional: they count toward the size, are cut after the optional IDs-in-flight group, one feature at a time from the last, and the cut features are named in one line, "Cut to fit the budget; run `spec show <ID>`: <ID>, <ID>". So once a brief is over budget, a neighbour costs it its ID, and a brief that is over budget without them carries no neighbour scenario.
 - R1: A brief's size is its length in characters divided by 4, rounded up. For roles other than the reviewer, "brief.<role>" comes from the checkout's own config, or the role's default applies. The reviewer's brief and diff budgets come from the selected base tip as R7 says.
-- R2: An over-budget brief is cut only by the steps in S4, in order, skipping those that do not apply; a brief that fits after a cut is not cut further. The last step applies only when the implementer's "## Merge test failures" group is present (WSP-010/R4, PIP-012/R2); when it omits any entries, the brief shows how many and points to `spec show <ID>` for the full list. Neither the reviewer's "## Diff" nor the spec review's "## Spec delta" counts toward deciding those cuts or is cut by those steps. The reviewer warning counts the listing (R3); inline patches have their own limit (R7).
-- R3: The ticket, every kept scenario and rule (R5), the ID and title of every other scenario in scope, every contract the ticket cites or its branch changed, every invariant, and the first three merge failure entries in their data fence (all entries if fewer than three) are never cut. A brief still over budget warns on its second line. Only after the cuts have been decided, calculate the reviewer warning's token count from the characters in the resulting brief before inserting the warning, excluding "## Diff" except for the rendered omitted-file listing, including its headings, truncation notice and full comparison command when present (PIP-016/R5). Round the combined count as in R1. The listing affects the warning only and never changes any cut (R2).
-- R5: A scenario or rule is kept when the ticket file names its full ID ("<feature>/S<n>" or "<feature>/R<n>": in its touches, violates or changed, its body, a question or a history record); when the ticket's branch added, changed or reworded it against the merge base of HEAD and the config's `baseBranch`, as PIP-014/R1 compares them, whether or not the role's brief shows "## New in the spec"; or, for a rule, when a kept scenario cites it. A feature's ID alone keeps none of its scenarios or rules, and with no repository or no base branch nothing counts as changed. A brief for a unit keeps that unit when it is a scenario or a rule.
-- R6: Step 6 takes the features in "## Features in scope" one at a time, in the order the group lists them. In each, every scenario and rule that is not kept loses its text and is listed after the feature's kept ones, under the line "Listed by title to fit the budget; run `spec show <ID>` for the full text:", as "- <feature>/S<n> <title>" for a scenario and "- <feature>/R<n> <its text up to the end of its first sentence>" for a rule; a feature with nothing to list is unchanged. Step 7 then lists as "### <ID> (title only)", one at a time in the group's order, each quoted contract that no kept scenario or rule names, the ticket does not cite and the branch did not change, and that no such contract uses (PIP-012/R5).
+- R2: An over-budget brief is cut only by the steps in S4, in order, skipping those that do not apply; a brief that fits after a cut is not cut further. Step 8 applies only when the implementer's "## Merge test failures" group is present (WSP-010/R4, PIP-012/R2); when it omits any entries, the brief shows how many and points to `spec show <ID>` for the full list. Neither the reviewer's "## Diff" nor the spec review's "## Spec delta" counts toward deciding those cuts or is cut by those steps. The reviewer warning counts the listing (R3); inline patches have their own limit (R7).
+- R3: The ticket, the ID and title of every unit the ticket touches or violates or its branch changed (R9), the ID of every contract and the ID and title of every invariant that applies, and the first three merge failure entries in their data fence (all entries if fewer than three) are never cut. Steps 1 to 8 also keep every kept scenario and rule (R5) whole and the ID and title of every other scenario and rule in scope; steps 9 to 14 are the only ones that cut those, and the ticket's stage records, each as R9 says. A brief still over budget warns on its second line. Only after the cuts have been decided, calculate the reviewer warning's token count from the characters in the resulting brief before inserting the warning, excluding "## Diff" except for the rendered omitted-file listing, including its headings, truncation notice and full comparison command when present (PIP-016/R5). Round the combined count as in R1. The listing affects the warning only and never changes any cut (R2).
+- R5: A scenario or rule is kept when the ticket file names its full ID ("<feature>/S<n>" or "<feature>/R<n>": in its touches, violates or changed, its body, a question or a history record); when the ticket's branch added, changed or reworded it against the merge base of HEAD and the config's `baseBranch`, as PIP-014/R1 compares them, whether or not the role's brief shows "## New in the spec"; or, for a rule, when a kept scenario cites it. A proposal whose branch changed at least one spec unit names them by that comparison, not by its `changed:` list (R8). A feature's ID alone keeps none of its scenarios or rules, and with no repository or no base branch nothing counts as changed. A brief for a unit keeps that unit when it is a scenario or a rule.
+- R6: Step 6 takes the features in "## Features in scope" one at a time, in the order the group lists them. In each, every scenario and rule that is not kept loses its text and is listed after the feature's kept ones, under the line "Listed by title to fit the budget; run `spec show <ID>` for the full text:", as "- <feature>/S<n> <title>" for a scenario and "- <feature>/R<n> <its text up to the end of its first sentence>" for a rule; a feature with nothing to list is unchanged. Step 7 then lists, one at a time in the group's order, each quoted contract that no kept scenario or rule names, the ticket does not cite and the branch did not change, and that no such contract uses (PIP-012/R5): the contracts cut by step 4 or 7 are named in one line at the end of "## Contracts", "Listed by ID to fit the budget; run `spec show <ID>` for the full text: <ID>, <ID>".
 - R7: The reviewer's "brief.reviewer" and "brief.reviewer.diff" come from format.Config.budgets at the selected base tip (PIP-016/R1), not from the ticket's config. Each absent or invalid value takes its own default: 8,000 and 22,500 tokens respectively; only positive whole numbers are valid. This fallback does not change lint. Measure the inline budget against the combined complete patch text, including patch headers and context, at four characters per token rounded up once; exclude Markdown framing, headings, the review instruction and listings. Only whole ordinary patches are left out to meet the inline budget (PIP-016/R4).
+
+- R8: On a proposal whose branch added, changed, reworded or removed at least one spec unit, compared as PIP-014/R1 says, the features in scope are those owning its touches, violates and those units, in that order, and the scenarios, rules and contracts it cites (R5) are those of its touches, violates, body, questions and history records plus those units. The `changed:` list in the ticket and in each of its stage records is read for none of this: the list is the spec-writer's claim, and the branch is what changed. With no such change (no repository, no base branch, a bug or a task, or a branch that changed no unit), the list stands as PIP-012/R4 and R5 say.
+- R9: A unit is core when the work is about it: a scenario or rule the branch added, changed or reworded, one the ticket's touches or violates name, the unit a unit brief is for, and a rule a core scenario cites. The steps after step 8 are these. Step 9 lists the kept scenarios and rules that are not core by ID and title. Step 10 turns the listing of each feature's other scenarios and rules into the line "<n> more scenarios and rules are not listed to fit the budget; run `spec show <feature>`", and the contracts listed by ID, except those the ticket cites, its branch changed or a kept unit still quoted needs, into "<n> more contracts that the features in scope cite are not listed to fit the budget; run `spec show <ID>` on a feature to see them." In the spec-writer's brief, which has no "## New in the spec", the core units keep their line (R3). Step 11 lists by ID and title the invariants that no core unit cites and that the ticket does not touch or violate, under "Also bind this work; listed by title, run `spec show <ID>` for the full text:", and every decision as "- <ID> <title>". It turns "## Re-verify" into one line with the number of features and the command `spec impact <ID>`, each answered question in the ticket's frontmatter into one line "# <Q> answered: <the first sentence of the answer, up to 160 characters>", an open question staying whole, and lists the contracts only a kept unit needs, not one the ticket touches or violates or the branch changed, by ID. Step 12 lists the core units of one feature after the first by ID and title, the last feature first, so that the text of a feature's changed units goes together; each such listing is repeated by the role's "## New in the spec" or, for the spec-writer, by its feature. Step 13 lists by ID, in place of their text, the contracts that only a core unit's steps need, one at a time in the group's order. Step 14 lists every invariant by ID and title, and every stage record in the ticket by one line, role, result and summary, in place of the latest record of each role as stored. Step 15 lists the core units of the first feature by ID and title. Step 16 lists the contracts left by ID.
+- R10: A contract whose head (kind, status, summary and decisions) the branch left as it was while it added, changed or removed one of its members is quoted by those members under its contract's head, as PIP-012/R5 says for cited members, and not whole, unless the ticket touches it. Its own ID stays in "## New in the spec" with its title.
 
 ## Out of scope
 - Budgets on spec files themselves, the "size.<unit>" keys (lint)

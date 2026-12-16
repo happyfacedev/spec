@@ -1,4 +1,4 @@
-// PIP-013/S11, R5: what the ticket's branch changed stays whole in every role's brief, found by real
+// PIP-013/S11, R5: what the ticket's branch changed keeps its ID and title in every role's brief, found by real
 // git against the merge base with the base branch; without a repository or a base branch nothing counts as changed.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,24 +58,25 @@ function expectBriefWithoutBase(text: string, role: string): void {
     expect(text, role).not.toContain('> Warning');
     return;
   }
-  expect(features, role).toContain('- PRV-001/S4 Streams from gemini');
-  expect(features, role).toContain('- PRV-001/S1 Streams tokens');
+  // Nothing counts as changed, so the feature is only a count at this budget (PIP-013/R9).
+  expect(features, role).toContain('more scenarios and rules are not listed to fit the budget; run `spec show PRV-001`');
+  expect(features, role).not.toContain('- PRV-001/S4 Streams from gemini');
   expect(features, role).not.toContain(WHOLE);
 }
 
-describe('PIP-013 what the ticket\'s branch changed stays whole', () => {
-  it("PIP-013/S11 What the ticket's branch changed stays whole in every role's brief", async () => {
+describe('PIP-013 what the ticket\'s branch changed is the last text to go', () => {
+  it("PIP-013/S11 What the ticket's branch changed is the last text to go in every role's brief", async () => {
     const fx = fresh('spec-brief-changed', { onBranch: true });
     const base = rev(fx.repo, 'main');
     const tip = rev(fx.repo, 'HEAD');
     for (const role of ROLES) {
       const out = await fx.spec('', 'brief', role, 'PROP-201');
       expect(out.code, role).toBe(0);
-      expect(out.stdout, role).toContain(WHOLE);
-      expect(out.stdout, role).toContain('- PRV-001/S1 Streams tokens');
+      // With a budget of 1 token the unit keeps its ID and title: in "New in the spec", or for the spec-writer in its feature.
+      expect(out.stdout, role).not.toContain(WHOLE);
       expect(out.stdout, role).not.toContain('##### S1: Streams tokens');
-      // "New in the spec" lists it as "- PRV-001/S4 Streams from gemini (added)"; only the scope group must not hold it as a bare line.
-      expect(group(out.stdout, 'Features in scope'), role).not.toContain('- PRV-001/S4 Streams from gemini');
+      if (role === 'spec-writer') expect(group(out.stdout, 'Features in scope'), role).toContain('- PRV-001/S4 Streams from gemini');
+      else if (role !== 'spec-review') expect(group(out.stdout, 'New in the spec'), role).toContain('- PRV-001/S4 Streams from gemini (added)');
       if (role === 'spec-review') {
         expect(patches(group(out.stdout, 'Spec delta')).trimEnd()).toBe(gitPatch(fx.repo, base, tip, FEATURE).trimEnd());
       }

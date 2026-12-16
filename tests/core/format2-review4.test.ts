@@ -96,7 +96,8 @@ describe('X115 an invariant says what it applies to', () => {
   });
   it('a brief that quotes the contract quotes the invariant, though the feature does not list it', () => {
     const { spec, index, tickets } = baseWith({ [INVS]: applies });
-    expect(buildBrief({ spec, index, tickets, role: 'implementer', id: 'BET-001/S1' })).toContain('### INV-001: A widget always has a size');
+    // The feature does not list it and the unit cites no contract of it: the invariant is a line under "Also bind this work" (PIP-012/R5).
+    expect(buildBrief({ spec, index, tickets, role: 'implementer', id: 'BET-001/S1' })).toContain('- INV-001 A widget always has a size');
     const plain = baseWith();
     expect(buildBrief({ spec: plain.spec, index: plain.index, tickets: plain.tickets, role: 'implementer', id: 'BET-001/S1' })).not.toContain('### INV-001');
   });

@@ -181,11 +181,6 @@ A workspace uses a fallback provider only when it sets one. With no fallback set
 ## Terms
 Message · Provider · Workspace
 
-## Re-verify
-These depend on what changes. Keep their flagged scenarios true.
-- CNV-003 Export a conversation to Markdown: CNV-003/S1, CNV-003/S2
-- SET-001 Enable providers: SET-001/S2
-
 ## Modules
 ### conversation (CNV, chat)
 Owns the messages of a conversation: sending a message to the active provider, stopping a reply mid-stream, and exporting a conversation to Markdown.

@@ -117,10 +117,8 @@ Applies to: providers.ProviderConfig.enabled
 A provider that is not enabled in the workspace never receives any part of a conversation.
 This holds for the active provider and for the fallback.
 
-### INV-002: API keys never appear in logs, exports or error messages
-Applies to: settings.ApiKey.secret
-The secret part of an API key is used only to call its provider.
-It is never written to a log line, an exported file or an error message.
+Also bind this work; listed by title, run `spec show <ID>` for the full text:
+- INV-002 API keys never appear in logs, exports or error messages
 
 ## Decisions
 ### ADR-002: Fallback is opt-in per workspace
@@ -132,21 +130,10 @@ A workspace uses a fallback provider only when it sets one. With no fallback set
 - Cost and data handling stay predictable: no reply silently moves to another provider.
 - Some replies stop on a rate limit that a fallback could have finished.
 
-## Re-verify
-These depend on what changes. Keep their flagged scenarios true.
-- CNV-001 Send a message: CNV-001/S1, CNV-001/S2
-- PRV-001 Stream a reply from the active provider: PRV-001/S1, PRV-001/S2, PRV-001/S3
-- PRV-002 Fall back when a provider rate-limits: PRV-002/S1, PRV-002/S2, PRV-002/S3, PRV-002/S4
-- PRV-003 Track token usage per message: PRV-003/S1
-
 ## Review checklist
-Cite these IDs in findings.
-- [ ] SET-001/S1 Enable
-- [ ] SET-001/S2 Disable stops new messages to it
-- [ ] SET-001/S3 Enable without a key
-- [ ] SET-001/R1 A provider needs an API key before it can be enabled
-- [ ] INV-001 A conversation goes only to enabled providers
-- [ ] INV-002 API keys never appear in logs, exports or error messages
+Cite these IDs in findings. Units this change is about carry a title; the other units of a feature and the other invariants are IDs, quoted elsewhere in this brief.
+- SET-001: S1 S2 S3 R1
+- Invariants: INV-001 INV-002
 
 ## Expand
 Run `spec show <ID>` for anything listed by title only.

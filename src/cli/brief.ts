@@ -62,7 +62,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   // Every role gets the models its ticket touches, with role-specific text (PIP-036/R1); the tester owns models/**.
   const models = readModelImpact(ws.projectRoot);
   const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;
-  return buildBrief({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query });
+  return buildBrief({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });
 }
 
 /** An argument the skill loader left unexpanded: Claude Code passes `$1` itself when it is not given. */

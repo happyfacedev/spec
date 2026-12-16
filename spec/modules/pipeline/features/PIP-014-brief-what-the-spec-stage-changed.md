@@ -82,6 +82,11 @@ When pipeline.Brief runs for the spec review
 Then the brief flags only the first scenario by ID as a candidate for documents (R7)
 But when the latest done spec-writer stage lists any documents, the brief does not show the hint (R7)
 
+### S13: A rule or a contract is named by its first sentence
+Given a branch that added "PRV-002/R2", a rule of two sentences, the first longer than 100 characters, and added "PRV-002/R1", whose first sentence is short
+When pipeline.Brief runs for the tester
+Then the line for "PRV-002/R1" is "- PRV-002/R1 <its first sentence> (added)" and the line for "PRV-002/R2" is "- PRV-002/R2 " followed by the first 99 characters of its first sentence without trailing spaces, "…" and " (added)" (R8)
+
 ## Rules
 - R7: On a proposal whose latest done spec-writer stage lists no documents, the spec-review brief flags a changed scenario as a wording-only candidate only when the quoted values, IDs and numbers in its steps are identical to the base's. This is a hint to check documents, not a declaration or a change to the test-first check (PIP-006/R3, PIP-006/R10). An unchanged set of steps with only a title change is reworded under R2, not a candidate.
 - R6: On a proposal's reviewer brief, list the IDs in pipeline.StageRecord.documents of the latest eligible done tester stage after the latest done spec-writer stage, if any (PIP-006/R11, PIP-033/R1), under the heading in S11. A later implementer stage does not hide the list.
@@ -90,6 +95,8 @@ But when the latest done spec-writer stage lists any documents, the brief does n
 - R1: Each later role's brief on a proposal lists what the branch added, changed or reworded, compared with the merge base of HEAD and the config's `baseBranch`, with the one line of what that role does about it, and the scenarios it removed with what to do about them.
 - R2: A scenario whose steps and their data are unchanged, or a screen whose states and copy are unchanged, is "reworded", never "changed".
 - R3: The group appears only on a proposal, only for the tester, implementer and reviewer, and only when there is something to list.
+
+- R8: In the group's list, a rule, a contract and a contract member are named by their text up to the end of its first sentence, cut after 99 characters, without trailing spaces, with "…" when longer than 100, so the group does not grow with the rules it names; every other unit is named by its title.
 
 ## Out of scope
 - The checks that use the same comparison (PIP-006, PIP-007)

@@ -319,3 +319,21 @@ models/ROUNDS.md mines the 704 findings of the last 60 proposals. Verified by re
   advisory it would add noise and tokens to reviewer briefs. Root cause: spec's tests are integration-heavy (CLI
   subprocesses), so a per-ticket mutation baseline is too slow. **Prerequisite: a faster suite** (stream U4,
   under 180 s, in-process CLI runs), then retry.
+
+## Stream Z: briefs back within budget (2026-12-16, branch model/briefs)
+
+models/BRIEFS.md measures 76 briefs (16 tickets, every role) by section: 14 of 76 were within 1.2 times their budget;
+all 76 now are (tester 25.9k → 3.3k mean, implementer 26.8k → 5.3k, reviewer 37.0k → 7.6k counted, spec-writer
+27.3k → 8.7k, spec review 31.2k → 9.6k).
+- **Where the tokens went:** features in scope 37%, contracts 19%, invariants 9%, the ticket 8%. The ticket's
+  own `changed:` list (a spec-writer's claim) drove the scope: PROP-193 listed 128 units and 30 features, its branch changed
+  70 units in 9. Brief growth did not come from ticket history; it came from scope read from that list, from invariants
+  quoted for every cited contract, from the reviewer's checklist repeating every unit, and from a "never cut" set the
+  ladder could not go below.
+- **Not the reviewer's diff:** generated bundles are already out of it (PIP-016); they are two listing entries, about 285
+  tokens. The inline patches have their own 22,500-token budget and are not counted.
+- **Cuts:** the branch's delta stands in for `changed:` (PIP-013/R8, R10), invariants and decisions by title unless named
+  (PIP-012/R5), checklist and re-verify without repeats (PIP-012/R9, R10), the ticket's records without their lists
+  (PIP-012/R13), rule titles clipped (PIP-014/R8), and steps 9 to 16 below the old ladder (PIP-013/R9).
+- **Open:** the reviewer's inline diff budget; the generated-file entries' replay commands; `spec lint --ci` against the
+  rewritten `main` reports L035 for the rules this branch changes (0 errors against its own base).

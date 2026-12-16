@@ -82,16 +82,17 @@ describe('what each brief carries', () => {
 
   it('the spec-writer sees the re-verify ring, module summaries and the scenario rules', () => {
     const text = brief('spec-writer', 'PROP-201');
-    expect(text).toContain('- CNV-001 Send a message: CNV-001/S1, CNV-001/S2');
+    // The neighbours' scenarios are quoted, so their features are not listed again (PIP-012/R10).
+    expect(text).toContain('### CNV-001: Send a message');
+    expect(text).toContain('- UI-001 : no scenario cites the change');
     expect(text).toContain('### providers (PRV, ai)');
     expect(text).toContain('Every step starts with Given, When, Then, And or But');
   });
 
   it('the reviewer checklist names scenarios, rules and invariants to cite', () => {
     const text = brief('reviewer', 'TASK-101');
-    expect(text).toContain('- [ ] PRV-002/S3 Fallback provider also rate-limits');
-    expect(text).toContain('- [ ] PRV-002/R2 One fallback per reply. No chains.');
-    expect(text).toContain('- [ ] INV-002 API keys never appear in logs, exports or error messages');
+    expect(text).toContain('- PRV-002: S1 S2 S3 S4 R1 R2');
+    expect(text).toContain('- Invariants: INV-001 INV-002');
   });
 
   it('a refused ticket gets only the gate and how to unblock it', () => {
@@ -166,14 +167,14 @@ describe('budgets', () => {
     expect(shrunk).toContain('##### S4: Fallback provider not enabled');
   });
 
-  it('over budget even when shrunk: warns, and keeps the ticket, scenarios and invariants', () => {
+  it('over budget even when shrunk: warns, and keeps the ticket and the ID and title of the invariants', () => {
     const text = brief('implementer', 'TASK-101', { budgets: { 'brief.implementer': 300 } });
     expect(text.split('\n')[1]).toMatch(/^> Warning: this brief is about \d+ tokens, over the implementer budget of 300\./);
     expect(text).toContain('```ticket');
-    // TASK-101 names no scenario, so none is kept (PIP-013/R5): each stays as its ID and title (R3, R6).
-    expect(text).toContain('- PRV-002/S4 Fallback provider not enabled');
+    // TASK-101 names no scenario, so none is kept (PIP-013/R5): a feature only says how many it does not list (R3, R9), and an invariant is its ID and title.
+    expect(text).toContain('more scenarios and rules are not listed to fit the budget; run `spec show PRV-002`');
     expect(text).not.toContain('##### S4: Fallback provider not enabled');
-    expect(text).toContain('### INV-002');
+    expect(text).toContain('- INV-002 API keys never appear in logs, exports or error messages');
     // Features after the first are cut to their scenarios.
     expect(text.match(/^File: /gm)?.length).toBe(1);
   });

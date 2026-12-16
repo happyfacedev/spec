@@ -185,7 +185,7 @@ Then the export does not contain "sk-claude-secret" (INV-002)
 ```
 
 - Impact on a contract reaches the invariants that apply to it, with the scenarios that show them,
-  and a brief that quotes the contract quotes those invariants, whether or not the feature lists them.
+  and a brief that quotes the contract lists those invariants by title, whether or not the feature lists them, and quotes one in full when the ticket cites the contract.
 - Impact on the invariant reaches the scenarios that cite it; in a feature where no step cites it,
   every scenario. A cited invariant must be in `invariants:`.
 - A scenario shows an invariant by citing it, or a rule that cites it. One no scenario shows is a

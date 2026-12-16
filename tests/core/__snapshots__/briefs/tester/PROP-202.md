@@ -99,10 +99,8 @@ Applies to: providers.ProviderConfig.enabled
 A provider that is not enabled in the workspace never receives any part of a conversation.
 This holds for the active provider and for the fallback.
 
-### INV-002: API keys never appear in logs, exports or error messages
-Applies to: settings.ApiKey.secret
-The secret part of an API key is used only to call its provider.
-It is never written to a log line, an exported file or an error message.
+Also bind this work; listed by title, run `spec show <ID>` for the full text:
+- INV-002 API keys never appear in logs, exports or error messages
 
 ## Terms
 Fallback · Message · Provider · Workspace

@@ -178,17 +178,10 @@ A workspace uses a fallback provider only when it sets one. With no fallback set
 - Cost and data handling stay predictable: no reply silently moves to another provider.
 - Some replies stop on a rate limit that a fallback could have finished.
 
-## Re-verify
-These depend on what changes. Keep their flagged scenarios true.
-- CNV-003 Export a conversation to Markdown: CNV-003/S1, CNV-003/S2
-- SET-001 Enable providers: SET-001/S2
-
 ## Review checklist
-Cite these IDs in findings.
-- [ ] CNV-001/S1 Send to active provider
-- [ ] CNV-001/S2 Active provider disabled
-- [ ] INV-001 A conversation goes only to enabled providers
-- [ ] INV-002 API keys never appear in logs, exports or error messages
+Cite these IDs in findings. Units this change is about carry a title; the other units of a feature and the other invariants are IDs, quoted elsewhere in this brief.
+- CNV-001: S1 S2
+- Invariants: INV-001 INV-002
 
 ## Expand
 Run `spec show <ID>` for anything listed by title only.

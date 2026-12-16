@@ -211,10 +211,7 @@ Fallback · Message · Provider · Rate limit · Workspace
 
 ## Re-verify
 These depend on what changes. Keep their flagged scenarios true.
-- CNV-001 Send a message: CNV-001/S1, CNV-001/S2
-- CNV-003 Export a conversation to Markdown: CNV-003/S1, CNV-003/S2
 - INV-001 : CNV-001/S2, PRV-002/S4, SET-001/S2
-- PRV-003 Track token usage per message: PRV-003/S1
 - UI-001 : no scenario cites the change
 
 ## Modules
