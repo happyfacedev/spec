@@ -2,8 +2,8 @@
 id: PROP-214
 type: proposal
 title: Test the untested scenarios of LNT-005, LNT-009
-status: in_progress
-stage: spec-writer
+status: open
+stage: null
 lane: tests
 touches: [LNT-005, LNT-009]
 violates: []
