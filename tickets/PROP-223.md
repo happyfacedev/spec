@@ -2,13 +2,20 @@
 id: PROP-223
 type: proposal
 title: Specify the environment variables the plugin launcher and the pinned CLI use to hand over a command
-status: open
+status: blocked
 stage: null
 touches: [CLI-001, INS-014]
 violates: []
 depends_on: []
 changed: []
-questions: []
+questions:
+  - id: Q1
+    kind: blocker
+    text: 'The all-stage model check rejects the completed report because models/_generated/surface.json is stale after documenting the two variables. The check requires a regenerated index, but format.Config.specGlobs does not include that path and PIP-005/S2 restricts this stage to spec files. Resolve the generation and stage-scope conflict before retrying. Its changes are kept in git stash "PROP-223 spec-writer: blocked"; the next spec-writer stage gets them back.'
+    default: null
+    cites: [cli.Run.SPEC_CLI_DELEGATED, cli.Run.SPEC_PLUGIN_VERSION, CLI-001/R6, CLI-001/R7, INS-014/R2, INS-014/S8, INS-014/S9, format.Config.specGlobs, PIP-005/S2]
+    answer: null
+    raised_by: spec-writer
 ---
 Specify behaviour the code already has and no rule states, so the spec is complete. Change no code. Each item below is current behaviour; write it as rules and scenarios in the owning feature (or a new feature where none fits), and keep each scenario true of today's code.
 

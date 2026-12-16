@@ -1,0 +1,1 @@
+{"at":"2026-12-16T18:13:55.527Z","role":"spec-writer","result":"blocked","summary":"Spec edits verified, but the stage cannot refresh the generated CLI surface index required by check-report.","verdict":null,"assumed":[],"duration_s":717,"model":"gpt-6.2-sol","kind":"stage"}
