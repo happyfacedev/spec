@@ -77,12 +77,16 @@ When the implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true and stderr holds no "tests: running the proof run on the code before the build" line (R2)
 
 ### S10: A proof run with no results neither accepts nor refuses
-Given the "PROP-215" of S1, whose whole-tree run passes, and spec stops both the proof command and its retry at the 2-second time limit (PIP-034/R2), so pipeline.TestRun.error is "the test command timed out after 2s"
-When "spec ticket advance PROP-215 --report-file report.md" runs through pipeline.AdvanceTicket
-Then it fails with pipeline.CheckCouldNotRun: stderr's line with the reason is "the check could not run: the test command gave no results: on the code before the build: the test command timed out after 2s", and the exit code is 3 (R5, INV-015)
+Given the "PROP-215" of S1, whose whole-tree run passes
+When "spec ticket advance PROP-215 --report-file report.md" runs through pipeline.AdvanceTicket in each of the separate cases below
+Then it fails with pipeline.CheckCouldNotRun, exits 3 and gives the stderr line "the check could not run: the test command gave no results: on the code before the build: <reason>" (R5, INV-015):
+| Given | reason |
+| the proof command and its retry both time out at the 2-second limit, whether or not either writes a report (PIP-034/R2) | "the test command timed out after 2s" |
+| the proof command exits before the time limit, writes no report and prints nothing | "the test command wrote no report" |
+| the proof command exits before the time limit, writes no report and prints "proof runner stopped before reporting" on stderr | "the test command wrote no report: proof runner stopped before reporting" |
+| format.Config.worktreeSetup fails in the proof tree | "worktreeSetup failed: <the last lines of its output>" |
 And tickets.Ticket.history is unchanged, no refusal is counted, and the stage is still running with its changes in its tree (R5, PIP-022/R1)
-And it fails the same way when format.Config.worktreeSetup fails in the proof tree, the reason then being "on the code before the build: worktreeSetup failed: <the last lines of its output>" (R5)
-And "spec check-report" gives the only problem "the test command gave no results: on the code before the build: <reason>" and exits 1 (R5)
+And in each case "spec check-report" gives the only problem "the test command gave no results: on the code before the build: <reason>" and exits 1 (R5)
 But a build report with pipeline.Report.lane "full", or a blocked one, needs neither run, so a stage whose tests never compile on the earlier code can still leave the lane (R5, PIP-021/R10)
 
 ### S11: The proof run takes its own turn, and two checks do not share a tree
@@ -117,12 +121,18 @@ And the only passing test of "SET-001/S4" on the proof tree is unchanged from th
 When the implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is false with a problem naming the scenario and saying it needs a passing test the branch added or changed (R3, PIP-033/R1, INV-004)
 
+### S16: A failure outside the proof tree is not red evidence
+Given the build stage of S1, with no documents claim, and the proof result of "PRV-001/S4 Streams from gemini" fails on its assertion but reports the absolute path "<stage root>/tests/prv_001.test.ts" outside the proof tree
+When pipeline.CheckReport checks the implementer's done report
+Then it refuses the report with one problem, "the proof test path \"<stage root>/tests/prv_001.test.ts\" is outside the proof tree", rather than counting the assertion as red evidence (R3, PIP-033/S17, INV-004)
+And a test of the same scenario failing on an assertion inside the proof tree does not remove that refusal (R3)
+
 ## Rules
 - R1: A done build stage is checked on the stage's whole tree as any done implementer stage (PIP-005, PIP-006/R5 to R7, PIP-023) and, for its tests, as a tester's is by PIP-006/R1 and R4 and PIP-019/R1; it may change files under `testGlobs` (PIP-005/R1).
 - R2: When those checks find no problem and the branch added or changed a scenario, a reworded one aside, the CLI makes the proof run: format.Config.testCommand over every test on the proof tree. The proof tree is the stage's tree in which every file outside `testGlobs`, the spec folder and the tickets folder is as at the merge base of HEAD and the config's `baseBranch`: one the branch changed is put back, one it added is absent and one it removed is there again. On the ticket's first build stage that is the code as it was before the stage, and on a later one what it would be with no build stage, with whatever the base branch has brought since. It is set up as a ticket's worktree is (WSP-001/R2), and the config read is the stage's own, which no build stage may change. The tester's check in PIP-033/R1 uses the same proof tree and command.
-- R3: In the proof run, each scenario the branch added or changed, a reworded one and a documented one (PIP-006/R10) aside, has at least one failing test, and every failing test of it has pipeline.TestCase.failureKind "assertion"; one that fails as "error", or with no failureKind, is refused, one problem per test, and a scenario with no failing test, or with no test in the run, is one problem. Each provisional claim from the spec-writer must be verified by the same run under PIP-033/R1. A problem for a scenario with no test in the run names the files the report marks failed as PIP-006/R12 does. No other test's result in the proof run counts, nor its exit code.
+- R3: In the proof run, each scenario the branch added or changed, a reworded one and a documented one (PIP-006/R10) aside, has at least one failing test eligible as red evidence, and every failing test of it has pipeline.TestCase.failureKind "assertion"; one that fails as "error", or with no failureKind, is refused, one problem per test, and a scenario with no failing test, or with no test in the run, is one problem. A failing result whose path resolves outside the proof tree refuses the report with the outside-path problem of PIP-033/S17, even if another result supplies red evidence. A test declared with an expected-failure modifier cannot supply red evidence (PIP-033/R1). Each provisional claim from the spec-writer must be verified by the same run under PIP-033/R1. A problem for a scenario with no test in the run names the files the report marks failed as PIP-006/R12 does. No other test's result in the proof run counts, nor its exit code.
 - R4: The proof tree is a folder of its own outside every worktree, one per check, removed when the check ends; nothing in the stage's tree, the index, the stash, the branches or the list of worktrees changes. The proof run takes a turn (PIP-009/R3) after the whole-tree run has given its own back, counts as a run of the command that makes it on that ticket, and has its own time limit. The line "tests: running the proof run on the code before the build" is written to stderr before it starts; stdout and the exit code follow only from the problems.
-- R5: A proof run that gives no results, the proof tree's setup failing included, is a check that could not run (PIP-022/R1) with the reason starting "on the code before the build: ", and nothing is recorded or counted. A blocked report or a build report with pipeline.Report.lane "full" (PIP-021/R10) makes no run.
+- R5: A proof run that gives no results, the proof tree's setup failing included, is a check that could not run (PIP-022/R1) with the reason starting "on the code before the build: ", and nothing is recorded or counted. A timeout gives the timeout reason (PIP-034/R2) even if no report was written. If the proof command exits without timing out and writes no report, the reason is "on the code before the build: the test command wrote no report", followed by ": " and the command's output tail if any (PIP-009/S8). A blocked report or a build report with pipeline.Report.lane "full" (PIP-021/R10) makes no run.
 - R6: A proof run that found no problem is kept and reused as PIP-008/R12 keeps and reuses the whole-tree run, under the same conditions and only with the same merge base and the same format.Config.worktreeSetup; a reused one adds the stderr line "tests: reused the proof run made at <time> on this tree".
 
 ## Out of scope

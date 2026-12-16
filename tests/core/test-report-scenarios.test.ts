@@ -1,11 +1,11 @@
 // PIP-010: reading the test report of any stack, scenario by scenario (parseTestReport is what
 // pipeline.RunTests reads the report with).
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tempDir } from '../helpers';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type TestRun, parseTestReport } from '../../src/core/test-report';
-import { runTestCommand } from '../../src/io/test-command';
+import { runTestCommand, testRunFromOutput } from '../../src/io/test-command';
 
 const ev = (o: object) => JSON.stringify(o);
 const STREAM = [
@@ -51,8 +51,26 @@ describe('PIP-010: read the test report of any stack', () => {
   });
 
   it('PIP-010/S3 A Dart test file that does not compile', () => {
-    const broken = [ev({ protocolVersion: '0.1.1', type: 'start' }), ev({ test: { id: 1, name: 'loading test/x_test.dart' }, type: 'testStart' }), ev({ testID: 1, result: 'error', hidden: true, type: 'testDone' }), ev({ success: false, type: 'done' })].join('\n');
-    expect(basics(broken)).toEqual([{ name: 'loading test/x_test.dart', status: 'failed' }]);
+    const root = tempDir('spec-dart-load-');
+    const report = join(root, 'report.json');
+    const broken = [
+      ev({ protocolVersion: '0.1.1', type: 'start' }),
+      ev({ suite: { id: 0 }, type: 'suite' }),
+      ev({ test: { id: 1, suiteID: 0, name: 'loading test/x_test.dart' }, type: 'testStart' }),
+      ev({ testID: 1, result: 'error', hidden: true, type: 'testDone' }),
+      ev({ success: false, type: 'done' }),
+    ].join('\n');
+    writeFileSync(report, broken);
+    expect(readFileSync(report, 'utf8')).toBe(broken);
+
+    const finished = { status: 1, signal: null, stdout: '', stderr: '', error: null, elapsedSeconds: 0 };
+    const ordinary = testRunFromOutput(root, report, finished, 2000);
+    expect(ordinary.error).toBeNull();
+    expect(ordinary.tests.map(({ name, status }) => ({ name, status }))).toEqual([{ name: 'loading test/x_test.dart', status: 'failed' }]);
+
+    const proof = testRunFromOutput(root, report, finished, 2000, 'proof');
+    expect(proof.error).toBeNull();
+    expect(proof.entries).toMatchObject([{ identity: { kind: 'file', name: 'test/x_test.dart' }, failed: true, independent: true }]);
   });
 
   it('PIP-010/S4 Package output before the events', () => {

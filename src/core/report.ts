@@ -11,7 +11,7 @@ import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role } from './schemas';
 import { classifyId, sortIds } from './ids';
 import { owningFeature, ticketScope } from './scope';
-import { type TestCase, type TestRun, claimedScenario, coversScenario, failedFileDiagnostic, terminalLine, testRunPassed } from './test-report';
+import { type TestCase, type TestIdentity, type TestRun, claimedScenario, coversScenario, failedFileDiagnostic, terminalLine, testRunPassed } from './test-report';
 import { scenariosShowing } from './impact';
 import { ledgerProblem, neighbourProblem, reachedFeatures, unbackedChanges } from './stage-claims';
 import { type UnitIndex, statusOf } from './units';
@@ -618,32 +618,77 @@ function testNameProblems(ctx: StageContext, run: TestRun): string[] {
 /** The problem of a check that has no test results: a check that could not run (PIP-022/R1) when it is the only one. */
 export const noResults = (reason: string): string => `${NO_RESULTS}${reason}`;
 
+export interface ProofTests {
+  match(test: TestCase, changed: boolean, unloaded: ReadonlySet<string>): 'qualified' | 'unchanged' | 'unmatched' | 'identifier' | 'expected-failure' | 'unverifiable';
+  isExpectedFailure(test: TestCase): boolean;
+  fileCovers(identity: TestIdentity, scenario: string): boolean;
+}
+
 /**
  * PIP-024/R3: what a build stage's proof run, its test files on the code before the build, does not show: each scenario the
  * branch added or changed fails there, on an assertion alone, and each documented one passes. No other test's result counts.
  */
-export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, changedTest: (test: TestCase) => boolean): string[] {
+export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, proof: ProofTests, build: boolean): string[] {
   const out: string[] = [];
+  const loadFailures = (run.entries ?? []).flatMap(({ identity, independent, messages }) =>
+    identity?.kind === 'file' && independent ? [{ identity, messages: messages ?? [] }] : []);
+  const unloaded = new Set(loadFailures.flatMap(({ identity }) => identity.path ? [identity.path] : []));
+  const loadName = (identity: TestIdentity) => terminalLine(identity.path ?? identity.name);
+  const missingBuildTest = (scenario: string, where: string) =>
+    `no test of ${scenario} ran on the code before the build${where}; write one that fails there on what it asserts, or report with lane: full`;
   const files = (run.failedFiles ?? []).slice(0, 5).map((f) => `${f.name}: ${f.message}`).join('; ');
   const where = files === '' ? '' : ` (${files})`;
   for (const s of sortIds(new Set([...newScenarios, ...claims.keys()]))) {
     const own = run.tests.filter((t) => coversScenario(t.name, s));
     const failed = own.filter((t) => t.status === 'failed');
     const claimant = claims.get(s);
+    const outside = (claimant ? own : failed).find((t) => t.identity?.outside)?.identity;
+    if (outside) {
+      out.push(`the proof test path "${terminalLine(outside.name)}" is outside the proof tree`);
+      continue;
+    }
     if (claimant) {
       const passing = own.filter((t) => t.status === 'passed');
       for (const t of failed) {
         out.push(`the test "${t.name}" fails on the code before the build, but the ${claimant} listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
       }
-      if (failed.length === 0 && passing.length === 0) {
-        out.push(`no test of ${s} passes on the code before the build${own.length === 0 ? where : ''}, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
-      } else if (failed.length === 0 && changedScenarios.includes(s) && !passing.some(changedTest)) {
-        out.push(`the documentation claim for ${s} needs a passing test on the code before the build that the branch added or changed`);
+      if (failed.length > 0) continue;
+      if (passing.length === 0) {
+        const loads = own.length === 0 ? loadFailures.filter(({ identity }) => proof.fileCovers(identity, s)) : [];
+        const diagnostics = loads.flatMap(({ identity, messages }) => {
+          const name = loadName(identity);
+          return messages.length ? messages.map((message) => failedFileDiagnostic({ name, message: terminalLine(message) })) : [name];
+        });
+        const loadWhere = diagnostics.length ? ` (${diagnostics.join('; ')})` : '';
+        if (build && loads.length > 0) out.push(missingBuildTest(s, loadWhere));
+        else {
+          const advice = loads.some(({ messages }) => messages.some((message) => message.includes(STUB_MARKER)))
+            ? `; make the file load without the ${STUB_MARKER}, which is absent on the proof tree` : '';
+          out.push(`no test of ${s} passes on the code before the build${loadWhere}, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass${advice}`);
+        }
+        continue;
+      }
+      const changed = changedScenarios.includes(s);
+      const results = passing.map((test) => proof.match(test, changed, unloaded));
+      if (results.includes('qualified')) continue;
+      const solePass = passing.length === 1 ? passing[0] : undefined;
+      const expectedFailure = passing[results.indexOf('expected-failure')];
+      const unverifiable = results.includes('unverifiable') ? '; the source comparison is unverifiable' : '';
+      if (expectedFailure) {
+        out.push(`the test "${terminalLine(expectedFailure.name)}" is declared to fail and cannot prove an existing behaviour claim`);
+      } else if (solePass && results[0] === 'identifier') {
+        out.push(`the test "${terminalLine(solePass.name)}" needs a literal title to document an existing behaviour claim`);
+      } else if (changed) {
+        out.push(`the documentation claim for ${s} needs a passing test on the code before the build that the branch added or changed${unverifiable}`);
+      } else {
+        out.push(`the documentation claim for ${s} needs a passing test with a unique literal title on the code before the build${unverifiable}`);
       }
       continue;
     }
-    if (own.length === 0) out.push(`no test of ${s} ran on the code before the build${where}; write one that fails there on what it asserts, or report with lane: full`);
-    else if (failed.length === 0) out.push(`no test of ${s} fails on the code before the build; write one that fails there on what it asserts`);
+    if (own.length === 0) out.push(missingBuildTest(s, where));
+    else if (!failed.some((test) => !proof.isExpectedFailure(test))) {
+      out.push(`no test of ${s} fails on the code before the build; write one that fails there on what it asserts`);
+    }
     for (const t of failed) {
       if (t.failureKind === 'error') {
         out.push(`on the code before the build, the test "${t.name}" fails with an error, not an assertion: ${t.firstErrorLine ?? ''}; make it fail on what it asserts, or report with lane: full`);

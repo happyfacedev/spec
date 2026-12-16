@@ -2,12 +2,12 @@
 // prompt as `spec init` installs it (expanded). Hooks and `spec verify-history` accept a role-update
 // commit only when its files are listed here, so entries are only ever added, never pruned or edited.
 //   npx tsx scripts/gen-role-manifest.ts          add the current version's hashes
-//   npx tsx scripts/gen-role-manifest.ts --check  exit 1 when they are missing (lint runs the same check)
+//   npx tsx scripts/gen-role-manifest.ts --check  check the hashes and the installed spec-writer prompt
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expandRole } from '../src/core/roles';
-import { ROLES } from '../src/core/schemas';
+import { ROLES, type Role } from '../src/core/schemas';
 import { ROLE_MANIFEST } from '../src/generated/role-manifest';
 
 const REPO = join(import.meta.dirname, '..');
@@ -24,16 +24,17 @@ function currentVersion(): string {
   return version;
 }
 
+function expandedPrompt(role: Role, shared: string): string {
+  const file = `roles/${role}.md`;
+  const text = expandRole(readFileSync(join(REPO, file), 'utf8'), shared);
+  if (text === null) throw new Error(`${file} does not parse`);
+  return text;
+}
+
 /** The hash of each stage-role prompt this checkout ships, as `spec init` installs it. */
 export function shippedHashes(): Record<string, string> {
   const shared = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8');
-  const hashes: Record<string, string> = {};
-  for (const role of [...ROLES].sort()) {
-    const text = expandRole(readFileSync(join(REPO, `roles/${role}.md`), 'utf8'), shared);
-    if (text === null) throw new Error(`roles/${role}.md does not parse`);
-    hashes[role] = sha256(text);
-  }
-  return hashes;
+  return Object.fromEntries([...ROLES].sort().map((role) => [role, sha256(expandedPrompt(role, shared))]));
 }
 
 /** The manifest with this version's hashes added; every earlier entry is kept as it is. */
@@ -65,7 +66,13 @@ if (process.argv[1] && import.meta.filename === process.argv[1]) {
   if (process.argv.includes('--check')) {
     if (readFileSync(MANIFEST_PATH, 'utf8') !== want) {
       process.stderr.write('src/generated/role-manifest.ts lacks this version\'s role prompts: run npx tsx scripts/gen-role-manifest.ts\n');
-      process.exit(1);
+      process.exitCode = 1;
+    }
+    const installed = 'spec/roles/spec-writer.md';
+    const shared = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8');
+    if (readFileSync(join(REPO, installed), 'utf8') !== expandedPrompt('spec-writer', shared)) {
+      process.stderr.write(`${installed} differs from the expanded roles/spec-writer.md prompt\n`);
+      process.exitCode = 1;
     }
   } else writeFileSync(MANIFEST_PATH, want);
 }

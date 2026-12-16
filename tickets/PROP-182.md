@@ -2,13 +2,20 @@
 id: PROP-182
 type: proposal
 title: The spec states how a proof test is matched to its base copy, and a moved unchanged test is not a change
-status: open
+status: done
 stage: null
 touches: [PIP-033, PIP-014, PIP-024, PIP-029]
 violates: []
 depends_on: [PROP-176]
-changed: []
-questions: []
+changed: [PIP-010/R2, PIP-010/S3, PIP-014/R7, PIP-014/S12, PIP-014/S14, PIP-024/R3, PIP-024/R5, PIP-024/S10, PIP-024/S16, PIP-029/R1, PIP-029/S13, PIP-032/S4, PIP-033/R1, PIP-033/S3, PIP-033/S4, PIP-033/S5, PIP-033/S6, PIP-033/S7, PIP-033/S8, PIP-033/S9, PIP-033/S10, PIP-033/S11, PIP-033/S12, PIP-033/S13, PIP-033/S14, PIP-033/S15, PIP-033/S16, PIP-033/S17, PIP-033/S18, PIP-033/S19, PIP-033/S20]
+questions:
+  - id: Q1
+    kind: blocker
+    text: "The PIP-032/S4 fixture at tests/cli/flaky-stage.test.ts:143 reports a passing SET-001/S4 proof result without a corresponding literal-title source test; add that definition to the fixture so the assertion tests rerun policy rather than bypassing proof. Not handed to the tester: SPEC-STUB is still in plugin/scripts/spec.cjs, src/core/report.ts; replace every stub with the real code"
+    default: null
+    cites: [PIP-032/S4, PIP-033/R1, PIP-033/S13]
+    answer: "Owner: correct. The tester adds a literal-title SET-001/S4 source test to the PIP-032/S4 fixture so the case exercises rerun policy, not a proof bypass."
+    raised_by: implementer
 ---
 Follow-up to PROP-176 (reviewer and spec-review findings, 2026-12-06). The owner is away; decisions are written here.
 
