@@ -5,6 +5,7 @@ module: cli
 status: active
 provides: [cli.Run]
 decisions: [ADR-001]
+invariants: [INV-027]
 questions:
   - id: Q1
     kind: preference
@@ -186,12 +187,48 @@ usage: spec ticket new < ticket.json | spec ticket start <TICKET> <role> | spec 
 And for `spec ticket strt PROP-180 reviewer --format json` the first stderr line is `unknown ticket command "strt"; did you mean "spec ticket start PROP-180 reviewer"?` and the rest of the result is the same (R5)
 And with an explicit nonexistent `--root /nonexistent`, or with no spec root to find, the same invocations still give the same result (R5)
 
+### S18: Handover variables stay out of programs launched by the CLI
+Given a project with a pinned CLI and a plugin that can hand commands to it
+When cli.Run handles `spec verify-history` with cli.Run.SPEC_CLI_DELEGATED and cli.Run.SPEC_PLUGIN_VERSION set, whether launched by the plugin or called directly with those variables
+Then the Git processes it starts have neither variable in their environment (R6, INV-027)
+
+### S19: Overlapping session-start calls keep their own plugin versions
+Given a project whose main Claude Code session-start hook returns context
+And two distinct version values newer than the pinned CLI
+When one `spec hook claude-code session-start` through cli.Run is waiting for its input with cli.Run.SPEC_PLUGIN_VERSION set to the first value and a second invocation runs with cli.Run.SPEC_PLUGIN_VERSION set to the other
+Then each invocation's cli.CommandResult.stdout has the upgrade hint from INS-014/S9 with that invocation's own plugin version (R6, INV-027)
+
+### S20: Only the exact guard value prevents a repeat handover
+Given the plugin launcher has a project with a resolvable spec root and a pinned CLI
+When the caller runs `spec hook claude-code session-start` through cli.Run with cli.Run.SPEC_CLI_DELEGATED set to `1`
+Then the plugin launcher handles the command itself without handing it to the pinned CLI (INS-014/R2, INV-027)
+And with the variable unset, empty, `01` or `true`, the same launcher hands the command to the pinned CLI with the guard set to `1` (INS-014/R2)
+
+### S21: Version, init and upgrade stay with the plugin launcher
+Given the plugin launcher has a project with a resolvable spec root and a pinned CLI
+When the caller runs `spec --version`, `spec init` or `spec upgrade` through cli.Run with cli.Run.SPEC_CLI_DELEGATED unset
+Then the plugin launcher handles each invocation itself without handing the command to the pinned CLI (INS-014/R2)
+And `--version` reports the plugin's own version
+
+### S22: Missing or non-newer versions leave session-start context as it was
+Given the pinned CLI's `spec hook claude-code session-start` produces context with cli.Run.SPEC_PLUGIN_VERSION unset
+When the caller runs the same hook through cli.Run with cli.Run.SPEC_PLUGIN_VERSION empty, without a leading major.minor.patch number, or with a version whose major.minor.patch is equal to or older than the pinned CLI's
+Then it returns the same context and adds no plugin upgrade hint (R7)
+
+### S23: The version cannot add a hint outside session-start context
+Given cli.Run.SPEC_PLUGIN_VERSION names a version newer than the pinned CLI
+When the pinned CLI runs `spec hook claude-code before-edit` or `spec verify-history` through cli.Run
+Then cli.CommandResult has the same stdout, stderr and exit code as when cli.Run.SPEC_PLUGIN_VERSION is unset (R7)
+And a `spec hook claude-code session-start` that is silent for a subagent still has empty stdout (R7)
+
 ## Rules
 - R1: With `--help`, `-h`, or no command, the CLI prints the usage on stdout and exits 0, whatever else the line holds. Only `--version` wins over it.
 - R2: The first word that is not an option is the command, wherever the options sit; options a command does not use are accepted and ignored.
 - R3: A word that names no command is refused with exit 2 before the spec root is looked for.
 - R4: cli.Run reads stdin only for `hook`, `brief --stdin`, `ticket new` without a file argument, and `check-report` or `ticket advance` without `--report-file`; every other command returns without waiting for stdin to close.
 - R5: Refuse an unknown `spec ticket` subcommand with cli.UnknownTicketCommand before looking for the spec root. Suggest `spec show` for exactly "show"; otherwise suggest the supported ticket subcommand with the fewest single-character insertions, deletions or substitutions, comparing case as given and breaking ties by alphabetical subcommand name. Append any remaining positional words in order, separated by spaces. Print one diagnostic line with the unknown word and the suggested invocation as JSON-quoted strings, then a blank line and the ticket usage once; never run the suggestion.
+- R6: At startup each invocation saves its incoming environment for its own use and removes cli.Run.SPEC_CLI_DELEGATED and cli.Run.SPEC_PLUGIN_VERSION from its process environment. Programs it starts do not inherit them. The plugin explicitly supplies fresh values to the pinned CLI for a command handover (INS-014/R2).
+- R7: Only `spec hook claude-code session-start` uses cli.Run.SPEC_PLUGIN_VERSION. When the hook has JSON context and the incoming version is newer than the receiving CLI's version, add the upgrade hint from INS-014/S9 to `hookSpecificOutput.additionalContext`, replacing an existing hint if present. Compare the leading major, minor and patch as numbers in that order. An absent, empty, uncomparable, equal or older value leaves the output unchanged, as does a hook with no context.
 
 ## Out of scope
 - What each command does with its own arguments: the module that owns the command

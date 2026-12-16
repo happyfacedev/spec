@@ -28,8 +28,6 @@
   {"category":"environment","scope":"","name":"GIT_REPLACE_REF_BASE","reason":"baseline 2026-12-16"},
   {"category":"environment","scope":"","name":"GIT_SHALLOW_FILE","reason":"baseline 2026-12-16"},
   {"category":"environment","scope":"","name":"GIT_WORK_TREE","reason":"baseline 2026-12-16"},
-  {"category":"environment","scope":"","name":"SPEC_CLI_DELEGATED","reason":"baseline 2026-12-16"},
-  {"category":"environment","scope":"","name":"SPEC_PLUGIN_VERSION","reason":"baseline 2026-12-16"},
   {"category":"option","scope":"bypass","name":"--status","reason":"baseline 2026-12-16"},
   {"category":"path","scope":"","name":".claude-plugin/plugin.json","reason":"baseline 2026-12-16"},
   {"category":"path","scope":"","name":".claude/agents/overseer.md","reason":"baseline 2026-12-16"},
