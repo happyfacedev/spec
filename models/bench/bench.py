@@ -17,7 +17,7 @@ from git_environment import git_environment
 
 
 BENCH = Path(__file__).resolve().parent
-SCRATCH = Path("/private/tmp/claude-501/spec-bench")
+SCRATCH = Path(os.environ.get("SPEC_BENCH_DIR", Path(tempfile.gettempdir()) / "spec-bench"))
 CHECK_TIMEOUT = 120
 CASE_LINE = re.compile(r"BENCH_(CASE|FINDING) ([A-Za-z0-9][A-Za-z0-9_.-]*)")
 INSTALL = ["npm", "ci", "--prefer-offline", "--no-audit", "--no-fund"]

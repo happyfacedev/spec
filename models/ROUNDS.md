@@ -1,6 +1,6 @@
 # Fewer review rounds: what the findings say, and what a check can catch
 
-Stream U3 of the review 2 synthesis (PLAN.md). Question: which of the findings that send a proposal back can the
+From the second review of the process. Question: which of the findings that send a proposal back can the
 writer's or tester's own `check-report` refuse deterministically, and how many rounds would that save?
 
 ## Result in four lines

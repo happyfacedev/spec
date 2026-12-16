@@ -39,10 +39,12 @@ units and how the audit rows map to the selected commits.
 1. Keep this directory, the audit, the full repository and the other arm's work on
    the coordinator side. Prepare one independent snapshot per scored brief.
    Use neutral directory names because they appear in the rendered brief.
+   `SPEC_BENCH_DIR` is the scratch folder for snapshots and replays; `bench.py` and the scoring
+   scripts default it to `spec-bench` under the system temp folder.
 
    ```sh
-   models/bench/prepare-blind.sh BUG-001 M /private/tmp/claude-501/spec-bench/author-001
-   models/bench/prepare-blind.sh BUG-001 P /private/tmp/claude-501/spec-bench/author-002
+   models/bench/prepare-blind.sh BUG-001 M $SPEC_BENCH_DIR/author-001
+   models/bench/prepare-blind.sh BUG-001 P $SPEC_BENCH_DIR/author-002
    ```
 
 2. Give each fresh agent only its exported workspace and the contents of its
@@ -89,7 +91,7 @@ Keyword checks cannot establish absence of semantic hints.
 The coordinator needs Git, Bash, Node compatible with the repository's lockfiles,
 npm and Python 3.12 or later. npm installs from the historical lockfiles and
 the kit's lockfile for Quint, fast-check and c8. Historical worktrees are
-detached, freshly created under `/private/tmp/claude-501/spec-bench/` and removed
+detached, freshly created under `$SPEC_BENCH_DIR/` and removed
 when the command finishes. Run only reviewed submissions. Worktree Git metadata
 is shared with the coordinator repository, and the runner does not sandbox code.
 

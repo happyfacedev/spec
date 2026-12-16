@@ -81,8 +81,8 @@ Each digest covers the operation, file and property name, and the old and new co
 
 `main` (`5fec468a`) holds no models, so every known gap and every gate `known` entry of the integration branch is an *addition* against it.
 Against that base the guard demands exactly **seven** approvals (three F3 known gaps, four concurrency `known` entries) and no other.
-They are covered by two draft ADRs under `models/landing/` that a person accepts at the landing; the digests, reasons and the rehearsal that
-proved them are in [LANDING.md](LANDING.md).
+They were accepted at the landing as ADR-076 and ADR-077 (`spec/decisions/`), which list the digests and the reasons; `models/approvals.json`
+cites them.
 
 The history below is how the oracles and the model reached their present form. **None of it is demanded against `main`**: a weakening is
 measured against the base the guard is given, and the integration branch's own earlier edits (an invariant weakened, an oracle changed) are

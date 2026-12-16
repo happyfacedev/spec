@@ -1,4 +1,4 @@
-// Intent checks are append-only (models/PLAN.md principle 9).
+// Intent checks are append-only (the guard treats a removed or edited check as a weakening).
 import { isDeepStrictEqual as equal } from 'node:util';
 import type { HistoryEntry, Lane, Role, TicketType } from '../../src/core/schemas';
 import type { Edge, Invariant, Probe, Witness } from '../explore';

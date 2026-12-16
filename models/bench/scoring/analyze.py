@@ -5,10 +5,10 @@ Pre-registered (README): CAUGHT = findings on pre-fix, clean pass on the fix, sa
 Per-finding view (added after the run, reported separately): a finding name that appears on the
 pre-fix side and not on the fix side, with both sides running the same cases, is a
 "discriminating finding": the checks detected something the fix changed."""
-import json, re, collections
+import json, os, tempfile, re, collections
 from pathlib import Path
 
-C = Path('/private/tmp/claude-501/spec-bench/coord')
+C = Path(os.environ.get('SPEC_BENCH_DIR', Path(tempfile.gettempdir()) / 'spec-bench')) / 'coord'
 mapping = {m['n']: m for m in json.load(open(C / 'mapping.json'))}
 LINE = re.compile(r'^BENCH_(CASE|FINDING) ([A-Za-z0-9][A-Za-z0-9._-]*)$')
 

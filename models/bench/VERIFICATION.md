@@ -2,7 +2,7 @@
 
 Verified on macOS with Node v26.9.0, npm 11.19.1 and Git 2.52.0.
 For each side of each case, the baseline used a fresh detached Git worktree
-created from the main repository under `/private/tmp/claude-501/spec-bench/`.
+created from the main repository under `$SPEC_BENCH_DIR/`.
 The following gate commands exited 0 at all 34 selected revisions.
 
 ```sh

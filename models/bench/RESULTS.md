@@ -7,7 +7,7 @@ launched in random order, each with a 30-minute and 20,000-token budget.
 - **Arm P:** ordinary unit and property tests.
 
 Each arm got only the pre-fix spec and source. It had no history, tests or tickets. Replays and logs
-are in `/private/tmp/claude-501/spec-bench/coord/` (`results.json`, `logs/`). The arm-to-case
+are in `$SPEC_BENCH_DIR/coord/` (`results.json`, `logs/`). The arm-to-case
 mapping stayed coordinator-side until scoring.
 
 ## Pre-registered result: FAIL

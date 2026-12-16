@@ -1,4 +1,4 @@
-// More intent checks, append-only (models/PLAN.md principle 9): what admission must say about each
+// More intent checks, append-only (the guard treats a removed or edited check as a weakening): what admission must say about each
 // fault input of stage_order.faults.ts. Every expected problem is the text a rule or scenario gives,
 // not read from src/core. A fault is judged as a difference: the problems of the clean report on the
 // same ticket plus the ones the rule gives for the one change. Where a case changes the run of tests
