@@ -50,4 +50,12 @@ export const witnesses: readonly Witness<SetupState, SetupAction, SetupResult>[]
       && !!before.commonFailureToken?.trim() && !!before.checkoutFailureToken?.trim()
       && !hasMatchingFailure(before) && output === 'already-present',
   },
+  {
+    name: 'a legacy common marker alone leaves the existing checkout alone',
+    rule: 'WSP-001/S28',
+    reached: ({ before, action, output }) =>
+      action.input.checkoutChange === 'same' && !before.pending
+      && !!before.commonFailureToken?.trim() && before.checkoutFailureToken === null
+      && output === 'already-present',
+  },
 ];

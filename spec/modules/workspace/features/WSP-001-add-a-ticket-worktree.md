@@ -192,6 +192,7 @@ And stdout is "TASK-101: already at /work/app.worktrees/TASK-101 on ticket/TASK-
 ### S28: A partial or mismatched failure record cannot trigger a retry
 Given "TASK-101" has a checkout and no pending setup record
 And its common and checkout-local failure files have different values, contain only whitespace, or at least one is missing or unreadable
+And the missing checkout-local file case includes an upgrade from a CLI that wrote only the common marker
 When "spec worktree add TASK-101 --format json" runs through workspace.AddWorktree
 Then workspace.WorktreeAdded.created is false and worktreeSetup does not run (R5, INV-027)
 
