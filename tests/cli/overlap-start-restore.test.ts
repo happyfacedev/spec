@@ -5,8 +5,8 @@ import * as locks from '../../src/io/lock';
 import * as stash from '../../src/io/stash';
 import { tempDir } from '../helpers';
 import { stageRecordPath } from './model-lists-helpers';
-import { commit, fixture, g, invoke, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
-import { CONTRACT, PROP, SECOND, TASK, YOUNGER_SOURCE, finishedHistory, head, history, mergeEntries, overlapRepo, setState, start } from './overlap-fixture';
+import { commit, fixture, g, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
+import { CONTRACT, PROP, SECOND, TASK, YOUNGER_SOURCE, head, history, overlapRepo, setState, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
 
 const APP = 'src/app.ts';
@@ -111,18 +111,16 @@ it('PIP-027/S12 Losing admission after a sync preserves work', async () => {
 
 it('PIP-027/S13 A stash conflict after admission withdraws the start but keeps the sync', async () => {
   for (const named of [false, true]) {
-    const fx = fixture('withdraw-conflicting-stash', [TASK, SECOND], (dir) => {
+    const fx = fixture('withdraw-conflicting-stash', [TASK], (dir) => {
       replace(dir, ticketPath(TASK), /^touches: .*$/m, 'touches: [' + CONTRACT + ']');
     });
     const dir = tempDir('withdraw-conflicting-stash-trees-');
     const wt = tree(fx, TASK, join(dir, TASK));
-    const later = tree(fx, SECOND, join(dir, SECOND));
     const initialHistory = history(TASK, 'implementer').map((record) => ({
       ...record, at: '2026-10-28T08:00:00.000Z', result: 'blocked' as const,
     }));
     setState(wt, TASK, { history: initialHistory });
     answered(wt, TASK, 'implementer');
-    setState(later, SECOND, { status: 'done', history: finishedHistory(SECOND) });
     const before = ticket(wt, TASK);
     const original = read(wt, APP);
     write(wt, APP, original + '\n// stash replaces this line\n');
@@ -134,8 +132,6 @@ it('PIP-027/S13 A stash conflict after admission withdraws the start but keeps t
     write(fx.repo, APP, baseApp);
     const baseTip = commit(fx.repo, 'Main changes the stashed line', APP);
 
-    const earlier = () => next(fx.repo, SECOND);
-    expect(wait(await earlier(), SECOND, 'overlap').reason?.tickets).toEqual([TASK]);
     const record = stageRecordPath(fx, TASK);
     expect(existsSync(record)).toBe(false);
     const duringRestore: { status?: string; stage?: string | null; recorded: boolean; locked: boolean }[] = [];
@@ -167,9 +163,6 @@ it('PIP-027/S13 A stash conflict after admission withdraws the start but keeps t
     expect(ticket(wt, TASK)?.questions.at(-1)).toMatchObject({
       kind: 'blocker', raised_by: 'implementer', text: expect.stringContaining(diagnostic) as unknown,
     });
-    const merge = await invoke(fx.repo, ['merge', SECOND, '--format', 'json']);
-    expect(merge.code).toBe(1);
-    expect(mergeEntries(merge)).toMatchObject([{ ticket: SECOND, ok: false, error: 'merge ' + TASK + ' first' }]);
     expect(head(fx.repo)).toBe(baseTip);
   }
 }, TIMEOUT);
