@@ -2,7 +2,8 @@
 id: PROP-228
 type: proposal
 title: Specify ticket archive and migrate tickets as commands, the ticket-store lock and two gate and combine details
-status: open
+status: absorbed
+resolved_by: d8b833fd2d10a6f25ec4b66a205a725abd315543
 stage: null
 touches: [TKT-003, TKT-007, TKT-012]
 violates: []
