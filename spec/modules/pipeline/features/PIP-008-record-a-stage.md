@@ -85,7 +85,7 @@ Then it fails with pipeline.NoReport: stderr starts "no report for the implement
 And tickets.Ticket.status is still "in_progress", tickets.Ticket.stage still "implementer", and HEAD is unchanged (R5)
 
 ### S12: Report YAML that lost its fence
-Given "TASK-103" is in its "implementer" stage and stdin is the bare lines "role: implementer", "ticket: TASK-103", "result: done", "summary: Nothing to simplify safely", with no fence
+Given "TASK-103" is in its "implementer" stage with a risky change under PIP-043 and stdin is the bare lines "role: implementer", "ticket: TASK-103", "result: done", "summary: Nothing to simplify safely", with no fence
 When it is recorded through pipeline.AdvanceTicket
 Then it is read as if fenced, and pipeline.Advanced is next "reviewer", status "open", problems [] (R5)
 But bare text that is not a valid report counts as no report, as in S11
@@ -205,7 +205,7 @@ And when the history already holds two implementer records with pipeline.StageRe
 
 ### S29: The tester after a hand-off records whether the tests pass
 Given "PROP-201" is in its "tester" stage, and the last implementer or reviewer stage in its history is the implementer record of S28
-And the tester's done report is accepted and the full run passes
+And the combined ticket change is risky under PIP-043, the tester's done report is accepted and the full run passes
 When it is recorded through pipeline.AdvanceTicket
 Then the new pipeline.StageRecord has pipeline.StageRecord.passed true, and stdout's second line is "next: reviewer" (R14)
 And the same holds when "PRV-001/S4 Created" fails in the full run and passes its rerun (R14, PIP-032/R3)

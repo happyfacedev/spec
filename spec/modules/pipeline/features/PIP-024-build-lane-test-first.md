@@ -111,7 +111,7 @@ Then the only problem is the one of S2 (R3, INV-004, INV-013)
 And a spec-folder change by the stage, such as an edit of testGlobs in "spec/config.json", gives the problem "the implementer never changes spec files; revert spec/config.json" and no proof run is made (R2, INV-003)
 
 ### S14: Other implementer stages have no proof run
-Given "PROP-201" in the full lane, "PROP-210" in the docs lane whose reviewer asked for changes, "BUG-301" and "TASK-101", each in its "implementer" stage with every check passing
+Given "PROP-201" in the full lane, "BUG-301" and "TASK-101", each in its "implementer" stage with every check passing
 When each implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true for each, and no stderr holds a "tests: running the proof run on the code before the build" line (R2)
 
