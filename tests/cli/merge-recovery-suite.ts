@@ -3,6 +3,8 @@ import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, vi } from 'vitest';
 import { parseMarkdown } from '../../src/core/markdown';
+import { safeJson } from './build-lane-fixture';
+import { stageReport } from './short-route-fixture';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { DART_PARTIAL, MISSING_DONE, rawResult, withRunLimit } from './early-run-fixture';
 import {
@@ -12,7 +14,7 @@ import {
 import {
   advance, append, approved, check, checkJson, cli, commit, config, entry, failed, gitOk, implemented, message, names, passed,
   proposal, put, quote, reopened, reviewed, selectionFixture, setTicket, start, tester, testsDone, withHistory,
-  PROP, PRV, SET, TIMEOUT, type Selection,
+  PROP, PRV, SET, TIMEOUT, waitFor, type Selection,
 } from './stage-selection-fixture';
 import { testGitEnv } from '../git-environment';
 import { partitionedIt } from './partitioned-it';
@@ -133,7 +135,7 @@ it('WSP-010/S1 Passing selected tests cannot land a failed full suite', async ()
   }
 }, TIMEOUT);
 
-it('WSP-010/S3 Recovery checks the full suite before returning to review', async () => {
+it('WSP-010/S3 Risky recovery across two features checks the full suite before returning to review', async () => {
   const f = await proposal('implementer', { history: [testsDone, implemented, reviewed, reopened()] });
   const covered = [passed(PRV), passed(SET)];
   const path = 'tests/PRV-001.test.ts';
@@ -312,9 +314,9 @@ it('WSP-010/S6 Reopening and candidate cleanup are serialized', async () => {
 }, TIMEOUT);
 
 it('WSP-010/S7 Recovery does not require selection or a prior implementer', async () => {
-  for (const [lane, select] of [['docs', false], ['tests', false], ['tests', true]] as const) {
+  for (const [lane, select] of [['tests', false], ['tests', true]] as const) {
     const { f, id, worktree } = makeDone({ id: PROP, select, lane,
-      history: [entry('spec-writer', { lane }), approved, ...(lane === 'tests' ? [testsDone] : []), reviewed] });
+      history: [entry('spec-writer', { lane }), testsDone, reviewed] });
     put(f.fx.repo, 'tests/base-draft.test.ts', 'import { it, expect } from "vitest";\nit("base draft test", () => { expect(true).toBe(true); });\n');
     commit(f.fx, 'Add the draft test on main');
     const command = 'base draft test';
@@ -326,6 +328,81 @@ it('WSP-010/S7 Recovery does not require selection or a prior implementer', asyn
     expect(new RegExp(retry ?? '').test(command)).toBe(true);
     const ticket = await assertReopened(f, id, [command], worktree);
     expect(ticket.history.at(-1)).toHaveProperty('lane', 'full');
+  }
+}, TIMEOUT);
+
+function doneDocs() {
+  return makeDone({ id: PROP, select: false, lane: 'docs',
+    history: [entry('spec-writer', { lane: 'docs' }), entry('spec-review', { verdict: 'approve', uncoveredScenarios: [] })] });
+}
+
+for (const scenario of ['PIP-044/S6', 'WSP-010/S7', 'PIP-012/S26']) {
+  it(`${scenario} A refused docs merge returns its diagnostics to the spec-writer`, async () => {
+    const { f, id, before, worktree } = doneDocs();
+    put(f.fx.repo, 'tests/base-draft.test.ts', 'import { it, expect } from "vitest";\nit("restores a draft", () => { expect(false).toBe(true); });\n');
+    commit(f.fx, 'Add a draft test on base');
+    const base = gitOk(f.fx, 'rev-parse', 'main');
+    expect(base).not.toBe(before);
+    f.results('full', [failed(DRAFT)], { code: 1 });
+    const out = await merge(f, id, ...(scenario === 'PIP-044/S6' ? ['--format', 'json'] : []));
+    expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+    expect.soft(out.stdout).toContain(DRAFT);
+    if (scenario === 'PIP-044/S6') {
+      expect.soft(safeJson(out.stdout)).toMatchObject([{ ticket: id, ok: false, next: 'spec-writer' }]);
+    } else expect.soft(out.stdout).toContain('next: spec-writer');
+    expect.soft(f.modes()).toEqual(['full', 'full']);
+    expect.soft(gitOk(f.fx, 'rev-parse', 'main')).toBe(base);
+    const reopened = readMergeTicket(f.fx.repo, id, worktree);
+    expect.soft(reopened).toMatchObject({ status: 'open', stage: null, lane: 'docs', questions: [] });
+    expect.soft(reopened.history.at(-1)).toMatchObject({ role: 'spec-writer', result: 'reopened', mergeFailures: [DRAFT] });
+    expect.soft(reopened.history.at(-1)).not.toHaveProperty('lane', 'full');
+    const next = await f.fx.spec('', 'next', id, '--format', 'json');
+    expect.soft(safeJson(next.stdout)).toMatchObject({ role: 'spec-writer' });
+
+    for (const role of ['spec-writer', 'implementer', 'tester', 'spec-review', 'reviewer']) {
+      const { stdout } = await f.fx.spec('', 'brief', role, id);
+      expect.soft(stdout).not.toContain('## Reopened by');
+      if (role === 'spec-writer') {
+        expect.soft(stdout).toMatch(/## Merge test failures\n[^]*restores a draft/);
+        const titles = [...stdout.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+        expect.soft(titles.slice(0, 2)).toEqual(['Ticket', 'Merge test failures']);
+      } else expect.soft(stdout).not.toContain('## Merge test failures');
+    }
+
+    const accepted = await cli(worktree, 'spec', stageReport('spec-writer', id), ['ticket', 'advance', id, '--format', 'json']);
+    expect.soft(safeJson(accepted.stdout), accepted.stdout + accepted.stderr).toMatchObject({ next: 'spec-review' });
+    const later = await f.fx.spec('', 'brief', 'spec-writer', id);
+    expect.soft(later.stdout).not.toContain('## Merge test failures');
+  }, TIMEOUT);
+}
+
+it('WSP-010/S6 A changed docs ticket is not reopened from a stale merge snapshot', async () => {
+  for (const surface of ['text', 'json']) {
+    const { f, id, before, worktree } = doneDocs();
+    put(f.scratch, 'full-gate', '');
+    f.results('full', [failed(DRAFT)], { code: 1 });
+    const inProgress = merge(f, id, ...(surface === 'json' ? ['--format', 'json'] : []));
+    let updated: string;
+    try {
+      await waitFor(() => f.calls().length > 0, inProgress, 'the docs candidate starts testing');
+      setTicket(worktree, id, (source) => source.replace(/^title: .+$/m, 'title: Preserve this newer title'));
+      commit(f.fx, 'Update the live ticket during merge testing', worktree);
+      updated = gitOk(f.fx, 'rev-parse', branch(id));
+    } finally {
+      rmSync(join(f.scratch, 'full-gate'), { force: true });
+    }
+    const out = await inProgress;
+    expect(out.code).toBe(1);
+    expect(out.stdout).toContain(DRAFT);
+    if (surface === 'json') {
+      const rows = safeJson<Record<string, unknown>[]>(out.stdout);
+      expect(rows?.[0]).toMatchObject({ ok: false, ticket: id });
+      expect(rows?.[0]).not.toHaveProperty('next');
+    } else expect(out.stdout).not.toContain('next:');
+    expect(gitOk(f.fx, 'rev-parse', 'main')).toBe(before);
+    expect(gitOk(f.fx, 'rev-parse', branch(id))).toBe(updated);
+    expect(readMergeTicket(f.fx.repo, id, worktree)).toMatchObject({ status: 'done', stage: null, title: 'Preserve this newer title' });
+    expect(readMergeTicket(f.fx.repo, id, worktree).history.at(-1)).toMatchObject({ role: 'spec-review', result: 'done' });
   }
 }, TIMEOUT);
 

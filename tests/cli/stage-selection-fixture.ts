@@ -105,6 +105,14 @@ if (state.timeout && !next) await stall();
 if (state.body !== undefined) writeFileSync(report, state.body);
 else if (state.report === 'bad') writeFileSync(report, 'not a report');
 else if (state.report !== 'none') copyFileSync(join(scratch, mode + '.json'), report);
+if (existsSync(join(scratch, 'filter-names')) && base && existsSync(report)) {
+  const data = JSON.parse(readFileSync(report, 'utf8'));
+  const filter = new RegExp(base);
+  for (const file of data.testResults) {
+    file.assertionResults = file.assertionResults.filter(({ title }) => filter.test(title));
+  }
+  writeFileSync(report, JSON.stringify(data));
+}
 if (state.timeout && next) await stall();
 if (state.flipTo) {
   copyFileSync(join(scratch, mode + '-rerun.json'), join(scratch, mode + '.json'));
@@ -117,12 +125,14 @@ export function selectionFixture(opts: {
   setup?: (repo: string) => void;
   select?: boolean;
   recordMergeParents?: boolean;
+  filterNames?: boolean;
   configure?: (cfg: Record<string, unknown>, selected: string, full: string, scratch: string) => void;
 } = {}) {
   const scratch = realpathSync(tempDir('spec-stage-selection-'));
   const script = join(scratch, 'runner.mjs');
   writeFileSync(script, RUNNER);
   if (opts.recordMergeParents) writeFileSync(join(scratch, 'record-merge-parents'), '');
+  if (opts.filterNames) writeFileSync(join(scratch, 'filter-names'), '');
   const command = (mode: string) => `${quote(process.execPath)} ${quote(script)} ${quote(scratch)} ${mode} "$0"`;
   const selected = `${command('selected')} {report} {base} {files}`;
   const full = `${command('full')} "{report}" '{filter}'`;

@@ -59,6 +59,7 @@ export function readCheck(out: { stdout: string; stderr: string }) {
 export async function documentationStage(options: {
   writer?: string[]; addedOnly?: boolean; onlyChanged?: boolean; unchangedTest?: boolean; extra?: boolean; settingsOnly?: boolean;
   role?: 'tester' | 'implementer' | 'reviewer'; history?: object[]; seedRunning?: boolean; flakyRerun?: boolean; buildHistory?: boolean;
+  docsUncovered?: string[];
 } = {}) {
   const role = options.role ?? 'tester';
   const scratch = tempDir('spec-doc-proof-');
@@ -80,8 +81,9 @@ export async function documentationStage(options: {
       }
       const history = [entry('spec-writer', {
         ...(options.writer ? { documents: options.writer } : {}),
-        ...(options.role === 'implementer' || options.buildHistory ? { lane: 'build' } : {}),
-      }), approved, ...(options.history ?? [])];
+        ...(options.docsUncovered ? { lane: 'docs' } :
+          options.role === 'implementer' || options.buildHistory ? { lane: 'build' } : {}),
+      }), options.docsUncovered ? { ...approved, uncoveredScenarios: options.docsUncovered } : approved, ...(options.history ?? [])];
       setTicket(dir, TICKET, (source) => withHistory(
         options.seedRunning ? source.replace('status: open\nstage: null', `status: in_progress\nstage: ${role}`) : source,
         history,

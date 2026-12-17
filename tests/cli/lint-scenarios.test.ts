@@ -55,7 +55,7 @@ const MISPLACED_CONTRACTS = (dir: string) => {
 
 describe('LNT-001: Lint the spec and the tickets', () => {
   it('LNT-001/S1 The base spec lints clean', async () => {
-    const out = await base().spec('', 'lint');
+    const out = await base((dir) => { setConfig(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/gate/**']; }); }).spec('', 'lint');
     expect(out.stdout).toBe('lint clean\n');
     expect(out.code).toBe(0);
   });

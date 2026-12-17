@@ -48,6 +48,7 @@ describe('PIP-021 a proposal in the build lane', () => {
     const done = await advanceJson(c, c.implementer());
     expect(done.json?.problems).toEqual([]);
     expect(done.json?.next).toBe('reviewer');
+    expect.soft(history(c).at(-1)).toHaveProperty('reviewRequired', true);
     // The build stage's one commit holds its test files and its code.
     const subjects = c.fx.git('log', '--format=%s', '-2').stdout.split('\n');
     expect(subjects[0]?.startsWith('PROP-215 implementer: ')).toBe(true);
@@ -109,7 +110,7 @@ describe('PIP-021 a proposal in the build lane', () => {
     await startRole(c, 'tester');
     c.fx.apply('reference/PROP-201.tester.patch');
     expect((await checkTester(c, testerReport(c, true)))?.ok).toBe(false);
-    // With a failing test it is accepted; then the implementer, then the reviewer. The check above kept its run
+    // With a failing test it is accepted. The implementer's two-feature change then requires review. The check above kept its run
     // of this tree (PIP-008/R12), so a file of the tree changes before advance, which then runs the tests itself.
     appendFileSync(join(c.fx.repo, 'tests/PRV-001.test.ts'), '// a test that now fails\n');
     c.setProof();
@@ -121,6 +122,7 @@ describe('PIP-021 a proposal in the build lane', () => {
     const implementer = await advanceJson(c, report(`role: implementer\nticket: ${c.id}\nresult: done\nsummary: The code`));
     expect(implementer.json?.problems).toEqual([]);
     expect(implementer.json?.next).toBe('reviewer');
+    expect(history(c).at(-1)).toHaveProperty('reviewRequired', true);
   }, 300_000);
 
   it('PIP-021/S12 A blocked build stage that asks for the full lane goes to the tester once answered', async () => {

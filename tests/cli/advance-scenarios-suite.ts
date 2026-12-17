@@ -5,7 +5,9 @@ import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
 const describe = partitionedDescribe(2);
 import { saveReport, loadReport } from '../../src/io/report-store';
-import { REPO, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, gitFixture, report, tempDir, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { editBase } from './short-route-fixture';
+import { config } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
@@ -269,6 +271,10 @@ describe('spec ticket advance, refusals and sources', () => {
   it('PIP-008/S12 Report YAML that lost its fence', async () => {
     const g = fresh('adv-s12');
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
+    editBase({ fx: g, scratch: tempDir('report-risk-') }, (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
+    appendFileSync(join(g.repo, 'src/app.ts'), '// A change in the configured risk path\n');
     const bare = await g.spec('just some words, not a report', 'ticket', 'advance', 'TASK-103');
     expect(bare.code).toBe(2);
     const out = await g.spec('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to simplify safely', 'ticket', 'advance', 'TASK-103', '--format', 'json');

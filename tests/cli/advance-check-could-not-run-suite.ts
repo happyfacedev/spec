@@ -17,7 +17,8 @@ import { parseTicket } from '../../src/core/parse/tickets';
 import { loadReport, loadTranscriptPath, saveReport } from '../../src/io/report-store';
 import { startLockPath } from '../../src/io/lock';
 import { observeAdvance } from './advance-lock-observer';
-import { waitFor } from './stage-selection-fixture';
+import { config, waitFor } from './stage-selection-fixture';
+import { editBase } from './short-route-fixture';
 import { gitFixture, report, testerMutations, validTesterMutations, tempDir } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -250,6 +251,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
 
   it('PIP-022/S2 The same report is accepted when the retry gets results', async () => {
     const e = await implementerStage('pip022-s2');
+    editBase(e, (dir) => { config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; }); });
     e.mode('noreport');
     expect((await advanceFile(e)).code).toBe(3);
     e.mode('pass');
