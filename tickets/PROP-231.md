@@ -2,7 +2,8 @@
 id: PROP-231
 type: proposal
 title: spec's own stages run only the tests their change reaches, through stageTestCommand
-status: open
+status: absorbed
+absorbed_into: PROP-247
 stage: null
 touches: [PIP-026, FMT-002]
 violates: []

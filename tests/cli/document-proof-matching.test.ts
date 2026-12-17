@@ -13,6 +13,8 @@ const OTHER = 'tests/proof-copy.test.ts';
 const DART_FILE = 'test/prv_test.dart';
 const ABS_FILE = 'tests/core/app.test.ts';
 const FALLBACK = 'PRV-002/S1';
+const FALLBACK_FILE = 'tests/fallback.test.ts';
+const JSX_FILE = 'tests/render.test.tsx';
 const STREAM_FEATURE = 'spec/modules/providers/features/PRV-001-stream-a-reply.md';
 const FALLBACK_FEATURE = 'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md';
 const STUB = 'src/gemini.ts';
@@ -58,7 +60,7 @@ process.exitCode = code;
 
 type Call = { tree: 'stage' | 'proof'; cwd: string; files: Record<string, string | null> };
 
-function claim(options: { base?: Record<string, string>; fallbackName?: string; alias?: boolean } = {}) {
+function claim(options: { base?: Record<string, string | Buffer>; fallbackName?: string; alias?: boolean; onlyTestFiles?: boolean } = {}) {
   const id = options.fallbackName === undefined ? PRV : FALLBACK;
   const feature = id.split('/')[0] ?? '';
   const featureFile = id === PRV ? STREAM_FEATURE : FALLBACK_FEATURE;
@@ -71,7 +73,14 @@ function claim(options: { base?: Record<string, string>; fallbackName?: string; 
     setup(dir) {
       setTicket(dir, TICKET, (text) => withHistory(text.replace(/touches:.*/, `touches: [${feature}]`), [entry('spec-writer'), approved]));
       if (id === PRV) insertScenario(dir, STREAM_FEATURE, `### S4: Streams from gemini\nGiven "claude" is enabled\nWhen the user sends a message\n${before}\n\n`);
-      for (const [file, body] of Object.entries(options.base ?? {})) source(dir, file, body);
+      if (options.onlyTestFiles) rmSync(join(dir, 'tests'), { recursive: true, force: true });
+      for (const [file, body] of Object.entries(options.base ?? {})) {
+        if (typeof body === 'string') source(dir, file, body);
+        else {
+          put(dir, file, '');
+          writeFileSync(join(dir, file), body);
+        }
+      }
       if (options.alias) symlinkSync('test', join(dir, 'alias'), 'dir');
     },
   });
@@ -363,55 +372,109 @@ it('PIP-033/S18 JUnit file attributes do not decide proof identity', async () =>
   }
 }, TIMEOUT);
 
-function unverifiable(out: Checked, label: string) {
+const fallbackDefinition = (assertion: string) => "test('PRV-002/S1', () => { expect(6)." + assertion + '; });';
+const originalFallback = fallbackDefinition('toBeGreaterThan(0)');
+const changedFallback = fallbackDefinition('toBe(6)');
+const needsChangedFallback = 'the documentation claim for PRV-002/S1 needs a passing test on the code before the build that the branch added or changed';
+
+const fallbackClaim = (base: Record<string, string | Buffer>) => claim({ base, fallbackName: FALLBACK, onlyTestFiles: true });
+
+function fallbackRefused(out: Checked, label: string, unverifiable = false) {
   expect.soft(out, label).toMatchObject({ code: 1, ok: false });
-  expect.soft(out.problems.some((problem) => problem.includes(PRV) && problem.endsWith('; the source comparison is unverifiable')), label).toBe(true);
+  expect.soft(out.problems, label).toContain(needsChangedFallback + (unverifiable ? '; the source comparison is unverifiable' : ''));
 }
 
-it('PIP-033/S19 A regex after export default cannot supply a literal test title', async () => {
-  const title = `${PRV} x`;
-  const stage = claim();
-  const body = ts([
-    String.raw`export default /test('PRV-001\/S4 x', () => {})/;`,
-    "for (const suffix of ['x']) {",
-    `  test('${PRV} ' + suffix, () => { expect('Hello').toContain('Hel'); });`,
-    "}",
-    '',
-  ].join('\n'));
-  stage.put(FILE, body);
-  const out = await stage.check(jest(fileResult(FILE, title)), { observe: [FILE] });
-  expect(out.calls[1]?.files[FILE]).toBe(body);
-  unverifiable(out, 'the only literal-looking title is inside a regex');
+it('PIP-033/S19 Uncertain JSX and a moved unchanged test supply no proof of change', async () => {
+  const render = (indent: string, expected: string) => [
+    "test('PRV-002/S1', () => {",
+    indent + "const rendered = <span>Don't</span>;",
+    indent + "expect(rendered.props.children).toContain('" + expected + "');",
+    '});',
+  ].join('\n');
+  const jsx = fallbackClaim({ [JSX_FILE]: render('  ', 'Don') });
+  const renderResult = jest(fileResult(JSX_FILE, FALLBACK));
+  jsx.put(JSX_FILE, render('    ', 'Don'));
+  fallbackRefused(await jsx.check(renderResult), 'indentation only around JSX', true);
+
+  jsx.put(JSX_FILE, render('    ', 'on'));
+  fallbackRefused(await jsx.check(renderResult), 'changed assertion around JSX', true);
+
+  const stage = fallbackClaim({ [FALLBACK_FILE]: 'const quote = /"/; ' + changedFallback });
+  rmSync(join(stage.root, FALLBACK_FILE));
+  stage.put(OTHER, changedFallback);
+  const moved = await stage.check(jest(fileResult(OTHER, FALLBACK)), { observe: [FALLBACK_FILE, OTHER] });
+  expect(moved.calls[1]?.files).toEqual({ [FALLBACK_FILE]: null, [OTHER]: changedFallback });
+  fallbackRefused(moved, 'moved unchanged definition after a regex in the base file');
 }, TIMEOUT);
 
-it('PIP-033/S19 A reformat around JSX or a regex literal is not changed evidence', async () => {
-  const file = 'tests/render.test.tsx';
-  const render = (indent: string, expected: string) => ts([
-    `test("${PRV_TITLE}", () => {`,
-    `${indent}const rendered = <span>Don't</span>;`,
-    `${indent}expect(rendered.props.children).toContain("${expected}");`,
-    '});',
-    '',
-  ].join('\n'));
-  const jsx = claim({ base: { [file]: render('  ', 'Don') } });
-  jsx.put(file, render('    ', 'Don'));
-  unchanged(await jsx.check(jest(fileResult(file, PRV_TITLE))), 'indentation only around JSX');
+it('PIP-033/S21 Regex literals and division can appear in verifiable test files', async () => {
+  const regex = String.raw`/test('PRV-002\/S1', () => {})/`;
+  const prefixes = [
+    String.raw`const pattern = /[\/"')},]\/x/gi;`,
+    String.raw`const slashInClass = /[/]/;`,
+    'const patterns = [/x/, /y/];',
+    'function pattern() { return /x/; }',
+    "if (true) /x/.test('x');",
+    "if (true) {} /x/.test('x');",
+    // Reading the slash as division exposes a second test call with the reported title.
+    'if (true) ' + regex + ';',
+    'while (false) ' + regex + ';',
+    'const n = (12) / 3 / 2;',
+    [
+      regex + ';',
+      'const first = (' + regex + ');',
+      'const list = [' + regex + ', ' + regex + '];',
+      'const obj = { pattern: ' + regex + ' };',
+      'const negated = !' + regex + ';',
+      'const and = 1 & ' + regex + ';',
+      'const or = 0 | ' + regex + ';',
+      'const choice = true ? ' + regex + ' : ' + regex + ';',
+      'const make = () => ' + regex + ';',
+      'const kind = typeof ' + regex + ';',
+      'function returning() { return ' + regex + '; }',
+      'function throwing() { throw ' + regex + '; }',
+      'if (true) { ' + regex + '; } ' + regex + ';',
+      'export default ' + regex + ';',
+    ].join('\n'),
+    'let n = (12)\n / 3 / 2; n /= 2;',
+    'const n = +function () {} / 3;',
+  ];
+  const result = jest(fileResult(FALLBACK_FILE, FALLBACK));
+  for (const prefix of prefixes) {
+    const stage = fallbackClaim({ [FALLBACK_FILE]: prefix + '\n' + originalFallback });
+    stage.put(FALLBACK_FILE, prefix + '\n' + changedFallback);
+    expect.soft(await stage.check(result), prefix).toMatchObject({ code: 0, ok: true });
+  }
 
-  jsx.put(file, render('    ', 'on'));
-  refused(await jsx.check(jest(fileResult(file, PRV_TITLE))), 'real assertion edit in an unverifiable JSX definition');
+  const noTitle = fallbackClaim({ [FALLBACK_FILE]: originalFallback });
+  noTitle.put(FALLBACK_FILE, 'export default ' + regex + ';');
+  fallbackRefused(await noTitle.check(result), 'the only literal-looking title is inside a regex');
+}, TIMEOUT);
 
-  const declaration = `test('${PRV_TITLE}', () => { expect("Hello").toContain("Hel"); });\n`;
-  const body = ts(declaration);
-  for (const [label, baseFile, baseSource] of [
-    ['moved unchanged definition after JSX on the same base line', file, ts(`const el = <p>Don't</p>; ${declaration}`)],
-    ['moved unchanged definition after a regex in the base file', FILE, `const quote = /"/;\n${body}`],
-  ] as const) {
-    const stage = claim({ base: { [baseFile]: baseSource } });
-    rmSync(join(stage.root, baseFile));
-    stage.put(OTHER, body);
-    const moved = await stage.check(jest(fileResult(OTHER, PRV_TITLE)), { observe: [baseFile, OTHER] });
-    expect(moved.calls[1]?.files).toEqual({ [baseFile]: null, [OTHER]: body });
-    unverifiable(moved, label);
+it('PIP-033/S22 An uncertain base file blocks only when it could hold the test', async () => {
+  const result = jest(fileResult(FALLBACK_FILE, FALLBACK));
+  const jsx = "const view = <span>Don't</span>; ";
+  const cases = [
+    { label: 'unrelated JSX', file: JSX_FILE, body: jsx + "test('Other', () => {});", ok: true },
+    { label: 'escaped matching title', file: JSX_FILE, body: jsx + String.raw`test('PRV-002\u002fS1', () => {});`, ok: false },
+    { label: 'matching quoted span outside a test call', file: JSX_FILE, body: jsx + "const value = 'PRV-002/S1';", ok: false },
+    {
+      label: 'matching quoted span inside a nested template substitution',
+      file: OTHER,
+      body: "const label = `outer ${`inner ${'PRV-002/S1'}`}`;",
+      ok: false,
+    },
+    { label: 'possible moved and retitled copy', file: JSX_FILE, body: jsx + "test('Old title', () => { expect(6).toBe(6); });", ok: false },
+    { label: 'unresolved slash at the reported path', file: FALLBACK_FILE, body: ') /x/;', ok: false },
+    { label: 'unavailable text at a different path', file: JSX_FILE, body: Buffer.from([0xff]), ok: false },
+  ];
+  for (const { label, file, body, ok } of cases) {
+    const stage = fallbackClaim({ [FALLBACK_FILE]: originalFallback, [file]: body });
+    if (file !== FALLBACK_FILE) rmSync(join(stage.root, file));
+    stage.put(FALLBACK_FILE, changedFallback);
+    const out = await stage.check(result);
+    if (ok) expect.soft(out, label).toMatchObject({ code: 0, ok: true });
+    else fallbackRefused(out, label, true);
   }
 }, TIMEOUT);
 
