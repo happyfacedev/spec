@@ -5,6 +5,7 @@ module: pipeline
 status: active
 writes: [pipeline.TestRunTurn]
 invariants: [INV-002, INV-015, INV-016]
+retired: [S10]
 ---
 ## Intent
 A test run for `spec merge` gets the next available test turn ahead of other waiting runs. Runs of the same priority are served in request order. A run must still hold its turn when it starts a test command.
@@ -37,7 +38,6 @@ Given a `spec test` run through pipeline.RunTests holds the only turn in a load 
 When a person removes the holder's pipeline.TestRunTurn file or moves the whole turn folder away while the load remains high and before the holder's next launch check
 Then the merge takes the freed turn first and the stage check follows, with their request records and priority unaltered by removal of the held turn (PIP-009/R3, R1)
 And when load falls below the threshold while the merge holds the turn, the first run starts no command under its lost turn and publishes a fresh pipeline.TestRunTurn request behind the stage check (R1, R2)
-And the first run publishes a new pipeline.TestRunTurn before it starts (R2)
 And if load has risen again when it takes the new turn, only the unspent part of that invocation's load budget is available, excluding time spent waiting for the replacement turn, and it starts with its full test time and no results from either wait (PIP-009/R2, PIP-009/R6, R2, INV-016)
 
 ### S5: A retry or rerun also needs a turn when it starts
@@ -49,7 +49,7 @@ And the wait does not clear a failure, count as an extra invocation or use a rep
 ### S6: A request can use capacity its predecessor cannot use
 Given a running test command holds one turn and a stage check has published a pipeline.TestRunTurn request with format.Config.maxTestRuns set to 1
 When a later `spec test` through pipeline.RunTests requests a turn from a worktree where format.Config.maxTestRuns is 2
-Then the later run takes the second turn while the earlier run keeps its place and waits for both held turns to be free (PIP-009/R5, R1)
+Then the later run takes the second turn while the earlier run keeps its place and waits until no turns are held (PIP-009/R5, R1)
 And if the earlier request is from `spec merge` with that limit of 1, the later request with limit 2 can still take the second turn (PIP-009/R5, R1)
 But when both requests have limit 2 and the same priority, and both are present behind two holders before either holder is released, the earlier requester takes the first freed turn and the later requester takes the next one (PIP-009/R5, R1)
 
@@ -73,12 +73,6 @@ When a person deletes the first waiter's request or makes its contents unreadabl
 Then the first waiter publishes a pipeline.TestRunTurn request with a fresh pipeline.TestRunTurn.requestId at the end of its priority group (R1)
 And when the holder finishes with both records again visible, the originally second waiter takes the turn first (R1)
 But if the request folder is a regular file when an ordering-aware run reaches admission and the turn folder is writable, the run prints "<command>: cannot keep a test turn request in <git folder>/spec-test-requests; waiting for access" on stderr and starts no test command until it can publish its request and take a turn (R1, PIP-009/R4)
-
-### S10: Request stamps that tie are ordered by process number
-Given the only turn is held and two verified pipeline.TestRunTurn request records of the same priority were published with the clock fixed at the same pipeline.TestRunTurn.requestedAt, with different pipeline.TestRunTurn.pid values
-And the record of the smaller pid has the later modification time
-When the holder finishes with both requests present
-Then the request with the smaller numeric pid takes the turn first, regardless of the records' modification times (R1)
 
 ### S11: A pinned CLI can still hold a turn without ordering its requests
 Given the only turn is held by an older pinned CLI that keeps turn records but does not publish pipeline.TestRunTurn request files, and a current `spec merge` through workspace.Merge has published its request
