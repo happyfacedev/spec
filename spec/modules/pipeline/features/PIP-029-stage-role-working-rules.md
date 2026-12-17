@@ -11,7 +11,8 @@ The shipped prompts give stages the rules they need to work in a ticket worktree
 ### S1: Check changed files before reporting
 Given the project's tester and implementer prompts are this version's, and the project has format.Config.checkCommands
 When `spec next` prepares a task for each role
-Then each prompt tells the role to run the commands in format.Config.checkCommands in `spec/config.json`, such as lint and typecheck, before reporting and check the files it changed, because the stage check runs those commands (PIP-006/R7)
+Then each prompt tells the role to run the applicable commands in format.Config.checkCommands in `spec/config.json`, such as lint and typecheck, before reporting and check the files it changed, because the stage check runs those commands (PIP-006/R7, PIP-036/R4)
+And the tester prompt describes when it can list verified failures in pipeline.Report.expectedModelFailures (PIP-036/R6)
 
 ### S2: Changed lists units, not file paths
 Given the project's tester and implementer prompts are this version's
@@ -86,5 +87,5 @@ But an identical installed copy passes this check even when `spec/roles/spec-wri
 - R1: In this repository, `spec/roles/spec-writer.md` is the installed copy of `roles/spec-writer.md` with the shared rules expanded. Repository lint keeps this pair equal; it compares neither local additions nor other installed prompts.
 
 ## Out of scope
-- Which checks a stage runs and which work gets recorded: PIP-006, PIP-008, PIP-026
+- Which checks a stage runs and which work gets recorded: PIP-006, PIP-008, PIP-026, PIP-036
 - How delegated tasks are assembled: PIP-017
