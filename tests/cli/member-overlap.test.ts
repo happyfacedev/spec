@@ -7,8 +7,10 @@ import {
   CONTRACT, CONTRACTS, FIRST, LIMIT, MODULE, RETRIES, SAME, SECOND, SIBLING, TIMEOUT,
   advanceMember, approved, feature, featurePath, limitEdit, memberRepo, scenario, settings,
 } from './member-overlap-fixture';
-import { commit, config, delegate, entry, g, hook, invoke, next, noStage, read, replace, ticket, ticketPath, write } from './next-waits-fixture';
-import { finishedHistory, head, history, mergeEntries, plan, setState, start, wave } from './overlap-fixture';
+import { commit, config, delegate, entry, g, hook, invoke, next, noStage, read, replace, ticket, ticketPath, wait, write } from './next-waits-fixture';
+import {
+  CONTRACT as PROVIDER_ID, PROVIDER_CONTRACTS, finishedHistory, head, history, mergeEntries, plan, setState, start, wave,
+} from './overlap-fixture';
 
 const TEST_TIMEOUT = 60_000;
 const OPT2 = featurePath('OPT-002');
@@ -301,43 +303,35 @@ it('PIP-031/S5 Two proposals in one feature compare their numbered edits', async
   }
 }, TEST_TIMEOUT);
 
-it('PIP-031/S6 A missing base cannot prove member scope', async () => {
-  for (const missing of ['base', 'ancestor']) {
-    const r = runningMember({ [SIBLING]: task('OPT-002'), [SECOND]: task(CONTRACT) }, { touches: [LIMIT] });
-    if (missing === 'base') g(r.fx.repo, 'branch', '-m', 'not-main');
-    else {
-      g(r.fx.repo, 'replace', '--graft', r.tip);
-      r.checkout(SECOND, ready(SECOND, [CONTRACT]), { [CONTRACTS]: settings(undefined, 'Options for a queued request.') });
-      expect.soft(held(await listing(r, FIRST, SECOND), SECOND)).toBe('both change ' + CONTRACT);
-    }
-    startable(await listing(r, FIRST, SIBLING), SIBLING);
-  }
+it('PIP-031/S6 Unreadable recorded spec scope falls back to whole units', async () => {
+  const removeSpecBlob = (repo: string, dir: string, path: string) => {
+    const tip = head(dir);
+    const blob = g(dir, 'rev-parse', 'HEAD:' + path);
+    unlinkSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+    expect(git(dir, ['cat-file', '-p', blob]).code).not.toBe(0);
+    const base = g(dir, 'merge-base', 'main', tip);
+    expect(g(dir, 'diff-tree', '-r', '--name-only', '--no-commit-id', base, tip).split('\n')).toContain(path);
+  };
+  const unreadable = runningMember({ [SIBLING]: task('OPT-002'), [SECOND]: task(CONTRACT) }, { touches: [LIMIT] });
+  unreadable.checkout(SIBLING);
+  removeSpecBlob(unreadable.fx.repo, unreadable.older, CONTRACTS);
+  startable(await listing(unreadable, FIRST, SIBLING), SIBLING);
 
-  const r = runningMember({ [SECOND]: task('OPT-003') }, { setup: (base) => { write(base, OPT3, readingBoth()); } });
-  const younger = r.checkout(SECOND, ready(SECOND, ['OPT-003/S2']), {
-    [OPT3]: numbered([firstReads, scenario(2, readTimeout + ' before retrying (R2)')]),
+  unreadable.checkout(SECOND, ready(SECOND, [CONTRACT]), {
+    [CONTRACTS]: settings(undefined, 'Options for a queued request.'),
   });
-  g(r.fx.repo, 'replace', '--graft', head(younger));
-  startable(await listing(r, FIRST, SECOND), SECOND);
+  expect.soft(held(await listing(unreadable, FIRST, SECOND), SECOND)).toBe('both change ' + CONTRACT);
+
+  const proposal = 'PROP-902';
+  const r = runningMember({ [proposal]: task('OPT-003') }, { setup: (base) => { write(base, OPT3, readingBoth()); } });
+  const younger = r.checkout(proposal, ready(proposal, ['OPT-003/S1']), {
+    [OPT3]: numbered([firstReads, scenario(2, readTimeout + ' before retrying (R2)')], undefined, 'Time retries.'),
+  });
+  removeSpecBlob(r.fx.repo, younger, OPT3);
+  startable(await listing(r, FIRST, proposal), proposal);
   write(r.older, OPT3, numbered([scenario(1, readLimit + ' before timing (R1)'), secondReads]));
   commit(r.older, 'Edit a numbered unit in the feature with unreadable scope', OPT3);
-  expect.soft(held(await listing(r, FIRST, SECOND), SECOND)).toContain('OPT-003');
-}, TEST_TIMEOUT);
-
-it('PIP-031/S6 A missing base cannot prove member scope — the member is recorded only in changed', async () => {
-  const r = runningMember({ [SIBLING]: task('OPT-002'), [SECOND]: task('ORD-001') }, { touches: ['OPT-001'] });
-  startable(await listing(r, FIRST, SIBLING), SIBLING);
-
-  r.checkout(SECOND, ready(SECOND, [TIMEOUT]), {
-    [CONTRACTS]: settings().replace('The value of timeout.', 'The maximum wait.'),
-  });
-  startable(await listing(r, FIRST, SECOND), SECOND);
-
-  g(r.fx.repo, 'branch', '-m', 'not-main');
-
-  const unreadable = await listing(r, FIRST, SIBLING, SECOND);
-  startable(unreadable, SIBLING);
-  expect(held(unreadable, SECOND)).toBe('both change ' + CONTRACT);
+  expect.soft(held(await listing(r, FIRST, proposal), proposal)).toBe('both change OPT-003');
 }, TEST_TIMEOUT);
 
 it('PIP-031/S7 Disjoint numbers do not separate feature-wide edits', async () => {
@@ -356,6 +350,70 @@ it('PIP-031/S7 Disjoint numbers do not separate feature-wide edits', async () =>
   expect.soft(why).not.toContain('numbers would collide');
   setState(older, FIRST, { ...running, touches: ['SET-001'], changed: ['SET-001/S2'] });
   await overlapWait(r, SECOND, younger);
+}, TEST_TIMEOUT);
+
+it('PIP-031/S15 A direct spec unit match takes precedence over a shared path', async () => {
+  const path = 'src/app.ts';
+  const r = memberRepo({ [FIRST]: task(PROVIDER_ID), [SAME]: task(PROVIDER_ID) }, (dir) => {
+    config(dir, { codeGlobs: ['src/**'] });
+    write(dir, path, 'export const original = 0;\n');
+  });
+  r.checkout(FIRST, {
+    ...running, stage: 'implementer', history: history('PROP-201', 'spec-writer', 'spec-review', 'tester'),
+  }, {
+    [PROVIDER_CONTRACTS]: read(r.fx.repo, PROVIDER_CONTRACTS).replace('Names one fake provider.', 'Identifies one fake provider.'),
+    [path]: 'export const first = 1;\n',
+  });
+  const younger = r.checkout(SAME, {
+    history: history(SAME, 'implementer', 'reviewer').map((record) => ({
+      ...record, verdict: record.role === 'reviewer' ? 'changes' : null,
+    })),
+  }, { [path]: 'export const second = 2;\n' });
+
+  const reason = 'both change ' + PROVIDER_ID;
+  expect((await listing(r, FIRST, SAME)).later.find(({ id }) => id === SAME)).toMatchObject({
+    wave: 2, after: [{ id: FIRST, reason }],
+  });
+  const direct = await start(younger, SAME, 'implementer');
+  expect(direct.code, direct.stderr).toBe(1);
+  expect(direct.stderr).toContain(reason);
+  await overlapWait(r, SAME, younger, reason);
+}, TEST_TIMEOUT);
+
+it('PIP-031/S16 A shared path holds a stage until the done ticket merges', async () => {
+  const path = 'src/app.ts';
+  const r = memberRepo({ [SIBLING]: task('OPT-002'), [SAME]: task('OPT-003') }, (dir) => {
+    config(dir, { codeGlobs: ['src/**'] });
+    write(dir, path, 'export const original = 0;\n');
+  });
+  const earlier = r.checkout(SIBLING, {
+    history: history('PROP-201', 'implementer', 'reviewer').map((record) => ({
+      ...record, verdict: record.role === 'reviewer' ? 'changes' : null,
+    })),
+  }, { [path]: 'export const first = 1;\n' });
+  r.checkout(SAME, { status: 'done', history: history(SAME, 'implementer', 'reviewer') }, {
+    [path]: 'export const second = 2;\n',
+  });
+
+  const reason = 'TASK-902 is done; merge ticket/TASK-902 first';
+  const note = 'TASK-901 waits on TASK-902; TASK-902 may merge first';
+  const result = await listing(r, SIBLING, SAME);
+  expect(result.later.find(({ id }) => id === SIBLING)).toMatchObject({ wave: 2, after: [{ id: SAME, reason }] });
+  expect([...result.running, ...result.now, ...result.later, ...result.blocked].map(({ id }) => id)).not.toContain(SAME);
+  expect(result.mergeNotes).toContainEqual({ id: SAME, reason: note });
+  const text = await invoke(r.fx.repo, ['plan', SIBLING, SAME]);
+  expect(text.code, text.stderr).toBe(0);
+  const sections = text.stdout.split(/^## /m);
+  expect(sections.find((section) => section.startsWith('Later'))).toMatch(/^- TASK-901 .*wave 2/m);
+  expect(sections.find((section) => section.startsWith('Later'))).toContain('after TASK-902: ' + reason);
+  expect(sections.find((section) => section.startsWith('Merge order'))?.split('\n')).toContain('- ' + note);
+
+  const direct = await start(earlier, SIBLING, 'implementer');
+  expect(direct.code, direct.stderr).toBe(1);
+  expect(direct.stderr).toContain(reason);
+  const waiting = wait(await next(r.fx.repo, SIBLING), SIBLING, 'overlap');
+  expect(waiting.reason?.tickets).toEqual([SAME]);
+  expect(waiting.blockers?.map(({ text }) => text).join('\n')).toContain(reason);
 }, TEST_TIMEOUT);
 
 it('PIP-031/S7 Disjoint numbers do not separate feature-wide edits — out-of-scope text', async () => {

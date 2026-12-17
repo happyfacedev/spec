@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { deltaScenarios } from '../core/delta';
 import { mergeHoldText } from '../core/merge-order';
-import { isBuildStage, nextStage } from '../core/pipeline';
+import { changesFiles, isBuildStage, nextStage } from '../core/pipeline';
 import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
 import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type Effort, type Role, type StageRole } from '../core/schemas';
@@ -25,7 +25,7 @@ import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
 import { stageBaseBranch } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
-import { mergeGitState } from './overlap';
+import { mergeGitState, missingOverlapBase } from './overlap';
 import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
@@ -315,6 +315,10 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     const checkout = stageCheckout(ws, ticket);
     if ('error' in checkout) return fail(checkout.error);
     let { project } = checkout;
+    if (project === null && changesFiles(role)) {
+      const baseError = missingOverlapBase(ws);
+      if (baseError !== undefined) return fail(baseError);
+    }
     // A checkout whose setup failed or never finished (a kill during the add) is set up again before a stage starts in it (WSP-001/R7).
     const tree = ws.ticketGit.current === ticket ? undefined : ws.ticketGit.worktrees.get(ticket);
     if (project === null || (tree !== undefined && setupUnfinished(ws.projectRoot, ticket, tree))) {
