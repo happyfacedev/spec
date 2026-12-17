@@ -1664,10 +1664,6 @@
       "class": "internal-helper",
       "reason": "reached from ReportCheck (pipeline.ReportCheck)"
     },
-    "src/core/report.ts#Problem": {
-      "class": "internal-helper",
-      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
-    },
     "src/core/report.ts#ProblemClass": {
       "class": "internal-helper",
       "reason": "reached from ReportCheck (pipeline.ReportCheck)"
