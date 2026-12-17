@@ -76,7 +76,7 @@ function projectRelative(token: string, roots: readonly string[]): string | unde
  */
 export function runCheckCommands(
   projectRoot: string, commands: NonNullable<Config['checkCommands']>, role: Role, testGlobs: readonly string[], base: string | null = null,
-  cache?: StageCheckCache, protocol?: ProtocolChecks,
+  cache?: StageCheckCache, protocol?: ProtocolChecks, testRoot = projectRoot,
 ): { problems: string[]; passed: boolean } {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   const problems: string[] = [];
@@ -123,12 +123,15 @@ export function runCheckCommands(
       continue;
     }
     const roots = projectRoots(projectRoot);
+    const testRoots = testRoot === projectRoot ? roots : projectRoots(testRoot);
     const files: string[] = [];
     for (const line of lines) {
       // The token pattern stops at ":", so a trailing ":<line>[:<col>]" is already dropped.
       for (const token of line.match(/[\w@./-]+/g) ?? []) {
-        const file = projectRelative(token, roots);
-        if (file !== undefined && matchesAny(file, testGlobs) && !files.includes(file)) files.push(file);
+        const testPath = projectRelative(resolve(projectRoot, token), testRoots);
+        if (testPath === undefined || !matchesAny(testPath, testGlobs)) continue;
+        const file = projectRelative(token, roots) ?? testPath;
+        if (!files.includes(file)) files.push(file);
       }
     }
     if (files.length === 0) continue;

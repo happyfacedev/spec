@@ -195,9 +195,18 @@ npm run models -- --guard "$(git merge-base HEAD main)"
 npm run models -- --diff <base-ref> [<head-ref>]
 ```
 
-The spec-writer owns `models/**/*.invariants.ts`, the known gaps and the approval files.
-Spec review receives those patches with the prose spec. The tester owns the rest of `models/`
-as test code. Keep the ordinary run under 60 seconds. Stage order explores breadth-first to
+The spec-writer owns the Quint definitions, `models/**/*.invariants.ts`, the known gaps,
+the approval data and `models/completeness/known-unspecified.json`. Spec review receives
+those patches with the prose spec. The tester owns inputs such as gate manifests, fault
+inputs and witness fixtures. The implementer owns model tooling, including runners,
+guards and completeness tools. Edits to that tooling require final review.
+
+The committed base branch's globs decide which paths each stage can edit. When a tester
+or implementer needs a spec-owned model change, they report a blocker naming the file and
+citing the rule it must satisfy. A person reopens the spec-writer with
+`spec ticket answer <TICKET> <Q> <text> --back spec-writer`.
+
+Keep the ordinary run under 60 seconds. Stage order explores breadth-first to
 depth 5, runs pinned traces, and uses 96 fixed seeds to depth 32. The gate requires every
 witness and fails on unexpected invariant violations. The model still recognizes the
 listed F3 merge recovery. [Mutation coverage](../models/MUTATION.md) records the last

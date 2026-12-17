@@ -907,11 +907,12 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
 }
 
 /** PIP-036/R1: what each role does about the models its ticket touches. */
+const SPEC_MODEL_BLOCKER = 'If the mismatch requires a change to a spec-owned *.qnt or *.invariants.ts file, report a blocker naming the model file and citing the rule it must satisfy. A person answers it with `spec ticket answer <TICKET> <Q> <text> --back spec-writer`.';
 const MODELS_LINE: Readonly<Record<Role, string>> = {
-  'spec-writer': 'These models cite features this ticket touches. Update the invariants and witnesses in their *.invariants.ts files with the spec change, and state in your report the behaviour the models must follow; the tester then makes the model variant, the gate\'s known findings and runs, and the witnesses match it.',
+  'spec-writer': 'These models cite features this ticket touches. Update the spec-owned model intent with the spec change, including Quint definitions and the invariants and witness predicates in *.invariants.ts files. State in your report the behaviour the models must follow.',
   'spec-review': 'These models cite features this ticket touches. Check that the model change matches the spec change (the invariants and witnesses follow the rules as written), and read the guard\'s Review list: `npm run models -- --guard <base>`.',
-  tester: 'These models cite features this ticket touches. Update the model so it matches the intended behaviour: the variant (its constants), the gate\'s known findings and runs (move a known finding the change fixes into a gated run) and the witnesses, in the Quint model and its *.gate.json. Run the applicable protocol check and list verified failures in expectedModelFailures if eligible.',
-  implementer: 'These models cite features this ticket touches. Pass the applicable protocol check. A model that no longer matches the code or the spec is a blocker: name it in your report.',
+  tester: `These models cite features this ticket touches. Update test-owned inputs, including gate manifests and witness fixtures. Move a known finding the change fixes into a gated run. Run the applicable protocol check and list verified failures in expectedModelFailures if eligible. ${SPEC_MODEL_BLOCKER}`,
+  implementer: `These models cite features this ticket touches. Update code-owned model tools as needed and pass the applicable protocol check. Report a model mismatch requiring another role's edit as a blocker. ${SPEC_MODEL_BLOCKER}`,
   reviewer: 'These models cite features this ticket touches. Check that the model change matches the spec change (variant, gate known findings and runs, witnesses), and read the guard\'s Review list: `npm run models -- --guard <base>`.',
 };
 
