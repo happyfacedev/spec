@@ -28,9 +28,12 @@ import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, tes
 import { signalGroup, stopTimedOutTree } from './test-process-tree';
 import { prepareStageCommand, type StageCommandArguments } from './stage-command';
 import { lowerMilliseconds, sampleTestLoad, waitForTestLoad } from './test-load';
-import { TEST_RUN_COMMANDS, TestTurnRequest, type TestRunCommand, type TestRunLocation } from './test-turn-request';
+import { TestTurnRequest, type TestRunLocation } from './test-turn-request';
 
 const builtinSpawnSync = process.getBuiltinModule('node:child_process').spawnSync;
+
+export const TEST_RUN_COMMANDS = ['spec test', 'spec check-report', 'spec ticket advance', 'spec merge', 'spec gaps'] as const;
+export type TestRunCommand = (typeof TEST_RUN_COMMANDS)[number];
 
 const MAX_BUFFER = 64 * 1024 * 1024;
 const STOP_GRACE_MS = 150;
@@ -206,7 +209,7 @@ function matchesTurnRecord(turn: HeldTurn): boolean {
   const stats = lstatSync(turn.path, { bigint: true, throwIfNoEntry: false });
   if (stats?.dev !== turn.identity.dev || stats.ino !== turn.identity.ino) return false;
   const original = turn.record;
-  const record = liveRecord(turn.path, original.pid, Date.now() - uptime() * 1000);
+  const record = liveRecord(turn.path, original.pid, new Date().getTime() - uptime() * 1000);
   return record !== null && record.command === original.command && record.ticket === original.ticket
     && record.startedAt === original.startedAt && record.location === original.location;
 }
@@ -715,7 +718,7 @@ export async function runTestCommandWithTurn(
   const limit = Math.max(1, Math.floor(options.maxTestRuns));
   const request = repository === null ? null : new TestTurnRequest(repository, {
     pid: ownerPid, command: options.command, ticket: options.ticket, location: options.location, maxTestRuns: limit,
-  });
+  }, TEST_RUN_COMMANDS);
   const ownerMonitor = ownerPid === process.pid ? null : setInterval(() => {
     if (!processAlive(ownerPid)) onInterrupt('SIGTERM');
   }, 50);

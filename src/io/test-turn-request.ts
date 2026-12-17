@@ -5,9 +5,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PATTERNS } from '../core/ids';
+import type { TestRunCommand } from './test-run-turn';
 
-export const TEST_RUN_COMMANDS = ['spec test', 'spec check-report', 'spec ticket advance', 'spec merge', 'spec gaps'] as const;
-export type TestRunCommand = (typeof TEST_RUN_COMMANDS)[number];
 export type TestRunLocation = 'main' | 'worktree' | 'ticket';
 
 interface RequestFields {
@@ -31,13 +30,13 @@ function digest(repository: string, request: TurnRequest): string {
   return createHash('sha256').update(JSON.stringify([repository, pid, command, ticket, location, maxTestRuns, requestedAt, requestId])).digest('hex');
 }
 
-function readRequest(path: string, pid: number): TurnRequest | null {
+function readRequest(path: string, pid: number, commands: readonly TestRunCommand[]): TurnRequest | null {
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
     if (!fstatSync(fd).isFile()) return null;
     const record = JSON.parse(readFileSync(fd, 'utf8')) as TurnRequest | null;
-    if (!record || Object.keys(record).length !== 7 || record.pid !== pid || !TEST_RUN_COMMANDS.includes(record.command)) return null;
+    if (!record || Object.keys(record).length !== 7 || record.pid !== pid || !commands.includes(record.command)) return null;
     if (!['main', 'worktree', 'ticket'].includes(record.location)) return null;
     if (record.location === 'ticket' ? typeof record.ticket !== 'string' || !PATTERNS.ticket.test(record.ticket) : record.ticket !== null) return null;
     if (!Number.isSafeInteger(record.maxTestRuns) || record.maxTestRuns < 1) return null;
@@ -92,13 +91,17 @@ export class TestTurnRequest {
   private readonly path: string;
   private published: { request: TurnRequest; hash: string; helper: ChildProcess } | null = null;
 
-  constructor(private readonly repository: string, private readonly fields: RequestFields) {
+  constructor(
+    private readonly repository: string,
+    private readonly fields: RequestFields,
+    private readonly commands: readonly TestRunCommand[],
+  ) {
     this.directory = join(repository, 'spec-test-requests');
     this.path = join(this.directory, String(fields.pid));
   }
 
   private matches(hash: string): boolean {
-    const onDisk = readRequest(this.path, this.fields.pid);
+    const onDisk = readRequest(this.path, this.fields.pid, this.commands);
     return onDisk !== null && digest(this.repository, onDisk) === hash;
   }
 
@@ -143,7 +146,7 @@ export class TestTurnRequest {
     for (const entry of readdirSync(this.directory)) {
       const pid = Number(entry);
       if (!Number.isSafeInteger(pid) || pid <= 0 || entry !== String(pid) || pid === own.pid) continue;
-      const request = readRequest(join(this.directory, entry), pid);
+      const request = readRequest(join(this.directory, entry), pid, this.commands);
       if (request && held < request.maxTestRuns && precedes(request, own)) earlier.push(request);
     }
     if (earlier.length === 0) return true;
