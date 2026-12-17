@@ -2,7 +2,7 @@
 id: PROP-209
 type: proposal
 title: verify-history names the merge that carried each offending commit; init says CI checks belong in checkCommands
-status: open
+status: done
 stage: null
 touches: [INS-015]
 violates: []
