@@ -2,13 +2,20 @@
 id: PROP-223
 type: proposal
 title: Specify the environment variables the plugin launcher and the pinned CLI use to hand over a command
-status: open
+status: done
 stage: null
 touches: [CLI-001, INS-014]
 violates: []
 depends_on: []
-changed: []
-questions: []
+changed: [CLI-001, CLI-001/R6, CLI-001/R7, CLI-001/S18, CLI-001/S19, CLI-001/S20, CLI-001/S21, CLI-001/S22, CLI-001/S23, CLI-001/S24, INS-014, INS-014/R2, INS-014/S8, INS-014/S9, INS-014/S11, INV-029, cli.Run, cli.Run.SPEC_CLI_DELEGATED, cli.Run.SPEC_PLUGIN_VERSION]
+questions:
+  - id: Q1
+    kind: blocker
+    text: 'The all-stage model check rejects the completed report because models/_generated/surface.json is stale after documenting the two variables. The check requires a regenerated index, but format.Config.specGlobs does not include that path and PIP-005/S2 restricts this stage to spec files. Resolve the generation and stage-scope conflict before retrying. Its changes are kept in git stash "PROP-223 spec-writer: blocked"; the next spec-writer stage gets them back.'
+    default: null
+    cites: [cli.Run.SPEC_CLI_DELEGATED, cli.Run.SPEC_PLUGIN_VERSION, CLI-001/R6, CLI-001/R7, INS-014/R2, INS-014/S8, INS-014/S9, format.Config.specGlobs, PIP-005/S2]
+    answer: "Resolved on main by 93a8dfdc: generated indexes (surface, unowned exports, model impact) are no longer committed or checked for staleness; the surface baseline models/completeness/known-unspecified.json is now in specGlobs, so remove the entries your spec now names; the impact index is computed when needed. Rerun the stage checks; nothing generated needs refreshing."
+    raised_by: spec-writer
 ---
 Specify behaviour the code already has and no rule states, so the spec is complete. Change no code. Each item below is current behaviour; write it as rules and scenarios in the owning feature (or a new feature where none fits), and keep each scenario true of today's code.
 
