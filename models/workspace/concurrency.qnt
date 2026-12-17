@@ -406,6 +406,8 @@ module concurrency {
   //     during the wait, c1 means they are still exceeded and c2 means the separate load deadline arrived.
   // pc: 1 merge lock  2 preflight  3 candidate  4 gate  5 publish  6 drop candidate  7 wt lock  8 remove tree
   //     9 release wt  10 release merge lock  11 failed gate: drop candidate  12 reopen
+  // WSP-011/R2 and WSP-011/S23: pc 4 abstracts the gate outcome. turns.qnt checks replacement turn
+  // admission before a gate rerun, including the absence of a load wait while the merge lock is held.
   pure def refuseMerge(s: S, p: int): S = finish(relMerge(s, p), p)
   pure def mrgP(s: S, p: int, c1: bool, c2: bool): R = {
     val x = s.pr.get(p)
@@ -887,6 +889,9 @@ module concurrency {
   val w_concurrentMergeLoadWait = not(lockOpen(st, st.lkMerge) and count(st, x => x.alive and x.kind == "mrg" and x.pc == -1) == 2)
   val w_mergeWaitsForLockAfterLoad = not(st.seen.contains(("merge:load-finished", 2))
     and st.pr.get(2).kind == "mrg" and st.pr.get(2).pc == 1 and mine(st, st.lkMerge, 1))
+  val w_secondMergeGatesOnNewBase = not(st.seen.contains(("merge:load-finished", 2)) and
+    st.seen.contains(("merge:landed", 1)) and st.pr.get(2).kind == "mrg" and st.pr.get(2).pc == 4 and
+    st.pr.get(2).snap == st.baseTip and mine(st, st.lkMerge, 2))
   val w_closeBusy = not(saw(st, "close:merge-busy") or saw(st, "close:busy"))
   val w_restart = not(saw(st, "rep:restart"))
   val w_pendingRerun = not(saw(st, "setup:rerun-pending"))                                       // reached only with SETUP_PENDING

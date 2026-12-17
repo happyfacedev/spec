@@ -157,6 +157,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-036 Tell a role which executable models its ticket touches
 - PIP-037 Order stage checks and reuse successful commands
 - PIP-038 Refuse a spec-writer report whose changed list or neighbour answer the stage contradicts
+- PIP-039 Serve test-turn requests in priority order
 - PIP-041 Select a stage's test files by scenario
 - PIP-042 Refuse when the stash lock is unavailable
 - PIP-043 Run the final reviewer for risky code changes

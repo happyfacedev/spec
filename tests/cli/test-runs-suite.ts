@@ -7,6 +7,7 @@ import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
+import { limit as orderedTurnLimit, observed as orderedTurnObserved, notice as orderedTurnNotice, passed as orderedTurnPassed, turnFixture } from './ordered-turn-fixture';
 import { childLoad, loadLines, loadNotice, loadPoll } from './test-load-fixture';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
 
@@ -630,28 +631,6 @@ describe('PIP-009: test-command turns', () => {
     }
   }, TEST_TIMEOUT_MS);
 
-  it('PIP-009/S19 Stopping a run that waits', async () => {
-    const fx = fixture((dir) => gatedCommand(dir));
-    const holder = startSpec(fx, fx.repo, 'test');
-    await waitForStarted(fx, 1, holder, 'holder did not start');
-    const holderPid = startedPids(fx)[0] ?? '';
-    const canceled = startSpec(fx, fx.repo, 'test');
-    await waitForOutput(canceled, 'waiting for a test run to finish', 'first waiter did not wait');
-    canceled.child.kill('SIGTERM');
-    const stopped = await canceled.done;
-    expect(stopped.stdout).toBe('');
-    const next = startSpec(fx, fx.repo, 'gaps');
-    await waitForOutput(next, 'waiting for a test run to finish', 'later waiter did not wait behind the holder');
-    expect(next.stderr).toContain(`''spec test'' in the main checkout (pid ${holder.child.pid})`);
-    expect(startedPids(fx)).toHaveLength(1);
-    releaseRun(fx, holderPid);
-    await waitForStarted(fx, 2, next, 'later run did not start after holder ended');
-    releaseRun(fx, startedPids(fx)[1] ?? '');
-    expect((await holder.done).code).toBe(0);
-    expect((await next.done).code).toBe(0);
-    expect(startedPids(fx)).toHaveLength(2);
-  }, TEST_TIMEOUT_MS);
-
   it('PIP-009/S20 More than one run at a time', async () => {
     const fx = fixture((dir) => gatedCommand(dir), { maxTestRuns: 2 }, (dir) => { setTicketDone(dir, 'TASK-103'); });
     const file = join(fx.repo, 'spec/config.json');
@@ -1037,9 +1016,37 @@ describe('PIP-009: test-command turns', () => {
       await Promise.allSettled([afterRestartRun.done]);
       resetRuns(fx);
     }
-  }, TEST_TIMEOUT_MS);
+    await restoresRemovedTurnFolder();
+    const reacquire = turnFixture({ testLoad: { max1m: 3.5, maxWaitSeconds: 120 } });
+    try {
+      const clock = reacquire.clock('before-launch');
+      const load = reacquire.start('load', ['test', '--format', 'json'], { env: clock.env });
+      await clock.sampled(load, 0);
+      const old = reacquire.acquisition(load);
+      clock.set(45_000, true);
+      await orderedTurnNotice(load, '(45s waited)');
+      rmSync(reacquire.heldPath(load.pid));
+      const replacementHolder = reacquire.start('intervening', ['test']);
+      await reacquire.started('intervening', replacementHolder);
+      clock.set(46_000, false);
+      const notice = `(pid ${replacementHolder.pid})`;
+      await orderedTurnObserved(() => load.stderr.includes(notice) || reacquire.names().includes('start-load-1') ? true : undefined,
+        'the former turn holder neither requested a replacement nor started', load);
+      expect(reacquire.names()).toEqual(['start-intervening-1']);
+      expect(load.stderr).toContain(notice);
+      clock.set(226_000, true);
+      reacquire.finish('intervening');
+      await orderedTurnPassed(replacementHolder);
+      await clock.sampled(load, 226_000);
+      expect(reacquire.acquisition(load)).not.toBe(old);
+      clock.set(306_000, true);
+      expect((await reacquire.started('load', load)).limit).toBe('60000');
+      reacquire.finish('load');
+      await orderedTurnPassed(load);
+    } finally { await reacquire.clean(); }
+  }, orderedTurnLimit);
 
-  it('PIP-009/S25 A waiter restores a turn folder removed while it waits', async () => {
+  async function restoresRemovedTurnFolder() {
     const timeLeft = testTimeLeft(TEST_TIMEOUT_MS);
     const fx = fixture((dir) => gatedCommand(dir));
     const holder = startSpec(fx, fx.repo, 'test');
@@ -1070,7 +1077,7 @@ describe('PIP-009: test-command turns', () => {
       await Promise.allSettled([holder.done, ...(waiter ? [waiter.done] : [])]);
       resetRuns(fx);
     }
-  }, TEST_TIMEOUT_MS);
+  }
 
   it('PIP-009/S26 Every worktree of the repository shares the turn, however it is reached', async () => {
     const fx = fixture((dir) => gatedCommand(dir), {}, (dir) => { setTicketDone(dir, 'TASK-103'); });
