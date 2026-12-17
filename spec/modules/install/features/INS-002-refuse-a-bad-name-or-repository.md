@@ -61,8 +61,16 @@ Then it exits 0
 And spec/config.json has name "chat_app"
 And the CLI is installed at .spec/bin/spec (R1)
 
+### S10: Repository metadata distinguishes bare and broken checkouts
+Given Git cannot report a repository type for the folder of a governed edit
+When the before-edit hook checks the edit from that folder or a descendant
+Then a `.git` entry in the closest folder with repository metadata makes the worktree broken and the hook denies the edit with the Git check error (R2, INS-016/R3)
+And when that metadata consists instead of the four bare repository entries in R2, the hook allows the edit because there is no editable base (R2, INS-016/R3)
+And when no folder up to the filesystem root has either form, the hook allows the edit because there is no repository (R2, INS-016/R3)
+
 ## Rules
 - R1: A project name matches `^[a-z][a-z0-9_-]*$`
+- R2: Use the repository type reported by Git when available. If Git cannot report it, look from the target folder up through its parents. At each folder a `.git` entry indicates working-tree metadata, even if Git cannot read it as a repository. Otherwise, a bare repository has files `HEAD` and `config` and directories `objects` and `refs` at that folder's root. In an ordinary checkout the shared metadata includes `.git/config`, `.git/objects` and `.git/refs`. All four bare entries must have the stated kinds in the same folder and none may be a symlink. With neither form at any level, there is no Git repository.
 
 ## Out of scope
 - A name that ends with or repeats hyphens: accepted as it is
