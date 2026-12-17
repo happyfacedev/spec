@@ -42,12 +42,12 @@ it('LNT-004/S33 An empty list of final-review risk paths warns', async () => {
   expect(built.code, built.stdout + built.stderr).toBe(0);
   for (const value of [undefined, []]) {
     config(fx.repo, (cfg) => { cfg.reviewRiskGlobs = value; });
-    for (const flags of [[], ['--ci'], ['--files', 'config.json']]) {
+    for (const flags of [[], ['--ci'], ['--files', 'spec/config.json']]) {
       const out = await lint(fx, ...flags);
       expect.soft(out.code, flags.join(' ') || 'unfiltered').toBe(0);
       expect.soft(out.findings?.filter(({ rule }) => rule === 'L041')).toEqual([WARNING]);
     }
-    expect.soft((await lint(fx, '--files', 'core/overview.md')).findings?.filter(({ rule }) => rule === 'L041')).toEqual([]);
+    expect.soft((await lint(fx, '--files', 'spec/core/overview.md')).findings?.filter(({ rule }) => rule === 'L041')).toEqual([]);
   }
   for (const value of [RISK, 'invalid']) {
     config(fx.repo, (cfg) => { cfg.reviewRiskGlobs = value; });

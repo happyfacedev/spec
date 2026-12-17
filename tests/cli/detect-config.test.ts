@@ -294,6 +294,7 @@ describe('CLI-008 detect and config set', () => {
       checkCache: 'strict',
       checkCommands: ['true'],
       codeGlobs: ['src/**'],
+      reviewRiskGlobs: ['src/gate/**'],
       specGlobs: ['intent/**'],
       testGlobs: ['tests/**'],
       protectedGlobs: ['docs/**'],

@@ -184,7 +184,8 @@ it.each(['failure', 'skipped', 'unusable', 'unrelated', 'flaky'])('PIP-044/S4 Fa
   selectResults(f, [passed(COVERED)]);
   await review(f);
   const invocations = f.calls();
-  const history = f.fx.ticket(DOCS)?.history;
+  const history = f.fx.ticket(DOCS)?.history ?? [];
+  const head = gitOk(f.fx, 'rev-parse', 'HEAD');
   const attempts = loadReportRefusals(f.fx.repo, DOCS, 'spec-review');
   const checked = await inspect(f, DOCS, 'spec-review', APPROVE);
   const out = await record(f, DOCS, 'spec-review', APPROVE);
@@ -200,10 +201,17 @@ it.each(['failure', 'skipped', 'unusable', 'unrelated', 'flaky'])('PIP-044/S4 Fa
     expect.soft(output(checked)).toMatchObject({ ok: false, problems: [problem] });
     expect.soft(out.code).toBe(variant === 'unusable' ? 3 : 1);
     expect.soft(out.stdout + out.stderr).toContain(problem);
-    expect.soft(f.fx.ticket(DOCS)?.history).toEqual(history);
+    expect.soft(gitOk(f.fx, 'rev-parse', 'HEAD')).toBe(head);
     if (variant === 'unusable') {
       expect.soft(loadReportRefusals(f.fx.repo, DOCS, 'spec-review')).toBe(attempts);
-      expect.soft(f.fx.ticket(DOCS)).toMatchObject({ status: 'in_progress', stage: 'spec-review' });
+      expect.soft(f.fx.ticket(DOCS)).toMatchObject({ status: 'in_progress', stage: 'spec-review', history });
+    } else {
+      expect.soft(output(out)).toMatchObject({ status: 'blocked', next: null, problems: [problem] });
+      expect.soft(f.fx.ticket(DOCS)).toMatchObject({ status: 'blocked', stage: null });
+      expect.soft(f.fx.ticket(DOCS)?.history).toEqual([
+        ...history,
+        expect.objectContaining({ role: 'spec-review', result: 'blocked', verdict: null }),
+      ]);
     }
   }
 }, TIMEOUT);

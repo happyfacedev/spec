@@ -277,8 +277,11 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
   }, 120_000);
 
   it('PIP-022/S2 A report the finish check stored stays stored until the tests give results', async () => {
-    const e = make('pip022-s2-stored');
+    const e = make('pip022-s2-stored', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
+    appendFileSync(join(e.fx.repo, 'src/app.ts'), '\n// changed\n');
     saveReport(e.fx.repo, 'TASK-101', implementerDone);
     const stored = loadReport(e.fx.repo, 'TASK-101');
     expect(stored).not.toBeNull();

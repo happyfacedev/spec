@@ -199,7 +199,13 @@ describe('FMT-002: the config', () => {
   }, 120_000);
 
   it('FMT-002/S11 Format 3 is current and format 2 remains readable', async () => {
-    const fx = gitFixture('spec-fmt2-s11', { fixture: LINT_BASE });
+    const fx = gitFixture('spec-fmt2-s11', {
+      fixture: LINT_BASE,
+      setup: (dir) => {
+        const path = join(dir, 'tickets/TASK-001.md');
+        writeFileSync(path, readFileSync(path, 'utf8').replace('history: []\n', ''));
+      },
+    });
     fixtures.push(fx);
     for (const version of [3, 2]) {
       config(fx.repo, (cfg) => {
