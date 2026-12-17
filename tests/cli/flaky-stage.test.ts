@@ -122,21 +122,26 @@ it('PIP-032/S3 A second failure still refuses', async () => {
   expect(f.fx.ticket(TASK)?.history).toEqual(before);
 
   for (const independent of ['suite', 'check command', 'lint'] as const) {
-    const count = f.calls().length;
+    const retryStage = independent === 'check command' ? await stage({
+      select: false,
+      configure(cfg, _selected, full) {
+        cfg.testCommand = full.replace(" '{filter}'", '');
+        cfg.checkCommands = ['printf "types broke"; exit 1'];
+      },
+    }) : f;
+    const count = retryStage.calls().length;
     const f1 = file(SAVE_FILE, [failed(SAVE)]);
     const f2 = file(SAVE_FILE, [passed(SAVE)]);
-    if (independent === 'check command') config(f.fx.repo, (cfg) => { cfg.checkCommands = ['printf "types broke"; exit 1']; });
     if (independent === 'lint') {
-      config(f.fx.repo, (cfg) => { cfg.checkCommands = []; });
       const path = 'spec/modules/conversation/features/CNV-001-send-a-message.md';
       const source = readFileSync(join(f.fx.repo, path), 'utf8');
       put(f.fx.repo, path, source.replace('\n---\n', '\nrequires: [BET-001]\n---\n'));
     }
     const suite = independent === 'suite' ? [file(OTHER_FILE, [], 'failed', 'cannot initialize fixture')] : [];
-    f.sequence('full', raw(1, jest(f1, ...suite)), raw(0, jest(f2, ...suite)));
+    retryStage.sequence('full', raw(1, jest(f1, ...suite)), raw(0, jest(f2, ...suite)));
     const problem = { suite: 'cannot initialize fixture', 'check command': 'types broke', lint: 'unknown field requires in feature' }[independent];
-    rejects(await check(f), problem, [SAVE]);
-    invocationCount(f, count, 2);
+    rejects(await check(retryStage), problem, [SAVE]);
+    invocationCount(retryStage, count, 2);
   }
 }, TIMEOUT);
 

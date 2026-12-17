@@ -22,7 +22,7 @@ it.each([
   ['sync', 'sync/state', true],
   ['nested dotfile', 'locks/nested/.state', true],
   ['different case', 'Locks/nested/.state', false],
-] as const)('PIP-036/S5 Selects stage checks in order for %s', async (_label, path, selected) => {
+] as const)('PIP-036/S5 Protocol checks follow the changed paths and the stage (%s)', async (_label, path, selected) => {
   const f = protocolStage({
     checks: (marker) => [marker('legacy'), protocol(marker('protocol'), globs), { command: marker('all'), stages: 'all' }],
   });
@@ -36,7 +36,7 @@ it.each([
 }, TIMEOUT);
 
 it.each(['deleted', 'renamed out', 'renamed in', 'staged addition', 'unstaged edit', 'untracked', 'ignored'] as const)(
-  'PIP-036/S5 Considers the %s path on advance',
+  'PIP-036/S5 Protocol checks follow the changed paths and the stage (%s on advance)',
   async (change) => {
     const f = protocolStage({
       role: 'implementer',
@@ -65,7 +65,7 @@ it.each(['deleted', 'renamed out', 'renamed in', 'staged addition', 'unstaged ed
 );
 
 it.each(['spec-writer', 'spec-review', 'reviewer'] as const)(
-  'PIP-036/S5 Skips the protocol command for a done %s',
+  'PIP-036/S5 Protocol checks follow the changed paths and the stage (done %s)',
   async (role) => {
     const f = protocolStage({
       role, checks: (marker) => [protocol(marker('protocol'), globs), { command: marker('all'), stages: 'all' }],
@@ -78,26 +78,32 @@ it.each(['spec-writer', 'spec-review', 'reviewer'] as const)(
   }, TIMEOUT,
 );
 
-it.each(['narrows globs', 'expands globs', 'replaces command'] as const)(
-  'PIP-036/S5 Uses the base configuration when the ticket %s',
-  async (change) => {
-    const f = protocolStage({ checks: (marker) => [protocol(marker('base'), ['locks/**'])] });
-    config(f.fx.repo, (cfg) => {
-      const [check] = cfg.checkCommands as ReturnType<typeof protocol>[];
-      if (!check) throw new Error('fixture protocol check is missing');
-      if (change === 'narrows globs') check.protocolGlobs = ['outside/**'];
-      if (change === 'expands globs') check.protocolGlobs.push('outside/**');
-      if (change === 'replaces command') check.command = 'exit 44';
-    });
-    put(f.fx.repo, change === 'expands globs' ? 'outside/changed' : 'locks/changed', 'changed\n');
-    commit(f.fx, 'Record the ticket config and protocol input before the tester stage');
-    const out = await f.check();
-    expect.soft(out.code, output(out)).toBe(0);
-    expect(f.events()).toEqual(change === 'expands globs' ? [] : [`base:${f.base}`]);
-  }, TIMEOUT,
-);
+it('PIP-036/S5 Protocol checks follow the changed paths and the stage (base configuration)', async () => {
+  for (const role of ['tester', 'implementer'] as const) {
+    for (const ticketProtocolConfigEdit of ['narrows globs', 'expands globs', 'replaces command'] as const) {
+      const f = protocolStage({ role, checks: (marker) => [
+        marker('legacy'), protocol(marker('base'), globs), { command: marker('all'), stages: 'all' },
+      ] });
+      config(f.fx.repo, (cfg) => {
+        const check = (cfg.checkCommands as [string, ReturnType<typeof protocol>])[1];
+        if (ticketProtocolConfigEdit === 'narrows globs') check.protocolGlobs = ['outside/**'];
+        if (ticketProtocolConfigEdit === 'expands globs') check.protocolGlobs.push('outside/**');
+        if (ticketProtocolConfigEdit === 'replaces command') check.command = 'exit 44';
+      });
+      const path = ticketProtocolConfigEdit === 'expands globs' ? 'outside/changed' : 'locks/changed';
+      put(f.fx.repo, path, 'changed\n');
+      commit(f.fx, 'Record the ticket config and protocol input before the stage');
+      const out = await f.check();
+      const label = `${role} when ticket ${ticketProtocolConfigEdit}`;
+      expect.soft(out.code, `${label}: ${output(out)}`).toBe(0);
+      expect.soft(f.events().map((event) => event.replace(/^legacy:.*$/, 'legacy')), label).toEqual([
+        'legacy', ...(ticketProtocolConfigEdit === 'expands globs' ? [] : [`base:${f.base}`]), `all:${f.base}`,
+      ]);
+    }
+  }
+}, TIMEOUT);
 
-it('PIP-036/S5 Selects each protocol entry by its own globs', async () => {
+it('PIP-036/S5 Protocol checks follow the changed paths and the stage (separate protocol entries)', async () => {
   const f = protocolStage({
     checks: (marker) => [protocol(marker('locks'), ['locks/**']), protocol(marker('turns'), ['turns/**'])],
   });
@@ -239,25 +245,87 @@ it('PIP-036/S9 Does not cache an accepted nonzero result as a success', async ()
   expect(f.events()).toEqual([`protocol:${f.base}`, `protocol:${f.base}`]);
 }, TIMEOUT);
 
-it.each(['untracked runner', 'tracked package file', 'renamed control file'] as const)(
-  'PIP-036/S13 Blocks the exception for a %s change',
-  async (change) => {
-    const f = failingProtocolStage();
-    if (change === 'untracked runner') put(f.fx.repo, 'models/run.ts', '// changed control file\n');
-    if (change === 'tracked package file') appendFileSync(join(f.fx.repo, 'package.json'), '\n');
-    if (change === 'renamed control file') {
-      // Lean on Git for both sides of the comparison. The destination itself is not a control file.
-      gitOk(f.fx, 'mv', 'package.json', 'moved-package.json');
-    }
+const completeness = 'models/completeness/exports.ts';
+const nestedCompleteness = 'models/completeness/nested/check.ts';
+const transitiveImport = 'src/io/model-impact.ts';
+
+it.each([
+  ['untracked runner', (f) => { put(f.repo, 'models/run.ts', '// changed control file\n'); }],
+  ['tracked package file', (f) => { appendFileSync(join(f.repo, 'package.json'), '\n'); }],
+  ['renamed control file', (f) => gitOk(f, 'mv', 'package.json', 'moved-package.json')],
+  ['tracked completeness file', (f) => { appendFileSync(join(f.repo, completeness), '\n'); }],
+  ['untracked completeness file', (f) => { put(f.repo, 'models/completeness/untracked.ts', 'export {};\n'); }],
+  ['deleted nested completeness file', (f) => { rmSync(join(f.repo, nestedCompleteness)); }],
+  ['rename into completeness', (f) => gitOk(f, 'mv', 'outside.ts', 'models/completeness/moved.ts')],
+  ['rename out of completeness', (f) => gitOk(f, 'mv', completeness, 'moved-exports.ts')],
+  ['transitive import', (f) => { appendFileSync(join(f.repo, transitiveImport), '\n'); }],
+] satisfies [string, (f: ReturnType<typeof gitFixture>) => void][])(
+  'PIP-036/S13 Editing the check removes eligibility for the tester exception (%s)',
+  async (_change, edit) => {
+    const command = 'sh protocol-fixture.sh';
+    const f = protocolStage({ checks: () => [protocol(command)], setup(dir) {
+      put(dir, 'protocol-fixture.sh', `printf '%s\\n' ${quote(evidence())}\nexit 1\n`);
+      for (const path of [completeness, nestedCompleteness, transitiveImport, 'outside.ts']) {
+        put(dir, path, 'export {};\n');
+      }
+    } });
+    addProperties(f.fx.repo);
+    edit(f.fx);
     const out = await f.check(failureIds);
     expect.soft(out.code, output(out)).toBe(1);
-    expect.soft(checked(out).problems).toContainEqual(expect.stringContaining(`${f.command} fails (exit 1)`));
+    expect.soft(checked(out).problems).toContainEqual(expect.stringContaining(`${command} fails (exit 1)`));
     const advanced = await f.advance(failureIds);
     expect.soft(advanced.code, output(advanced)).toBe(1);
-    expect.soft(checked(advanced).problems).toContainEqual(expect.stringContaining(f.command));
+    expect.soft(checked(advanced).problems).toContainEqual(expect.stringContaining(`${command} fails (exit 1)`));
     expect(f.fx.ticket(f.ticket)?.history).not.toContainEqual(expect.objectContaining({ role: 'tester', result: 'done' }));
   }, TIMEOUT,
 );
+
+it.each([
+  ['tester', 'check'],
+  ['tester', 'advance'],
+  ['implementer', 'check'],
+  ['implementer', 'advance'],
+] as const)('PIP-036/S19 The base fixes the stage check commands and their order (%s %s)', async (role, operation) => {
+  for (const baseHasProtocol of [true, false]) {
+    for (const edit of ['remove protocol', 'reorder protocol', 'replace string', 'remove string',
+      'replace all-stage', 'remove all-stage', 'add protocol'] as const) {
+      if (baseHasProtocol ? edit === 'add protocol' : edit === 'remove protocol' || edit === 'reorder protocol') continue;
+      let ticketOnlyCommand = '';
+      let baseCommands: unknown[] = [];
+      const f = protocolStage({ role, checks(marker) {
+        ticketOnlyCommand = marker('ticket-only');
+        baseCommands = [marker('string'), ...(baseHasProtocol ? [protocol(marker('protocol'), globs)] : []),
+          { command: marker('all'), stages: 'all' }];
+        return [marker('old-base')];
+      } });
+      gitOk(f.fx, 'switch', 'main');
+      config(f.fx.repo, (cfg) => { cfg.checkCommands = baseCommands; });
+      commit(f.fx, 'Update check commands at the base branch tip');
+      gitOk(f.fx, 'switch', 'ticket/' + f.ticket);
+      config(f.fx.repo, (cfg) => {
+        const entries = [...baseCommands];
+        cfg.checkCommands = entries;
+        const allIndex = entries.length - 1;
+        if (edit === 'remove protocol') entries.splice(1, 1);
+        if (edit === 'reorder protocol') entries.push(...entries.splice(1, 1));
+        if (edit === 'replace string') entries[0] = ticketOnlyCommand;
+        if (edit === 'remove string') entries.shift();
+        if (edit === 'replace all-stage') entries[allIndex] = { command: ticketOnlyCommand, stages: 'all' };
+        if (edit === 'remove all-stage') entries.pop();
+        if (edit === 'add protocol') entries.splice(1, 0, protocol(ticketOnlyCommand, globs));
+      });
+      put(f.fx.repo, 'locks/state', 'changed\n');
+      commit(f.fx, 'Record the ticket check configuration');
+      const out = await f[operation]();
+      const label = `${baseHasProtocol ? 'base with protocol' : 'base without protocol'}, ${edit}`;
+      expect.soft(out.code, `${label}: ${output(out)}`).toBe(0);
+      expect.soft(f.events().map((event) => event.split(':')[0]), label).toEqual(
+        baseHasProtocol ? ['string', 'protocol', 'all'] : ['string', 'all'],
+      );
+    }
+  }
+}, TIMEOUT);
 
 it.each([false, true])('PIP-036/S14 Checks both commands in order, duplicate ID = %s', async (duplicate) => {
   const f = protocolStage({
@@ -292,8 +360,8 @@ it.each([
   }
 }, TIMEOUT);
 
-it.each(['src/io/test-run-turn.ts', 'models/workspace/turns.gate.json', 'archive only'] as const)(
-  'PIP-036/S6 Selects the project model command for %s',
+it.each(['src/io/test-run-turn.ts', 'models/workspace/turns.gate.json', completeness, 'models/pipeline/stage_order.faults.ts'] as const)(
+  'PIP-036/S6 The automatic model command checks three protocol manifests (%s)',
   async (change) => {
     const repositoryConfig = JSON.parse(readFileSync(new URL('../../spec/config.json', import.meta.url), 'utf8')) as {
       checkCommands: { command: string }[];
@@ -308,18 +376,12 @@ it.each(['src/io/test-run-turn.ts', 'models/workspace/turns.gate.json', 'archive
         put(dir, 'protocol-args.cjs', "require('node:fs').appendFileSync('.git/model-args', JSON.stringify(process.argv.slice(2)) + '\\n');\n");
       },
     });
-    if (change === 'archive only') {
-      put(f.fx.repo, 'models/pipeline/stage_order.faults.ts', 'export {};\n');
-      put(f.fx.repo, 'models/completeness/exports.ts', 'export {};\n');
-    } else {
-      put(f.fx.repo, change, change.endsWith('.ts')
-        ? 'export function turn() { throw new Error("SPEC-STUB PROP-205"); }\n'
-        : '{}\n');
-    }
+    put(f.fx.repo, change, change.endsWith('.ts') ? 'export {};\n' : '{}\n');
+    commit(f.fx, 'Record the input change before the tester stage');
     const out = await f.check();
     expect.soft(out.code, output(out)).toBe(0);
     const path = join(f.fx.repo, '.git/model-args');
     const calls = existsSync(path) ? readFileSync(path, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as string[]) : [];
-    expect(calls).toEqual(change === 'archive only' ? [] : [['--guard', f.base, '--protocols']]);
+    expect(calls).toEqual(change === 'models/pipeline/stage_order.faults.ts' ? [] : [['--guard', f.base, '--protocols']]);
   }, TIMEOUT,
 );
