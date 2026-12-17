@@ -4,7 +4,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { testRunPassed, type TestRun } from '../core/test-report';
+import { scenarioOfTest, testRunPassed, type TestRun } from '../core/test-report';
 import type { StageSelection } from './stage-selection';
 import { toPosix } from './fs';
 import { commonDir, git, gitProcessEnvironment } from './git';
@@ -18,13 +18,16 @@ export interface RunContext {
   readonly role: string;
   readonly testCommand: string;
   readonly flakyRerun: boolean;
+  readonly configRevision?: string;
   readonly tree: string;
   readonly excludedTickets?: string;
   readonly selection?: StageSelection;
   readonly fullRun?: 'required' | 'if-empty';
+  readonly retainFull?: true;
   /** A build stage's proof run only (PIP-024/R6): the merge base its code is read from, and the setup command ('' for none). */
   readonly base?: string;
   readonly worktreeSetup?: string;
+  readonly scopedProof?: true;
 }
 
 interface TreeSnapshot {
@@ -124,7 +127,7 @@ export function dropTestRun(cwd: string, ticket: string): void {
 /** Keeps the run, replacing any kept for the ticket. Nothing is kept when the run gave no results. */
 export function keepTestRun(cwd: string, ticket: string, context: RunContext | null, at: string, run: TestRun, kind: KeptKind = 'whole', full?: TestRun): void {
   const file = fileOf(cwd, ticket, kind);
-  if (!file || context === null || !usableRun(run) || (full !== undefined && !usableRun(full))
+  if (!file || context?.configRevision === undefined || !usableRun(run) || (full !== undefined && !usableRun(full))
     || (kind === 'whole' && needsFullRun(context, run) !== (full !== undefined))) return;
   try {
     mkdirSync(join(file, '..'), { recursive: true });
@@ -152,7 +155,7 @@ export function readTestRun(cwd: string, ticket: string, kind: KeptKind = 'whole
   }
 }
 
-function usableRun(value: unknown, allowRetry = true): boolean {
+export function usableRun(value: unknown, allowRetry = true): value is TestRun {
   if (value === null || typeof value !== 'object') return false;
   const { error, exitCode, tests, endedEarly, failedFiles, suiteExecutionFailed, outputTail, entries, rerun, retryTargets } = value as Record<string, unknown>;
   const rows = (items: unknown, valid: (row: Record<string, unknown>) => boolean) =>
@@ -181,13 +184,29 @@ export function sameRunContext(a: RunContext, b: RunContext): boolean {
   const x = a.selection;
   const y = b.selection;
   return a.specRoot === b.specRoot && a.ticket === b.ticket && a.role === b.role && a.testCommand === b.testCommand && a.tree === b.tree
+    && a.configRevision !== undefined && a.configRevision === b.configRevision
     && a.excludedTickets === b.excludedTickets && a.flakyRerun === b.flakyRerun
-    && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.fullRun === b.fullRun
+    && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.scopedProof === b.scopedProof && a.fullRun === b.fullRun
+    && a.retainFull === b.retainFull
     && (x === undefined ? y === undefined : y !== undefined && x.command === y.command && x.base === y.base
-      && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode);
+      && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode && x.configUnavailable === y.configUnavailable
+      && JSON.stringify(x.scenario?.files) === JSON.stringify(y.scenario?.files));
 }
 
 export function needsFullRun(context: RunContext, selected: TestRun): boolean {
+  const scenario = context.selection?.scenario;
+  if (scenario) {
+    if (selected.error !== null || selected.endedEarly) return false;
+    if (context.fullRun === 'if-empty' && selected.tests.every((test) => test.status === 'skipped')) return true;
+    const changed = new Set(scenario.changed);
+    const mapped = new Set(scenario.mapped);
+    const covered = new Set(selected.tests.flatMap((test) => {
+      const id = scenarioOfTest(test.name);
+      const path = test.identity?.path;
+      return id && (mapped.has(id) || (path && changed.has(path))) ? [id] : [];
+    }));
+    return scenario.scope.some((id) => !covered.has(id));
+  }
   return context.selection?.mode === 'selected' && (context.fullRun === 'required'
     || (context.fullRun === 'if-empty' && selected.error === null && selected.tests.every((t) => t.status === 'skipped')));
 }
@@ -197,6 +216,7 @@ export function reusable(kept: KeptRun, now: RunContext): boolean {
   if (!sameRunContext(kept.context, now)) return false;
   if (now.base !== undefined) return true;
   if (needsFullRun(now, kept.run) !== (kept.full !== undefined)) return false;
-  return now.role !== 'implementer' || [kept.run, ...(kept.full ? [kept.full] : [])]
+  const evidence = kept.full && now.selection?.scenario ? [kept.full] : [kept.run, ...(kept.full ? [kept.full] : [])];
+  return now.role !== 'implementer' || evidence
     .every((run) => testRunPassed(resolveTestGate(run).run));
 }
