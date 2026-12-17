@@ -61,7 +61,12 @@ export function scopeQuestions(index: UnitIndex, ticket: Ticket): OwnedQuestion[
  */
 export type MemberOnlyFor = (ticket: Ticket) => ReadonlySet<string> | undefined;
 
-export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | null, fileFindings: readonly Finding[], deps: Dependencies | null = null, memberOnly?: MemberOnlyFor): GateResult {
+interface GateOptions {
+  readonly deferScope?: boolean;
+  readonly ticketFile?: string;
+}
+
+export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | null, fileFindings: readonly Finding[], deps: Dependencies | null = null, memberOnly?: MemberOnlyFor, options: GateOptions = {}): GateResult {
   const blockers: GateBlocker[] = [];
   const schema = (f: Pick<Finding, 'message' | 'fix'>) => blockers.push({ kind: 'schema', id, text: `${f.message}: ${f.fix}` });
 
@@ -86,6 +91,7 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   for (const ref of [...new Set([...ticket.data.touches, ...ticket.data.violates])]) {
     const u = index.byId.get(ref);
     if (!u) {
+      if (options.deferScope) continue;
       const near = closestId(ref, known);
       blockers.push({ kind: 'unresolved', id: ref, text: `${ref} does not exist${near ? `; did you mean ${near}?` : ''}` });
     } else if (statusOf(u, index.byId) === 'removed') {
@@ -136,14 +142,16 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   }
 
   // 4. No scope gap.
-  let gaps = scopeGaps(spec, ticketScope(ticket.data));
-  // The recorded delta lists the parent for reporting, but a member-only edit does not
-  // require sibling writers. A whole contract explicitly in touches still does.
-  if (gaps.length > 0 && memberOnly && ticket.data.changed.some((id) => classifyId(id) === 'contract' && !ticket.data.touches.includes(id))) {
-    const narrow = memberOnly(ticket);
-    if (narrow?.size) gaps = scopeGaps(spec, ticketScope(ticket.data, narrow));
+  if (!options.deferScope) {
+    let gaps = scopeGaps(spec, ticketScope(ticket.data), options.ticketFile);
+    // The recorded delta lists the parent for reporting, but a member-only edit does not
+    // require sibling writers. A whole contract explicitly in touches still does.
+    if (gaps.length > 0 && memberOnly && ticket.data.changed.some((id) => classifyId(id) === 'contract' && !ticket.data.touches.includes(id))) {
+      const narrow = memberOnly(ticket);
+      if (narrow?.size) gaps = scopeGaps(spec, ticketScope(ticket.data, narrow), options.ticketFile);
+    }
+    for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
   }
-  for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
 
   if (deps) blockers.push(...dependencyBlockers(ticket, deps));
   return finish(id, blockers, preferences);
