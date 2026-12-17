@@ -161,16 +161,15 @@ it.each(['standalone', 'standalone red', 'check-report', 'advance', 'stage red']
         { body: body(file(FIRST, [passed(title), passed('Rerun-only title')])), code: 0 });
     }
     const standalone = variant.startsWith('standalone');
-    if (standalone) {
-      const out = await f.fx.spec('', 'test');
-      expect.soft(out.code, out.stdout + out.stderr).toBe(failedResult ? 1 : 0);
-    } else {
+    if (!standalone) {
       await start(f, 'implementer');
       runningBaseline(f);
-      const checked = variant === 'advance' ? await advance(f) : await check(f);
-      expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);
     }
     const commitId = gitOk(f.fx, 'rev-parse', 'HEAD');
+    const out = standalone ? await f.fx.spec('', 'test')
+      : variant === 'advance' ? await advance(f) : await check(f);
+    expect.soft(out.code, out.stdout + out.stderr).toBe(variant === 'standalone red' ? 1 : 0);
+    if (variant === 'advance') expect(gitOk(f.fx, 'rev-parse', 'HEAD')).not.toBe(commitId);
     const retained = expectRecord(f, commitId, title);
     if (failedResult) expect.soft(JSON.stringify(retained)).toContain('"failed"');
     expect.soft(JSON.stringify(retained)).not.toContain('Rerun-only title');
@@ -274,8 +273,9 @@ it('PIP-041/S12 Partial results supply no verdict, and merge still runs the suit
   expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);
   callsSince(f, before, ['scenario'], [FIRST]);
   // Complete the governance history without running stage checks again.
-  setTicket(f.fx.repo, TASK, (text) => text.replace('status: open', 'status: done')
+  setTicket(f.fx.repo, TASK, (text) => text.replace('status: in_progress', 'status: done')
     .replace('stage: implementer', 'stage: null').replace(/^history:.*$/m, 'history: ' + JSON.stringify([implemented, reviewed])));
+  expect(f.fx.ticket(TASK)).toMatchObject({ status: 'done', stage: null });
   config(f.fx.repo, (cfg) => { cfg.testCommand = 'wrong-full-command {report} {filter}'; });
   commit(f.fx, 'Completed ticket even with a different branch test command');
   gitOk(f.fx, 'switch', '-q', 'main');

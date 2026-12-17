@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { validSpecWriterChecklist, validTesterMutations } from '../helpers';
@@ -21,7 +21,10 @@ const handoff = entry('implementer', {
   result: 'blocked', blockers: [{ text: 'Correct the expected message', cites: ['PRV-001/S4'], tests: true }],
 });
 
-async function proposalWithScenario(role: 'tester' | 'implementer', options: Parameters<typeof proposal>[1] = {}) {
+async function proposalWithScenario(
+  role: 'tester' | 'implementer',
+  options: NonNullable<Parameters<typeof proposal>[1]> & { historicalProviderTests?: string[] } = {},
+) {
   const f = await proposal(role, {
     ...options,
     setup: withScenarioCommand({
@@ -34,9 +37,9 @@ async function proposalWithScenario(role: 'tester' | 'implementer', options: Par
   });
   const base = join(f.scratch, 'base');
   gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
-  const old = names(base, SET_IDS).map(passed);
+  const old = [...names(base, SET_IDS), ...(options.historicalProviderTests ?? [])].map(passed);
   f.results('full', [], { files: inventory([], 1000).slice(1).concat([
-      file(PRV_TEST, old.filter(({ title }) => title.startsWith('PRV-')), 1000),
+    file(PRV_TEST, old.filter(({ title }) => title.startsWith('PRV-')), 1000),
     file(SET_TEST, old.filter(({ title }) => title.startsWith('SET-')), 1000),
   ]) });
   await seed(f, base);
@@ -220,7 +223,11 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
     const verdict = checkJson(out);
     const expected = variant === 'proof red' || variant === 'full fallback';
     expect.soft(verdict.ok, out.stdout + out.stderr).toBe(expected);
-    if (variant === 'proof green') expect.soft(verdict.problems.join('\n')).toMatch(/proof.*(?:fail|first)|(?:fail|first).*proof/i);
+    if (variant === 'proof green') {
+      expect.soft(verdict.problems).toContain(
+        'no test of SET-001/S4 fails on the code before the build; write one that fails there on what it asserts',
+      );
+    }
     if (variant === 'missing coverage') expect.soft(verdict.problems).toContain(missing('SET-001/S4'));
     const calls = callsSince(f, before, variant === 'full fallback' ? ['scenario', 'full', 'proof'] :
       variant === 'missing coverage' ? ['scenario', 'full'] : ['scenario', 'scenario-proof']);
@@ -256,14 +263,24 @@ it('PIP-024/S12 Advance reuses a proof run made on the same trees (selection sou
   const f = await buildProof(another);
   const before = f.calls().length;
   expect.soft(checkJson(await check(f, 'implementer', PROP, f.input)).ok).toBe(true);
-  callsSince(f, before, ['scenario', 'scenario-proof']);
+  const initial = callsSince(f, before, ['scenario', 'scenario-proof']);
+  expect.soft(initial[0]?.args ?? []).not.toContain(another);
+  expect.soft(initial[1]?.args ?? []).not.toContain(another);
   f.results('full', [], { files: [
     file(PRV_TEST, f.rows.filter(({ title }) => title.startsWith('PRV-')), 1000),
     file(SET_TEST, f.rows.filter(({ title }) => title.startsWith('SET-')), 1000),
     file(another, [passed('PRV-001/S1 Second matching test')], 1000),
     ...inventory([]).slice(1),
   ] });
-  await seed(f, f.base, '2026-10-27T12:00:00.001Z');
+  const proofMarker = join(f.scratch, 'use-proof');
+  const stageRoot = readFileSync(proofMarker, 'utf8');
+  rmSync(proofMarker);
+  try {
+    await seed(f, f.base, '2026-10-27T12:00:00.001Z');
+    callsSince(f, before + initial.length, ['full']);
+  } finally {
+    put(f.scratch, 'use-proof', stageRoot);
+  }
   const after = f.calls().length;
   const out = await advance(f, 'implementer', PROP, f.input);
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);
@@ -276,6 +293,8 @@ async function docsLane() {
   const feature = 'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md';
   const f = scenarioFixture({ setup(dir) {
     setTicket(dir, PROP, (text) => text.replace(/touches: \[.*\]/, 'touches: [PRV-002]').replace('stage: null', 'stage: null\nlane: docs'));
+  }, configure(cfg) {
+    cfg.flakyRerun = true;
   } });
   await seed(f);
   const base = gitOk(f.fx, 'rev-parse', 'HEAD');
@@ -284,7 +303,7 @@ async function docsLane() {
   expect(opened.code, opened.stdout + opened.stderr).toBe(0);
   put(f.fx.repo, feature, readFileSync(join(f.fx.repo, feature), 'utf8').replace('### S1: Fallback enabled', '### S1: Fallback is enabled'));
   expect(gitOk(f.fx, 'merge-base', 'HEAD', 'main')).toBe(base);
-  const input = message('implementer', PROP, `lane: docs\nchanged: [PRV-002/S1]\n${validSpecWriterChecklist('PRV-002/S2')}`)
+  const input = message('implementer', PROP, `changed: [PRV-002/S1]\n${validSpecWriterChecklist('PRV-002/S2')}`)
     .replace('role: implementer', 'role: spec-writer');
   return { ...f, input };
 }
@@ -309,6 +328,8 @@ it('PIP-021/S17 The docs-lane gate does not rerun a failed test (scenario select
   const out = await f.fx.spec(f.input, 'ticket', 'advance', PROP, '--report', '-');
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);
   expect.soft(f.fx.ticket(PROP)?.history.at(-1)).toMatchObject({ lane: 'full' });
+  expect.soft(out.stdout).toContain('next: spec-review');
+  expect.soft(out.stderr).not.toContain('flaky:');
   callsSince(f, before, ['scenario'], [FIRST]);
 }, TIMEOUT);
 
@@ -330,11 +351,14 @@ it('PIP-009/S4 The report path (scenario file selection)', async () => {
 it.each(['ordinary', 'build', 'recovering', 'full fallback'] as const)(
   'PIP-023/S3 A run that covers its scenarios is accepted (%s scenario stage)', async (variant) => {
     const f = variant === 'build' ? await buildProof() : await proposalWithScenario('implementer', {
-      ...(variant === 'recovering' ? { history: [testsDone, implemented, reviewed, reopened([PRV])] } : {}),
+      ...(variant === 'recovering' ? {
+        history: [testsDone, implemented, reviewed, reopened([PRV])],
+        historicalProviderTests: [PRV],
+      } : {}),
     });
     if (variant === 'full fallback') f.results('scenario', [], { files: [file(NEW_TEST, f.rows.filter(({ title }) => title !== SET))] });
     const before = f.calls().length;
-  const out = await check(f, 'implementer', PROP, message('implementer', PROP, variant === 'build' ? MUTATIONS : ''));
+    const out = await check(f, 'implementer', PROP, message('implementer', PROP, variant === 'build' ? MUTATIONS : ''));
     expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
     callsSince(f, before, variant === 'full fallback' ? ['scenario', 'full'] : variant === 'build' ? ['scenario', 'scenario-proof'] : ['scenario']);
   }, TIMEOUT);

@@ -48,7 +48,14 @@ it('PIP-041/S1 The selected files cover the ticket and its test changes', async 
   await seed(f);
   append(repo, 'tests/from-base.test.ts', '\n// Changed since the retained report.\n');
   commit(f.fx, 'Sync tests before branching');
+  const mergeBase = gitOk(f.fx, 'rev-parse', 'HEAD');
   gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
+  const original = readFileSync(join(repo, PRV_FEATURE), 'utf8');
+  put(repo, PRV_FEATURE, original.replace(/### S2:[\s\S]*?(?=### S3:)/, '')
+    .replace('### S3:', '### S8:').replace('### S1: Fallback enabled', '### S1: Fallback configured')
+    .replace('## Rules', '### S9: New fallback case\nGiven a fallback is configured\nWhen the provider rate-limits\nThen the fallback is called\n\n## Rules'));
+  gitOk(f.fx, 'commit', '-qm', 'Approve the changed scenarios', '--', PRV_FEATURE);
+  await start(f, 'implementer');
   const base = join(f.scratch, 'base');
   gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
   config(base, (cfg) => {
@@ -58,12 +65,8 @@ it('PIP-041/S1 The selected files cover the ticket and its test changes', async 
   });
   append(base, 'tests/base-tip-only.test.ts', '\n// Different on main only.\n');
   commit(f.fx, 'Diverged base tip', base);
-  const original = readFileSync(join(repo, PRV_FEATURE), 'utf8');
-  put(repo, PRV_FEATURE, original.replace(/### S2:[\s\S]*?(?=### S3:)/, '')
-    .replace('### S3:', '### S8:').replace('### S1: Fallback enabled', '### S1: Fallback configured')
-    .replace('## Rules', '### S9: New fallback case\nGiven a fallback is configured\nWhen the provider rate-limits\nThen the fallback is called\n\n## Rules'));
-  gitOk(f.fx, 'commit', '-qm', 'Approve the changed scenarios', '--', PRV_FEATURE);
-  await start(f, 'implementer');
+  expect(gitOk(f.fx, 'merge-base', 'HEAD', 'main')).toBe(mergeBase);
+  expect(gitOk(f.fx, 'rev-parse', 'main')).not.toBe(mergeBase);
   append(repo, 'tests/edited.test.ts', '\n// Unstaged.\n');
   put(repo, 'tests/staged.test.ts', '// New scenario tests.\n');
   gitOk(f.fx, 'add', 'tests/staged.test.ts');
