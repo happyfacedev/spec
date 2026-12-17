@@ -21,11 +21,12 @@ const tooling = [
 const intentData = ['models/known-gaps.json', 'models/approvals.json', 'models/completeness/known-unspecified.json'];
 const testerInputs = [
   'models/pipeline/stage_order.explore.ts', 'models/pipeline/stage_order.faults.ts', 'models/pipeline/stage_order.inputs.ts',
-  'models/workspace/trace.py', 'models/_generated/stats-baseline.json', 'models/completeness/protocol-controls.json',
+  'models/workspace/trace.py', 'models/_generated/stats-baseline.json',
 ];
 const unmatched = [
   'models/.gitignore', 'models/APPROVALS.md', 'models/DIFF-EXAMPLE.md', 'models/FINDINGS.md', 'models/MUTATION.md',
-  'models/ORACLE-AUDIT.md', 'models/ROUNDS.md', 'models/completeness/REPORT.md', 'models/workspace/README.md',
+  'models/ORACLE-AUDIT.md', 'models/ROUNDS.md', 'models/completeness/REPORT.md',
+  'models/completeness/protocol-controls.json', 'models/workspace/README.md',
 ];
 
 function projectPolicy() {

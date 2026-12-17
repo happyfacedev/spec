@@ -185,13 +185,21 @@ it.each(refusedEvidence)('PIP-036/S8 Refuses %s', async (_name, text, exit) => {
   expect(f.fx.ticket(f.ticket)?.history).not.toContainEqual(expect.objectContaining({ role: 'tester', result: 'done' }));
 }, TIMEOUT);
 
-it('PIP-036/S8 An unresolved merge base refuses selection without starting the command', async () => {
+it('PIP-036/S8 The tester cannot waive an unrelated or unverifiable failure (no merge base)', async () => {
   const f = failingProtocolStage();
+  // Keep the valid committed config at the new base tip, but give it no parents.
   const orphan = gitOk(f.fx, 'commit-tree', 'main^{tree}', '-m', 'Unrelated base');
   gitOk(f.fx, 'branch', '-f', 'main', orphan);
+  const problem = `${f.command} cannot select protocol changes: no usable base or diff`;
   const out = await f.check(failureIds);
   expect.soft(out.code, output(out)).toBe(1);
-  expect.soft(checked(out).problems).toEqual([`${f.command} cannot select protocol changes: no usable base or diff`]);
+  expect.soft(checked(out)).toMatchObject({ ok: false, problems: [problem] });
+  expect.soft(f.events()).toEqual([]);
+
+  const advanced = await f.advance(failureIds);
+  expect.soft(advanced.code, output(advanced)).toBe(1);
+  expect.soft(checked(advanced).problems).toContain(problem);
+  expect.soft(f.fx.ticket(f.ticket)?.history).not.toContainEqual(expect.objectContaining({ role: 'tester', result: 'done' }));
   expect(f.events()).toEqual([]);
 }, TIMEOUT);
 
