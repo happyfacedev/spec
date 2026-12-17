@@ -1,6 +1,7 @@
 // Merge a done ticket only after its off-branch candidate passes the full gate.
 import { join, relative, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
+import { mergeHoldText } from '../core/merge-order';
 import { parseConfig } from '../core/parse/tickets';
 import { pipelineOf } from '../core/pipeline';
 import { TICKET_EVENTS_FORMAT, type HistoryEntry } from '../core/schemas';
@@ -21,13 +22,12 @@ import { cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, pr
 import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
 import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError } from './merge-publish';
 import { type Out, json, ok, usageError } from './output';
-import { mergeOrderFor } from './overlap';
 import { SETUP_LOCK_WAIT_MS, busyMessage } from './worktree';
 import { specFolder } from './committed-spec';
 import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
 import { prepareRenumber, type RenumberPlan } from './sync-renumber';
-import { syncWithBase } from './tickets';
+import { mergeOrderFor, syncWithBase } from './tickets';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' };
 
@@ -181,10 +181,12 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     const tail = left.removed !== undefined ? `; removed its worktree ${left.removed}` : left.busy !== undefined ? `; its worktree was not removed: ${left.busy}` : '';
     return no(`${branch} is already merged into ${base}${tail}`);
   }
-  const order = mergeOrderFor(ws, ticket);
+  const order = mergeOrderFor(ws)(ticket);
   if ('error' in order) return no(order.error);
+  const dependency = order.dependencies[0];
+  if (dependency !== undefined) return no(dependency.text);
   const earlier = order.after[0];
-  if (earlier !== undefined) return no(`merge ${earlier} first`);
+  if (earlier !== undefined) return no(mergeHoldText(earlier));
   if (await life.interrupted()) return no('merge interrupted');
 
   const renumber = prepareRenumber(ws, id, tip, before);

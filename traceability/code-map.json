@@ -962,8 +962,8 @@
       "file": "src/cli/tickets.ts"
     },
     "tickets.TicketReason": {
-      "symbol": "Plan.blocked",
-      "file": "src/core/plan.ts"
+      "symbol": "TicketReason",
+      "file": "src/core/merge-order.ts"
     },
     "tickets.TicketStatus": {
       "symbol": "TicketFrontmatter",

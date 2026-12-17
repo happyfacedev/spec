@@ -1608,10 +1608,6 @@
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
     },
-    "src/core/plan.ts#mergeOrder": {
-      "class": "internal-helper",
-      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
-    },
     "src/core/plan.ts#renderPlan": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"

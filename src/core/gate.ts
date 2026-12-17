@@ -145,29 +145,34 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   }
   for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
 
-  // 5. Every ticket it depends on is done, and its work is in the base branch.
-  if (deps) {
-    for (const dep of ticket.data.depends_on) {
-      const st = deps.tickets.get(dep)?.status;
-      if (st === undefined) {
-        const near = closestId(dep, [...deps.tickets.keys()]);
-        blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which is not a ticket${near ? `; did you mean ${near}?` : ''}` });
-      } else if (st === 'absorbed') {
-        const end = absorptionEnd(dep, (id) => deps.tickets.get(id));
-        const reason = end.kind === 'ticket' ? `was absorbed into ${end.id}: depend on ${end.id} instead`
-          : end.kind === 'resolution' ? `was closed as resolved by ${end.id}: update depends_on`
-            : 'is absorbed with no valid destination: update depends_on';
-        blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which ${reason}` });
-      } else if (st !== 'done') blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}, which is ${st.replace('_', ' ')}` });
-      else if (!deps.landed.has(dep)) blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}: it is done, but ticket/${dep} is not merged into the base branch yet` });
-    }
-  }
-
+  if (deps) blockers.push(...dependencyBlockers(ticket, deps));
   return finish(id, blockers, preferences);
 }
 
+/** Every explicit dependency must be done and its work must be in the base branch. */
+export function dependencyBlockers(ticket: Ticket, deps: Dependencies): GateBlocker[] {
+  const blockers: GateBlocker[] = [];
+  for (const dep of ticket.data.depends_on) {
+    const st = deps.tickets.get(dep)?.status;
+    if (st === undefined) {
+      const near = closestId(dep, [...deps.tickets.keys()]);
+      blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which is not a ticket${near ? `; did you mean ${near}?` : ''}` });
+    } else if (st === 'absorbed') {
+      const end = absorptionEnd(dep, (id) => deps.tickets.get(id));
+      const reason = end.kind === 'ticket' ? `was absorbed into ${end.id}: depend on ${end.id} instead`
+        : end.kind === 'resolution' ? `was closed as resolved by ${end.id}: update depends_on`
+          : 'is absorbed with no valid destination: update depends_on';
+      blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which ${reason}` });
+    } else if (st !== 'done') blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}, which is ${st.replace('_', ' ')}` });
+    else if (!deps.landed.has(dep)) blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}: it is done, but ticket/${dep} is not merged into the base branch yet` });
+  }
+  return blockers.sort(compareBlockers);
+}
+
+const compareBlockers = (a: GateBlocker, b: GateBlocker) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || compareIds(a.id, b.id);
+
 function finish(ticket: string, blockers: GateBlocker[], preferences: GatePreference[]): GateResult {
-  blockers.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || compareIds(a.id, b.id));
+  blockers.sort(compareBlockers);
   preferences.sort((a, b) => compareIds(a.id, b.id));
   return { ticket, ready: blockers.length === 0, blockers, preferences };
 }
