@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { passed, pending } from './stage-selection-fixture';
 import {
-  documentationStage, PRV, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest,
+  documentationStage, PRV, PRV_FILE, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest,
   readCheck, redRequired, SET, SET_TITLE, TICKET, UNDOCUMENTED, UPDATED_ASSERTION,
 } from './documents-fixture';
 
@@ -73,13 +75,23 @@ it('PIP-033/S3 An unchanged passing base test cannot document a changed scenario
       unchangedTest: true,
     });
     const testerDocs = claimant === 'tester' ? [PRV] : [];
-    const refused = readCheck(await stage.check(testerDocs));
+    const file = join(stage.fx.repo, PRV_FILE);
+    const base = stage.fx.git('show', `main:${PRV_FILE}`);
+    expect(base.code, base.stderr).toBe(0);
+    expect(base.stdout).toContain(PRV_TITLE);
+    const edited = readFileSync(file, 'utf8');
+    expect(edited).toBe(base.stdout + "\nit('Unrelated test', () => { expect('x').toHaveLength(1); });\n");
+
+    const out = await stage.check(testerDocs);
+    const refused = readCheck(out);
+    expect.soft(out.code, claimant).toBe(1);
     expect.soft(refused.ok, claimant).toBe(false);
-    expect.soft(refused.problems, claimant).toEqual([expect.stringContaining(PRV)]);
-    expect.soft(refused.problems[0] ?? '', claimant).toMatch(proofNeedsChangedTest);
+    expect.soft(refused.problems.some((problem) => problem.includes(PRV) && proofNeedsChangedTest.test(problem)), claimant).toBe(true);
 
     stage.editTest();
+    expect(readFileSync(file, 'utf8')).toContain(UPDATED_ASSERTION);
     const accepted = await stage.check(testerDocs);
+    expect(stage.calls().at(-1)?.provider).toContain(UPDATED_ASSERTION);
     expect.soft(readCheck(accepted), accepted.stderr).toMatchObject({ ok: true, problems: [] });
     expect.soft(accepted.code).toBe(0);
   }

@@ -4,7 +4,7 @@ import { gateTicket } from '../../src/core/gate';
 import { activeMergeFailures, backRefusal, isBuildStage, laneOf, nextStage, pipelineOf } from '../../src/core/pipeline';
 import {
   checkReport, couldNotRun, extractReport, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems,
-  hasReportBlock, proofProblems, testerClaims, treePasses, writerClaims, type ReportCheck, type StageContext,
+  hasReportBlock, proofProblems, testerClaims, treePasses, writerClaims, type ProofTests, type ReportCheck, type StageContext,
 } from '../../src/core/report';
 import type { HistoryEntry, Role, TicketFrontmatter } from '../../src/core/schemas';
 import type { Ticket } from '../../src/core/model';
@@ -123,6 +123,13 @@ function reopen(data: TicketFrontmatter): TicketFrontmatter {
   return { ...data, status: 'open', stage: null, history: [...data.history, entry] };
 }
 
+/** The model's proof-tree reader: a passing test qualifies a changed scenario only when its name ends ' changed'; no source is scanned (PIP-033). */
+const proofTests: ProofTests = {
+  match: (test, changed) => !changed || test.name.endsWith(' changed') ? 'qualified' : 'unchanged',
+  isExpectedFailure: () => false,
+  fileCovers: () => false,
+};
+
 /** The admission the CLI runs for one stage: checkReport, then the proof run of a tester's claims or a build stage. */
 function admit(ticket: Ticket, role: Role, ctx: StageContext, evidence: Evidence, final: string, proof?: TestRun | 'clean'): ReportCheck {
   const build = isBuildStage(ticket.data, role);
@@ -135,7 +142,7 @@ function admit(ticket: Ticket, role: Role, ctx: StageContext, evidence: Evidence
   // The clean proof run fails every scenario the branch added on an assertion, and passes each one a claim documents (PIP-024/R3).
   const agreeing: TestRun = { exitCode: 1, error: null, tests: [...new Set([...added, ...claims.keys()])].map((s) =>
     claims.has(s) ? { name: s + ' fixture', status: 'passed' } : { name: s + ' fixture', status: 'failed', failureKind: 'assertion' }) };
-  const problems = proofProblems(added, claims, ctx.changedScenarios ?? [], proof === 'clean' ? agreeing : proof ?? proofRun(evidence), (t) => t.name.endsWith(' changed'));
+  const problems = proofProblems(added, claims, ctx.changedScenarios ?? [], proof === 'clean' ? agreeing : proof ?? proofRun(evidence), proofTests, build);
   return problems.length ? { ...checked, ok: false, problems } : checked;
 }
 

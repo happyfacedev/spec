@@ -150,6 +150,13 @@ it('PIP-032/S4 The required red result is not retried as a flake', async () => {
   const rows = inventory.filter((name) => name !== PRV && name !== SET).map(passed);
   const input = tester(PROP, 'PRV-001/S4', 'SET-001/S4');
   const sameFile = 'tests/PRV-001.test.ts';
+  const documentedTest = `it('${SET}', () => {
+  const { app } = setup({ enabled: [] });
+  expect(app.enable('claude').ok).toBe(true);
+  expect(app.config.enabled).toContain('claude');
+});`;
+  append(f.fx.repo, sameFile, `\n\n${documentedTest}\n`);
+  expect(readFileSync(join(f.fx.repo, sameFile), 'utf8')).toContain(documentedTest);
   const red = raw(1, jest(file(sameFile, [...rows, failed(requiredRed), passed(SET)])));
   const green = raw(0, jest(file(sameFile, [...rows, passed(requiredRed), passed(SET)])));
   f.results('proof', [...rows, failed(requiredRed), passed(SET)], { code: 1 });

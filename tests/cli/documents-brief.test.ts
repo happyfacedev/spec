@@ -66,45 +66,62 @@ it('PIP-014/S11 The reviewer sees the tester\'s verified declarations', async ()
   }
 }, TIMEOUT);
 
-it('PIP-014/S12 The spec review gets a wording-only hint when the writer lists no documents', async () => {
+const TOKEN_HEADING = 'Token check: candidates for documents';
+const PROVIDERS = 'spec/modules/providers/features/PRV-001-stream-a-reply.md';
+const SETTINGS = 'spec/modules/settings/features/SET-001-enable-providers.md';
+
+function replace(root: string, file: string, edits: [string, string][]) {
+  const path = join(root, file);
+  let text = readFileSync(path, 'utf8');
+  for (const [before, after] of edits) {
+    expect(text).toContain(before);
+    text = text.replace(before, after);
+  }
+  put(root, file, text);
+  expect(readFileSync(path, 'utf8')).toBe(text);
+}
+
+const candidates = (text: string) => [...group(text, TOKEN_HEADING).matchAll(/^\s*-\s+([A-Z]+-\d+\/S\d+)\b/gm)]
+  .map(([, id]) => id);
+
+it('PIP-014/S12 The spec review gets a token check when the writer lists no documents', async () => {
   const candidate = 'PRV-001/S1';
-  const excluded = ['PRV-001/S2', 'PRV-001/S3', 'SET-001/S2', 'SET-001/S1'];
-  const hint = /wording[- ]only|only (?:the )?wording|candidates?.*documents|documents.*candidates?/i;
   for (const writerDocs of [[], [candidate]]) {
-    const fx = gitFixture('wording-only-candidates', {
+    const fx = gitFixture('token-check-candidates', {
       setup(dir) { setTicket(dir, TICKET, (source) => withHistory(source, [entry('spec-writer', { documents: writerDocs })])); },
     });
     gitOk(fx, 'switch', '-qc', 'ticket/' + TICKET);
-    const replace = (file: string, edits: [string, string][]) => {
-      let text = readFileSync(join(fx.repo, file), 'utf8');
-      for (const [before, after] of edits) {
-        expect(text).toContain(before);
-        text = text.replace(before, after);
-      }
-      put(fx.repo, file, text);
-    };
-    replace('spec/modules/providers/features/PRV-001-stream-a-reply.md', [
+    replace(fx.repo, PROVIDERS, [
       ['is emitted twice, with "Hel" then "lo"', 'is emitted two times, with "Hel" then "lo"'],
       ['retryAfterMs 500', 'retryAfterMs 900'],
       ['contains "sk-claude-secret" (INV-002)', 'contains "another-secret" (INV-002)'],
     ]);
-    replace('spec/modules/settings/features/SET-001-enable-providers.md', [
+    replace(fx.repo, SETTINGS, [
       ['never called (INV-001)', 'never called (INV-002)'],
       ['### S1: Enable\n', '### S1: Enable a provider\n'],
     ]);
     commit(fx, 'Write candidate and non-candidate scenario edits');
     const text = await brief(fx, 'spec-review');
-    const sections = text.split(/(?=^#{1,4} )/m);
-    const hinted = sections.flatMap((section) => {
-      const [heading = '', ...lines] = section.split('\n');
-      return hint.test(heading) ? lines : lines.filter((line) => hint.test(line));
-    }).join('\n');
-    if (writerDocs.length) expect.soft(hinted).toBe('');
-    else {
-      expect.soft(hinted).toContain(candidate);
-      for (const id of excluded) expect.soft(hinted).not.toContain(id);
-    }
+    if (writerDocs.length) expect.soft(text).not.toContain(TOKEN_HEADING);
+    else expect.soft(candidates(text)).toEqual([candidate]);
   }
+}, TIMEOUT);
+
+it('PIP-014/S14 The token check still flags a scenario with a step added or removed', async () => {
+  const step = 'And the setting stays disabled\n';
+  const fx = gitFixture('token-check-step-count', {
+    setup(dir) {
+      setTicket(dir, TICKET, (source) => withHistory(source, [entry('spec-writer')]));
+      const last = 'And "claude" is never called (INV-001)\n';
+      replace(dir, SETTINGS, [[last, last + step]]);
+    },
+  });
+  gitOk(fx, 'switch', '-qc', 'ticket/' + TICKET);
+  const last = 'And the reply\'s conversation.Message.content is "Hello"\n';
+  replace(fx.repo, PROVIDERS, [[last, last + 'And the stream finishes\n']]);
+  replace(fx.repo, SETTINGS, [[step, '']]);
+  commit(fx, 'Add and remove token-free steps');
+  expect(candidates(await brief(fx, 'spec-review')).sort()).toEqual(['PRV-001/S1', 'SET-001/S2']);
 }, TIMEOUT);
 
 it("PIP-001/S36 A finding against a tester's documented scenario goes back to the spec-writer", async () => {

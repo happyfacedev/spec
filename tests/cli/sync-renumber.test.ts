@@ -313,11 +313,13 @@ it('PIP-035/S4 The stage uses the renumbered work without claiming its edits', a
       baseWork(s.fx.repo);
       baseAfterStart = commit(s.fx.repo, 'Base changes while tester runs');
     }
-    const checks = [
+    const rows = [
       `// pass ${second} Ticket second widget`, `// fail ${third} Ticket third widget`, `// fail ${fifth} Ticket fifth widget`,
       '// pass ALP-001/S1 Stable widget',
       ...(late ? ['// pass ALP-001/S4 Retired widget'] : ['// pass ALP-001/S2 Landed second widget', '// pass ALP-001/S3 Landed third widget']),
-    ].join('\n') + '\n';
+    ];
+    // PIP-033/R1: the proof run finds a claimed scenario's test by a literal title in the source, so each row is also defined.
+    const checks = rows.join('\n') + '\n' + rows.map((row) => `test(${JSON.stringify(row.slice(8))}, () => {});\n`).join('');
     write(s.wt, newTest, checks);
     expect(read(s.wt, newTest)).toBe(checks);
     const summary = 'Cover the ticket widgets';

@@ -21,7 +21,7 @@ import { toPosix } from '../io/fs';
 import { isSpecPath, matchesAny } from '../core/glob';
 import { filesAddingStubs } from '../core/stubs';
 import { addedLinesSince, changedPaths, git, isRepo, mergeBase, projectRelative, uncommittedHunks } from '../io/git';
-import { changedProofTests } from '../io/proof-tests';
+import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
 import { forgetStageStartModel, loadSetupPaths, loadStageStartRecord, rememberedModel } from '../io/ticket-state';
@@ -273,7 +273,7 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
       repositoryRoot: ws.projectRoot,
-      captureIdentity: true,
+      captureIdentity: 'proof',
       ...(use.stderr ? { stderr: use.stderr } : {}),
       beforeStart: () => { say(use, 'tests: running the proof run on the code before the build\n'); },
       onEnd: remove,
@@ -306,8 +306,8 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     sayStageStartLoad(use, ws.config, run);
     return [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)];
   }
-  const changedTest = changedProofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
-  const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, changedTest);
+  const tests = proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
+  const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, tests, build);
   if (problems.length === 0) keepTestRun(ws.projectRoot, ticket.id, now, at, run, 'proof');
   else sayStageStartLoad(use, ws.config, run);
   return problems;

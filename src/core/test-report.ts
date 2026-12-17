@@ -12,6 +12,8 @@ export interface TestIdentity {
   readonly name: string;
   /** A reported file resolved at the end of its run; null if outside the project or unresolvable. */
   readonly path?: string | null;
+  /** Resolved outside the project during a proof run, rather than missing or unresolvable. */
+  readonly outside?: true;
 }
 
 export interface ReportEntry {
@@ -188,7 +190,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
  * The Dart test runner's JSON protocol, one event per line: `dart test --reporter json`, and
  * `flutter test --machine`. Flutter can print package output before the first event.
  */
-function parseDartEvents(text: string): ParsedReport | null {
+function parseDartEvents(text: string, proof: boolean): ParsedReport | null {
   const names = new Map<number, { name: string; suite: number | undefined }>();
   const suites = new Map<number, string>();
   const starts = new Map<number, number>();
@@ -196,6 +198,7 @@ function parseDartEvents(text: string): ParsedReport | null {
   const testSuites: (number | undefined)[] = [];
   const tests: TestCase[] = [];
   const messages = new Map<number, string>();
+  const loadFailures: { name: string; suite: number | undefined; message: string | undefined }[] = [];
   let last: Record<string, unknown> | null = null;
   for (const line of text.split('\n')) {
     if (!line.trimStart().startsWith('{')) continue;
@@ -232,6 +235,9 @@ function parseDartEvents(text: string): ParsedReport | null {
       const failed = e.result === 'failure' || e.result === 'error';
       // Only a failed runner-internal test (such as loading a file) is listed.
       if (e.hidden === true && !failed) continue;
+      if (proof && e.hidden === true && failed && name.startsWith('loading ')) {
+        loadFailures.push({ name: name.slice('loading '.length), suite: started?.suite, message: firstLine(messages.get(e.testID)) });
+      }
       testSuites.push(started?.suite);
       if (failed) tests.push({ name, status: 'failed', ...failureFields(e.result === 'error' ? 'error' : 'assertion', messages.get(e.testID)) });
       else tests.push({ name, status: e.skipped === true ? 'skipped' : 'passed' });
@@ -242,7 +248,11 @@ function parseDartEvents(text: string): ParsedReport | null {
   if (last.success === null) return earlyEnd('the Dart test runner closed before all tests completed');
   const durations = new Map<string, number>();
   for (const [suite, { start, end }] of spans) recordFileDuration(durations, suites.get(suite), (end - start) / 1000);
-  return { ...fileTiming(durations), tests: tests.map((test, i) => {
+  const entries = loadFailures.flatMap(({ name, suite, message }): ReportEntry[] => {
+    const identity = identityOf('file', (suite === undefined ? undefined : suites.get(suite)) ?? name);
+    return identity ? [{ identity, failed: true, independent: true, ...(message === undefined ? {} : { messages: [message] }) }] : [];
+  });
+  return { ...fileTiming(durations), ...(entries.length ? { entries } : {}), tests: tests.map((test, i) => {
     const suite = testSuites[i];
     const identity = suite === undefined ? undefined : identityOf('file', suites.get(suite));
     return identity ? { ...test, identity } : test;
@@ -331,12 +341,13 @@ function parseJUnit(xml: string): ParsedReport {
   const entries: ReportEntry[] = [];
   const durations = new Map<string, number>();
   let suiteExecutionFailed: true | undefined;
+  const suiteIdentity = (suite: XmlTag | undefined) => identityOf('suite', suite && attribute(suite, 'name'));
   const closeTag = (tag: XmlTag, end: number) => {
     const parent = stack.at(-1);
     if (tag.name === 'testcase') {
       const name = attribute(tag, 'name');
       const suite = stack.findLast((entry) => entry.name === 'testsuite');
-      const identity = identityOf('suite', suite && attribute(suite, 'name'));
+      const identity = suiteIdentity(suite);
       if (name !== undefined) tests.push({ name, ...(tag.result ?? { status: 'passed' }), ...(identity ? { identity } : {}) });
     } else if (tag.name === 'error' || tag.name === 'failure') {
       if (parent?.name === 'testcase' && parent.result?.status !== 'failed') {
@@ -356,7 +367,7 @@ function parseJUnit(xml: string): ParsedReport {
       if (time && /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(time)) {
         recordFileDuration(durations, attribute(tag, 'file'), Number(time));
       }
-      const identity = identityOf('suite', attribute(tag, 'name'));
+      const identity = suiteIdentity(tag);
       entries.push({
         ...(identity ? { identity } : {}),
         failed: tag.suiteFailed === true,
@@ -421,7 +432,7 @@ function parseJUnit(xml: string): ParsedReport {
 }
 
 /** Reads a report file's text in whichever supported format it is. */
-export function parseTestReport(text: string): ParsedReport {
+export function parseTestReport(text: string, proof = false): ParsedReport {
   const t = text.trimStart();
   if (t.startsWith('<')) return parseJUnit(t);
   // Parse complete JSON first so a test name or nested property cannot be mistaken for a Dart event.
@@ -429,12 +440,12 @@ export function parseTestReport(text: string): ParsedReport {
   try {
     raw = JSON.parse(t);
   } catch {
-    return parseDartEvents(t) ?? (t.startsWith('{') || t.startsWith('[')
+    return parseDartEvents(t, proof) ?? (t.startsWith('{') || t.startsWith('[')
       ? earlyEnd('the report is cut off or is not valid JSON')
       : { error: 'the test report is neither JSON nor JUnit XML' });
   }
   const r = JestJson.safeParse(raw);
-  if (!r.success) return parseDartEvents(t) ?? { error: 'the JSON test report is not in the vitest/jest or Dart format' };
+  if (!r.success) return parseDartEvents(t, proof) ?? { error: 'the JSON test report is not in the vitest/jest or Dart format' };
   if (r.data.wasInterrupted === true) return earlyEnd('Jest marked the test run interrupted (wasInterrupted)');
   if (record(r.data.runExecError)) {
     const message = typeof r.data.runExecError.message === 'string' ? firstLine(r.data.runExecError.message) : undefined;
