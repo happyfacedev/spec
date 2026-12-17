@@ -2,7 +2,7 @@
 id: PROP-225
 type: proposal
 title: Specify lint code L039 and three role, screen-image and ID-reuse details of lint that no rule states
-status: open
+status: done
 stage: null
 touches: [LNT-003, LNT-006, LNT-008, LNT-018]
 violates: []
