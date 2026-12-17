@@ -137,5 +137,5 @@ The spec author marks copied output or other example input as literal. Even if t
 ### INV-027: Handover values belong to one CLI invocation
 Status: active
 Applies to: cli.Run.SPEC_CLI_DELEGATED, cli.Run.SPEC_PLUGIN_VERSION
-Any caller that can start a CLI process can set these two variables. The receiving CLI decides from its incoming values. A caller-supplied `1` can suppress handover, and a caller-supplied newer version can add a session-start hint even on a direct invocation. When the plugin hands off a command, it sets both values itself and replaces any values from its caller. Other programs the CLI starts do not inherit the values.
+Any caller that can start a CLI process can set these two variables. The receiving CLI decides from its own incoming values. A caller-supplied `1` can suppress handover, and a caller-supplied newer version number can add a session-start hint even on a direct invocation. When the plugin hands off a command, it sets both values itself and replaces any values from its caller. A program that inherits the CLI's process environment receives neither value (CLI-001/R6).
 

@@ -54,13 +54,13 @@ And it contains no ~/dev/happyface/spec path
 
 ### S8: Project commands defer to the pinned CLI
 Given a project has a resolvable spec root and a pinned `.spec/bin/spec` with `.spec/bin/spec.cjs`
-And the plugin launcher starts without cli.Run.SPEC_CLI_DELEGATED and with a caller-supplied cli.Run.SPEC_PLUGIN_VERSION different from its own version
+And the plugin launcher starts with cli.Run.SPEC_CLI_DELEGATED unset or set to a value other than `1`, and with a caller-supplied cli.Run.SPEC_PLUGIN_VERSION different from its own version
 When the plugin launcher runs `spec brief --stdin` or `spec verify-history`
 Then the pinned CLI receives the same arguments and any stdin the command reads, with cli.Run.SPEC_CLI_DELEGATED set to `1` and cli.Run.SPEC_PLUGIN_VERSION set to the plugin's own version (R2, INV-027)
 And the launcher returns the pinned CLI's stdout, stderr and exit code, so `spec verify-history` checks a `Spec-Roles` commit against the pinned CLI's shipped-prompt manifest regardless of the plugin's version (INS-005/R5)
 
 ### S9: A newer plugin warns inside session-start JSON
-Given the plugin version <new> is newer than the pinned CLI version <old> and a main Claude Code session-start in the project produces context
+Given the plugin version <new> is newer than the pinned CLI version <old> and a main Claude Code session-start in the project produces context without a plugin upgrade hint
 When the plugin hook runs `spec hook claude-code session-start` and hands it to `.spec/bin/spec` with cli.Run.SPEC_PLUGIN_VERSION set to <new>
 Then stdout is one valid JSON document whose `hookSpecificOutput.additionalContext` retains the session context and ends with one upgrade hint line "spec plugin <new> is newer than this project's <old>: edit/commit/history enforcement needs upgrade; run .spec/bin/spec upgrade" (CLI-001/R7)
 
@@ -229,7 +229,7 @@ Then it uses `entry.model` and, on Claude Code when set, `entry.effort` when val
 
 ## Rules
 - R1: The plugin manifest has no version, so Claude Code follows the plugin's git commit; build refreshes plugin.json, the launcher, bundle and generated skills
-- R2: Only the plugin launcher hands a command to `.spec/bin/spec`. Handover requires a resolved spec root and a pinned CLI with `.spec/bin/spec.cjs`, and the recipient must be a different launcher. `--version`, `init` and `upgrade` stay with the CLI that was invoked. An incoming cli.Run.SPEC_CLI_DELEGATED of exactly `1` suppresses handover. When it hands over a command, the plugin sets cli.Run.SPEC_CLI_DELEGATED to `1` and cli.Run.SPEC_PLUGIN_VERSION to its own version in the receiving CLI's environment (INV-027).
+- R2: Only the plugin launcher hands a command to `.spec/bin/spec`. Handover requires a resolved spec root and a pinned CLI with `.spec/bin/spec.cjs`, and the recipient must be a different launcher. `--version`, `detect`, `init` and `upgrade` stay with the CLI that was invoked. An incoming cli.Run.SPEC_CLI_DELEGATED of exactly `1` suppresses handover. When it hands over a command, the plugin sets cli.Run.SPEC_CLI_DELEGATED to `1` and cli.Run.SPEC_PLUGIN_VERSION to its own version in the receiving CLI's environment (INV-027).
 - R3: The shared ticket-driving instructions use the first full delegate entry returned by `spec next --start` as the first stage input; a running stage is never mistaken for a user question
 - R4: Setup invokes the pinned CLI's bypass command before its spec install commit when available; an older CLI's unknown-command response means the project has no enforcement bypass and the commit proceeds normally
 - R5: Setup and CLI upgrade share one selector over `~/.claude/plugins/installed_plugins.json`: keep `spec@happyface` entries, or `spec@spec` entries when no `spec@happyface` entry is eligible, whose scope is `user` or whose projectPath resolves to this repository, and order eligible entries by `lastUpdated` newest first, falling back to `installedAt` when absent; Astro without a Claude Code plugin asks the user for a CLI path; command skills whose `!` brief is skipped run the project CLI's `brief --stdin` themselves.
