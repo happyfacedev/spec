@@ -2,7 +2,8 @@
 id: PROP-177
 type: proposal
 title: The merge-order exemption and the done-ticket start hold from BUG-005 are stated in the spec
-status: open
+status: absorbed
+resolved_by: 2edb5f706ebbab25c1a34d31b2c72167113e381e
 stage: null
 touches: [PIP-027, PIP-002, TKT-011, WSP-007]
 violates: []

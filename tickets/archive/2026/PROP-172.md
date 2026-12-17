@@ -2,7 +2,8 @@
 id: PROP-172
 type: proposal
 title: A feature in scope only through a changed contract member needs tests only for scenarios citing that member
-status: open
+status: absorbed
+resolved_by: ecee3582f8dc6f56f83327292016fd5a439463cf
 stage: null
 touches: [TKT-008, PIP-006]
 violates: []
