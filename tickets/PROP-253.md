@@ -2,7 +2,7 @@
 id: PROP-253
 type: proposal
 title: A gate manifest's known text cannot forge a model-failure evidence line, with the PROP-249 final-review follow-ups
-status: open
+status: blocked
 stage: null
 touches: [PIP-036]
 violates: []
@@ -37,5 +37,12 @@ questions:
     cites: [PIP-037/S3, PIP-036/S19]
     answer: "Tester: in tests/cli/check-commands.test.ts change the command at the base tip, not on the ticket, to test cache invalidation under S19."
     raised_by: implementer
+  - id: Q5
+    kind: blocker
+    text: 'The runner and stage checks require src/core/protocol-controls.json and the CLI changes in the PROP-253 implementer stash. The controls import prevents direct runner tests, repository lint, and typecheck from completing in the tester checkout. Its changes are kept in git stash "PROP-253 tester: blocked"; the next tester stage gets them back.'
+    default: null
+    cites: [PIP-036/R8, PIP-036/S12, PIP-036/S13, PIP-036/S19]
+    answer: null
+    raised_by: tester
 ---
 a newline inside a manifest's `known` text can forge a `SPEC_MODEL_FAILURES` evidence line that hides a tool error. Fix it. Bundle the other PROP-249 final-review items: add `models/completeness/*` to the control list, give a new invariant in an existing run its evidence, state the base-config rule in PIP-036/R4 and S5, and note the old-pinned-bundle upgrade. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
