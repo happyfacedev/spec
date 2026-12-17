@@ -2,7 +2,7 @@
 id: PROP-229
 type: proposal
 title: Specify the setup-failure token, the generated-check lock and the temporary index handling no rule states
-status: open
+status: done
 stage: null
 touches: [WSP-001, WSP-009]
 violates: []
