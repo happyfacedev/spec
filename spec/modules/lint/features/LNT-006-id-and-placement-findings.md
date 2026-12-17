@@ -127,10 +127,16 @@ Then lint.Report.findings is exactly three "L038" errors at "modules/alpha/featu
 And their fixes are "map S2 to an existing scenario ID", "add S2 to retired, or remove moved[S2]" and "map R2 to an existing rule ID", respectively
 And cli.CommandResult.exitCode is 1
 
+### S20: CI checks stage-role files and skips shared and local prompts
+Given the base spec with identical reviewer role frontmatter in "roles/review.md", "roles/_shared.md" and "roles/review.local.md"
+When lint.Lint runs with lint.Lint.ci
+Then lint.Report.findings for those three paths contains only the "L002" naming error for "roles/review.md" from S13 (R4)
+
 ## Rules
 - R1: Every L002 and L019 finding is an error
 - R2: The role files are read, and their findings reported, only with --ci
 - R3: Every L038 finding about a moved scenario or rule is an error
+- R4: With `--ci`, lint validates the stage-role Markdown files directly under `roles/`. It skips `roles/_shared.md` and files whose names end in `.local.md`.
 
 ## Out of scope
 - The ID patterns themselves: format

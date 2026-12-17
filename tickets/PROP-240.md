@@ -1,0 +1,13 @@
+---
+id: PROP-240
+type: proposal
+title: A session-start upgrade hint accepts only a plain plugin version, so caller text cannot reach the context
+status: open
+stage: null
+touches: [CLI-001, INS-014]
+violates: []
+depends_on: []
+changed: []
+questions: []
+---
+appendPluginUpgradeHint (src/cli/run.ts) accepts any SPEC_PLUGIN_VERSION that merely starts with major.minor.patch and writes the whole value into the upgrade hint line of hookSpecificOutput.additionalContext, which Claude Code puts into the model's context. A caller-set value such as '9.9.9' followed by a newline and free text therefore injects text into the session context, and CLI-001/S19's 'exactly one line' holds only for a plain version. Found by PROP-223's spec review and reported by its spec-writer as a defect. Want: accept only a plain major.minor.patch (optionally a pre-release suffix of safe characters) with nothing after it; any other value adds no hint, as an uncomparable version does today. Add scenarios for a value with a newline, trailing text and whitespace. Also decide the related follow-up: `spec hook git` builds its Git environment from the saved incoming environment, so its Git children still receive SPEC_CLI_DELEGATED and SPEC_PLUGIN_VERSION; say whether that is wanted.

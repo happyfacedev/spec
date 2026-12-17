@@ -72,4 +72,58 @@ A model that no longer describes the code, or a known finding that the code has 
 
 - **Variants follow the code.** `code_now` is the code as it is on the branch. A change to a modelled feature adds or flips a variant parameter (a `const` at the top of `concurrency.qnt`, set in `code_now` and, as the old value, in the older variants), keeps the older variant that shows the defect (`prefix_*`), and adds a `bench.sh` row. PROP-210 is the example: `BUSY_REPORT`, `prefix_prop210`, `inv_busyNotRunning`, `w_raceReportsBusy`; PROP-212 is the second: `BUSY_ADVANCE`, `prefix_prop212`, `w_raceReportsBusyAdvance`, and `inv_runningReportTrue` moved from `known` into the gated run (C9 resolved). The tester makes this change (the Quint model and the gate manifest are test-owned), the spec-writer the invariant files.
 - **A fixed finding leaves `known`.** `concurrency.gate.json` lists open findings under `known`. `npm run models` re-checks each of them in a cheap profile (300 traces of 120 steps, seed `0x5902`, run in parallel) and prints `KNOWN-NOW-HOLDS` for one that is no longer violated, in the table and in a last `WARNING` line. It is a warning, not a failure. Move such an invariant into a gated run of the gate manifest and remove its `known` entry (a removed `known` entry needs no approval; it is listed under "Review" by the guard, see [APPROVALS.md](../APPROVALS.md)). The cheap profile can miss a rare violation, so confirm with the gate's `full` command (`check.sh code_now`) before moving it.
-- **Briefs name the models.** `models/_generated/impact.json` maps each spec unit a model cites (a rule ID in a `//` comment of a `.qnt` file, the `rule` of an invariant or witness in `*.invariants.ts`) to the model files. `models/impact.ts` generates it, and `npm run models -- --write-impact` rewrites it when it differs. Commit the change. Every role's brief then holds "## Executable models" for a ticket that touches a cited feature (PIP-036), naming the files and saying what that role does about them (the spec-writer updates the invariants, the tester the variant, gate and witnesses, the implementer keeps `npm run models` green, the reviewers check the change against the spec). So cite the rule IDs a model is written from in its comments.
+- **Briefs name the models.** The impact index maps each spec unit a model cites (a rule ID in a `//` comment of a `.qnt` file or an intent file, the `rule` of an invariant or witness in `*.invariants.ts`) to the model files. `src/io/model-impact.ts` computes it from the models and the spec whenever a brief or the guard needs it, so no spec or model edit can leave it stale and nothing is committed. `npm run models -- --write-impact` writes the same index to `models/_generated/impact.json`, a local report that git ignores and nothing reads. Every role's brief then holds "## Executable models" for a ticket that touches a cited feature (PIP-036), naming the files and saying what that role does about them (the spec-writer updates the invariants, the tester the variant, gate and witnesses, the implementer keeps `npm run models` green, the reviewers check the change against the spec). So cite the rule IDs a model is written from in its comments.
+
+# Test-run turns model
+
+`turns.qnt` is an executable Quint model of the repository-wide turns for the test command (PIP-009/R3, R4, R5, S14 to S28, INV-016;
+PIP-032/R6, PIP-034/R2, WSP-006/R5 for reruns and retries). `0f6c1270` is the model as written from the rules alone (`blind`, no gate);
+the file then gained the protocol of `src/io/test-run-turn.ts` (`code_now`). Findings T1 to T6 are in `models/FINDINGS.md`, "turns.qnt".
+Run `python3 -I models/repro/test_run_turns.py` from the repository root to replay them against a fresh bundle of the real CLI.
+
+## What is modelled
+
+- Three processes (PIDs 1 to 3) ask for a turn; a turn is the file `spec-test-runs/<pid>` (a record: valid, old = written before boot, or
+  malformed). Every durable write is its own action, so a crash, a removal or a second run can land between any two.
+- The gate: a private candidate directory, its owner file, the rename onto `.turn-gate`, the stale-gate reclaim (rename away, check, rename
+  back), the count under the gate, the temporary record, its rename, and the gate's removal in two steps (owner file, then directory).
+- Waiters: poll, take at the next look, `waited` runs; nested runs (`SPEC_TEST_RUN_PARENT` names a live record); the unreadable and read-only
+  folder fallbacks; a rerun and a timeout retry on the same turn; a stopped waiter; a clean end, an interrupt and a crash.
+- The person: removes a record (`unlinkRecord`, any time), removes the whole folder as a non-atomic recursive removal (`beginRemoval`, the
+  deletion of the gate, a candidate or a temporary record, then `removeFolder`).
+
+## Bounds and abstractions
+
+- Limit 1 or 2 (3 processes). A PID is a process; a reused PID is the spare PID 1 with a live unrelated process (`seed` `reused`, `preboot`).
+- Time is not modelled: a gate left empty ages in one step (`ageEmptyGate`), a boot is the `old` form of a record. The 30 s candidate and 2 s
+  gate-age limits are "at any time". Notice text, poll and notice intervals, and the order of holders in a notice are not modelled.
+- A person's removal of a record frees the turn (R3). `freed` marks such a run, and `inv_capacity` ignores it; the stronger bound that counts it
+  is T1's gap, covered by `inv_startHasRecord`.
+- A detached descendant of the test command is one flag (`orphan`); `interrupt` leaves it alive, as the code does (T5).
+- A process asks once; a process that crashed on its first ask may ask again (a new incarnation). The five command names and the ticket and
+  location fields of a record are not modelled. The per-checkout limit is `overrides`, set only by `mixedCheckoutLimitsTest` (T6); random runs never mix limits.
+- The explorer also starts at reachable prefixes of the races, because uniform sampling cannot reach the late writes of a race in 120 steps:
+  `init` setup 7 (an old gate), 8 (a holder and a waiter), 9 (between the temporary write and its rename, with a removal running), 10 (admitted,
+  removal running), 11 (a candidate ready while a removal deletes the gate), 12 (a live gate displaced by a late reclaimer) and 13 (two
+  temporary records under one displaced gate; picks 14 to 17 repeat it). A scripted run reaches each of setups 8 to 13 from a plain start and
+  checks the state is equal to `racePrefix`, so a prefix is never a state the protocol cannot reach.
+
+## Variants and how to check
+
+`blind` is the model without the gate (`EXPLICIT_GATE = false`: an admission is one atomic action, which is what the prose of R3 promises) and
+`code_now` is the model with the gate. `turns` (the scripted module) is `code_now`. Run from the repository root:
+
+```sh
+npx quint test models/workspace/turns.qnt --seed=0x5902 --backend=typescript      # the scripted runs, one per finding and witness
+npx quint run models/workspace/turns.qnt --main=code_now --step step --invariant inv_recordCapacity --max-samples 300 --max-steps 120 --seed 0x5902
+npx quint run models/workspace/turns.qnt --main=code_now --step stepReap --invariant w_waiterAfterReap --max-samples 220 --max-steps 80 --seed 0x5902   # a witness: a violation means reached
+npx quint run models/workspace/turns.qnt --main=blind --step step --invariant inv_capacity --max-samples 2000 --max-steps 80 --seed 1
+```
+
+`turns.gate.json` gates four invariants that hold (`inv_noRecordWithoutFolder`, `inv_noLeakedRecord`, `inv_noOwnRecordWhenWaiting`,
+`inv_nestedDoesNotPublish`; 90 traces of 90 steps), requires three witnesses (a waiter that takes a turn after a release, after a reap and after a
+restore, each in its directed profile, `stepProgress` or `stepReap`), runs the scripted suite, and lists six open findings under `known`
+(T1 `inv_startHasRecord`, T2 `inv_gateExcludes` and `inv_recordCapacity`, T3 `inv_restoreBeforeFallback`, T4 `inv_prebootGateCanBeReaped`, T5
+`inv_interruptStopsDescendants`). `inv_capacity` is not gated and not `known`: it fails only through T2's double admission, which random runs
+do not reach; `displacedLiveGatePrefixTest` asserts it. Fixing a finding in the code means flipping the model with it (a gate-protocol change in
+`code_now`, a `prefix_*` variant for the old code, as in the concurrency model) and moving its invariant from `known` into the gated run.

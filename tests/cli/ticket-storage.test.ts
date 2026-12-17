@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import type { HistoryEntry } from '../../src/core/schemas';
 import { eventPath, hasInlineHistory, readStageLines, stageLines } from '../../src/core/ticket-events';
 import { installGitHooks } from '../../src/cli/enforcement';
 import { BYPASS_LOG } from '../../src/io/bypass-log';
+import { FileTicketStore } from '../../src/io/ticket-store';
 import { loadWorkspace } from '../../src/io/workspace';
 import { REPO, gitFixture, report, tempDir } from '../helpers';
 
@@ -29,6 +30,104 @@ const cmd = (repo: string, args: string[]) => run({
 function passed(out: { code: number; stderr: string; stdout: string }): void {
   expect(out.code, out.stderr + out.stdout).toBe(0);
 }
+
+interface QueueResult {
+  ready: { id: string }[];
+  waiting: { id: string }[];
+  blocked: { id: string }[];
+  inProgress: { id: string }[];
+  done: number;
+}
+
+it('TKT-003/S1 The default folder', async () => {
+  const fx = gitFixture('spec-tickets-default', { setup(repo) {
+    const path = join(repo, 'spec/config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    delete config.tickets;
+    writeFileSync(path, JSON.stringify(config) + '\n');
+  } });
+  const out = await fx.spec('', 'queue', '--format', 'json');
+  const queue = JSON.parse(out.stdout) as QueueResult;
+  expect(queue.ready).toContainEqual(expect.objectContaining({ id: 'TASK-101' }));
+});
+
+it('TKT-003/S2 A folder named in the config', async () => {
+  const fx = gitFixture('spec-tickets-configured', { setup(repo) {
+    writeConfig(repo, { tickets: { adapter: 'files', dir: 'work/tickets' } });
+    mkdirSync(join(repo, 'work'));
+    renameSync(join(repo, 'tickets'), join(repo, 'work/tickets'));
+  } });
+  const out = await fx.spec('', 'gate', 'TASK-101');
+  expect(out.code, out.stderr).toBe(0);
+});
+
+it('TKT-003/S3 The --tickets option wins over the config', async () => {
+  const fx = gitFixture('spec-tickets-option', { setup(repo) {
+    writeConfig(repo, { tickets: { adapter: 'command', command: 'node tracker.mjs' } });
+    writeFileSync(join(repo, 'tracker.mjs'), [
+      "import { writeFileSync } from 'node:fs';",
+      "writeFileSync(new URL('./tracker-called', import.meta.url), 'called');",
+      "process.stdout.write('{\"tickets\":[]}');",
+    ].join('\n'));
+    mkdirSync(join(repo, 'runner/other'), { recursive: true });
+    writeFileSync(join(repo, 'runner/other/TASK-900.md'), definition('TASK-900'));
+  } });
+  const out = await run({
+    argv: ['queue', '--tickets', 'other', '--format', 'json', '--root', join(fx.repo, 'spec')],
+    cwd: join(fx.repo, 'runner'),
+    env: {},
+    scriptPath: undefined,
+  });
+  const queue = JSON.parse(out.stdout) as QueueResult;
+  expect(queue).toMatchObject({
+    ready: [{ id: 'TASK-900' }],
+    waiting: [],
+    blocked: [],
+    inProgress: [],
+    done: 0,
+  });
+  expect(existsSync(join(fx.repo, 'tracker-called'))).toBe(false);
+});
+
+it('TKT-003/S4 Only Markdown files are tickets', async () => {
+  const fx = gitFixture('spec-tickets-markdown', { setup(repo) {
+    rmSync(join(repo, 'tickets'), { recursive: true });
+    mkdirSync(join(repo, 'tickets/notes'), { recursive: true });
+    writeFileSync(join(repo, 'tickets/TASK-101.md'), definition('TASK-101'));
+    writeFileSync(join(repo, 'tickets/README.txt'), definition('TASK-103'));
+    writeFileSync(join(repo, 'tickets/notes/TASK-102.md'), definition('TASK-102'));
+  } });
+  const out = await fx.spec('', 'queue', '--format', 'json');
+  const { ready, waiting, blocked, inProgress, done } = JSON.parse(out.stdout) as QueueResult;
+  expect([...ready, ...waiting, ...blocked, ...inProgress].map((ticket) => ticket.id).sort()).toEqual(['TASK-101', 'TASK-102']);
+  expect(done).toBe(0);
+});
+
+it('TKT-003/S9 A ticket ID that is taken is never written over', async () => {
+  const fx = gitFixture('spec-tickets-id-taken', { setup(repo) {
+    rmSync(join(repo, 'tickets'), { recursive: true });
+    mkdirSync(join(repo, 'tickets'));
+    writeFileSync(join(repo, 'tickets/TASK-100.md'), definition('TASK-100'));
+  } });
+  const existing = definition('TASK-101');
+  const path = join(fx.repo, 'tickets/TASK-101.md');
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- The spy calls it with the live store as its receiver.
+  const create = FileTicketStore.prototype.create;
+  // Another writer files TASK-101 between allocation and the actual save.
+  const collision = vi.spyOn(FileTicketStore.prototype, 'create').mockImplementationOnce(function (this: FileTicketStore, id, text) {
+    writeFileSync(path, existing, { flag: 'wx' });
+    return create.call(this, id, text);
+  });
+  try {
+    const input = { type: 'task', title: 'A different task', touches: ['PRV-002'], body: 'A separate task.' };
+    const out = await fx.spec(JSON.stringify(input), 'ticket', 'new');
+    expect(out.code).toBe(1);
+    expect(out.stderr).toBe('TASK-101 already exists\n');
+    expect(readFileSync(path, 'utf8')).toBe(existing);
+  } finally {
+    collision.mockRestore();
+  }
+});
 
 it('TKT-003/S10 records a stage through advance and preserves the earlier event bytes', async () => {
   const id = 'TASK-103';

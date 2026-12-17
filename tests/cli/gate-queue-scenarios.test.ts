@@ -52,6 +52,139 @@ const gateJson = async (fx: Fx, id: string) => {
 };
 const queueJson = async (fx: Fx) => JSON.parse((await fx.spec('', 'queue', '--format', 'json')).stdout) as QueueJson;
 
+describe('TKT-009: A ticket waits for the tickets it depends on', () => {
+  function dependentOnBug(status: 'open' | 'in_progress' | 'done', base = 'main') {
+    return mk((dir) => {
+      put(dir, 'TASK-901', tk('TASK-901', 'task', { depends_on: 'depends_on: [BUG-301]' }));
+      if (status === 'in_progress') {
+        patch(dir, 'tickets/BUG-301.md', 'status: open\nstage: null', 'status: in_progress\nstage: tester');
+      } else if (status === 'done') {
+        patch(dir, 'tickets/BUG-301.md', 'status: open', 'status: done');
+      }
+      if (base !== 'main') patch(dir, 'spec/config.json', '"baseBranch": "main"', `"baseBranch": "${base}"`);
+    });
+  }
+
+  function gitOk(fx: Fx, ...args: string[]) {
+    const result = fx.git(...args);
+    expect(result.code, result.stderr).toBe(0);
+  }
+
+  function unmergedBug(fx: Fx) {
+    gitOk(fx, 'checkout', '-b', 'ticket/BUG-301');
+    gitOk(fx, 'commit', '--allow-empty', '-m', 'Finish BUG-301');
+    gitOk(fx, 'checkout', 'main');
+  }
+
+  it('TKT-009/S1 The dependency is open', async () => {
+    const { gate } = await gateJson(dependentOnBug('open'), 'TASK-901');
+    expect(gate.blockers).toEqual([
+      { kind: 'dependency', id: 'BUG-301', text: 'waits for BUG-301, which is open' },
+    ]);
+  });
+
+  it('TKT-009/S2 The dependency is in progress', async () => {
+    const { gate } = await gateJson(dependentOnBug('in_progress'), 'TASK-901');
+    expect(gate.blockers).toContainEqual(
+      { kind: 'dependency', id: 'BUG-301', text: 'waits for BUG-301, which is in progress' },
+    );
+  });
+
+  it('TKT-009/S3 Done, but its branch is not merged', async () => {
+    const fx = dependentOnBug('done');
+    unmergedBug(fx);
+    const { gate } = await gateJson(fx, 'TASK-901');
+    expect(gate.blockers).toContainEqual({
+      kind: 'dependency',
+      id: 'BUG-301',
+      text: 'waits for BUG-301: it is done, but ticket/BUG-301 is not merged into the base branch yet',
+    });
+  });
+
+  it('TKT-009/S4 Done and merged', async () => {
+    const fx = dependentOnBug('done');
+    unmergedBug(fx);
+    gitOk(fx, 'merge', '--ff-only', 'ticket/BUG-301');
+    const { gate } = await gateJson(fx, 'TASK-901');
+    expect(gate.blockers).toEqual([]);
+  });
+
+  it('TKT-009/S5 Done, with no branch', async () => {
+    const { gate } = await gateJson(dependentOnBug('done'), 'TASK-901');
+    expect(gate.blockers).toEqual([]);
+  });
+
+  it('TKT-009/S6 A dependency that is not a ticket, with a suggestion', async () => {
+    const fx = mk((dir) => {
+      put(dir, 'TASK-939', tk('TASK-939', 'task', { depends_on: 'depends_on: [TASK-1010]' }));
+    });
+    const { gate } = await gateJson(fx, 'TASK-939');
+    expect(gate.blockers).toContainEqual({
+      kind: 'unresolved',
+      id: 'TASK-1010',
+      text: 'depends_on TASK-1010, which is not a ticket; did you mean TASK-101?',
+    });
+  });
+
+  it("TKT-009/S7 The base branch is the config's", async () => {
+    const fx = dependentOnBug('done', 'trunk');
+    unmergedBug(fx);
+    gitOk(fx, 'checkout', '-b', 'trunk');
+    gitOk(fx, 'merge', '--ff-only', 'ticket/BUG-301');
+    gitOk(fx, 'checkout', 'main');
+    const { gate } = await gateJson(fx, 'TASK-901');
+    expect(gate.blockers).toEqual([]);
+  });
+
+  it('TKT-009/S8 lint names bad dependencies', async () => {
+    const fx = mk((dir) => {
+      put(dir, 'TASK-911', tk('TASK-911', 'task', { depends_on: 'depends_on: [TASK-912, TASK-999]' }));
+      put(dir, 'TASK-912', tk('TASK-912', 'task', { depends_on: 'depends_on: [TASK-911]' }));
+    });
+    const out = await fx.spec('', 'lint', '--format', 'json');
+    const lint = JSON.parse(out.stdout) as { findings: { rule: string; message: string }[] };
+    expect(lint.findings.filter((f) => f.rule === 'L020').map((f) => f.message)).toEqual(expect.arrayContaining([
+      'depends_on TASK-999, which is not a ticket',
+      'TASK-911 depends on itself through depends_on',
+      'TASK-912 depends on itself through depends_on',
+    ]));
+  });
+
+  it('TKT-009/S9 A ticket that depends on itself', async () => {
+    const fx = mk((dir) => {
+      put(dir, 'TASK-940', tk('TASK-940', 'task', { depends_on: 'depends_on: [TASK-940]' }));
+    });
+    const out = await fx.spec('', 'lint', '--format', 'json');
+    const lint = JSON.parse(out.stdout) as { findings: { rule: string; message: string; fix: string }[] };
+    expect(lint.findings).toContainEqual(expect.objectContaining({
+      rule: 'L020', message: 'TASK-940 depends on itself', fix: 'remove it from depends_on',
+    }));
+  });
+});
+
+describe('TKT-008: The gate checks the units a ticket names', () => {
+  it('TKT-008/S3 A scenario in violates that does not exist', async () => {
+    const fx = mk((dir) => {
+      put(dir, 'BUG-303', tk('BUG-303', 'bug', {
+        touches: 'touches: []',
+        violates: 'violates: [CNV-003/S9]',
+      }));
+    });
+    const { gate } = await gateJson(fx, 'BUG-303');
+    expect(gate.blockers).toContainEqual(expect.objectContaining({ kind: 'unresolved', id: 'CNV-003/S9' }));
+  });
+
+  it('TKT-008/S8 A draft in scope', async () => {
+    const fx = mk((dir) => {
+      patch(dir, 'spec/modules/conversation/features/CNV-003-export-to-markdown.md',
+        'status: active\n', 'status: active\ndraft: true\nsources: [README.md]\n');
+      put(dir, 'TASK-934', tk('TASK-934', 'task', { touches: 'touches: [CNV-003/S1]' }));
+    });
+    const { gate } = await gateJson(fx, 'TASK-934');
+    expect(gate.blockers).toContainEqual({ kind: 'draft', id: 'CNV-003', text: 'CNV-003 is a draft, not yet confirmed' });
+  });
+});
+
 describe('TKT-007: Gate a ticket with spec gate', () => {
   const shared = mk();
 
