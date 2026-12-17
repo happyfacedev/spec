@@ -2,7 +2,7 @@
 id: PROP-241
 type: proposal
 title: Proof comparison stays verifiable in test files with regex literals, so documented scenarios can be proved
-status: open
+status: done
 stage: null
 touches: [PIP-033]
 violates: []
