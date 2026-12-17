@@ -416,6 +416,9 @@ it('PIP-033/S21 Regex literals and division can appear in verifiable test files'
     'function pattern() { return /x/; }',
     "if (true) /x/.test('x');",
     "if (true) {} /x/.test('x');",
+    // Reading the slash as division exposes a second test call with the reported title.
+    'if (true) ' + regex + ';',
+    'while (false) ' + regex + ';',
     'const n = (12) / 3 / 2;',
     [
       regex + ';',
@@ -455,6 +458,12 @@ it('PIP-033/S22 An uncertain base file blocks only when it could hold the test',
     { label: 'unrelated JSX', file: JSX_FILE, body: jsx + "test('Other', () => {});", ok: true },
     { label: 'escaped matching title', file: JSX_FILE, body: jsx + String.raw`test('PRV-002\u002fS1', () => {});`, ok: false },
     { label: 'matching quoted span outside a test call', file: JSX_FILE, body: jsx + "const value = 'PRV-002/S1';", ok: false },
+    {
+      label: 'matching quoted span inside a nested template substitution',
+      file: OTHER,
+      body: "const label = `outer ${`inner ${'PRV-002/S1'}`}`;",
+      ok: false,
+    },
     { label: 'possible moved and retitled copy', file: JSX_FILE, body: jsx + "test('Old title', () => { expect(6).toBe(6); });", ok: false },
     { label: 'unresolved slash at the reported path', file: FALLBACK_FILE, body: ') /x/;', ok: false },
     { label: 'unavailable text at a different path', file: JSX_FILE, body: Buffer.from([0xff]), ok: false },
