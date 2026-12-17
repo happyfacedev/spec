@@ -28,6 +28,12 @@ export const lintFinding = (n: number, severity: Finding['severity'] = 'error'):
   rule: 'L008', severity, file: `modules/f${n}.md`, line: n, id: documented, message: `broken ${n}`, fix: 'fix it',
 });
 
+export interface ProofSourceFixture {
+  readonly base: Readonly<Record<string, string>>;
+  readonly tree: Readonly<Record<string, string>>;
+  readonly path: string;
+}
+
 export interface Check {
   readonly kind: 'check';
   /** The name the expected outcome is looked up by. */
@@ -42,6 +48,7 @@ export interface Check {
   readonly ticket?: Partial<TicketFrontmatter>;
   /** The proof run for tester claims and build stages, when it is not the evidence's. */
   readonly proof?: TestRun;
+  readonly proofSource?: ProofSourceFixture;
   /** Also ask whether the report is a candidate for a hand-off to the tester, and what stops one (PIP-008/R13). */
   readonly handoff?: true;
   /** Also ask which scenarios the report's claims document (PIP-006/R10, R11). */
@@ -91,6 +98,7 @@ interface Extra {
   readonly ctx?: Partial<StageContext>;
   readonly ticket?: Partial<TicketFrontmatter>;
   readonly proof?: TestRun;
+  readonly proofSource?: ProofSourceFixture;
   readonly handoff?: true;
   readonly claims?: true;
 }
@@ -134,6 +142,7 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
       report: statedReport(state, stage, { ...base.fields, ...fields }),
       ...(extra.ctx ? { ctx: extra.ctx } : {}), ...(extra.ticket ? { ticket: extra.ticket } : {}),
       ...(extra.proof ? { proof: extra.proof } : {}),
+      ...(extra.proofSource ? { proofSource: extra.proofSource } : {}),
       ...(extra.handoff ? { handoff: true as const } : {}),
       ...(extra.claims ? { claims: true as const } : {}),
     },
