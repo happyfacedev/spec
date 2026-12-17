@@ -2,19 +2,19 @@
 id: PROP-181
 type: proposal
 title: Merge order holds a done ticket only behind an earlier ticket that edits the same unit and can progress now
-status: blocked
+status: open
 stage: null
 touches: [PIP-027, TKT-011, WSP-007]
 violates: []
 depends_on: [BUG-005]
-changed: [INV-022, PIP-002/R2, PIP-002/S34, PIP-027, PIP-027/R1, PIP-027/R2, PIP-027/R3, PIP-027/S6, PIP-027/S10, PIP-027/S13, PIP-027/S19, PIP-027/S20, PIP-027/S21, PIP-027/S22, PIP-027/S23, PIP-027/S24, PIP-027/S25, PIP-027/S26, TKT-011/R1, TKT-011/R8, TKT-011/R9, TKT-011/S17, WSP-007/R5, WSP-007/S28, WSP-007/S29, cli.Next, cli.Next.blockers, cli.NextBlocker, cli.NextBlocker.text, tickets.Plan, tickets.Plan.tickets, tickets.PlanEntry, tickets.PlanEntry.wave, tickets.PlanResult, tickets.PlanResult.later, tickets.PlanResult.mergeNotes]
+changed: [INV-022, PIP-002/R2, PIP-002/S34, PIP-027, PIP-027/R1, PIP-027/R2, PIP-027/R3, PIP-027/S6, PIP-027/S10, PIP-027/S13, PIP-027/S19, PIP-027/S20, PIP-027/S21, PIP-027/S22, PIP-027/S23, PIP-027/S24, PIP-027/S25, PIP-027/S26, TKT-011/R1, TKT-011/R8, TKT-011/R9, TKT-011/S17, WSP-007/R5, WSP-007/S28, WSP-007/S29, WSP-011/S24, cli.Next, cli.Next.blockers, cli.NextBlocker, cli.NextBlocker.text, tickets.Plan, tickets.Plan.tickets, tickets.PlanEntry, tickets.PlanEntry.wave, tickets.PlanResult, tickets.PlanResult.later, tickets.PlanResult.mergeNotes]
 questions:
   - id: Q1
     kind: blocker
     text: 'The finding requires an order or dependency refusal before any merge lock request. WSP-011/R8 describes authoritative checks under the lock, and both refusal paths currently request it. Its changes are kept in git stash "PROP-181 tester: blocked"; the next tester stage gets them back.'
     default: null
     cites: [WSP-011/R8, WSP-011/S24, PIP-027/R1, WSP-007/R5]
-    answer: null
+    answer: "WSP-011/R8 keeps the authoritative order and dependency checks under the merge lock, so a refused merge may take the lock; the requirement is only that it skips the load wait and runs no tests. Narrow the WSP-011/S24 test to assert: no load wait notice, no test run, the order or dependency refusal text; and that an unheld ticket under the same load still waits. Do not assert that the merge lock is never requested."
     raised_by: tester
 ---
 Refiled from PROP-178 (which absorbed PROP-171) on 2026-12-06, because `ticket combine` carried PROP-171's stale dependency on PROP-144 (absorbed into the merged PROP-173) into PROP-178, and a ticket's dependencies cannot be edited on main. The owner is away; decisions are written here.
