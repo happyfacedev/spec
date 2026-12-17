@@ -18,11 +18,13 @@ import { StringDecoder } from 'node:string_decoder';
 import { tmpdir, uptime } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
+import type { TestLoadConfig } from '../core/schemas';
 import { slowFileNotices, testTimingLine, type TestRun } from '../core/test-report';
 import { commonDir } from './git';
 import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, testTimeoutReason } from './test-command';
 import { signalGroup, stopTimedOutTree } from './test-process-tree';
 import { prepareStageCommand, type StageCommandArguments } from './stage-command';
+import { lowerMilliseconds, sampleTestLoad, waitForTestLoad } from './test-load';
 
 const builtinSpawnSync = process.getBuiltinModule('node:child_process').spawnSync;
 
@@ -38,13 +40,6 @@ const NESTED_ENV = 'SPEC_TEST_RUN_PARENT';
 const TIMEOUT_ENV = 'SPEC_TEST_RUN_TIMEOUT_MS';
 const NOTICE_INTERVAL_ENV = 'SPEC_TEST_RUN_NOTICE_INTERVAL_MS';
 const POLL_INTERVAL_ENV = 'SPEC_TEST_RUN_POLL_INTERVAL_MS';
-
-function lowerMilliseconds(environment: NodeJS.ProcessEnv, key: string, defaultValue: number): number {
-  const setting = environment[key];
-  if (setting === undefined || !/^[0-9]+$/.test(setting)) return defaultValue;
-  const value = Number(setting);
-  return Number.isSafeInteger(value) && value > 0 && value < defaultValue ? value : defaultValue;
-}
 
 interface TurnRecord {
   readonly pid: number;
@@ -69,6 +64,9 @@ export interface TestRunTurnOptions {
   readonly command: TestRunCommand;
   readonly maxTestRuns: number;
   readonly testTimeoutSeconds?: number | undefined;
+  readonly testLoad?: TestLoadConfig | undefined;
+  /** Merge waits before its lock and credits the wait to its first invocation only. */
+  readonly preLockLoadWaitSeconds?: number;
   readonly ticket: string | null;
   readonly location: 'main' | 'worktree' | 'ticket';
   readonly stderr?: (text: string) => void;
@@ -112,10 +110,10 @@ interface Holder {
 
 const signalCode = (signal: NodeJS.Signals): number => (signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
 
-// The source CLI's tsx launcher is the process callers observe while its TypeScript entrypoint runs.
+// The tsx CLI spawns a child with its preflight module. A direct Node launch owns its own turn.
 function turnProcessId(): number {
-  const sourceEntry = process.argv[1]?.endsWith('.ts') ?? false;
-  return sourceEntry && process.ppid > 1 ? process.ppid : process.pid;
+  const tsxChild = process.argv[1]?.endsWith('.ts') && process.execArgv.some((arg) => /[/\\]tsx[/\\]dist[/\\]preflight\.cjs$/.test(arg));
+  return tsxChild && process.ppid > 1 ? process.ppid : process.pid;
 }
 
 function processAlive(pid: number): boolean {
@@ -250,6 +248,11 @@ function readParentMarker(environment: NodeJS.ProcessEnv, repository: string): P
   } catch {
     return null;
   }
+}
+
+export function hasParentTestTurn(projectRoot: string, environment: NodeJS.ProcessEnv): boolean {
+  const repository = canonicalRepository(projectRoot);
+  return repository !== null && readParentMarker(environment, repository) !== null;
 }
 
 function writeRecord(runDir: string, options: TestRunTurnOptions): string {
@@ -602,6 +605,7 @@ export async function runTestCommandWithTurn(
   const noticeIntervalMs = lowerMilliseconds(process.env, NOTICE_INTERVAL_ENV, DEFAULT_NOTICE_INTERVAL_MS);
   const pollIntervalMs = lowerMilliseconds(process.env, POLL_INTERVAL_ENV, DEFAULT_POLL_INTERVAL_MS);
   let interrupted: NodeJS.Signals | null = null;
+  const loadWait = new AbortController();
   let wake: (() => void) | null = null;
   let stopChild: ((signal: NodeJS.Signals) => void) | null = null;
   let notices = '';
@@ -612,6 +616,7 @@ export async function runTestCommandWithTurn(
   };
   const onInterrupt = (signal: NodeJS.Signals) => {
     interrupted ??= signal;
+    loadWait.abort();
     wake?.();
     stopChild?.(signal);
   };
@@ -749,6 +754,7 @@ export async function runTestCommandWithTurn(
     } else {
       environment[NESTED_ENV] = undefined;
     }
+    let preLockLoadWaitSeconds = options.preLockLoadWaitSeconds ?? 0;
     const invoke = async (retry?: TestRetry): Promise<{ run: TestRun; outcome?: ShellResult }> => {
       const selection = retry?.selection ?? options.selection;
       const temporary = mkdtempSync(join(tmpdir(), 'spec-tests-'));
@@ -766,13 +772,22 @@ export async function runTestCommandWithTurn(
             : prepareStageCommand(template, selection, temporary, report);
         }
         if (command === null) return { run: makeTestRun('invalid stageTestCommand') };
+        const loadWaitSeconds = heldRecord !== null && options.command !== 'spec merge'
+          ? await waitForTestLoad(options.testLoad, env, write, loadWait.signal)
+          : preLockLoadWaitSeconds;
+        preLockLoadWaitSeconds = 0;
         if (wasInterrupted()) return { run: makeTestRun('test run interrupted') };
         const childProcess = process.getBuiltinModule('node:child_process');
+        const startLoad = sampleTestLoad();
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
         const outcome = selection === undefined && retry?.pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
-        const run = testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined));
+        const endLoad = sampleTestLoad();
+        const run = {
+          ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),
+          startLoad, endLoad, loadWaitSeconds,
+        };
         write(testTimingLine(run) + slowFileNotices(run));
         return { run: wasInterrupted() ? makeTestRun('test run interrupted') : run, outcome };
       } finally {
@@ -821,13 +836,15 @@ export type PlainShell = (cwd: string, command: string, environment: NodeJS.Proc
  */
 export async function withInterruptCleanup<T>(
   cleanup: () => void,
-  work: (shell: PlainShell, interrupted: () => Promise<boolean>) => Promise<T>,
+  work: (shell: PlainShell, interrupted: () => Promise<boolean>, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   let interrupted: NodeJS.Signals | null = null;
+  const abort = new AbortController();
   let stopChild: ((signal: NodeJS.Signals) => void) | null = null;
   const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((signal) => {
     const handler = () => {
       interrupted ??= signal;
+      abort.abort();
       stopChild?.(signal);
     };
     process.on(signal, handler);
@@ -849,7 +866,7 @@ export async function withInterruptCleanup<T>(
     }, async () => {
       await delivered();
       return received() !== null;
-    });
+    }, abort.signal);
   } finally {
     await delivered();
     for (const { signal, handler } of handlers) process.off(signal, handler);

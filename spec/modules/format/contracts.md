@@ -118,6 +118,9 @@ The test command's base time limit in seconds for stage runs, `spec test` and `s
 #### format.Config.mergeTestTimeout
 The base time limit in seconds for each test run of the merge gate: a whole number from 60 through 7200. Read from the attempt's base revision; when absent, use that revision's effective format.Config.testTimeout before environment settings. Type: int?
 
+#### format.Config.testLoad
+Optional load wait before a test-command invocation (PIP-009/R6). Default: no wait. Type: format.TestLoadConfig?
+
 #### format.Config.stageTestCommand
 An optional shell command for ticket stage checks. The project supplies a runner that runs every test the changed paths could affect and writes the same kind of test report as format.Config.testCommand. With the key omitted the stage checks use format.Config.testCommand alone. Type: string?
 
@@ -145,6 +148,19 @@ The edit, commit and history enforcement switches, plus an optional agent-bypass
 
 #### format.Config.enforceSince
 The first commit checked by `spec verify-history`; init and upgrade set a missing value to current HEAD. Type: string?
+
+### format.TestLoadConfig
+Kind: type · Status: active
+Load thresholds checked before a test-command invocation (PIP-009/R6). With neither threshold set, there is no wait.
+
+#### format.TestLoadConfig.max1m
+Maximum 1-minute load average before waiting. Omitted means do not check this threshold. Type: number?
+
+#### format.TestLoadConfig.max5m
+Maximum 5-minute load average before waiting. Omitted means do not check this threshold. Type: number?
+
+#### format.TestLoadConfig.maxWaitSeconds
+Maximum seconds to wait for load for one invocation, or for one ticket's pre-lock merge wait (WSP-011/R8). Default: 3600. Zero disables the wait and its notices. Type: number?
 
 ### format.EnforceConfig
 Kind: type · Status: active

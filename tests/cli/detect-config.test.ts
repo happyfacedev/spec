@@ -283,6 +283,7 @@ describe('CLI-008 detect and config set', () => {
       maxTestRuns: 2,
       testTimeout: 1200,
       mergeTestTimeout: 1800,
+      testLoad: { max1m: 3.5, max5m: 4.5, maxWaitSeconds: 30 },
       flakyRerun: false,
       models: { small: 'sonnet', large: 'opus', threshold: 10 },
       delegation: { 'claude-code': { 'spec-writer': 'opus', tester: 'sonnet', implementer: 'sonnet', reviewer: 'opus' } },
@@ -298,7 +299,7 @@ describe('CLI-008 detect and config set', () => {
       protectedGlobs: ['docs/**'],
       generatedGlobs: ['legacy-dist/**'],
       budgets: { 'size.feature': 250 },
-    } satisfies { [K in keyof Config]-?: NonNullable<Config[K]> };
+    } satisfies { [K in keyof Config]-?: NonNullable<Config[K]> } & { testLoad: unknown };
 
     const expected: Record<string, unknown> = { ...initial };
     for (const key of Object.keys(ConfigSchema.shape) as (keyof Config)[]) {

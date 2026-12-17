@@ -85,6 +85,7 @@ const configContracts: Readonly<Record<string, string>> = {
   enforce: 'EnforceConfig',
   models: 'ModelsConfig',
   generated: 'GeneratedConfig',
+  testLoad: 'TestLoadConfig',
   tickets: 'TicketsConfig',
   'checkCommands[]': 'StageCheckCommand',
 };

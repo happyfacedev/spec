@@ -487,7 +487,8 @@ function proofShows(added: readonly string[], claims: ReadonlyMap<string, string
     if (claimant !== undefined) {
       const passed = own.filter((t) => t.status === 'passed');
       for (const t of failed) out.push(`the test "${t.name}" fails on the code before the build, but the ${claimant} listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
-      if (failed.length === 0 && passed.length === 0) out.push(`no test of ${s} passes on the code before the build${own.length === 0 ? where : ''}, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
+      // PIP-033/R1: only a failed file linked to the claim is named, and the model's runs report none, so no file is named here.
+      if (failed.length === 0 && passed.length === 0) out.push(`no test of ${s} passes on the code before the build, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
       // The model marks a test the branch added or changed by a name ending in " changed".
       else if (failed.length === 0 && changed.includes(s) && !passed.some((t) => t.name.endsWith(' changed'))) out.push(`the documentation claim for ${s} needs a passing test on the code before the build that the branch added or changed`);
       continue;

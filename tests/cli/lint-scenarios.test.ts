@@ -737,6 +737,84 @@ describe('LNT-003: Check generated files, code pointers and allowed commands in 
     const only = await lintJson(base((dir) => { setConfig(dir, (config) => { config.generated = { globs: ['src/generated/**'] }; }); }));
     expect(only.report.findings.some((entry) => entry.rule === 'L036')).toBe(false);
   });
+
+  const ticketFile = 'tickets/TASK-001.md';
+  const emptyHistory = 'history: []\n';
+  const stageHistory = [
+    'history:',
+    '  - at: "2026-12-16T08:30:00Z"',
+    '    role: implementer',
+    '    result: done',
+    '    summary: Finished the widget helpers',
+    '    assumed: []',
+    '    verdict: null',
+    '',
+  ].join('\n');
+  const inlineHistoryFindings = async (fx: Fx, ...flags: string[]) => {
+    const { code, report } = await lintJson(fx, ...flags);
+    return { code, warnings: report.findings.filter((finding) => finding.rule === 'L039') };
+  };
+
+  it('LNT-003/S31 Inline ticket history warns at the configuration file', async () => {
+    const fx = base((dir) => {
+      setConfig(dir, (cfg) => { cfg.formatVersion = 3; });
+      patch(dir, ticketFile, (text) => text.replace(emptyHistory, stageHistory));
+    });
+    expect((await fx.spec('', 'build')).code).toBe(0);
+    const warning = {
+      rule: 'L039',
+      severity: 'warning',
+      file: 'config.json',
+      line: 1,
+      id: null,
+      message: 'the file ticket store still has inline stage history in tickets/TASK-001.md',
+      fix: 'run spec migrate tickets, then spec migrate tickets --write',
+    };
+
+    for (const flags of [[], ['--ci'], ['--files', 'spec/config.json'], ['--files', join(fx.repo, 'spec/config.json')]]) {
+      expect(await inlineHistoryFindings(fx, ...flags), JSON.stringify(flags)).toEqual({ code: 0, warnings: [warning] });
+    }
+    expect(await inlineHistoryFindings(fx, '--files', ticketFile)).toEqual({ code: 0, warnings: [] });
+  });
+
+  it('LNT-003/S32 The inline history warning depends on the spec format', async () => {
+    const cases = [
+      { version: undefined, history: stageHistory, count: 1 },
+      { version: 1, history: stageHistory, count: 1 },
+      { version: 2, history: stageHistory, count: 1 },
+      { version: undefined, history: emptyHistory, count: 0 },
+      { version: 1, history: emptyHistory, count: 0 },
+      { version: 2, history: emptyHistory, count: 0 },
+      { version: 3, history: emptyHistory, count: 1 },
+      { version: 3, history: '', count: 0 },
+      { version: 4, history: stageHistory, count: 0 },
+    ];
+    const fx = base();
+    const definition = read(fx.repo, ticketFile);
+    for (const { version, history, count } of cases) {
+      setConfig(fx.repo, (cfg) => {
+        if (version === undefined) delete cfg.formatVersion;
+        else cfg.formatVersion = version;
+      });
+      writeFileSync(join(fx.repo, ticketFile), definition.replace(emptyHistory, history));
+      const { warnings } = await inlineHistoryFindings(fx);
+      expect(warnings, `format ${version ?? 'absent'}, history ${JSON.stringify(history)}`).toHaveLength(count);
+      expect(warnings.every((finding) => finding.severity === 'warning')).toBe(true);
+    }
+  });
+
+  it('LNT-003/S33 Command-backed ticket history does not warn', async () => {
+    const fx = base((dir) => {
+      setConfig(dir, (cfg) => {
+        cfg.formatVersion = 3;
+        cfg.tickets = { adapter: 'command', command: 'node tracker.mjs' };
+      });
+      const reply = JSON.stringify({ tickets: [{ id: 'TASK-001', text: read(dir, ticketFile) }] });
+      writeFileSync(join(dir, 'tracker.mjs'), `process.stdout.write(${JSON.stringify(reply)});\n`);
+    });
+
+    expect(await inlineHistoryFindings(fx)).toEqual({ code: 0, warnings: [] });
+  });
 });
 
 describe('LNT-006: Report malformed IDs and misplaced units', () => {
@@ -843,6 +921,28 @@ describe('LNT-006: Report malformed IDs and misplaced units', () => {
     const { report } = await lintJson(base((dir) => patch(dir, 'spec/modules/alpha/features/ALP-001-make-a-widget.md',
       (text) => text.replace('ui: [UI-001]', 'ui: [UI-001]\nretired: [S0x]'))));
     hasFinding(report.findings, { rule: 'L002', severity: 'error', file: 'modules/alpha/features/ALP-001-make-a-widget.md', line: 10, id: 'ALP-001', message: 'retired[0]: "S0x" is not a valid retired scenario or rule number (S<n> or R<n>) ID', fix: 'write a valid retired scenario or rule number (S<n> or R<n>) ID' });
+  });
+
+  it('LNT-006/S20 CI checks stage-role files and skips shared and local prompts', async () => {
+    const files = ['roles/review.md', 'roles/_shared.md', 'roles/review.local.md'];
+    const role = '---\nrole: reviewer\ndescription: Reviewer prompt\ncapabilities: [read]\n---\nReviewer prompt.\n';
+    const fx = base((dir) => {
+      mkdirSync(join(dir, 'spec/roles'), { recursive: true });
+      for (const file of files) writeFileSync(join(dir, 'spec', file), role);
+    });
+    expect((await fx.spec('', 'build')).code).toBe(0);
+
+    const { code, report } = await lintJson(fx, '--ci');
+    expect(report.findings.filter((finding) => files.includes(finding.file))).toEqual([{
+      rule: 'L002',
+      severity: 'error',
+      file: 'roles/review.md',
+      line: 1,
+      id: 'reviewer',
+      message: 'role file roles/review.md is not named reviewer.md',
+      fix: 'rename it roles/reviewer.md',
+    }]);
+    expect(code).toBe(1);
   });
 });
 
