@@ -23,16 +23,14 @@ interface PathAdmission {
   readonly baseMissing: boolean;
   readonly baseIsTag?: boolean;
   readonly baseAmbiguous?: boolean;
-  readonly reviewStage?: boolean;
   readonly plan: PathDecision;
   readonly admission: PathDecision;
 }
 
 function expectedPathOutcome(
-  { baseMissing, baseIsTag, baseAmbiguous, reviewStage }: PathAdmission,
+  { baseMissing, baseIsTag, baseAmbiguous }: PathAdmission,
   decision: PathDecision,
 ): PathDecision['outcome'] {
-  if (reviewStage) return 'other';
   if (baseAmbiguous) return 'refused-for-ambiguity';
   if (baseIsTag) return 'refused-for-tag';
   if (baseMissing) return 'refused-naming-base';
