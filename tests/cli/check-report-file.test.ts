@@ -20,6 +20,7 @@ afterAll(() => {
 const PASSING = JSON.stringify({ testResults: [{ assertionResults: [{ title: 'PRV-001/S1 Streams tokens', status: 'passed' }] }] });
 const TEST_COMMAND = 'cp test-report.json "{report}"';
 const NOTICE = 'tests: running the test command';
+const REVIEWED_PATH = 'src/fallback.ts';
 
 /** A throwaway project with `ticket` in its `role` stage and a test command that gives a passing run. */
 async function stage(ticket: string, role: string, testCommand = TEST_COMMAND): Promise<Fx> {
@@ -28,6 +29,7 @@ async function stage(ticket: string, role: string, testCommand = TEST_COMMAND): 
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
       cfg.testCommand = testCommand;
+      cfg.reviewRiskGlobs = [REVIEWED_PATH];
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
       writeFileSync(join(dir, 'test-report.json'), PASSING);
     },
@@ -346,9 +348,10 @@ describe('PIP-004 check-report --report-file', () => {
     expect(b.stdout).toBe('report ok\n');
     expect(b.stderr).not.toMatch(/^tests: /m);
 
-    // TASK-103 reaches its reviewer stage after its implementer stage is recorded (PIP-001).
+    // The fallback change matches a base risk glob, so TASK-103 reaches its reviewer stage.
     const fxReviewer = await stage('TASK-103', 'implementer');
-    const implemented = await fxReviewer.spec(report('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to change'), 'ticket', 'advance', 'TASK-103');
+    writeFileSync(join(fxReviewer.repo, REVIEWED_PATH), 'export const fallback = true;\n');
+    const implemented = await fxReviewer.spec(report('role: implementer\nticket: TASK-103\nresult: done\nsummary: Added the fallback'), 'ticket', 'advance', 'TASK-103');
     expect(implemented.code, implemented.stderr).toBe(0);
     expect((await fxReviewer.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
     const r = await spawnSpec(fxReviewer, report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: Matches the scenarios\nverdict: approve'), 'check-report', 'reviewer', 'TASK-103');
