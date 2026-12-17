@@ -944,6 +944,18 @@ describe('LNT-006: Report malformed IDs and misplaced units', () => {
     }]);
     expect(code).toBe(1);
   });
+
+  it('INS-005/S24 Shared role text can omit role frontmatter', async () => {
+    const fx = base((dir) => {
+      mkdirSync(join(dir, 'spec/roles'), { recursive: true });
+      const text = 'Read the project instructions before editing.\n';
+      writeFileSync(join(dir, 'spec/roles/_shared.md'), text);
+      writeFileSync(join(dir, 'spec/roles/tester.md'), text);
+    });
+    const { report } = await lintJson(fx, '--ci');
+    expect(report.findings.some(({ file }) => file === 'roles/tester.md')).toBe(true);
+    expect(report.findings.some(({ file }) => file === 'roles/_shared.md')).toBe(false);
+  });
 });
 
 describe('FMT-004/R3 and LNT-010/R2: Behaviour None requires no live scenarios', () => {

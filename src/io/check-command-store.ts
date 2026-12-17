@@ -17,22 +17,22 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 
 /** A finished success is useful only for the same stage inputs. Missing or unreadable cache data is a miss. */
 export function withKeptCheck<Result extends { status: number | null; error?: Error }>(
-  root: string, slot: number, command: string, allStages: boolean, base: string | null, cache: StageCheckCache | undefined, run: () => Result,
+  root: string, slot: number, command: string, scope: 'legacy' | 'all' | 'protocol', base: string | null, cache: StageCheckCache | undefined, run: () => Result,
 ): Result | null {
   if (!cache) return run();
   const dir = commonDir(root);
   if (!dir) return run();
   const spec = resolve(cache.specRoot);
-  const effectiveBase = allStages ? base : process.env.SPEC_CHECK_BASE ?? null;
+  const effectiveBase = scope === 'legacy' ? process.env.SPEC_CHECK_BASE ?? null : base;
   const file = join(dir, 'spec', 'check-runs', hash(JSON.stringify([spec, cache.ticket, slot])) + '.json');
   const context = () => {
     try {
-      if (allStages && (base === null || mergeBase(root, cache.baseBranch, 'HEAD') !== base)) return null;
+      if (scope !== 'legacy' && (base === null || mergeBase(root, cache.baseBranch, 'HEAD') !== base)) return null;
       const snapshot = snapshotTree(root, cache.ticketsDir);
       if (snapshot === null) return null;
       const local = join(spec, 'config.local.json');
       return JSON.stringify({
-        finished: true, root: resolve(root), spec, ticket: cache.ticket, slot, command, allStages, base: effectiveBase,
+        finished: true, root: resolve(root), spec, ticket: cache.ticket, slot, command, scope, base: effectiveBase,
         tree: snapshot.tree, excludedTickets: snapshot.excludedTickets,
         config: hash(JSON.stringify([cache.config, readFileSync(join(spec, 'config.json'), 'utf8'), existsSync(local) ? readFileSync(local, 'utf8') : null])),
       });

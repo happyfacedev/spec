@@ -434,7 +434,7 @@ Kind: type · Status: active
 The keys of a Claude Code `SubagentStop` payload the `subagent-stop` hook reads; any other key is ignored.
 
 #### install.SubagentStopInput.agent_id
-The subagent run that is stopping. Type: string?
+The ID of the stopping subagent run. When `.git` is the common Git directory, this ID fills the `<agent>` part of its missing-report mark path `.git/spec/subagent-stop/<agent>.asked` (INS-020/R9). Type: string?
 
 #### install.SubagentStopInput.agent_type
 The stopping subagent's type; it does not decide whether a report is recorded. Type: string?

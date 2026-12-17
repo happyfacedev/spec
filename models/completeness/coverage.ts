@@ -100,6 +100,7 @@ function namesOfConfig({ scope, name }: SurfaceKey): string[] {
   return [
     `format.${local ? 'LocalConfig' : 'Config'}.${name}`,
     ...(contract ? [`format.${contract}.${key}`] : []),
+    ...(prefix === 'checkCommands[]' ? [`format.ProtocolCheckCommand.${key}`] : []),
     ...(at >= 0 ? [name] : []),
   ];
 }

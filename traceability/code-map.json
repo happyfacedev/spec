@@ -241,6 +241,10 @@
       "symbol": "Module",
       "file": "src/core/model.ts"
     },
+    "format.ProtocolCheckCommand": {
+      "symbol": "ConfigSchema.checkCommands",
+      "file": "src/core/schemas.ts"
+    },
     "format.Rule": {
       "symbol": "FeatureRule",
       "file": "src/core/model.ts"
@@ -688,6 +692,10 @@
     "pipeline.NoTestResults": {
       "symbol": "cmdTest",
       "file": "src/cli/report.ts"
+    },
+    "pipeline.Problem": {
+      "symbol": "Problem",
+      "file": "src/core/report.ts"
     },
     "pipeline.RecordFailed": {
       "symbol": "recordStage",

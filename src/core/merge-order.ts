@@ -50,6 +50,10 @@ function sharedUnit(a: RecordedScope, b: RecordedScope): string | undefined {
 
 const unavailableEdits = (id: string) => ({ error: `${id}: committed branch edits are unavailable` });
 
+export function firstSharedPath(a: ReadonlySet<string>, b: ReadonlySet<string>): string | undefined {
+  return [...a].filter((path) => b.has(path)).sort(compareStrings)[0];
+}
+
 function sharedEdit(ticket: Ticket, mine: BranchEdits, other: Ticket, theirs: BranchEdits): string | undefined | { error: string } {
   if (mine.spec !== undefined && theirs.spec !== undefined) {
     const a = mine.spec();
@@ -61,7 +65,7 @@ function sharedEdit(ticket: Ticket, mine: BranchEdits, other: Ticket, theirs: Br
       if (shared !== undefined) return shared;
     }
   }
-  return [...mine.paths].filter((path) => theirs.paths.has(path)).sort(compareStrings)[0];
+  return firstSharedPath(mine.paths, theirs.paths);
 }
 
 /** Repeated tickets terminate the explanation, leaving the underlying waits intact. */

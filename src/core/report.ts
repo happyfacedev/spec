@@ -259,6 +259,9 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   if (ticket.data.stage !== role || ticket.data.status !== 'in_progress') {
     add('identity', `${ticket.id} is not in stage ${role} (status ${ticket.data.status}, stage ${ticket.data.stage ?? 'none'}); stages begin with spec ticket start`);
   }
+  if (report.expectedModelFailures?.length && (role !== 'tester' || report.result !== 'done' || implementerRan(ticket.data.type, ticket.data.history))) {
+    add('fieldOwner', 'only a done tester before the first implementer may list expectedModelFailures');
+  }
 
   // Ticket files are written by ticket start and advance, so path checks ignore them.
   const paths = stagePaths(ctx);
