@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { APP, DRAFT, FIRST, LIMIT, SECOND, finish, g, interceptGit, main, noCandidate, project, read, ticketTree } from './merge-candidate-fixture';
@@ -22,6 +22,8 @@ it('WSP-011/S23 Two merges wait for load without holding the merge lock', async 
     config(f.repo, (cfg) => { cfg.testLoad = { max1m: 3.5, max5m: 4.5, maxWaitSeconds: 1 }; });
   });
   f.state('hold-1');
+  f.state('hold-2');
+  f.state('hold-3');
   f.state('action-2.sh', 'git -C "$1" commit --allow-empty -qm "base moved again"\n');
   f.state('result-2', DRAFT);
   f.state('report-3', JSON.stringify({ testResults: [{ assertionResults: [{ title: DRAFT, status: 'passed' }] }] }));
@@ -76,6 +78,18 @@ it('WSP-011/S23 Two merges wait for load without holding the merge lock', async 
     expect(landed.code, firstErr + landed.stdout + landed.stderr).toBe(0);
     expect(main(f)).toBe(firstCandidate);
     await vi.advanceTimersByTimeAsync(1000);
+    await waitFor(() => f.events().length === 2, second, 'second merge starts its gate on the newly published base');
+    const held = join(f.repo, '.git/spec-test-runs', String(process.pid));
+    const initialTurn = JSON.parse(readFileSync(held, 'utf8')) as { acquisitionId?: string };
+    rmSync(held);
+    rmSync(join(f.scratch, 'hold-2'));
+    await waitFor(() => f.events().length === 3, second, 'second merge reacquires a turn before the rerun');
+    expect(existsSync(f.lock)).toBe(true);
+    expect(existsSync(held), 'merge rerun started without a held turn').toBe(true);
+    const rerunTurn = JSON.parse(readFileSync(held, 'utf8')) as { acquisitionId?: string };
+    expect(rerunTurn.acquisitionId).toEqual(expect.any(String));
+    expect(rerunTurn.acquisitionId).not.toBe(initialTurn.acquisitionId);
+    rmSync(join(f.scratch, 'hold-3'));
     await waitFor(() => f.events().length === 4, second, 'second merge gates and reruns on the new base without a second load wait');
     const next = await second;
     expect(next.code, secondErr + next.stdout + next.stderr).toBe(0);
@@ -96,6 +110,8 @@ it('WSP-011/S23 Two merges wait for load without holding the merge lock', async 
   } finally {
     load = [0, 0, 0];
     rmSync(join(f.scratch, 'hold-1'), { force: true });
+    rmSync(join(f.scratch, 'hold-2'), { force: true });
+    rmSync(join(f.scratch, 'hold-3'), { force: true });
     if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(90_000);
     await Promise.allSettled([first, second]);
     stop();

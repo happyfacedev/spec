@@ -10,7 +10,9 @@
         "inv_noRecordWithoutFolder",
         "inv_noLeakedRecord",
         "inv_noOwnRecordWhenWaiting",
-        "inv_nestedDoesNotPublish"
+        "inv_nestedDoesNotPublish",
+        "inv_startHasRecord",
+        "inv_orderedAdmission"
       ]
     },
     {
@@ -21,7 +23,6 @@
     }
   ],
   "known": {
-    "inv_startHasRecord": "T1 (spec gap): a person's removal frees a turn before its run starts the test command, and the run starts without one",
     "inv_gateExcludes": "T2 (code bug, PIP-009/R3): a stale-gate reclaimer can displace a live replacement gate before checking its owner",
     "inv_recordCapacity": "T2 (code bug, PIP-009/R3): the two runs the displaced gate let in both publish a valid record",
     "inv_restoreBeforeFallback": "T3 (code bug, PIP-009/R3, S25): ENOENT during record publication reaches the turnless fallback before the folder is made again",
@@ -58,6 +59,12 @@
       "step": "stepLoad",
       "samples": 220,
       "steps": 80
+    },
+    {
+      "name": "w_laterMergeTakesReleasedTurn",
+      "step": "stepPriority",
+      "samples": 400,
+      "steps": 100
     }
   ],
   "full": "npx quint run models/workspace/turns.qnt --main=code_now --step step --max-samples 20000 --max-steps 150 --seed 1 --invariant <name>"

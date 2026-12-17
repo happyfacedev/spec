@@ -2,7 +2,7 @@
 id: PROP-230
 type: proposal
 title: A merge takes the next test turn ahead of stage runs, and waiting runs are served in the order they asked
-status: blocked
+status: open
 stage: null
 touches: [PIP-009]
 violates: []
@@ -21,7 +21,14 @@ questions:
     text: 'The PIP-009/S19 test passes. The proof checker scans fixtures/pinned-cli/spec-0ca7c31c.cjs.gz as test source and cannot decode it, so it cannot verify that the passing test changed on the branch. PROP-248 fixes the source-file selection. Its changes are kept in git stash "PROP-230 tester: blocked"; the next tester stage gets them back.'
     default: null
     cites: [PIP-033/R1, PIP-009/S19]
-    answer: null
+    answer: "Fixed on main by PROP-248 (merged 5c9a3fc5): the proof comparison now reads only files with a listed test-source extension, so fixtures/pinned-cli/spec-0ca7c31c.cjs.gz no longer blocks a documents claim. The stage start syncs the branch with main; claim the documented scenarios again."
+    raised_by: tester
+  - id: Q3
+    kind: blocker
+    text: 'git stash "PROP-230 tester: blocked" does not apply to ticket/PROP-230: it conflicts in models/workspace/concurrency.gate.json. It also holds new files that only git stash show --include-untracked lists: tests/cli/ordered-turn-command.mjs, tests/cli/ordered-turn-fixture.ts, tests/cli/ordered-turn-preload.mjs, tests/cli/ordered-turns.test.ts. A person must apply it by hand (git stash list names it), then answer to resume.'
+    default: null
+    cites: []
+    answer: "Resolved by hand: the conflict in models/workspace/concurrency.gate.json was two witness appends (main's PROP-145 witnesses and this stage's w_secondMergeGatesOnNewBase); kept main's file and appended the stage's witness. The stash 'PROP-230 tester: blocked' was rebuilt on the synced branch with all 11 files (including the four new test files) and the old one dropped, so the next start restores it cleanly."
     raised_by: tester
 ---
 Measured on 2026-12-16: with maxTestRuns 1 and 8 tickets in flight, `spec merge` waited up to 6,727 s for a test turn while stage runs took it ahead of it (it has no place in line), and two merges gave up. A merge is the only step that delivers work, so it is the constraint to protect (theory of constraints; Google TAP and Uber SubmitQueue give the integration run priority). Want: (1) a waiting `spec merge` gets the next free turn before any waiting stage run; (2) among runs of the same kind, the one that asked first goes first, and a waiter that dies loses its place. This takes over part (2) of PROP-222 (order of waiting runs); PROP-222 part (1) (a run whose turn is freed before it starts) stays with it. Keep the turn limits, nested runs and stale-record reaping as they are, and keep the turns model (models/workspace/turns.qnt) in step: it should get a witness that a waiting merge runs next.
