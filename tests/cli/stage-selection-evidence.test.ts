@@ -338,7 +338,9 @@ it('PIP-026/S8 A checked result is reused only for the same selection', async ()
       expect(f.modes().sort()).toEqual([...initial].sort());
     } else {
       expect(out.stderr).not.toMatch(reuse);
-      expect(f.modes().slice(initial.length).sort()).toEqual(change === 'opt-out' ? ['full'] : ['full', 'selected']);
+      expect(f.modes().slice(initial.length).sort()).toEqual(
+        ['command', 'opt-in', 'opt-out'].includes(change) ? ['full'] : ['full', 'selected'],
+      );
     }
   }
 }, TIMEOUT);
