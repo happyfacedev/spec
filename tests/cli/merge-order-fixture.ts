@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import type { Role } from '../../src/core/schemas';
 import { tempDir } from '../helpers';
 import { feature, featurePath, scenario } from './member-overlap-fixture';
-import { commit, config, entry, g, invoke, models, next, quote, ticketPath, tree, write } from './next-waits-fixture';
+import { commit, config, entry, g, invoke, models, next, quote, replace, ticketPath, tree, write } from './next-waits-fixture';
 import { CONTRACT, PROP, PROVIDER_CONTRACTS, changeProviderId, finishedHistory, history, mergeEntries, overlapTicket, setState } from './overlap-fixture';
 import { project } from './sync-renumber-fixture';
 
@@ -58,6 +58,10 @@ export function addTestLoad(dir: string): void {
 
 export function changeConfigScenarios(dir: string): void {
   write(dir, CONFIG_FEATURE, configFeature('resolves the parent directory', 'resolves a configured directory'));
+}
+
+export function changeConfigScenario12(dir: string): void {
+  replace(dir, CONFIG_FEATURE, 'uses the parent folder', 'finds the configuration in the parent folder');
 }
 
 export function changeRunScenario(dir: string): void {
