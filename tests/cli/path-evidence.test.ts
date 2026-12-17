@@ -1,0 +1,302 @@
+import { expect, it, vi } from 'vitest';
+import { invariants, witnesses } from '../../models/workspace/scenarios.invariants';
+import { git } from '../../src/io/git';
+import {
+  CONTRACT, CONTRACTS, FIRST, LIMIT, SAME, SIBLING, approved, limitEdit, memberRepo,
+} from './member-overlap-fixture';
+import { commit, config, delegate, entry, g, hook, invoke, next, read, replace, ticket, ticketPath, write } from './next-waits-fixture';
+import { CONTRACT as PROVIDER_ID, PROVIDER_CONTRACTS, head, history, plan, start, wave } from './overlap-fixture';
+
+const APP = 'src/app.ts';
+const OTHER = 'TASK-903';
+const TIMEOUT = 120_000;
+const unavailable = (id: string) => id + ': committed branch edits are unavailable';
+const unitReason = 'both change ' + PROVIDER_ID;
+const pathReason = 'both change ' + APP;
+const openStage = { status: 'open', stage: null };
+const running = { status: 'in_progress', stage: 'implementer' } as const;
+const edit = { [APP]: 'export const updated = 1;\n' };
+const app = (dir: string) => {
+  config(dir, { codeGlobs: ['src/**'] });
+  write(dir, APP, 'export const original = 0;\n');
+};
+const taskHistory = (id: string) => history(id, 'implementer', 'reviewer').map((record) => ({
+  ...record, verdict: record.role === 'reviewer' ? 'changes' as const : null,
+}));
+
+type Plan = Awaited<ReturnType<typeof plan>>['result'];
+type Observation = Extract<Parameters<(typeof invariants)[number]['violations']>[0], { baseMissing: boolean }>;
+type Decision = Observation['plan'];
+type Blockers = NonNullable<ReturnType<typeof entry>['blockers']>;
+const textOf = (blockers?: Blockers) => blockers?.map(({ text }) => text).join('\n') ?? '';
+const containsTicket = (entries: readonly { id: string }[], id: string) => entries.some((row) => row.id === id);
+
+function assertPathModel(observation: Observation, witness?: { name: string; facts?: Record<string, boolean> }) {
+  const invariant = invariants.find(({ name }) => name === 'plan and live stage admission require committed paths to decide overlap');
+  if (!invariant) throw new Error('Missing committed path evidence invariant');
+  expect.soft(Reflect.apply(invariant.violations, invariant, [observation])).toEqual([]);
+  if (witness) {
+    const example = witnesses.find(({ name }) => name === witness.name);
+    if (!example) throw new Error('Missing workspace witness ' + witness.name);
+    expect.soft(Reflect.apply(example.reached, example, [{ ...observation, ...witness.facts }])).toBe(true);
+  }
+}
+
+function expectBlocked(result: Plan, id: string, reason: string) {
+  expect.soft(result.blocked).toContainEqual({ id, reason });
+  expect.soft(containsTicket([...result.running, ...result.now, ...result.later], id)).toBe(false);
+}
+
+function expectUnitWait(result: Plan) {
+  expect.soft(result.later.find(({ id }) => id === SAME)?.after).toEqual([{ id: FIRST, reason: unitReason }]);
+  expect.soft(containsTicket([...result.running, ...result.now, ...result.blocked], SAME)).toBe(false);
+}
+
+function sectionsFor(stdout: string, id: string) {
+  return stdout.split(/^## /m).filter((part) => part.split('\n').some((line) => line.startsWith('- ' + id + ' ') || line.startsWith('- ' + id + ':')));
+}
+
+type Fault = { kind: 'paths' | 'ancestor'; tip: string } | { kind: 'ref'; ref: string };
+
+// Inject a Git read error at the evidence boundary while keeping the live ticket and its recorded stage readable.
+async function withGitErrors<T>(faults: readonly Fault[], run: () => Promise<T>): Promise<T> {
+  const child = process.getBuiltinModule('node:child_process');
+  const realSpawn = child.spawnSync;
+  const mock = vi.spyOn(child, 'spawnSync').mockImplementation((...args) => {
+    const [command, argv] = args;
+    const result = realSpawn(...args);
+    if (command !== 'git' || !Array.isArray(argv)) return result;
+    const failed = faults.some((fault) => {
+      switch (fault.kind) {
+        case 'paths':
+          return (argv.includes('--name-only') || argv.includes('--name-status'))
+            && (argv.includes('diff-tree') || argv.includes('diff')) && argv.includes(fault.tip);
+        case 'ancestor':
+          return argv.includes('merge-base') && !argv.includes('--is-ancestor') && argv.includes(fault.tip);
+        case 'ref':
+          return (argv.includes('rev-parse') || argv.includes('show-ref'))
+            && argv.some((arg: unknown) => arg === fault.ref || arg === fault.ref + '^{commit}');
+      }
+    });
+    return failed ? { ...result, status: 128, stdout: '', stderr: 'fatal: unable to read Git evidence\n' } : result;
+  });
+  try {
+    return await run();
+  } finally {
+    mock.mockRestore();
+  }
+}
+
+function sharedTasks({ active = false, third = false }: { active?: boolean; third?: boolean } = {}) {
+  const r = memberRepo({
+    [SIBLING]: { touches: ['OPT-002'] },
+    [SAME]: { touches: ['OPT-003'] },
+    ...(third ? { [OTHER]: { touches: ['ORD-001'] } } : {}),
+  }, app);
+  const older = r.checkout(SIBLING, { ...(active ? running : {}), history: taskHistory('PROP-201') }, edit);
+  const younger = r.checkout(SAME, { history: taskHistory(SAME) }, edit);
+  const other = third ? r.checkout(OTHER, {
+    ...running, history: taskHistory(OTHER).map((record, i) => ({ ...record, at: `2026-10-28T0${7 + i}:00:00.000Z` })),
+  }, edit) : null;
+  return { ...r, older, younger, other };
+}
+
+async function refusal(repo: ReturnType<typeof memberRepo>, dir: string, id: string, diagnostic: string) {
+  const { out, result } = await plan(repo.fx.repo, id);
+  expect.soft(out.code, out.stderr).toBe(0);
+  expectBlocked(result, id, diagnostic);
+  const text = await invoke(repo.fx.repo, ['plan', id]);
+  expect.soft(text.code, text.stderr).toBe(0);
+  const sections = sectionsFor(text.stdout, id);
+  expect.soft(sections).toHaveLength(1);
+  expect.soft(sections[0]).toMatch(/^Needs a person/);
+  expect.soft(sections[0]).toContain('- ' + id + ': ' + diagnostic);
+  expect.soft((await wave(repo.fx.repo)).result.map(({ ticket }) => ticket)).not.toContain(id);
+  const planRefused = result.blocked.some(({ id: blocked, reason }) => blocked === id && reason === diagnostic);
+  const remainsOpen = () => {
+    const state = ticket(dir, id);
+    expect.soft(state).toMatchObject(openStage);
+    return state?.status === 'open' && state.stage === null;
+  };
+
+  const direct = await start(dir, id, 'implementer');
+  expect.soft(direct.code, direct.stderr).toBe(1);
+  expect.soft(direct.stderr).toContain(diagnostic);
+  if (!remainsOpen()) return { planRefused, admissionRefused: false };
+
+  const named = await next(repo.fx.repo, id);
+  const response = entry(named);
+  expect.soft(named.code, named.stderr || named.stdout).toBe(1);
+  expect.soft(response.action).toBe('error');
+  expect.soft(response.blockers).toContainEqual(expect.objectContaining({ text: diagnostic }));
+  const admissionRefused = response.action === 'error' && textOf(response.blockers).includes(diagnostic);
+  if (!remainsOpen()) return { planRefused, admissionRefused };
+
+  const agent = await hook(repo.fx, id);
+  expect.soft(agent.decision, agent.reason).toBe('deny');
+  expect.soft(agent.reason).toContain(diagnostic);
+  remainsOpen();
+  return { planRefused, admissionRefused };
+}
+
+it('PIP-045/S1 Unreadable committed paths hold a file-changing start', async () => {
+  for (const kind of ['contender paths', 'candidate paths', 'ancestor', 'ref', 'both contenders']) {
+    const r = sharedTasks({ active: true, third: kind === 'both contenders' });
+    let faults: Fault[] = [{ kind: 'paths', tip: head(r.older) }];
+    let failed = SIBLING;
+    if (kind === 'candidate paths') {
+      failed = SAME;
+      faults = [{ kind: 'paths', tip: head(r.younger) }];
+    } else if (kind === 'ancestor') {
+      faults = [{ kind, tip: head(r.older) }];
+    } else if (kind === 'ref') {
+      faults = [{ kind, ref: 'refs/heads/ticket/' + SIBLING }];
+    } else if (r.other !== null) {
+      faults.unshift({ kind: 'paths', tip: head(r.other) });
+    }
+
+    const refused = await withGitErrors(faults, () => refusal(r, r.younger, SAME, unavailable(failed)));
+    if (kind !== 'contender paths') continue;
+
+    // Keep the readable control on the initial state even when a regression starts the stage.
+    const control = ticket(r.younger, SAME)?.status === 'open' ? r : sharedTasks({ active: true });
+    const restored = await plan(control.fx.repo, SAME);
+    expect(restored.out.code, restored.out.stderr).toBe(0);
+    expect.soft(restored.result.later.find(({ id }) => id === SAME)?.after).toContainEqual({ id: SIBLING, reason: pathReason });
+    const named = entry(await next(control.fx.repo, SAME));
+    expect.soft(named.reason?.kind).toBe('overlap');
+    const evidence = { pathComparisonRequired: true, pathEvidence: 'unavailable', unitOverlapHolds: false } as const;
+    const decision = (held: boolean): Decision => ({ ...evidence, outcome: held ? 'refused-for-paths' : 'other' });
+    assertPathModel({
+      baseMissing: false, plan: decision(refused.planRefused), admission: decision(refused.admissionRefused),
+    }, {
+      name: 'an unreadable running branch holds a file-changing start until evidence is readable',
+      facts: {
+        contenderRunning: restored.result.running.some(({ id, stage }) => id === SIBLING && stage === 'implementer'),
+        evidenceRestored: restored.result.later.some(({ id, after }) => id === SAME && after.some(({ reason }) => reason === pathReason)),
+        overlapWaitAfter: named.reason?.kind === 'overlap',
+      },
+    });
+  }
+}, TIMEOUT);
+
+it('PIP-045/S2 Unreadable committed paths prevent a plan from putting work in the same wave', async () => {
+  const idle = sharedTasks();
+  const olderPaths = { kind: 'paths', tip: head(idle.older) } as const;
+  for (const both of [false, true]) {
+    const faults = both ? [olderPaths, { kind: 'paths', tip: head(idle.younger) } as const] : [olderPaths];
+    const { out, result } = await withGitErrors(faults, () => plan(idle.fx.repo, SIBLING, SAME));
+    expect.soft(out.code, out.stderr).toBe(0);
+    expect.soft(result.now).toContainEqual(expect.objectContaining({ id: SIBLING, wave: 1 }));
+    expectBlocked(result, SAME, unavailable(both ? SAME : SIBLING));
+  }
+
+  const cases = [
+    { kind: 'absent', id: SAME, role: 'implementer' },
+    { kind: 'empty', id: SAME, role: 'implementer' },
+    { kind: 'absorbed', id: SAME, role: 'implementer' },
+    { kind: 'merged', id: SAME, role: 'implementer' },
+    { kind: 'spec-review', id: FIRST, role: 'spec-review' },
+    { kind: 'reviewer', id: SAME, role: 'reviewer' },
+  ] as const;
+  for (const { kind, id, role } of cases) {
+    for (const command of ['start', 'next']) {
+      const r = memberRepo({ [SIBLING]: { touches: ['OPT-002'] }, [id]: { touches: ['OPT-003'] } }, app);
+      const older = r.checkout(SIBLING, { history: taskHistory('PROP-201'), ...(kind === 'merged' ? running : {}) }, edit);
+      const records = kind === 'spec-review' ? history(id, 'spec-writer')
+        : kind === 'reviewer' ? history(id, 'implementer') : taskHistory(id);
+      const dir = kind === 'absent' ? r.fx.repo : r.checkout(id, { history: records }, kind === 'empty' ? {} : edit);
+      const list = () => plan(r.fx.repo, SIBLING, id);
+      const assertNow = async (fault: Fault, bothNow = false) => {
+        const { out, result } = await withGitErrors([fault], list);
+        expect.soft(out.code, out.stderr).toBe(0);
+        expect.soft(result.now, kind).toContainEqual(expect.objectContaining({ id, stage: role, wave: 1, after: [] }));
+        if (bothNow) expect.soft(result.now, kind).toContainEqual(expect.objectContaining({ id: SIBLING, wave: 1, after: [] }));
+      };
+
+      if (kind === 'absent' || kind === 'empty') {
+        await assertNow({ kind: 'paths', tip: head(older) }, true);
+      }
+      if (kind === 'absorbed') {
+        replace(older, ticketPath(SIBLING), 'status: open', 'status: absorbed\nabsorbed_into: TASK-902');
+        commit(older, 'Record the absorbed ticket', ticketPath(SIBLING));
+      } else if (kind === 'merged') {
+        g(r.fx.repo, 'merge', '-q', 'ticket/' + SIBLING);
+      } else {
+        replace(older, ticketPath(SIBLING), 'status: open\nstage: null', 'status: in_progress\nstage: implementer');
+        commit(older, 'Record the running implementer', ticketPath(SIBLING));
+      }
+      const fault = { kind: 'paths', tip: head(older) } as const;
+      await assertNow(fault);
+      let stageDir = dir;
+      if (command === 'start') {
+        const out = await withGitErrors([fault], () => start(dir, id, role));
+        expect.soft(out.code, kind + ': ' + (out.stderr || out.stdout)).toBe(0);
+      } else {
+        const result = delegate(await withGitErrors([fault], () => next(r.fx.repo, id)), id, role);
+        stageDir = result.worktree ?? dir;
+      }
+      expect.soft(ticket(stageDir, id)).toMatchObject({ status: 'in_progress', stage: role });
+    }
+  }
+}, TIMEOUT);
+
+it('PIP-045/S3 A decisive unit overlap gives a wait even with unreadable paths', async () => {
+  for (const disjointContender of [false, true]) {
+    const r = memberRepo({
+      [FIRST]: { touches: [PROVIDER_ID] }, [SAME]: { touches: [PROVIDER_ID] },
+      ...(disjointContender ? { [OTHER]: { touches: ['ORD-001'] } } : {}),
+    }, app);
+    const older = r.checkout(FIRST, { ...running, history: history('PROP-201', 'spec-writer', 'spec-review', 'tester') }, {
+      ...edit,
+      [PROVIDER_CONTRACTS]: read(r.fx.repo, PROVIDER_CONTRACTS).replace('Names one fake provider.', 'Identifies one fake provider.'),
+    });
+    const younger = r.checkout(SAME, { history: taskHistory(SAME) }, edit);
+    const unavailableDir = disjointContender
+      ? r.checkout(OTHER, { ...running, history: taskHistory('PROP-201') }, edit) : older;
+    await withGitErrors([{ kind: 'paths', tip: head(unavailableDir) }], async () => {
+      const { out, result } = await plan(r.fx.repo, SAME);
+      expect.soft(out.code, out.stderr).toBe(0);
+      expectUnitWait(result);
+      const direct = await start(younger, SAME, 'implementer');
+      expect.soft(direct.code, direct.stderr).toBe(1);
+      expect.soft(direct.stderr).toContain(unitReason);
+      const named = await next(r.fx.repo, SAME);
+      const response = entry(named);
+      expect.soft(named.code, named.stderr || named.stdout).toBe(1);
+      expect.soft(response).toMatchObject({ action: 'waiting', reason: { kind: 'overlap' } });
+      expect.soft(textOf(response.blockers)).toContain(unitReason);
+      expect.soft(ticket(younger, SAME)).toMatchObject(openStage);
+      const decision = (unitWait: boolean): Decision => ({
+        pathComparisonRequired: false, pathEvidence: 'unavailable', unitOverlapHolds: true, outcome: unitWait ? 'unit-wait' : 'other',
+      });
+      assertPathModel({
+        baseMissing: false,
+        plan: decision(result.later.some(({ id, after }) => id === SAME && after.some(({ reason }) => reason === unitReason))),
+        admission: decision(response.reason?.kind === 'overlap' && textOf(response.blockers).includes(unitReason)),
+      }, { name: 'an unavailable path list leaves an established unit wait in place' });
+    });
+  }
+}, TIMEOUT);
+
+it('PIP-045/S4 A missing configured base holds the stage', async () => {
+  for (const namesContract of [false, true]) {
+    const r = memberRepo({ [FIRST]: { touches: [LIMIT] }, [SIBLING]: { touches: ['OPT-002', ...(namesContract ? [CONTRACT] : [])] } }, app);
+    const older = r.checkout(FIRST, { status: 'in_progress', stage: 'tester', history: approved(FIRST) }, {
+      [CONTRACTS]: limitEdit, [APP]: 'export const older = 1;\n',
+    });
+    const younger = r.checkout(SIBLING, {}, { 'src/second.ts': 'export const younger = 2;\n' });
+    for (const dir of [older, younger]) {
+      const base = g(dir, 'merge-base', 'main', 'HEAD');
+      expect(g(dir, 'diff-tree', '-r', '--name-only', '--no-commit-id', base, 'HEAD')).toContain('src/');
+    }
+    g(r.fx.repo, 'branch', '-m', 'not-main');
+    expect(git(r.fx.repo, ['show-ref', '--verify', '--quiet', 'refs/heads/main']).code).toBe(1);
+    const refused = await refusal(r, younger, SIBLING, 'base ref main does not exist');
+    const decision = (refusedForBase: boolean): Decision => ({
+      pathComparisonRequired: false, pathEvidence: 'readable', unitOverlapHolds: namesContract,
+      outcome: refusedForBase ? 'refused-naming-base' : 'other',
+    });
+    assertPathModel({ baseMissing: true, plan: decision(refused.planRefused), admission: decision(refused.admissionRefused) });
+  }
+}, TIMEOUT);

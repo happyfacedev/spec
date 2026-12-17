@@ -219,9 +219,13 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     const out = await invoke(younger, ['ticket', 'start', SECOND, 'spec-writer']);
     expect(out.code).toBe(1);
     expect(out.stderr).toMatch(/^PROP-202 must wait for PROP-201, which is running: /);
-    expect(out.stderr).toContain('both change ' + CONTRACT);
+    const reason = 'both change ' + CONTRACT;
+    expect(out.stderr).toContain(reason);
     expect(out.stderr.trimEnd().endsWith('Start PROP-202 once PROP-201 is done and merged.')).toBe(true);
 
+    const text = await invoke(fx.repo, ['next', SECOND]);
+    expect(text.code).toBe(1);
+    expect(text.stdout + text.stderr).toContain(reason);
     const result = wait(await next(fx.repo, SECOND), SECOND, 'overlap');
     expect(result.reason?.tickets).toEqual([PROP]);
     expect(result.blockers?.map((b) => b.text)).toContain(out.stderr.trimEnd());

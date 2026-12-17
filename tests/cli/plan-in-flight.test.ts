@@ -166,7 +166,7 @@ describe('spec plan with tickets in flight', () => {
     await checkFirstWave();
   }, 60_000);
 
-  it('TKT-011/S28 Running tickets, dependencies and other tickets in flight keep their order', async () => {
+  it('TKT-011/S28 Running tickets, dependencies and other tickets in flight keep their order when Git cannot find a merge base', async () => {
     const earlier = 'PROP-201';
     const later = 'PROP-202';
     const task = 'TASK-901';
@@ -183,8 +183,11 @@ describe('spec plan with tickets in flight', () => {
       });
       // Keep the readable stage record but give Git no common ancestor to compare.
       g(f.repo, 'replace', '--graft', tip);
+      expect(f.git('merge-base', 'main', tip).code).toBe(1);
     }
     g(f.repo, 'checkout', '-q', 'main');
+    expect(f.git('show-ref', '--verify', 'refs/heads/main').code).toBe(0);
+    expect(f.git('show-ref', '--verify', '--quiet', 'refs/heads/ticket/' + task).code).toBe(1);
     const p = await plan(f, later, earlier, task);
     expect(p.now.map((e) => [e.id, e.stage, e.wave]), JSON.stringify(p)).toEqual([[later, 'tester', 1], [task, 'implementer', 1]]);
     expect(p.later.find((e) => e.id === earlier)).toMatchObject({
