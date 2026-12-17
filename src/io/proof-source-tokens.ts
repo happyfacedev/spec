@@ -2,10 +2,14 @@
 const quoted = /"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60/;
 const wordsAndOperators = String.raw`[\p{L}\p{N}_$]+|===|!==|=>|\+\+|--|&&|\|\||\?\?`;
 const comments = String.raw`/\*[\s\S]*?(?:\*/|$)|^#![^\r\n]*`;
+const templatePart = /(?:\\[\s\S]|\$(?!\{)|[^\\$\x60])*(\$\{|\x60)/y;
+const identifierSource = String.raw`[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*`;
+const simpleSubstitution = new RegExp(String.raw`\s*` + identifierSource +
+  String.raw`(?:\s*(?:\?\.|\.)\s*` + identifierSource + String.raw`)*\s*\}`, 'uy');
 const regexLiteral = /\/(?:\\[^\r\n\u2028\u2029]|\[(?:\\[^\r\n\u2028\u2029]|[^\]\\\r\n\u2028\u2029])*\]|[^[/\\\r\n\u2028\u2029])+\/[$\p{ID_Continue}\u200c\u200d]*/uy;
 const jsxTag = /<(?:>|\/|[A-Za-z_$][\w$.:-]*(?=[\s/>]))/y;
 const lineBreak = /[\r\n\u2028\u2029]/;
-export const identifier = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u;
+export const identifier = new RegExp('^' + identifierSource + '$', 'u');
 export const punctuator = /^(?:[!%&()*+,\-./:;<=>?[\]^{|}~#@\\]|===|!==|=>|\+\+|--|&&|\|\||\?\?|\?\.|\.\.\.|\/=)$/;
 
 /** Search raw text at each quote, since an uncertain region may swallow a later opening quote. */
@@ -141,17 +145,41 @@ class JavascriptContext {
   }
 }
 
-export function sourceTokens(source: string, ext: string): { code: string[]; unverifiable: boolean } {
+function templateEnd(source: string, ext: string, start: number, nested: boolean): number | undefined {
+  let at = start + 1;
+  while (at < source.length) {
+    templatePart.lastIndex = at;
+    const part = templatePart.exec(source)?.[1];
+    if (part === undefined) return;
+    at = templatePart.lastIndex;
+    if (part === '`') return at;
+    if (nested) {
+      // Only a bare identifier or property path is supported in a nested substitution.
+      simpleSubstitution.lastIndex = at;
+      if (!simpleSubstitution.test(source)) return;
+      at = simpleSubstitution.lastIndex;
+    } else {
+      const { end, unverifiable } = scan(source, ext, at, true);
+      if (unverifiable) return;
+      at = end;
+    }
+  }
+}
+
+function scan(source: string, ext: string, start: number, substitution: boolean): { code: string[]; unverifiable: boolean; end: number } {
   const js = /^\.(?:[cm]?[jt]s|[jt]sx)$/.test(ext);
   const jsx = /^\.(?:[cm]?js|[jt]sx)$/.test(ext);
   const context = js ? new JavascriptContext() : undefined;
+  if (context && substitution) context.position = 'operand';
   const lineComment = js ? String.raw`//[^\r\n\u2028\u2029]*` : String.raw`//[^\r\n]*`;
   const extraOperators = js ? String.raw`|\?\.(?![0-9])|\.\.\.` : '';
   const tokenAt = new RegExp(String.raw`\s+|` + lineComment + '|' + comments + '|' + quoted.source + '|' +
     wordsAndOperators + extraOperators + String.raw`|[\s\S]`, 'uy');
+  tokenAt.lastIndex = start;
   const code: string[] = [];
   let unverifiable = false;
-  let previousEnd = 0;
+  let previousEnd = start;
+  let braceDepth = 0;
   while (tokenAt.lastIndex < source.length) {
     const at = tokenAt.lastIndex;
     let token = tokenAt.exec(source)?.[0];
@@ -162,7 +190,14 @@ export function sourceTokens(source: string, ext: string): { code: string[]; unv
       tokenAt.lastIndex = end === -1 ? source.length : end;
       continue;
     }
-    if (context && token === '/') {
+    if (context && token.startsWith('`')) {
+      const end = templateEnd(source, ext, at, substitution);
+      if (end === undefined) unverifiable = true;
+      else {
+        token = source.slice(at, end);
+        tokenAt.lastIndex = end;
+      }
+    } else if (context && token === '/') {
       if (context.position === 'value') {
         if (source[at + 1] === '=') {
           token = '/=';
@@ -181,9 +216,24 @@ export function sourceTokens(source: string, ext: string): { code: string[]; unv
       jsxTag.lastIndex = at;
       if (jsxTag.test(source)) unverifiable = true;
     }
+    if (substitution) {
+      // These may hide a brace in a string, JSX, or a legacy JavaScript line comment.
+      if (unverifiable || token === '"' || token === "'" || (jsx && token === '<') ||
+        source.startsWith('<!--', at) || source.startsWith('-->', at)) break;
+      if (token === '{') braceDepth++;
+      if (token === '}') {
+        if (braceDepth === 0) return { code, unverifiable, end: tokenAt.lastIndex };
+        braceDepth--;
+      }
+    }
     context?.advance(code, token, lineBreak.test(source.slice(previousEnd, at)));
     code.push(token);
     previousEnd = tokenAt.lastIndex;
   }
+  return { code, unverifiable: unverifiable || substitution, end: tokenAt.lastIndex };
+}
+
+export function sourceTokens(source: string, ext: string): { code: string[]; unverifiable: boolean } {
+  const { code, unverifiable } = scan(source, ext, 0, false);
   return { code, unverifiable };
 }
