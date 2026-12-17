@@ -2,8 +2,8 @@
 id: PROP-250
 type: proposal
 title: Restore the proof-source model fault inputs deferred by PROP-248
-status: in_progress
-stage: spec-writer
+status: open
+stage: null
 lane: tests
 touches: [PIP-033]
 violates: []
