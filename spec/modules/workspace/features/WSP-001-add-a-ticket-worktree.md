@@ -6,6 +6,7 @@ status: active
 writes: [workspace.Worktree]
 provides: [workspace.AddWorktree]
 decisions: [ADR-001]
+invariants: [INV-027]
 questions: []
 ---
 ## Intent
@@ -58,7 +59,7 @@ When "spec worktree add TASK-101" runs through workspace.AddWorktree
 Then the command fails with workspace.SetupFailed
 And stderr is "worktreeSetup failed in /work/app.worktrees/TASK-101: npm ERR! a | npm ERR! b | npm ERR! c" and the exit code is 1
 But the worktree at "/work/app.worktrees/TASK-101" is left in place
-And "/work/app/.git/spec/setup/TASK-101.failed" exists and "/work/app/.git/spec/setup/TASK-101.txt" is not written (R5)
+And "/work/app/.git/spec/setup/TASK-101.failed" and "spec-setup-failed" in the worktree's own Git administrative directory contain the same nonempty random token, and "/work/app/.git/spec/setup/TASK-101.txt" is not written (R5, INV-027)
 
 ### S9: The bundled CLI is copied into the new tree
 Given the project's skill is "app-spec" and ".claude/skills/app-spec/scripts" exists in "/work/app" but is git-ignored
@@ -103,6 +104,7 @@ And a second "spec worktree add PROP-205" leaves that file as it is
 
 ### S16: A failed setup runs again on the next add
 Given "spec worktree add TASK-101" made "/work/app.worktrees/TASK-101" in "/work/app" and its format.Config.worktreeSetup failed there, after creating the untracked file "partial.log"
+And the two setup-failure files still have the same token
 And format.Config.worktreeSetup now exits 0
 When "spec worktree add TASK-101" runs through workspace.AddWorktree from "/work/app"
 Then worktreeSetup runs again in workspace.Worktree.project, with SPEC_MAIN_ROOT "/work/app" and SPEC_TICKET "TASK-101" in its environment, and no new worktree or branch is made (R2, R5)
@@ -173,12 +175,40 @@ When the session starts the stage of ticket "TASK-101" with "spec next TASK-101"
 Then worktreeSetup runs in "/work/app.worktrees/TASK-101" before the stage starts, and the stage is delegated there (R7)
 And "/work/app/.git/spec/setup/TASK-101.pending" no longer exists once the stage has started
 
+### S26: A moved worktree still retries its failed setup
+Given format.Config.worktreeSetup failed during an add of "TASK-101" in "/work/app.worktrees/TASK-101"
+And "git worktree move" moved that checkout to "/work/app.worktrees/moved", and format.Config.worktreeSetup will now succeed
+When "spec worktree add TASK-101" runs through workspace.AddWorktree
+Then setup runs in workspace.Worktree.project at "/work/app.worktrees/moved", and "/work/app/.git/spec/setup/TASK-101.failed" is removed on success (R5, INV-027)
+And stdout is "TASK-101: set up /work/app.worktrees/moved on ticket/TASK-101" and the exit code is 0
+
+### S27: A replacement worktree starts clean at the same path
+Given format.Config.worktreeSetup failed during an add of "TASK-101" in "/work/app.worktrees/TASK-101"
+And Git removed the checkout and made a fresh one for "ticket/TASK-101" at that same path, leaving "/work/app/.git/spec/setup/TASK-101.failed" in place
+When "spec worktree add TASK-101" runs through workspace.AddWorktree
+Then no setup runs in the replacement checkout (R5, INV-027)
+And stdout is "TASK-101: already at /work/app.worktrees/TASK-101 on ticket/TASK-101" and the exit code is 0
+
+### S28: A partial or mismatched failure record cannot trigger a retry
+Given "TASK-101" has a checkout and no pending setup record
+And its common and checkout-local failure files have different values, contain only whitespace, or at least one is missing or unreadable
+And the missing checkout-local file case includes an upgrade from a CLI that wrote only the common marker
+When "spec worktree add TASK-101 --format json" runs through workspace.AddWorktree
+Then workspace.WorktreeAdded.created is false and worktreeSetup does not run (R5, INV-027)
+
+### S29: Stage preparation retries setup in the failed checkout
+Given a proposal ready to start has a linked worktree whose last setup failed and whose two failure tokens match
+And format.Config.worktreeSetup will now succeed
+When "spec next <ID> --harness astro --format json" runs from the primary checkout (CLI-007)
+Then setup runs in the existing linked worktree and the common failure file is removed (R5)
+And the response has action "delegate" and names that checkout for the stage
+
 ## Rules
 - R1: A ticket's worktree has `ticket/<ID>` checked out; the branch is made from `baseBranch` only when it does not exist yet
 - R2: worktreeSetup runs when the worktree is made, and again on each later add until it succeeds; once it has succeeded, or for a worktree whose setup never failed, it does not run again. It runs in the worktree's project root, with SPEC_MAIN_ROOT set to the project root of the tree that ran the command and SPEC_TICKET set to the ticket ID
 - R3: An untracked `.spec/bin/` is copied only when the main tree has it and the new tree does not; committed copies arrive from the checked-out branch. An older `.claude/skills/<name>/scripts/` CLI is copied for legacy installs only when it exists in the main tree and not the new tree
 - R4: Once a worktree's setup succeeds, whether when the worktree is made or on a later add, its untracked paths, untracked symlinks included, are recorded in "spec/setup/<ID>.txt" in the repository's common git directory, so no stage's check counts them (PIP-005); after a re-run they include what the failed runs left
-- R5: A failed worktreeSetup leaves "spec/setup/<ID>.failed" in the repository's common git directory and no "spec/setup/<ID>.txt"; an add that finds the ".failed" file runs worktreeSetup in the existing worktree instead of answering "already at", and removes the file when setup succeeds
+- R5: A failed worktreeSetup writes a fresh random token to both "spec/setup/<ID>.failed" in the common Git directory and "spec-setup-failed" in the checkout's own Git administrative directory (".git/spec-setup-failed" for the primary checkout), and writes no "spec/setup/<ID>.txt". An add recognizes failed setup only when both files are readable and hold the same nonempty token after trimming whitespace. It reruns worktreeSetup in that checkout and removes the common failure file on success. Stage preparation from another checkout through CLI-007 uses the same match and retries setup before starting the stage. A move by Git preserves the checkout's token. A fresh checkout has its own administrative directory even at the previous path. A common failure marker from an older checkout or an older CLI with no matching checkout token is ignored. The pending record still triggers a retry under R7.
 - R6: An add holds the ticket's lock, "spec/worktree-<ID>.lock" in the repository's common git directory, the one `spec worktree remove` holds (WSP-002), from before it looks for the ticket's worktree until it has made the worktree, run worktreeSetup and recorded or marked the setup (R4, R5, R7), so one add or remove of a ticket runs at a time. The lock holds the pid of the process that holds it. An add waits up to 15 minutes for another add or a remove of the same ticket that holds the lock, then fails with "another spec worktree add for <ID> is still running (pid <pid>)" and changes nothing. A lock whose process has ended is taken over atomically, as PIP-002/R7 says
 - R7: An add writes "spec/setup/<ID>.pending" in the repository's common git directory, naming the worktree's path, before it asks git to make the worktree, and removes it only once the setup outcome is recorded: after the success of R4 or the ".failed" file of R5. So a process killed anywhere in between leaves the file. An add that finds the ticket's worktree at the path the ".pending" file names treats it as a failed setup (R2, R5): it runs worktreeSetup there instead of answering "already at", and so does a stage start (CLI-007) that finds it. A ".pending" file that names another path than the ticket's worktree is ignored, and an add git refuses removes the file it wrote. A remove deletes the file with the ".failed" file (WSP-002/R3)
 
