@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { planAdvance, planInvalid, type AdvancePlan } from '../../src/core/advance';
@@ -14,11 +14,11 @@ import type { Ticket } from '../../src/core/model';
 import type { TestRun } from '../../src/core/test-report';
 import { git } from '../../src/io/git';
 import { proofTests } from '../../src/io/proof-tests';
-import { explore, type Action, type System } from '../explore';
+import { explore, type Action, type System, type Witness } from '../explore';
 import { invariants, probes, witnesses } from './stage_order.invariants';
 import { invariants as admissionInvariants, moreProbes, witnesses as admissionWitnesses } from './stage_order.admission.invariants';
-import { faultsOf, intakes, invalids, messages, offstageWriter, recordsOf, type Check, type Intake, type ProofSourceFixture } from './stage_order.faults';
-import { asTicket, at, context, initial, proofRun, reports, type Evidence, type Input, type State } from './stage_order.inputs';
+import { faultsOf, intakes, invalids, messages, offstageWriter, proofSourceCases, recordsOf, type Check, type Intake, type ProofSourceFixture } from './stage_order.faults';
+import { asTicket, at, context, documented, initial, proofRun, reports, type Evidence, type Input, type State } from './stage_order.inputs';
 
 export const outside = [
   'PIP-002/R4, PIP-021/R1, R11: start locks, selecting a worktree and restoring stashes; supply the in-progress record after real gateTicket and nextStage.',
@@ -144,14 +144,15 @@ function fixtureProof(root: string, fixture: ProofSourceFixture): ProofTests {
   };
   gitOutput('init', '-q');
   for (const [tree, files] of [['base', fixture.base], ['proof', fixture.tree]] as const) {
-    for (const [file, text] of Object.entries(files)) {
+    for (const [file, contents] of Object.entries(files)) {
       const path = join(root, tree, file);
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text);
+      if (typeof contents === 'string' || Buffer.isBuffer(contents)) writeFileSync(path, contents);
+      else symlinkSync(contents.symlink, path);
     }
   }
   gitOutput('add', '--', 'base', 'proof');
-  return proofTests(root, gitOutput('write-tree', '--prefix=base/'), gitOutput('write-tree', '--prefix=proof/'), ['tests/**']);
+  return proofTests(root, gitOutput('write-tree', '--prefix=base/'), gitOutput('write-tree', '--prefix=proof/'), ['tests/**', 'fixtures/**']);
 }
 
 /** The admission the CLI runs for one stage: checkReport, then the proof run of a tester's claims or a build stage. */
@@ -313,6 +314,22 @@ function key({ data: d, evidence, refusals }: State): string {
   ]);
 }
 
+const proofSourceWitnesses: readonly Witness<State, Input, Output>[] = ([
+  ['non-source-fixtures', 'PIP-033/S23', 'proof comparison encounters non-source fixtures with a file identity'],
+  ['non-source-fixtures-suite-only', 'PIP-033/S23', 'proof comparison encounters non-source fixtures with only a suite identity'],
+  ['unreadable-source', 'PIP-033/S23', 'proof comparison encounters unreadable base source'],
+  ['unlisted-base-copy', 'PIP-033/S24', 'proof comparison encounters a base copy with an unlisted extension'],
+  ['unlisted-proof-path', 'PIP-033/S24', 'proof lookup encounters a reported symlink with an unlisted extension'],
+  ['listed-extension-changed', 'PIP-033/S25', 'proof comparison encounters a changed definition with an uppercase extension'],
+  ['listed-extension-unchanged', 'PIP-033/S25', 'proof comparison encounters an unchanged definition with an uppercase extension'],
+] as const).filter(([fault]) => Object.hasOwn(proofSourceCases, fault)).map(([fault, rule, name]) => ({
+  name,
+  rule,
+  reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof-source.' + fault
+    && input.proofSource !== undefined && output.kind === 'checked' && output.base.length === 0
+    && (output.ok || output.issues.some((issue) => issue.includes(`the documentation claim for ${documented} needs a passing test`))),
+}));
+
 const system: Omit<System<State, Input, Output>, 'step'> = {
   initial: [
     initial('proposal'), initial('proposal', 'full'), initial('proposal', 'docs'),
@@ -321,7 +338,7 @@ const system: Omit<System<State, Input, Output>, 'step'> = {
     initial('proposal', 'build', 'delta'),
   ],
   describe: ({ data, evidence }) => [data.type, data.lane ?? 'default', ...(evidence === 'delta' ? ['scenario delta'] : [])].join(' '),
-  key, actions, invariants: [...invariants, ...admissionInvariants], witnesses: [...witnesses, ...admissionWitnesses],
+  key, actions, invariants: [...invariants, ...admissionInvariants], witnesses: [...witnesses, ...admissionWitnesses, ...proofSourceWitnesses],
   leaves: (state) => leaves(state),
   leafKey: (state) => leafKey(state),
 };

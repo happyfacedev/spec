@@ -8,7 +8,7 @@ import type { StageContext } from '../../src/core/report';
 import type { Question, Report, Role, TicketFrontmatter } from '../../src/core/schemas';
 import type { Recording } from './stage_order.inputs';
 import type { FileHunks } from '../../src/core/stubs';
-import type { TestCase, TestRun } from '../../src/core/test-report';
+import type { TestCase, TestIdentity, TestRun } from '../../src/core/test-report';
 import type { Action } from '../explore';
 import {
   absent, blocker, checklist, documented, feature, finding, invariant, mutation, rule, scenarios, testBlocker, undocumented,
@@ -28,10 +28,12 @@ export const lintFinding = (n: number, severity: Finding['severity'] = 'error'):
   rule: 'L008', severity, file: `modules/f${n}.md`, line: n, id: documented, message: `broken ${n}`, fix: 'fix it',
 });
 
+type ProofFile = string | Buffer | { readonly symlink: string };
+
 export interface ProofSourceFixture {
-  readonly base: Readonly<Record<string, string>>;
-  readonly tree: Readonly<Record<string, string>>;
-  readonly path: string;
+  readonly base: Readonly<Record<string, ProofFile>>;
+  readonly tree: Readonly<Record<string, ProofFile>>;
+  readonly identity: TestIdentity;
 }
 
 export interface Check {
@@ -136,29 +138,42 @@ const jsx = "const view = <span>Don't</span>; ";
 const regexAndDivision = 'const quote = /"/; const n = (12) / 3 / 2; ';
 const normalBase = { [testPath]: baseDefinition };
 const normalProof = { [testPath]: proofDefinition };
-const proofSourceCases: Readonly<Record<string, ProofSourceFixture>> = {
+const unlisted = 'tests/a.test.rb';
+const upperCaseSource = 'tests/a.test.TS';
+const proofPath = (name = testPath, path = name): TestIdentity => ({ kind: 'file', name, path });
+export const proofSourceCases: Readonly<Record<string, ProofSourceFixture>> = {
   'regex-or-division': {
     base: { [testPath]: regexAndDivision + baseDefinition },
-    tree: { [testPath]: regexAndDivision + proofDefinition }, path: testPath,
+    tree: { [testPath]: regexAndDivision + proofDefinition }, identity: proofPath(),
   },
   'regex-title': {
-    base: normalBase, tree: { [testPath]: String.raw`export default /test('EXP-001\/S1', () => {})/;` }, path: testPath,
+    base: normalBase, tree: { [testPath]: String.raw`export default /test('EXP-001\/S1', () => {})/;` }, identity: proofPath(),
   },
   'unchanged-moved-test': {
     base: { [testPath]: 'const quote = /"/; ' + proofDefinition },
-    tree: { [movedPath]: proofDefinition }, path: movedPath,
+    tree: { [movedPath]: proofDefinition }, identity: proofPath(movedPath),
   },
   'unrelated-base': {
-    base: { ...normalBase, [renderPath]: jsx + "test('Other', () => {});" }, tree: normalProof, path: testPath,
+    base: { ...normalBase, [renderPath]: jsx + "test('Other', () => {});" }, tree: normalProof, identity: proofPath(),
   },
   'same-path': {
-    base: { [testPath]: ') /x/;' }, tree: normalProof, path: testPath,
+    base: { [testPath]: ') /x/;' }, tree: normalProof, identity: proofPath(),
   },
   'possible-title': {
-    base: { ...normalBase, [renderPath]: jsx + String.raw`test('EXP-001/S1', () => {});` }, tree: normalProof, path: testPath,
+    base: { ...normalBase, [renderPath]: jsx + String.raw`test('EXP-001/S1', () => {});` }, tree: normalProof, identity: proofPath(),
   },
   'possible-retitled-copy': {
-    base: { ...normalBase, [renderPath]: jsx + "test('Old title', () => { expect(6).toBe(6); });" }, tree: normalProof, path: testPath,
+    base: { ...normalBase, [renderPath]: jsx + "test('Old title', () => { expect(6).toBe(6); });" }, tree: normalProof, identity: proofPath(),
+  },
+  'unlisted-proof-path': {
+    base: { ...normalBase, [unlisted]: proofDefinition },
+    tree: { ...normalProof, [unlisted]: { symlink: 'a.test.ts' } }, identity: proofPath(unlisted, testPath),
+  },
+  'listed-extension-changed': {
+    base: { [upperCaseSource]: baseDefinition }, tree: { [upperCaseSource]: proofDefinition }, identity: proofPath(upperCaseSource),
+  },
+  'listed-extension-unchanged': {
+    base: { [upperCaseSource]: proofDefinition }, tree: { [upperCaseSource]: proofDefinition }, identity: proofPath(upperCaseSource),
   },
 };
 
@@ -400,7 +415,7 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
     for (const [name, proofSource] of Object.entries(proofSourceCases)) {
       add('proof-source.' + name, claim, {
         ctx: { changedScenarios: [documented] },
-        proof: proofRun([{ ...passing(documented), identity: { kind: 'file', name: proofSource.path, path: proofSource.path } }], { exitCode: 0 }),
+        proof: proofRun([{ ...passing(documented), identity: proofSource.identity }], { exitCode: 0 }),
         proofSource,
       });
     }
