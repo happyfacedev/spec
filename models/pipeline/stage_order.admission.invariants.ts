@@ -963,15 +963,25 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
   },
   { name: 'proof source decides whether a passing test establishes a change', rule: 'PIP-033/R1, S19, S21, S22', violations: groupViolations(proofSourceGroup) },
   {
-    name: 'only merge-base test sources can block proof of change', rule: 'PIP-033/R1, S23',
+    name: 'the same case-insensitive extension rule governs proof search and base comparison', rule: 'PIP-033/R1, S23–S25',
     violations: ({ action: { input }, output }) => {
       if (input.kind !== 'check' || output.kind !== 'checked') return [];
       switch (input.case) {
         case 'proof-source.non-source-fixtures':
+        case 'proof-source.non-source-fixtures-suite-only':
           return output.ok ? [] : ['non-source fixtures blocked the claim'];
         case 'proof-source.unreadable-source':
           return !output.ok && output.issues.some((issue) => issue.includes('the source comparison is unverifiable'))
             ? [] : ['an unreadable source file did not make the comparison unverifiable'];
+        case 'proof-source.unlisted-base-copy':
+          return output.ok ? [] : ['a test call in a file with an unlisted extension blocked the change'];
+        case 'proof-source.unlisted-proof-path':
+          return !output.ok ? [] : ['a proof path with an unlisted extension proved the claim'];
+        case 'proof-source.listed-extension-changed':
+          return output.ok ? [] : ['a listed extension did not supply proof of change'];
+        case 'proof-source.listed-extension-unchanged':
+          return !output.ok && output.issues.some((issue) => issue.includes('a passing test on the code before the build that the branch added or changed'))
+            ? [] : ['an unchanged test in a file with a listed extension proved the claim'];
         default:
           return [];
       }
