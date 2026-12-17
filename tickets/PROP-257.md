@@ -2,7 +2,7 @@
 id: PROP-257
 type: proposal
 title: "Model runner and guard edits get the final review: testGlobs owns only tester inputs under models"
-status: open
+status: done
 stage: null
 touches: [FMT-002, PIP-043, PIP-005]
 violates: []
