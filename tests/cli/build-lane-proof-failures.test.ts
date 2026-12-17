@@ -137,8 +137,8 @@ describe('PIP-024/S12 Advance reuses a proof run made on the same trees', () => 
   const PROOF = 'tests: running the proof run on the code before the build';
   const keptProof = (c: Case) => join(c.fx.repo, '.git/spec/test-runs', `${c.id}.proof.json`);
 
-  /** A check made the kept runs; `change` leaves the stage's tree as it is but changes what the proof run depends on. Advance then makes the proof run again alone. */
-  async function proofAgain(prefix: string, change: (c: Case) => void): Promise<void> {
+  /** After a successful check, change what the proof depends on and verify what advance runs again. */
+  async function proofAgain(prefix: string, change: (c: Case) => void, stageRun: 'reuse' | 'rerun' = 'reuse'): Promise<void> {
     const c = await stage(prefix);
     expect((await c.check()).ok).toBe(true);
     expect(c.runCount()).toBe(2);
@@ -147,24 +147,31 @@ describe('PIP-024/S12 Advance reuses a proof run made on the same trees', () => 
     const out = await c.advance();
     expect(out.code, out.stderr).toBe(0);
     expect(out.json?.problems).toEqual([]);
-    expect(c.runCount(), 'the whole-tree run is reused, the proof run is made again').toBe(3);
+    expect(c.runCount()).toBe(stageRun === 'reuse' ? 3 : 4);
     const notes = lines(out.stderr, 'tests: ');
-    expect(notes).toHaveLength(2);
-    expect(notes[0]).toMatch(REUSED_TEST);
-    expect(notes[1]).toBe(PROOF);
+    if (stageRun === 'reuse') expect(notes).toEqual([expect.stringMatching(REUSED_TEST), PROOF]);
+    else {
+      expect(notes).toContain(PROOF);
+      expect(notes).not.toContainEqual(expect.stringMatching(REUSED_TEST));
+    }
     expect(out.stderr).not.toContain('reused the proof run');
   }
 
-  it('PIP-024/S12 a moved merge base makes the proof run again, the tree being as it was', async () => {
+  it('PIP-024/S12 a moved merge base reruns both checks with an unchanged stage tree', async () => {
     await proofAgain('failures-s12-base', (c) => {
       const g = c.fx.git;
+      const before = g('merge-base', 'HEAD', 'main').stdout.trim();
+      const stageTree = g('rev-parse', 'HEAD^{tree}').stdout.trim();
       const tree = g('rev-parse', 'main^{tree}').stdout.trim();
       const moved = g('commit-tree', tree, '-p', 'main', '-m', 'main moves').stdout.trim();
       expect(moved).not.toBe('');
       expect(g('update-ref', 'refs/heads/main', moved).code).toBe(0);
       const merged = g('merge', '--no-edit', 'main');
       expect(merged.code, merged.stderr + merged.stdout).toBe(0);
-    });
+      expect(g('rev-parse', 'HEAD^{tree}').stdout.trim()).toBe(stageTree);
+      expect(g('merge-base', 'HEAD', 'main').stdout.trim()).toBe(moved);
+      expect(moved).not.toBe(before);
+    }, 'rerun');
   }, 300_000);
 
   it('PIP-024/S12 a changed worktreeSetup makes the proof run again, the tree being as it was', async () => {

@@ -19,12 +19,36 @@ export const PIPELINES: Readonly<Record<TicketType, readonly Role[]>> = {
   task: ['implementer', 'reviewer'],
 };
 
-/** The stages of a proposal in a light lane (PIP-021/R1): the reviewer runs in every lane. */
-export const LIGHT_PIPELINES: Readonly<Record<Exclude<Lane, 'full'>, readonly Role[]>> = {
+/** Possible stages before PIP-043 and PIP-044. */
+const LEGACY_LIGHT_PIPELINES: Readonly<Record<Exclude<Lane, 'full'>, readonly Role[]>> = {
   docs: ['spec-writer', 'spec-review', 'reviewer'],
   tests: ['spec-writer', 'tester', 'reviewer'],
   build: ['spec-writer', 'spec-review', 'implementer', 'reviewer'],
 };
+
+const LIGHT_PIPELINES: typeof LEGACY_LIGHT_PIPELINES = {
+  docs: ['spec-writer', 'spec-review', 'tester'],
+  tests: ['spec-writer', 'tester'],
+  build: LEGACY_LIGHT_PIPELINES.build,
+};
+
+/** The base branch recorded at first admission under the new routing, carried by the first stage record. */
+export function routingBase(history: readonly HistoryEntry[]): string | undefined {
+  const base = history[0]?.routingBase;
+  return typeof base === 'string' && base !== '' ? base : undefined;
+}
+
+export function usesShortRoutes(history: readonly HistoryEntry[]): boolean {
+  return routingBase(history) !== undefined || history.some((h) => h.reviewRequired !== undefined
+    || h.uncoveredScenarios !== undefined || (h.role === 'spec-writer' && h.result === 'reopened' && !!h.mergeFailures?.length));
+}
+
+/** Coverage from the approval of the current writer round, while the ticket is still in docs. */
+export function uncoveredForDocs({ type, lane, history }: Pick<import('./schemas').TicketFrontmatter, 'type' | 'lane' | 'history'>): readonly string[] | undefined {
+  if (laneOf(type, lane, history) !== 'docs') return undefined;
+  const writer = history.findLastIndex((h) => h.role === 'spec-writer' && h.result === 'done');
+  return history.slice(writer + 1).findLast((h) => h.role === 'spec-review' && h.result === 'done')?.uncoveredScenarios;
+}
 
 /**
  * The lane a ticket runs in (PIP-021/R2, R3). The frontmatter lane counts only while the history is empty; after that the
@@ -75,13 +99,13 @@ export function hasSpecFinding(type: TicketType, history: readonly HistoryEntry[
   return findings.some((f) => f.spec === true || f.cites.some((id) => documents.has(id)));
 }
 
-/** The latest merge reopening still awaiting a done implementer or reviewer (WSP-010/R4, R5). */
-export function activeMergeFailures(history: readonly HistoryEntry[]): readonly string[] | undefined {
+/** The latest merge reopening still awaiting the reopened role's work (WSP-010/R4, R5). */
+export function activeMergeFailures(history: readonly HistoryEntry[], role: 'implementer' | 'spec-writer' = 'implementer'): readonly string[] | undefined {
   for (let i = history.length - 1; i >= 0; i--) {
     const entry = history[i];
     if (!entry) continue;
-    if (entry.result === 'done' && (entry.role === 'implementer' || entry.role === 'reviewer')) break;
-    if (entry.role === 'implementer' && entry.result === 'reopened' && entry.mergeFailures?.length) return entry.mergeFailures;
+    if (entry.result === 'done' && (entry.role === role || (role === 'implementer' && entry.role === 'reviewer'))) break;
+    if (entry.role === role && entry.result === 'reopened' && entry.mergeFailures?.length) return entry.mergeFailures;
   }
   return undefined;
 }
@@ -89,7 +113,8 @@ export function activeMergeFailures(history: readonly HistoryEntry[]): readonly 
 /** The stages of a ticket's lane, in order. */
 export function pipelineOf(type: TicketType, frontmatter: Lane | undefined, history: readonly HistoryEntry[]): readonly Role[] {
   const lane = laneOf(type, frontmatter, history);
-  return lane === 'full' ? PIPELINES[type] : LIGHT_PIPELINES[lane];
+  return lane === 'full' ? PIPELINES[type]
+    : (history.length === 0 || usesShortRoutes(history) ? LIGHT_PIPELINES : LEGACY_LIGHT_PIPELINES)[lane];
 }
 
 /** In a pipeline with a tester stage, the tests are the tester's: the implementer changes code only. */
@@ -143,7 +168,9 @@ function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: 
   // PIP-001/R8: a hand-off runs the tester; its passed decides between the reviewer and the implementer.
   if (pipeline.includes('tester')) {
     if (isHandoff(last)) return { stage: 'tester' };
-    if (last.role === 'tester' && last.result === 'done' && last.passed === true) return { stage: 'reviewer' };
+    if (last.role === 'tester' && last.result === 'done' && last.passed === true) {
+      return last.reviewRequired === false ? { done: true } : { stage: 'reviewer' };
+    }
   }
   // A blocked stage resumes where it stopped once its blocker is answered.
   // A reopened stage (`ticket answer --back`) runs next, the same way.
@@ -154,6 +181,9 @@ function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: 
   if (last.role === 'spec-review' && last.verdict === 'changes') {
     if (specRounds > MAX_SPEC_ROUNDS + answeredRoundQuestions(questions, 'spec-review')) return { blocked: `the spec-review asked for changes ${specRounds} times; a person must decide` };
     return { stage: 'spec-writer' };
+  }
+  if (last.role === 'spec-review' && last.uncoveredScenarios !== undefined && laneOf(type, lane, history) === 'docs') {
+    return last.uncoveredScenarios.length === 0 ? { done: true } : { stage: 'tester' };
   }
   if (last.role === 'reviewer') {
     if (last.verdict !== 'changes') return { done: true };
@@ -169,6 +199,7 @@ function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: 
   }
   // After a review round the fix goes straight back to review.
   if (last.role === 'implementer' && rounds > 0) return { stage: 'reviewer' };
+  if (last.role === 'implementer' && last.reviewRequired === false) return { done: true };
   const after = pipeline[pipeline.indexOf(last.role) + 1];
   return after ? { stage: after } : { done: true };
 }

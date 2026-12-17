@@ -96,7 +96,14 @@ interface Row {
 }
 
 type Kind = 'invariant' | 'known' | 'witness' | 'scripted';
+export interface QuintFailure {
+  file: string;
+  kind: 'invariant' | 'witness';
+  name: string;
+}
+
 interface Job {
+  file: string;
   label: string;
   kind: Kind;
   required: readonly string[];
@@ -106,6 +113,7 @@ interface Job {
 function simulationJob(settings: Simulation, kind: Exclude<Kind, 'scripted'>, label: string, known?: { why: string; full?: string }): Job {
   const { file, main, step, samples, steps, seed, names } = settings;
   return {
+    file,
     label: `${file} (${main}, ${label}, ${step}, ${samples}×${steps}, seed ${seed})`, kind, required: names,
     async run(timeout) {
       const answer = await simulateQuint(settings, timeout);
@@ -137,6 +145,7 @@ function simulationJob(settings: Simulation, kind: Exclude<Kind, 'scripted'>, la
 function scriptedJob(file: string): Job {
   const property = 'Quint scripted runs';
   return {
+    file,
     label: `${file} (seed ${gateSeed})`, kind: 'scripted', required: [property],
     async run(timeout) {
       const run = await quintCommand(['test', file, `--seed=${gateSeed}`, '--backend=typescript'], timeout);
@@ -192,10 +201,10 @@ async function bounded<T>(tasks: readonly (() => Promise<T>)[]): Promise<T[]> {
 const glob = (pattern: string) => globSync(pattern, { exclude: ['models/.mutation/**'] }).sort();
 const key = (job: Job, name: string) => `${job.label}: ${name}`;
 
-export async function quintGates() {
+export async function quintGates(protocolManifests?: readonly string[]) {
   const timeout = quintTimeout();
-  const models = glob('models/**/*.qnt');
-  const gates = glob('models/**/*.gate.json');
+  const models = protocolManifests === undefined ? glob('models/**/*.qnt') : [];
+  const gates = protocolManifests ?? glob('models/**/*.gate.json');
   const gatedModels = new Set(gates.map((path) => path.replace(/\.gate\.json$/, '.qnt')));
   const jobs = gates.flatMap((path) => jobsFor(path.replace(/\.gate\.json$/, '.qnt'), gateSchema.parse(JSON.parse(readFileSync(path, 'utf8')))));
   const required = new Map(jobs.flatMap((job) => job.required.map((name) => [key(job, name), job.kind] as const)));
@@ -204,9 +213,12 @@ export async function quintGates() {
     ...jobs.map((job) => async () => {
       const run = await job.run(timeout);
       for (const name of run.completed) completed.add(key(job, name));
-      return run.row;
+      const { file, kind } = job;
+      const attributable = (kind === 'invariant' && run.row.result === 'VIOLATED') || (kind === 'witness' && run.row.result === 'UNREACHED');
+      const failures: QuintFailure[] = attributable ? run.completed.map((name) => ({ file, kind, name })) : [];
+      return { row: run.row, failures };
     }),
-    ...models.filter((model) => !gatedModels.has(model)).map((file) => () => smokeQuint(file, timeout)),
+    ...models.filter((model) => !gatedModels.has(model)).map((file) => async () => ({ row: await smokeQuint(file, timeout), failures: [] })),
   ]);
   const missing = [...required.keys()].filter((id) => !completed.has(id));
   const counts = [...required.values()];
@@ -216,5 +228,5 @@ export async function quintGates() {
     `(${count('invariant')} invariants, ${count('known')} known re-checks, ${count('witness')} witnesses, ${scripted} scripted suite${scripted === 1 ? '' : 's'})`,
   ...missing.map((id) => `MISSING ${id}`)];
   const knownCompleted = [...completed].filter((id) => required.get(id) === 'known').length;
-  return { rows, accounting, incomplete: missing.length > 0, knownCompleted };
+  return { rows: rows.map(({ row }) => row), failures: rows.flatMap(({ failures }) => failures), accounting, incomplete: missing.length > 0, knownCompleted };
 }

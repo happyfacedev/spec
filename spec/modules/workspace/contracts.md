@@ -226,7 +226,7 @@ Status: removed
 Merged only: true when the merge rebuilt the skill's bundled CLI and it changed. Merge no longer builds the bundle; format.Config.afterMerge does (ADR-002). Type: bool?
 
 #### workspace.MergeResult.next
-Not merged only: "implementer" when the refused merge reopened the ticket under WSP-010. Left out otherwise. Type: pipeline.Role?
+Not merged only: "spec-writer" or "implementer", the role reopened under WSP-010. Left out otherwise. Type: pipeline.Role?
 
 #### workspace.MergeResult.error
 Not merged only: why. Type: string?
@@ -350,7 +350,7 @@ Merge refusal: `after merging ticket/<ID> the spec has lint errors; ticket/<ID> 
 
 ### workspace.MergedTestsFail
 Kind: error · Status: active
-Merge refusal: `after merging ticket/<ID> tests fail (<detail>); ticket/<ID> stays unmerged`, where the detail is the first three failed test, file or suite entries from WSP-010/R2 joined by "; ", else the test command's error, else `exit <code>`. If the first run ended early, the detail is `the merge test run ended early: <reason>` (WSP-010/R3); exit 1. Only unresolved failures refuse under WSP-010/R1 to R3; a matched passing rerun clears that test's failure when format.Config.flakyRerun is enabled. With the opt-out, the diagnostic-only rerun never clears a first-run failure and appends ` (flaky: failed, then passed on the rerun)` to a named failure shown passing, or to the exit detail when no failure was named and the diagnostic passed (WSP-010/R3). The candidate is discarded without moving the base branch. When the ticket reopens under WSP-010, text appends `; next: implementer`, JSON sets workspace.MergeResult.next, and the complete failure list goes in the ticket record and in the implementer's brief, subject only to its brief budget.
+Merge refusal: `after merging ticket/<ID> tests fail (<detail>); ticket/<ID> stays unmerged`, where the detail is the first three failed test, file or suite entries from WSP-010/R2 joined by "; ", else the test command's error, else `exit <code>`. If the first run ended early, the detail is `the merge test run ended early: <reason>` (WSP-010/R3); exit 1. Only unresolved failures refuse under WSP-010/R1 to R3; a matched passing rerun clears that test's failure when format.Config.flakyRerun is enabled. With the opt-out, the diagnostic-only rerun never clears a first-run failure and appends ` (flaky: failed, then passed on the rerun)` to a named failure shown passing, or to the exit detail when no failure was named and the diagnostic passed (WSP-010/R3). The candidate is discarded without moving the base branch. When the ticket reopens under WSP-010, text appends `; next: <role>`, JSON sets workspace.MergeResult.next, and the complete failure list goes in the ticket record and in the reopened role's brief, subject only to its brief budget.
 
 ### workspace.MergedCheckFails
 Kind: error · Status: active

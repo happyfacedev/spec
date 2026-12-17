@@ -5,6 +5,7 @@ import type { Finding } from '../../src/core/findings';
 import { cli, config, quote } from './stage-selection-fixture';
 import { report } from '../helpers';
 import { DART_PARTIAL, withRunLimit } from './early-run-fixture';
+import { protocol } from './protocol-check-fixture';
 import {
   APP, DRAFT, FIRST, GENERATED, LIMIT, SECOND, at, branch, checkout, finish, g, gitAt, interceptGit,
   main, merge, noCandidate, otherCommit, project, publishing, read, readMergeTicket, reject, scratchRef, scratchTree,
@@ -20,30 +21,39 @@ const assertGate = (output: string, names: string[]) => { expect(steps(output).m
 const remember = (output: string) => output.match(/after merging ticket\/TASK-101 tests fail/);
 
 it('WSP-011/S1 Only the tested commit lands', async () => {
-  const f = project({ configure(cfg) { cfg.checkCommands = ['sh check-a.sh', 'sh check-b.sh']; } });
+  const f = project({ configure(cfg) {
+    cfg.checkCommands = ['sh check-a.sh', protocol('sh check-p.sh', ['locks/**']), 'sh check-b.sh'];
+  } });
   f.write('check-a.sh', `${f.command('check-a')}\n`);
+  f.write('check-p.sh', `${f.command('check-p')}\n`);
   f.write('check-b.sh', `${f.command('check-b')}\n`);
   g(f.repo, 'add', '-A');
   g(f.repo, 'commit', '-qm', 'Configure checks');
   const syncTree = join(f.trees(), SECOND);
   g(f.repo, 'worktree', 'add', '-qb', branch(SECOND), syncTree);
-  const t = finish(f);
+  const t = finish(f, FIRST, () => {
+    f.write(APP, 'ticket app\n');
+    f.write('locks/x', 'ticket lock\n');
+  });
   const b = otherCommit(f, 'base only\n');
-  f.state('hold-3');
+  f.state('hold-4');
   let stderr = '';
   const running = f.spec(['merge', FIRST, '--format', 'json'], { stderr: (s) => { stderr += s; } });
   let candidate: string | undefined;
   try {
-    const test = await until(() => f.events()[2], running, 'the full tests reached their hold point');
+    const test = await until(() => f.events().find(({ label }) => label === 'tests'), running,
+      'the merge accepted the base protocol config and reached the full tests');
     candidate = test.head;
     expect(test.parents).toBe(`${b} ${t}`);
     expect(test.trailers).toEqual([`Spec-Ticket: ${FIRST}`]);
     expect(test.cwd).toBe(scratchTree(f, FIRST, process.pid));
     expect(g(f.repo, 'rev-parse', scratchRef(FIRST, process.pid))).toBe(candidate);
-    expect(f.events()).toMatchObject(['check-a', 'check-b', 'tests'].map((label) => ({
+    expect(f.events()).toMatchObject(['check-a', 'check-p', 'check-b', 'tests'].map((label) => ({
       label, cwd: test.cwd, head: candidate, main: b, app: 'ticket app\n', baseApp: 'base app\n', pin: 'base only\n',
     })));
-    assertGate(stderr, ['lint', 'check: sh check-a.sh', 'check: sh check-b.sh', 'tests']);
+    expect(f.events()[1]?.checkBase).toBe(b);
+    expect(read(test.cwd, 'locks/x')).toBe('ticket lock\n');
+    assertGate(stderr, ['lint', 'check: sh check-a.sh', 'check: sh check-p.sh', 'check: sh check-b.sh', 'tests']);
     expect(main(f)).toBe(b);
     expect(checkout(f)).toBe(b);
     expect(read(f.root, APP)).toBe('base app\n');
@@ -52,7 +62,7 @@ it('WSP-011/S1 Only the tested commit lands', async () => {
     expect(g(syncTree, 'rev-parse', 'HEAD^2')).toBe(b);
     expect(read(syncTree, APP)).toBe('base app\n');
   } finally {
-    rmSync(join(f.scratch, 'hold-3'), { force: true });
+    rmSync(join(f.scratch, 'hold-4'), { force: true });
     await running;
   }
   const out = await running;
@@ -67,7 +77,7 @@ it('WSP-011/S1 Only the tested commit lands', async () => {
 }, LIMIT);
 
 it('WSP-011/R2 Merge gates a matching tree again even after successful stage checks', async () => {
-  const f = project({ configure(cfg) { cfg.checkCommands = [{ command: 'sh check.sh', stages: 'all' }]; } });
+  const f = project({ configure(cfg) { cfg.checkCommands = [{ command: 'sh check.sh', stages: 'all' }]; cfg.reviewRiskGlobs = [APP]; } });
   f.write('check.sh', `${f.command('check')}\n`);
   g(f.repo, 'add', '--', 'check.sh');
   g(f.repo, 'commit', '-qm', 'Configure checks');
@@ -75,8 +85,11 @@ it('WSP-011/R2 Merge gates a matching tree again even after successful stage che
   for (const role of ['implementer', 'reviewer']) {
     const message = report(`role: ${role}\nticket: ${FIRST}\nresult: done\nsummary: Verified stage`
       + (role === 'reviewer' ? '\nverdict: approve' : ''));
+    const started = await spec('', 'ticket', 'start', FIRST, role);
+    // A change to a reviewRiskGlobs path sends the implementer's work to the reviewer (PIP-043/R1).
+    if (role === 'implementer') f.write(APP, 'ticket app\n');
     for (const out of [
-      await spec('', 'ticket', 'start', FIRST, role),
+      started,
       await spec(message, 'check-report', role, FIRST),
       await spec(message, 'ticket', 'advance', FIRST),
     ]) expect(out.code, out.stdout + out.stderr).toBe(0);

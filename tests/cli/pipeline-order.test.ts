@@ -62,7 +62,8 @@ describe('PIP-001 stage order', () => {
   });
 
   it('PIP-001/S4 Approve finishes the ticket', () => {
-    const p = planAdvance(running('TASK-101', 'reviewer', [h('implementer')]), report({ role: 'reviewer', verdict: 'approve' }), NOW);
+    const risky = { ...h('implementer'), reviewRequired: true };
+    const p = planAdvance(running('TASK-101', 'reviewer', [risky]), report({ role: 'reviewer', verdict: 'approve' }), NOW);
     expect(p.status).toBe('done');
     expect(p.next).toBeNull();
   });
@@ -209,7 +210,9 @@ describe('PIP-001 stage order', () => {
     const blocker = { text: 'The test for PRV-001/S4 expects status 200; the scenario says 201', cites: ['PRV-001/S4'], tests: true };
     /** An implementer record that handed its work to the tester (PIP-008/R13), or one as earlier versions recorded a block. */
     const handoff = (): HistoryEntry => ({ ...h('implementer', 'blocked'), blockers: [blocker] });
-    const tester = (passed?: boolean): HistoryEntry => ({ ...h('tester'), ...(passed === undefined ? {} : { passed }) });
+    const tester = (passed?: boolean) => ({
+      ...h('tester'), ...(passed === undefined ? {} : { passed }), ...(passed === true ? { reviewRequired: true } : {}),
+    });
     const approved = h(SPEC_REVIEW, 'done', 'approve');
     const prop = [h('spec-writer'), approved, h('tester')];
     const flow = (blockers: string) => entry('implementer', 'blocked').replace('assumed: [] }', `assumed: [], blockers: ${blockers} }`);
@@ -260,7 +263,7 @@ describe('PIP-001 stage order', () => {
     const approve = h(SPEC_REVIEW, 'done', 'approve');
     const reviewerChanges = (findings: unknown[] = []) => ({ ...h('reviewer', 'done', 'changes'), findings }) as HistoryEntry;
 
-    it('PIP-001/S20 A spec review that asks for changes sends the proposal back to the spec-writer', async () => {
+    it('PIP-001/S20 A spec review that asks for changes sends a full-lane proposal back to the spec-writer', async () => {
       const p = planAdvance(running('PROP-201', SPEC_REVIEW, [sw]), asSpecReview('changes'), NOW);
       expect(p.next).toBe('spec-writer');
       expect(p.status).toBe('open');
@@ -323,7 +326,7 @@ describe('PIP-001 stage order', () => {
       expect(refused.stderr).toContain('the next stage of PROP-205 is spec-review, not tester');
     });
 
-    it('PIP-001/S24 Bugs and tasks have no spec review', async () => {
+    it('PIP-001/S24 Bugs and tasks that change no spec have no spec review', async () => {
       const bug = await fx.spec('', 'ticket', 'start', 'BUG-301', SPEC_REVIEW);
       expect(bug.code).toBe(1);
       expect(bug.stderr).toContain('spec-review is not a stage of a bug: tester → implementer → reviewer');
@@ -333,7 +336,8 @@ describe('PIP-001 stage order', () => {
       expect(nextStage('bug', [])).toEqual({ stage: 'tester' });
       expect(nextStage('bug', [h('tester')])).toEqual({ stage: 'implementer' });
       expect(nextStage('task', [])).toEqual({ stage: 'implementer' });
-      expect(nextStage('task', [h('implementer')])).toEqual({ stage: 'reviewer' });
+      const risky = { ...h('implementer'), reviewRequired: true };
+      expect(nextStage('task', [risky])).toEqual({ stage: 'reviewer' });
     });
   });
 });

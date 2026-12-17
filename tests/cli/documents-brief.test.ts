@@ -42,6 +42,22 @@ it('PIP-014/S8 The tester is told which new scenarios document today\'s behaviou
   expect(changed).toContain(`- SET-001/S4 Enable gemini (changed; ${DOCUMENTED})`);
 }, TIMEOUT);
 
+it('PIP-014/S8 A docs tester gets only the uncovered test instructions after the spec delta', async () => {
+  const stage = await documentationStage({ addedOnly: true, writer: [SET], docsUncovered: [PRV], seedRunning: true });
+  const text = await brief(stage.fx, 'tester');
+  const delta = group(text, 'New in the spec');
+  expect.soft(delta).toContain('- PRV-001/S4 Streams from gemini');
+  expect.soft(delta).toContain('- SET-001/S4 Enable gemini');
+  expect.soft(delta).not.toMatch(/write (?:their tests|a test for each)|at least one must fail now/i);
+  const sections = [...text.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+  const start = sections.indexOf('New in the spec');
+  expect.soft(sections.slice(start, start + 3)).toEqual(['New in the spec', 'Uncovered scenarios', 'Features in scope']);
+  const uncovered = group(text, 'Uncovered scenarios');
+  expect.soft(uncovered.split('\n').filter(Boolean)).toEqual([
+    'Write passing tests for these scenarios on the existing code.', '- PRV-001/S4',
+  ]);
+}, TIMEOUT);
+
 it('PIP-014/S11 The reviewer sees the tester\'s verified declarations', async () => {
   const writerOnly = 'PRV-001/S5';
   const firstTester = entry('tester', { documents: [writerOnly] });

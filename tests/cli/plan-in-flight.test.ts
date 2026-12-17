@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { gitFixture } from '../helpers';
 import { entry, fixture, g, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
-import { changeProviderId, finishedHistory, history, overlapTicket, plan as planOutput, setState, wave } from './overlap-fixture';
+import { CONTRACT, PROVIDER_CONTRACTS, changeProviderId, finishedHistory, history, overlapTicket, plan as planOutput, setState, wave } from './overlap-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
-type PlanJson = { blocked: { id: string; reason: string }[]; now: { id: string; stage: string; wave: number }[]; later: { id: string; stage: string; wave: number; after: { id: string; reason: string }[] }[] };
+type PlanRow = { id: string; stage: string; wave: number; after: { id: string; reason: string }[] };
+type PlanJson = { blocked: { id: string; reason: string }[]; now: PlanRow[]; later: PlanRow[] };
 
 const fixtures: Fx[] = [];
+const fallbackFeature = 'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md';
 afterAll(() => {
   for (const f of fixtures) f.cleanup();
 });
@@ -25,7 +27,7 @@ function holdStage(f: Fx, status: 'open' | 'blocked'): void {
     text = text.replace('questions: []\n', 'questions:\n  - id: Q1\n    kind: blocker\n    text: Which providers?\n    default: null\n    cites: []\n    answer: null\n    raised_by: spec-writer\n');
   }
   writeFileSync(path, text);
-  if (status === 'blocked') changeProviderId(f.repo);
+  if (status === 'blocked') replace(f.repo, fallbackFeature, '## Intent\n', '## Intent\nClarify the whole feature.\n');
   else replace(f.repo, 'spec/modules/settings/features/SET-001-enable-providers.md', '## Intent\n', '## Intent\nClarify the whole feature.\n');
   f.git('add', '-A');
   f.git('commit', '-q', '-m', `PROP-201 spec-writer: Specified it`);
@@ -132,7 +134,7 @@ describe('spec plan with tickets in flight', () => {
     expect.soft(together.result.later).toEqual([]);
     const checkFirstWave = async () => {
       const p = await planOutput(f.repo, bug, task);
-      expect(p.result.now.map(({ id, wave, after }) => ({ id, wave, after }))).toEqual([
+      expect.soft(p.result.now.map(({ id, wave, after }) => ({ id, wave, after }))).toEqual([
         { id: bug, wave: 1, after: [] }, { id: task, wave: 1, after: [] },
       ]);
     };
@@ -145,22 +147,21 @@ describe('spec plan with tickets in flight', () => {
     g(f.repo, 'checkout', '-q', 'main');
 
     const after = await plan(f, earlier, task, sibling);
-    expect(after.now.map((e) => e.id)).toEqual([earlier]);
-    for (const [id, feature] of [[task, 'CNV-001'], [sibling, 'CNV-002']] as const) {
-      expect(after.later.find((e) => e.id === id)?.after).toEqual([{
-        id: earlier, reason: expect.stringMatching(new RegExp('^' + id + ' works on ' + feature + ', which ' + earlier + ' reaches \\(')) as unknown,
-      }]);
-    }
+    expect.soft(after.now.map(({ id, wave, after }) => [id, wave, after])).toEqual([[earlier, 1, []], [sibling, 1, []], [task, 1, []]]);
+    expect.soft(after.later).toEqual([]);
     const reached = await plan(f, earlier, twin);
-    expect(reached.later.find((e) => e.id === twin)?.after).toEqual([{
-      id: earlier, reason: expect.stringMatching(/^PROP-952 works on CNV-003, which PROP-950 reaches \(/) as unknown,
-    }]);
-    // The pair still starts together: the omitted proposal holds both, and neither holds the other.
-    const queued = await plan(f, bug, task);
-    expect(queued.now).toEqual([]);
-    expect(queued.later.map(({ id, wave, after }) => ({ id, wave, after: after.map((entry) => entry.id) }))).toEqual([
-      { id: bug, wave: 2, after: [earlier] }, { id: task, wave: 2, after: [earlier] },
-    ]);
+    expect.soft(reached.now.map(({ id, wave }) => [id, wave])).toEqual([[earlier, 1], [twin, 1]]);
+    expect.soft(reached.later).toEqual([]);
+    await checkFirstWave();
+
+    g(f.repo, 'checkout', '-q', 'ticket/' + earlier);
+    const intent = 'spec/modules/conversation/features/CNV-001-send-a-message.md';
+    replace(f.repo, intent, '## Intent\n', '## Intent\nClarify the whole feature.\n');
+    setState(f.repo, earlier, { touches, history: history(earlier, 'spec-writer', 'spec-review') }, intent);
+    g(f.repo, 'checkout', '-q', 'main');
+    const edited = await plan(f, earlier, task, sibling);
+    expect.soft(edited.now.map(({ id, wave }) => [id, wave])).toEqual([[earlier, 1], [sibling, 1]]);
+    expect.soft(edited.later).toMatchObject([{ id: task, wave: 2, after: [{ id: earlier, reason: 'both change CNV-001' }] }]);
     g(f.repo, 'merge', '-q', 'ticket/' + earlier);
     await checkFirstWave();
   }, 60_000);
@@ -199,16 +200,15 @@ describe('spec plan with tickets in flight', () => {
     const later = 'PROP-202';
     const f = fixture('spec-plan-live-changed', [earlier, later], (dir) => {
       replace(dir, ticketPath(earlier), /^touches: .*$/m, 'touches: [SET-002]');
-      replace(dir, ticketPath(later), /^touches: .*$/m, 'touches: [CNV-003]');
+      replace(dir, ticketPath(later), /^touches: .*$/m, 'touches: [CNV-003, providers.ProviderId]');
     });
     fixtures.push(f);
     g(f.repo, 'checkout', '-qb', 'ticket/' + earlier);
-    const contracts = 'spec/modules/settings/contracts.md';
-    replace(f.repo, contracts, 'The credential used to call one provider.', 'The saved credential used to call one provider.');
+    changeProviderId(f.repo);
     setState(f.repo, earlier, {
       status: 'in_progress', stage: 'tester', touches: ['SET-002'],
-      history: history(earlier, 'spec-writer', 'spec-review'), changed: ['settings.ApiKey'],
-    }, contracts);
+      history: history(earlier, 'spec-writer', 'spec-review'), changed: [CONTRACT],
+    }, PROVIDER_CONTRACTS);
 
     // A local integration branch can include the ticket tip but keep the base copy of its ticket file.
     // The ticket has not landed on main, and its own branch isn't checked out.
@@ -228,7 +228,7 @@ describe('spec plan with tickets in flight', () => {
     expect(held?.wave).toBe(2);
     expect(held?.after.map((e) => e.id)).toEqual([earlier]);
     const reason = held?.after[0]?.reason;
-    expect(reason).toMatch(/^PROP-202 works on CNV-003, which PROP-201 reaches .*settings\.ApiKey/);
+    expect(reason).toBe('both change ' + CONTRACT);
     expect(next.blockers?.map((b) => b.text).join('\n')).toContain(reason);
     expect(listing.result.now.map((e) => e.id)).not.toContain(later);
   }, 60_000);
@@ -239,16 +239,15 @@ describe('spec plan with tickets in flight', () => {
     const ref = 'ticket/' + earlier;
     const f = fixture('spec-plan-next-merge-base', [earlier, later], (dir) => {
       write(dir, ticketPath(earlier), overlapTicket(earlier, { touches: ['SET-002'] }));
-      write(dir, ticketPath(later), overlapTicket(later, { touches: ['CNV-003'] }));
+      write(dir, ticketPath(later), overlapTicket(later, { touches: ['CNV-003', CONTRACT] }));
     });
     fixtures.push(f);
     g(f.repo, 'checkout', '-qb', ref);
-    const contracts = 'spec/modules/settings/contracts.md';
-    replace(f.repo, contracts, 'The credential used to call one provider.', 'The stored credential used to call one provider.');
-    const scope = { touches: ['SET-002'], changed: ['settings.ApiKey'] };
+    changeProviderId(f.repo);
+    const scope = { touches: ['SET-002'], changed: [CONTRACT] };
     const earlierTip = setState(f.repo, earlier, {
       ...scope, status: 'in_progress', stage: 'tester', history: history(earlier, 'spec-writer', 'spec-review'),
-    }, contracts);
+    }, PROVIDER_CONTRACTS);
     g(f.repo, 'checkout', '-q', 'main');
 
     // The later ticket's own tree has seen the earlier tip, but main has not.
@@ -289,7 +288,7 @@ describe('spec plan with tickets in flight', () => {
     const f = gitFixture('spec-plan-flight-person');
     fixtures.push(f);
     holdStage(f, 'blocked');
-    expect(g(f.repo, 'show', 'ticket/PROP-201:spec/modules/providers/contracts.md')).toContain('Identifies one fake provider.');
+    expect(g(f.repo, 'show', 'ticket/PROP-201:' + fallbackFeature)).toContain('Clarify the whole feature.');
 
     const { out, result } = await planOutput(f.repo, 'PROP-201', 'BUG-301');
     expect(out.code, out.stderr).toBe(0);
@@ -301,8 +300,6 @@ describe('spec plan with tickets in flight', () => {
     expect(held).toMatchObject({ stage: 'tester', wave: 2 });
     expect(held?.after).toHaveLength(1);
     expect(held?.after[0]?.id).toBe('PROP-201');
-    expect(held?.after[0]?.reason).toBe(
-      'BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-    );
+    expect(held?.after[0]?.reason).toBe('both change PRV-002');
   }, 60_000);
 });

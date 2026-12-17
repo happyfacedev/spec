@@ -1,150 +1,70 @@
-// `spec plan`: which tickets can run at the same time. Two tickets must not run in parallel when
-// one depends on the other: explicitly (`depends_on`), or through the spec, when a proposal's blast
-// radius reaches what the other works on, or both change the same unit. Touching the same
-// feature, and so the same files, is fine: merging resolves that.
+// `spec plan`: which tickets can run at the same time. Explicit dependencies and direct
+// conflicts in spec units or committed code or test paths determine the waves.
 import { type Dependencies, dependencyBlockers, gateTicket } from './gate';
-import { classifyId, compareIds, compareStrings, idsInText, parseContractRef, refsMatch } from './ids';
+import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } from './ids';
 import { computeImpact } from './impact';
 import { allocationScope } from './spec-additions';
 import type { Feature, Spec, Ticket, TicketSet } from './model';
 import { changesFiles, compareStarts, missingStartEvidence, nextStage } from './pipeline';
-import type { MergeOrder, TicketReason } from './merge-order';
+import { firstSharedPath, type MergeOrder, type TicketReason } from './merge-order';
 import type { Role } from './schemas';
-import { isContractRef, owningFeature, ticketScope } from './scope';
+import { isContractRef, owningFeature } from './scope';
 import type { UnitIndex } from './units';
 
 interface Footprint {
   readonly ticket: Ticket;
-  /** Features the ticket works on. */
   readonly features: ReadonlySet<string>;
-  /** Units other than features it names in touches, violates or changed. */
-  readonly units: readonly string[];
-  /** Proposals only: everything their change reaches beyond themselves, with how. */
-  readonly radius: ReadonlyMap<string, string>;
-  /** Numbered units edited in each feature when a proposal's committed diff is readable. */
-  readonly numbered: ReadonlyMap<string, ReadonlySet<string>> | null;
-  readonly added: ReadonlySet<string> | undefined;
-  readonly radiusNumbered: ReadonlyMap<string, ReadonlySet<string> | null>;
+  readonly units: ReadonlySet<string>;
   readonly edits: ReadonlySet<string>;
-  readonly featureEdits: ReadonlySet<string>;
-  readonly unitTexts: ReadonlyMap<string, string> | null;
-  /** Existing contracts or members that also reach new uses in another branch's numbered edits. */
-  readonly editedRefs: readonly string[];
+  readonly added: ReadonlySet<string> | undefined;
+  readonly paths: ReadonlySet<string>;
 }
 
 export interface RecordedScope {
   readonly units: readonly string[];
   readonly added: ReadonlySet<string>;
-  readonly texts: ReadonlyMap<string, string>;
-  readonly numbered: ReadonlyMap<string, ReadonlySet<string>>;
   readonly memberOnlyContracts?: ReadonlySet<string>;
 }
 
-/** Units that other features see: a change to one reaches whatever uses it. */
+/** Shared units whose declaration alone establishes direct proposal work. */
 const SHARED = new Set(['contract', 'field', 'invariant', 'decision', 'screen']);
 
-export function footprint(spec: Spec, index: UnitIndex, ticket: Ticket, recorded?: RecordedScope | null): Footprint {
-  // R9: until a proposal's spec-writer stage is recorded, its footprint is what it touches and
-  // violates, with no widening through the contracts its features read or write; `changed` joins
-  // once that stage is recorded.
-  const unspecced = ticket.data.type === 'proposal' && !ticket.data.history.some((h) => h.role === 'spec-writer');
-  const scope = ticketScope(unspecced ? { ...ticket.data, changed: [] } : ticket.data);
-  const features = new Set(scope.features);
-  const radius = new Map<string, string>();
-  const declaredNumbers = new Map<string, Set<string>>();
-  if (ticket.data.type !== 'proposal') {
-    for (const id of [...ticket.data.touches, ...ticket.data.violates]) {
-      const kind = classifyId(id);
-      if (kind === 'scenario' || kind === 'rule') {
-        const feature = id.split('/')[0] ?? '';
-        if (!declaredNumbers.has(feature)) declaredNumbers.set(feature, new Set());
-        declaredNumbers.get(feature)?.add(id);
-      }
+const featureIds = (units: Iterable<string>): string[] =>
+  [...units].map(owningFeature).filter((id) => id !== null);
+
+/** The spec and index parameters are retained for existing callers. */
+export function footprint(_spec: Spec, _index: UnitIndex, ticket: Ticket, recorded?: RecordedScope | null): Footprint {
+  return directFootprint(ticket, recorded);
+}
+
+export function directFootprint(ticket: Ticket, recorded?: RecordedScope | null, paths: ReadonlySet<string> = new Set()): Footprint {
+  const { type, history, touches, violates, changed } = ticket.data;
+  const proposal = type === 'proposal';
+  const recordedStage = proposal && history.some((h) => h.role === 'spec-writer');
+  const scope = recordedStage ? recorded : null;
+  const declared = [...touches, ...violates];
+  const edits = new Set(scope?.units);
+
+  // Only an unreadable recorded diff may use changed, and then only as whole-unit scope.
+  if (recordedStage && !scope) {
+    for (const id of [...declared, ...changed]) {
+      const feature = owningFeature(id);
+      if (feature !== null) edits.add(feature);
+      if (isContractRef(id)) edits.add(parseContractRef(id).entity);
     }
   }
-  const numbered = recorded ? new Map<string, ReadonlySet<string>>([
-    ...ticket.data.changed.filter((id) => classifyId(id) === 'feature' && ![...ticket.data.touches, ...ticket.data.violates]
-      .some((declared) => owningFeature(declared) === id)).map((id) => [id, new Set<string>()] as const),
-    ...recorded.numbered,
-  ]) : ticket.data.type === 'proposal' ? null : declaredNumbers;
-  if (recorded && numbered) {
-    for (const id of recorded.numbered.keys()) features.add(id);
-    for (const id of features) {
-      const declared = [...ticket.data.touches, ...ticket.data.violates].filter((unit) => owningFeature(unit) === id && unit !== id);
-      if (declared.length > 0) numbered.set(id, new Set([...(numbered.get(id) ?? []), ...declared]));
+
+  const units = new Set(edits);
+  const editedContracts = new Set([...edits].filter(isContractRef).map((id) => parseContractRef(id).entity));
+  for (const id of declared) {
+    if (proposal && isContractRef(id)) {
+      const entity = parseContractRef(id).entity;
+      if (!editedContracts.has(entity)) units.add(entity);
+    } else {
+      units.add(id);
     }
   }
-  const radiusNumbered = new Map<string, Set<string> | null>();
-  const editedRefs: string[] = [];
-  const units = recorded
-    ? [...new Set([
-      ...recorded.units,
-      ...ticket.data.touches.filter(isContractRef).map((ref) => {
-        const entity = parseContractRef(ref).entity;
-        return recorded.units.some((u) => isContractRef(u) && parseContractRef(u).entity === entity) ? null : entity;
-      }).filter((u): u is string => u !== null),
-      ...ticket.data.violates.filter(isContractRef).map((ref) => {
-        const entity = parseContractRef(ref).entity;
-        return recorded.units.some((u) => isContractRef(u) && parseContractRef(u).entity === entity) ? null : entity;
-      }).filter((u): u is string => u !== null),
-      ...ticket.data.touches.filter((u) => !isContractRef(u) && classifyId(u) !== 'feature'),
-      ...ticket.data.violates.filter((u) => !isContractRef(u) && classifyId(u) !== 'feature'),
-    ])]
-    : [...scope.units];
-  const featureEdits = new Set(recorded === null && ticket.data.type === 'proposal' && !unspecced
-    ? features : (recorded?.units ?? []).filter((u) => classifyId(u) === 'feature'));
-  for (const id of featureEdits) features.add(id);
-  // Without a readable proposal diff, member scope from either declarations or changed is whole-contract.
-  const workUnits = recorded && ticket.data.type === 'proposal'
-    ? units
-    : [...new Set(units.map((u) => classifyId(u) === 'field' ? parseContractRef(u).entity : u))];
-  // Bugs and tasks do not change what the spec says, so they reach nothing another ticket reads.
-  // A proposal reaches other features only through the shared units it changes: features connect
-  // through contracts, so a change inside a feature stops at its contracts (impact.ts, D7). Its
-  // reach includes its own features that produce what it changes: another ticket working on one
-  // of them builds on the shape that is changing.
-  if (ticket.data.type === 'proposal') {
-    for (const u of workUnits) {
-      const kind = classifyId(u);
-      if (!SHARED.has(kind ?? '')) continue;
-      const addition = recorded?.added.has(u) === true;
-      if (addition && (kind === 'invariant' || kind === 'decision')) continue;
-      const addedMember = kind === 'field' && addition;
-      const contract = kind === 'field' || kind === 'contract';
-      if (contract && !addedMember && (recorded ? recorded.units.includes(u) : !unspecced)) editedRefs.push(u);
-      const impactRef = addedMember ? parseContractRef(u).entity : u;
-      const impact = computeImpact(spec, index, impactRef, null);
-      const wholeUsers = addedMember ? new Set(index.links.filter((link) => link.to === impactRef)
-        .map((link) => owningFeature(link.from) ?? link.from)) : null;
-      for (const item of [...impact.mustChange, ...impact.reverify]) {
-        if (wholeUsers && !wholeUsers.has(item.id)) continue;
-        const target = index.byId.get(item.id);
-        const feature = target?.type === 'feature' ? target : undefined;
-        if (!radius.has(item.id)) radius.set(item.id, `${item.via[0] ?? ''} ← ${u}`);
-        if (!feature) continue;
-        const prior = radiusNumbered.get(item.id);
-        if (!contract) {
-          radiusNumbered.set(item.id, null);
-          continue;
-        }
-        if (prior === null) continue;
-        const reached = prior ?? new Set<string>();
-        const citesRef = (id: string) => addedMember ? id === impactRef : same(u, id);
-        const mentions = (text: string) => idsInText(text).some(citesRef);
-        const matchingScenarios = feature.scenarios.filter((scenario) => scenario.cites.some((cite) => citesRef(cite.id))
-          || scenario.steps.some((step) => mentions(step.text)));
-        for (const scenario of matchingScenarios.length > 0 ? matchingScenarios : feature.scenarios) {
-          reached.add(scenario.id);
-          for (const cite of scenario.cites) if (classifyId(cite.id) === 'rule') reached.add(cite.id);
-        }
-        for (const rule of feature.rules) {
-          if (rule.cites.some((cite) => citesRef(cite.id)) || mentions(rule.text)) reached.add(rule.id);
-        }
-        radiusNumbered.set(item.id, reached);
-      }
-    }
-  }
-  return { ticket, features, units: workUnits.filter((u) => classifyId(u) !== 'feature'), radius, numbered, added: recorded?.added, radiusNumbered, edits: new Set(recorded?.units ?? (!unspecced && ticket.data.type === 'proposal' ? workUnits.filter(isContractRef) : [])), featureEdits, unitTexts: recorded?.texts ?? null, editedRefs };
+  return { ticket, features: new Set(featureIds(units)), units, edits, added: scope?.added, paths };
 }
 
 /** The contract refs a feature reads or writes. */
@@ -170,28 +90,27 @@ const same = (a: string, b: string): boolean => (isContractRef(a) && isContractR
 const independent = (a: Footprint, b: Footprint, id: string): boolean =>
   allocationScope(id) !== null && a.added?.has(id) === true && b.added?.has(id) === true;
 
-function matchWork(a: Footprint, b: Footprint, u: string, v: string): boolean {
-  return same(u, v) && (u !== v || !independent(a, b, u))
-    && (SHARED.has(classifyId(u) ?? '') || a.edits.has(u) || b.edits.has(v));
-}
+function specConflict(a: Footprint, b: Footprint): string | null {
+  if (a.ticket.data.type !== 'proposal' && b.ticket.data.type !== 'proposal') return null;
 
-function proposalConflict(a: Footprint, b: Footprint): string | null {
-  if (a.ticket.data.type !== 'proposal' || b.ticket.data.type !== 'proposal') return null;
-  const direct = a.units.flatMap((u) => b.units.filter((v) => matchWork(a, b, u, v)).map((v) => ({ u, v })))
-    .sort((x, y) => Number(parseContractRef(x.u).field === null) - Number(parseContractRef(y.u).field === null))[0];
-  if (direct) {
-    const ref = parseContractRef(direct.u).field !== null ? direct.u : direct.v;
-    if (!a.edits.has(direct.u) && !b.edits.has(direct.v)) return `both name ${ref}`;
-    return `both change ${ref}`;
-  }
+  // A whole feature edit also covers work on any of its numbered units.
   for (const feature of a.features) {
-    if (!b.features.has(feature) || independent(a, b, feature)) continue;
-    if (a.featureEdits.has(feature) || b.featureEdits.has(feature)) return `both change ${feature}`;
-    const ae = a.numbered?.get(feature);
-    const be = b.numbered?.get(feature);
-    if (!ae || !be) continue;
-    const edited = [...ae].find((id) => be.has(id) && !independent(a, b, id) && (a.edits.has(id) || b.edits.has(id)));
-    if (edited !== undefined) return `both change ${edited}`;
+    if (b.features.has(feature) && (a.edits.has(feature) || b.edits.has(feature)) && !independent(a, b, feature)) {
+      return `both change ${feature}`;
+    }
+  }
+
+  for (const left of a.units) {
+    if (classifyId(left) === 'feature') continue;
+    const feature = owningFeature(left);
+    if (feature !== null && independent(a, b, feature)) continue;
+    for (const right of b.units) {
+      if (!same(left, right) || (left === right && independent(a, b, left))) continue;
+      const edited = a.edits.has(left) || b.edits.has(right);
+      if (!edited && !SHARED.has(classifyId(left) ?? '')) continue;
+      const unit = classifyId(right) === 'field' ? right : left;
+      return `both ${edited ? 'change' : 'name'} ${unit}`;
+    }
   }
   return null;
 }
@@ -202,41 +121,10 @@ export function conflict(a: Footprint, b: Footprint, includeDependencies = true)
   const bd = b.ticket.data;
   if (includeDependencies && ad.depends_on.includes(b.ticket.id)) return `${a.ticket.id} depends on ${b.ticket.id}`;
   if (includeDependencies && bd.depends_on.includes(a.ticket.id)) return `${b.ticket.id} depends on ${a.ticket.id}`;
-  const proposal = proposalConflict(a, b);
-  if (proposal !== null) return proposal;
-  for (const [x, y] of [
-    [a, b],
-    [b, a],
-  ] as const) {
-    if (x.ticket.data.type !== 'proposal') continue;
-    const reaches = (unit: string, via: string) => `${y.ticket.id} works on ${unit}, which ${x.ticket.id} reaches (${via})`;
-    for (const f of y.features) {
-      if (x.featureEdits.has(f) && !independent(x, y, f)) return reaches(f, `${f} was edited as a whole feature`);
-      const via = x.radius.get(f);
-      const reached = x.radiusNumbered.get(f);
-      const otherEdits = y.numbered?.get(f);
-      if (via !== undefined && (!reached?.size || otherEdits === undefined || [...otherEdits].some((id) => reached.has(id)))) {
-        return reaches(f, via);
-      }
-      // A branch can introduce the feature's first use of an edited member.
-      for (const id of otherEdits ?? []) {
-        const kind = classifyId(id);
-        if ((kind !== 'scenario' && kind !== 'rule') || x.editedRefs.length === 0) continue;
-        const cites = idsInText(y.unitTexts?.get(id) ?? '');
-        const ref = x.editedRefs.find((ref) => cites.some((cite) => same(ref, cite)));
-        if (ref !== undefined) return reaches(f, `${id} reads ${ref}`);
-      }
-    }
-    for (const u of y.units) {
-      for (const [r, via] of x.radius) if (same(r, u) && (r !== u || !independent(x, y, u))) return reaches(u, via);
-      const direct = x.units.find((v) => matchWork(x, y, v, u));
-      if (direct !== undefined) {
-        const ref = parseContractRef(direct).field !== null ? direct : parseContractRef(u).field !== null ? u : direct;
-        return x.edits.has(direct) || y.edits.has(u) ? `both change ${ref}` : `both name ${ref}`;
-      }
-    }
-  }
-  return null;
+  const spec = specConflict(a, b);
+  if (spec !== null) return spec;
+  const path = firstSharedPath(a.paths, b.paths);
+  return path === undefined ? null : `both change ${path}`;
 }
 
 type StartOf = (ticket: Ticket) => number | null;
@@ -320,6 +208,7 @@ export interface PlanGroup {
 }
 
 interface PlanEvidence {
+  readonly pathsFor: (ticket: Ticket) => ReadonlySet<string> | undefined;
   readonly mergeOrder: (ticket: Ticket, includeNotes: boolean) => MergeOrder;
   readonly gateIndex: (ticket: Ticket, scope: RecordedScope | null) => UnitIndex;
 }
@@ -422,7 +311,7 @@ export function buildPlan(
   const print = (t: Ticket): Footprint => {
     const existing = footprints.get(t);
     if (existing) return existing;
-    const made = footprint(spec, index, t, recorded(t));
+    const made = directFootprint(t, recorded(t), evidence?.pathsFor(t));
     footprints.set(t, made);
     return made;
   };

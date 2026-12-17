@@ -161,6 +161,14 @@ Given a format 3 project whose command-backed ticket store returns a ticket with
 When lint.Lint runs
 Then lint.Report.findings contains no "L039" (R13)
 
+### S34: Scenario selection without full-suite globs warns
+Given an otherwise clean spec with a valid format.Config.scenarioTestCommand and format.Config.fullSuiteGlobs omitted or set to []
+When lint.Lint checks "config.json"
+Then lint.Report.findings contains one warning "L040" at "config.json" line 1, id null, and cli.CommandResult.exitCode is 0 (R14)
+And its message is "scenarioTestCommand is set but fullSuiteGlobs is empty"
+And its fix is "add project-relative fullSuiteGlobs for test setup and config files"
+But when format.Config.scenarioTestCommand is absent, format.Config.fullSuiteGlobs is nonempty, or lint.Lint.files selects only a ticket file, there is no L040 (R14)
+
 ## Rules
 - R1: With --ci, an `index.md` that is missing or differs from what spec build would write is an L017 error
 - R3: With --ci and non-empty code globs, each Code: line of a contract that is not removed, whose last two names no one code file holds together as words, is an L024 warning at that line; the code files are exactly those `spec gaps` checks (ADP-004/R1, ADP-004/R2): files under the code globs and outside the test globs that, in a Git work tree, Git lists as tracked or as untracked and not ignored, and, outside one or when Git cannot list files, that the walk reaches, which skips every folder named `node_modules` or `.git`; a file Git ignores is never read, so a large ignored tree does not stop the check
@@ -173,6 +181,7 @@ Then lint.Report.findings contains no "L039" (R13)
 - R11: L034 warns when config.json sets `afterMerge` but names no generated globs, reading `generated` and an old `generatedGlobs` as one key (FMT-002/R9); it is absent when afterMerge is unset or `generated` or a non-empty `generatedGlobs` names the files afterMerge writes
 - R12: A non-empty legacy `generatedGlobs` stays accepted and produces one L036 warning, in plain lint and with --ci, that `generated` replaces it; an empty one produces none
 - R13: In a file ticket store, a ticket qualifies for L039 when it has an inline `history:` key and either its history has an entry or the spec is format 3. For formats up to and including 3, or with no version set, plain lint and lint with `--ci` report one L039 warning at `config.json` line 1 if any ticket qualifies. The warning names a qualifying ticket file and gives the migration commands. With `--files`, the warning requires the selection to include the spec's `config.json`.
+- R14: Report L040 in plain lint and with `--ci` for a valid config that sets format.Config.scenarioTestCommand and leaves format.Config.fullSuiteGlobs unset or empty. With `--files`, report the warning only when the selection includes the spec's `config.json`. The warning leaves the config usable (FMT-002/R18).
 
 ## Out of scope
 - Rebuilding index.md: graph (spec build)

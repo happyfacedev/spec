@@ -149,6 +149,7 @@ export type { Fx as BuildFx };
 export interface BuildOptions {
   /** The ticket's ID: PROP-215 by default. */
   id?: string;
+  touches?: string[];
   /** The ticket's lane line: "build" by default. */
   lane?: string | null;
   /** The spec-writer only rewords PRV-001/S1 (no scenario added or changed), and the stage changes src/app.ts alone. */
@@ -191,7 +192,9 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
       if (o.delegation !== undefined) cfg.delegation = { 'claude-code': o.delegation };
       if (o.worktreeSetup === true) cfg.worktreeSetup = `sh '${join(scratch, 'setup.sh')}' '${scratch}'`;
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
-      writeFileSync(join(dir, 'tickets', `${ID}.md`), ticketText(ID, o.lane === undefined ? 'build' : o.lane));
+      const ticket = ticketText(ID, o.lane === undefined ? 'build' : o.lane);
+      writeFileSync(join(dir, 'tickets', `${ID}.md`), o.touches ?
+        ticket.replace(/^touches: .*$/m, 'touches: ' + JSON.stringify(o.touches)) : ticket);
     },
   });
   made.push(() => {

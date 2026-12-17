@@ -11,9 +11,8 @@ import { branchExists, currentBranch, filesAt, isRepo, mergeBase, resolveCommit 
 import type { Workspace } from '../io/workspace';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 
-function allocationRefs(ws: Workspace, ownBranch: string | null) {
+function allocationRefs(ws: Workspace, ownBranch: string | null, base = ws.config?.baseBranch ?? 'main') {
   const cwd = ws.projectRoot;
-  const base = ws.config?.baseBranch ?? 'main';
   if (!isRepo(cwd) || !branchExists(cwd, base)) return null;
   const tip = resolveCommit(cwd, base);
   if (tip === null) return null;
@@ -37,9 +36,9 @@ export function featureAllocationIndexes(ws: Workspace): UnitIndex[] {
 }
 
 /** PIP-007/R10–R11: only screen allocations can refuse an otherwise valid spec-writer report. */
-export function takenNumberProblems(ws: Workspace, ticket: string): string[] {
+export function takenNumberProblems(ws: Workspace, ticket: string, base: string): string[] {
   const cwd = ws.projectRoot;
-  const refs = allocationRefs(ws, `ticket/${ticket}`);
+  const refs = allocationRefs(ws, `ticket/${ticket}`, base);
   if (!refs) return [];
   const { tip, indexAt, others } = refs;
   const folder = specFolder(ws);

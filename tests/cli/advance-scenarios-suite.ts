@@ -5,12 +5,14 @@ import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
 const describe = partitionedDescribe(2);
 import { saveReport, loadReport } from '../../src/io/report-store';
-import { REPO, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, gitFixture, report, tempDir, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { editBase } from './short-route-fixture';
+import { config } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
-const fresh = (prefix: string): Fx => {
-  const f = gitFixture(prefix);
+const fresh = (prefix: string, setup?: (dir: string) => void): Fx => {
+  const f = gitFixture(prefix, { setup });
   fixtures.push(f);
   return f;
 };
@@ -50,7 +52,7 @@ describe('spec ticket advance', () => {
     expect(t?.status).toBe('open');
     expect(t?.stage).toBeNull();
     const { duration_s: duration, ...entry } = (t?.history.at(-1) ?? {}) as Record<string, unknown>;
-    expect(entry).toEqual({ at: '2026-10-27T12:00:00.000Z', role: 'tester', result: 'done', summary: 'Added the PRV-002/S3 test; it fails on main', verdict: null, assumed: [], mutations: testerMutations('PRV-002/S3') });
+    expect(entry).toEqual({ at: '2026-10-27T12:00:00.000Z', role: 'tester', result: 'done', summary: 'Added the PRV-002/S3 test; it fails on main', verdict: null, assumed: [], mutations: testerMutations('PRV-002/S3'), routingBase: 'main' });
     expect(typeof duration).toBe('number');
     expect(t?.changed).toContain('PRV-002/S3');
   }, 60_000);
@@ -63,7 +65,9 @@ describe('spec ticket advance', () => {
   }, 60_000);
 
   it('PIP-008/S3 The last stage finishes the ticket', async () => {
-    const f = fresh('adv-s3');
+    const f = fresh('adv-s3', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/providers/fallback.ts']; });
+    });
     await testerStage(f);
     expect((await f.spec(testerReport, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect((await f.spec('', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
@@ -269,6 +273,10 @@ describe('spec ticket advance, refusals and sources', () => {
   it('PIP-008/S12 Report YAML that lost its fence', async () => {
     const g = fresh('adv-s12');
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
+    editBase({ fx: g, scratch: tempDir('report-risk-') }, (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
+    appendFileSync(join(g.repo, 'src/app.ts'), '// A change in the configured risk path\n');
     const bare = await g.spec('just some words, not a report', 'ticket', 'advance', 'TASK-103');
     expect(bare.code).toBe(2);
     const out = await g.spec('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to simplify safely', 'ticket', 'advance', 'TASK-103', '--format', 'json');
@@ -276,11 +284,14 @@ describe('spec ticket advance, refusals and sources', () => {
   }, 60_000);
 
   it('PIP-008/S13 The report stored by the finish check', async () => {
-    const g = fresh('adv-s13');
+    const g = fresh('adv-s13', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    expect((await g.spec(implReport('TASK-103', 'Nothing'), 'ticket', 'advance', 'TASK-103')).code).toBe(0);
+    appendFileSync(join(g.repo, 'src/app.ts'), '\n// changed\n');
+    expect((await g.spec(implReport('TASK-103', 'Updated src/app.ts'), 'ticket', 'advance', 'TASK-103')).code).toBe(0);
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
-    saveReport(g.repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: No change to review\nverdict: approve'));
+    saveReport(g.repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: Approved the app change\nverdict: approve'));
     const out = await g.spec('', 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(JSON.parse(out.stdout)).toMatchObject({ status: 'done' });
     expect(loadReport(g.repo, 'TASK-103')).toBeNull();
@@ -361,7 +372,11 @@ describe('spec ticket advance, a ticket kept in a tracker', () => {
   it('PIP-008/S16 A stage that changed nothing still commits', async () => {
     const tracker = fresh('adv-s16');
     const db = join(tracker.repo, '.tracker.json');
-    const all: Record<string, string> = { 'TASK-103': readFileSync(join(tracker.repo, 'tickets/TASK-103.md'), 'utf8') };
+    const ticket = readFileSync(join(tracker.repo, 'tickets/TASK-103.md'), 'utf8').replace('history: []', [
+      'history:',
+      '  - { at: "2026-10-26T12:00:00.000Z", role: implementer, result: done, summary: Added the fallback, verdict: null, assumed: [], routingBase: main, reviewRequired: true }',
+    ].join('\n'));
+    const all = { 'TASK-103': ticket };
     writeFileSync(db, JSON.stringify(all));
     writeFileSync(join(tracker.repo, '.gitignore'), `${readFileSync(join(tracker.repo, '.gitignore'), 'utf8')}.tracker.json\n`);
     tracker.git('rm', '-rq', 'tickets');
@@ -372,9 +387,11 @@ describe('spec ticket advance, a ticket kept in a tracker', () => {
     expect((await tracker.spec('', 'build')).code).toBe(0);
     tracker.git('add', '-A');
     tracker.git('commit', '-q', '-m', 'configure');
-    expect((await tracker.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    const adv = await tracker.spec(implReport('TASK-103', 'Nothing to simplify safely'), 'ticket', 'advance', 'TASK-103', '--format', 'json');
-    expect(JSON.parse(adv.stdout)).toMatchObject({ next: 'reviewer' });
-    expect(tracker.git('show', '--name-only', '--format=%s', 'HEAD').stdout.trim()).toBe('TASK-103 implementer: Nothing to simplify safely');
+    expect((await tracker.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
+    const approved = report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: The fallback is correct\nverdict: approve');
+    const adv = await tracker.spec(approved, 'ticket', 'advance', 'TASK-103', '--format', 'json');
+    expect(adv.code, adv.stderr).toBe(0);
+    expect(JSON.parse(adv.stdout)).toMatchObject({ next: null, status: 'done' });
+    expect(tracker.git('show', '--name-only', '--format=%s', 'HEAD').stdout.trim()).toBe('TASK-103 reviewer: The fallback is correct');
   }, 60_000);
 });
