@@ -2,19 +2,19 @@
 id: PROP-254
 type: proposal
 title: Every stage-config read that decides how much checking a change gets uses the base revision
-status: blocked
+status: open
 stage: null
 touches: [PIP-024, PIP-034, PIP-026]
 violates: []
 depends_on: []
-changed: []
+changed: [FMT-002, FMT-002/R18, FMT-002/S29, FMT-002/S30, INS-001, INV-003, INV-016, INV-023, PIP-005, PIP-005/R5, PIP-005/R8, PIP-005/S15, PIP-005/S18, PIP-006, PIP-006/R6, PIP-006/R7, PIP-006/R11, PIP-006/R13, PIP-006/S11, PIP-006/S19, PIP-006/S22, PIP-006/S30, PIP-007, PIP-008, PIP-008/R12, PIP-008/S26, PIP-009, PIP-009/R5, PIP-009/S23, PIP-012, PIP-012/R11, PIP-012/S22, PIP-013, PIP-013/R5, PIP-013/S4, PIP-014, PIP-014/R1, PIP-014/S1, PIP-017, PIP-017/R20, PIP-017/S25, PIP-022, PIP-022/R1, PIP-022/S4, PIP-024, PIP-024/R2, PIP-024/S1, PIP-026, PIP-026/R1, PIP-026/R2, PIP-026/R5, PIP-026/R6, PIP-026/S1, PIP-026/S3, PIP-026/S7, PIP-026/S8, PIP-026/S10, PIP-030, PIP-030/R1, PIP-030/S7, PIP-032, PIP-032/R1, PIP-032/S7, PIP-033, PIP-033/R1, PIP-033/S1, PIP-034, PIP-034/R1, PIP-034/S2, PIP-036, PIP-036/R4, PIP-036/S5, PIP-037, PIP-037/R1, PIP-037/R2, PIP-037/S1, PIP-037/S5, PIP-041, PIP-041/R1, PIP-041/R2, PIP-041/R3, PIP-041/R5, PIP-041/R8, PIP-041/S1, PIP-041/S6, PIP-041/S11, PIP-041/S15, PIP-041/S19, PIP-041/S20, PIP-041/S21, PIP-043, PIP-043/R2, PIP-043/S8, PIP-046, PIP-046/R1, PIP-046/R2, PIP-046/R3, PIP-046/R4, PIP-046/S1, PIP-046/S2, PIP-046/S3, PIP-046/S4, PIP-046/S5, PIP-046/S6, PIP-046/S7, PIP-046/S8, format.Config, format.Config.alwaysRunTestGlobs, format.Config.baseBranch, format.Config.checkCache, format.Config.checkCommands, format.Config.fullSuiteGlobs, format.Config.scenarioTestCommand, format.Config.stageTestCommand, format.Config.testCommand, format.Config.testTimeout]
 questions:
   - id: Q1
     kind: blocker
     text: The brief requires preserving PIP-041/S20, which requires an unfiltered test run and stage-tree evidence after the committed config read fails. Its fixture makes the same commit the base tip and merge base and removes the config blob. Neither revision can supply format.Config.testCommand or format.Config.testTimeout. Authorize updating S20 and its companion fallback rules for fail-closed behaviour, or specify an authoritative config source for that run.
     default: null
     cites: [PIP-041/S20, PIP-041/R5, PIP-026/R1, PIP-034/R1, format.Config.testCommand, format.Config.testTimeout, FMT-002/S30, PIP-043/S8]
-    answer: null
+    answer: "Owner decision (D13, fail closed): when the base revision's committed config is missing, unreadable or invalid, the stage refuses with a configuration problem and runs NO test command. It must not fall back to the branch's own config for testCommand or testTimeout. Update PIP-041/S20 and R5, FMT-002/S30, and any companion fallback rule (PIP-026/R1, PIP-034/R1) to that behaviour. PIP-043/S8 already fails closed for review policy; make test policy consistent with it."
     raised_by: spec-writer
 ---
 (I34, I53; PROP-249 final review): every stage-config read that decides how much checking a change gets uses the base revision: PIP-024/R2, PIP-034/R1, PIP-026/R1, stage `baseBranch`, testTimeout. An unreadable base config fails closed. Add a lint or guard that flags `?? ws.config` fallbacks in gate code. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)

@@ -137,12 +137,12 @@ And `spec test` through pipeline.RunTests refuses that invalid config before tak
 And a pinned CLI that predates format.Config.testLoad rejects it as an unknown key; older configs without the key need no change (R17)
 
 ### S29: Scenario file selection is opt-in and accepts a report destination
-Given the project's config.json matches the merge base, format.Config.stageTestCommand is valid and format.Config.scenarioTestCommand is omitted
+Given the project's config.json matches the base revision and the merge base, format.Config.stageTestCommand is valid and format.Config.scenarioTestCommand is omitted
 When spec reads the config and checks a stage
 Then the prior stage mode applies and both format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs default to empty (R18, PIP-026)
-And setting only the glob lists in the merge-base config does not enable scenario selection (R18)
+And setting only the glob lists in the base revision's config does not enable scenario selection (R18)
 And when the ticket alone adds format.Config.scenarioTestCommand or format.Config.alwaysRunTestGlobs, scenario selection stays disabled and the config edit forces only the unfiltered format.Config.testCommand (R18, PIP-041/R1, PIP-041/R5)
-But when both the merge base and checked config set the command to 'run-tests {testFiles} --outputFile="{report}"' and config.json is unchanged from the merge base, lint accepts it and an eligible stage uses it instead of the changed-path command (R18, PIP-041/R1)
+But when the base revision and the checked config set the command to 'run-tests {testFiles} --outputFile="{report}"' and config.json is unchanged from the merge base, lint accepts it and an eligible stage uses it instead of the changed-path command (R18, PIP-041/R1)
 And with the command set and format.Config.fullSuiteGlobs still empty, lint warns as in LNT-003/S34 (R18)
 
 ### S30: Bad scenario selection config is a configuration error
@@ -150,8 +150,8 @@ Given format.Config.scenarioTestCommand in the checked project's config is blank
 When the CLI lints the config or checks a stage
 Then lint reports L001 naming "scenarioTestCommand", and the stage check runs neither the selected nor the full command (R18, LNT-004/R1, PIP-026/R5)
 And a non-array glob list or a list containing a non-string, empty string, absolute path, backslash, "." segment or ".." segment gives L001 naming that key instead (R18)
-But when only the merge-base config fails this validation and the checked config is valid, the stage runs only the unfiltered format.Config.testCommand (R18, PIP-041/R5)
-And an implementer's done report still gets the final-review problem of PIP-043/S8 when the base branch's own config is the invalid one (R18, PIP-043/R2)
+But when only the resolved base revision's config fails this validation and the checked config is valid, the stage reports the base configuration problem and runs no test command (R18, PIP-041/R5, PIP-046/R3)
+And an implementer's done report still gets the final-review problem of PIP-043/S8 when the base revision's config is the invalid one (R18, PIP-043/R2)
 
 ### S31: Final review path patterns are an optional shared setting
 Given an otherwise clean spec with shared "spec/config.json"
@@ -160,7 +160,7 @@ Then lint accepts the config in each case and warns under LNT-004/S33 when the l
 But when the key is a string or the list contains an empty string, an absolute path, a backslash or a "." or ".." path segment, lint reports an error "L001" on that key and exits 1 (R19)
 ## Rules
 - R19: format.Config.reviewRiskGlobs is an optional array of project-relative POSIX globs of the form in R8. An empty array is allowed and is the default. Lint warns under LNT-004/R4 when the effective list is empty. The shared key governs PIP-043/R2, which reads it from the base branch's tip; R18's keys are read from the merge-base commit instead (PIP-041/R1), and both bases ignore the ticket's own config edits. Set it after each checkout's pinned CLI recognises it.
-- R18: format.Config.scenarioTestCommand is optional. When present it is a non-blank shell command with one unquoted whole-word {testFiles} placeholder and a {report} placeholder. Substitute {testFiles} as separate literal arguments and {report} as in PIP-009/R2, including quoted or embedded uses of {report}. No other placeholder is allowed; shell parameter expansion is distinct (R13). format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs are optional arrays of project-relative POSIX globs of the R8 form; either array may be empty. Setting either list alone does not enable selection. Stage checks use these keys from the merge-base config under PIP-041/R1 and apply the full fallback of PIP-041/R5. Lint warns under LNT-003/R14 when the config it checks sets the scenario command and has no full-suite globs. Invalid values fail config validation. Older pinned CLIs refuse unknown keys as in R13.
+- R18: format.Config.scenarioTestCommand is optional. When present it is a non-blank shell command with one unquoted whole-word {testFiles} placeholder and a {report} placeholder. Substitute {testFiles} as separate literal arguments and {report} as in PIP-009/R2, including quoted or embedded uses of {report}. No other placeholder is allowed; shell parameter expansion is distinct (R13). format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs are optional arrays of project-relative POSIX globs of the R8 form; either array may be empty. Setting either list alone does not enable selection. Stage checks use these keys from the base revision under PIP-041/R1 and apply PIP-041/R5 before choosing a mode. Lint warns under LNT-003/R14 when the config it checks sets the scenario command and has no full-suite globs. Invalid values fail config validation. Older pinned CLIs refuse unknown keys as in R13.
 - R17: format.Config.testLoad is an optional object. Its only allowed members are the three optional finite, nonnegative numbers in format.TestLoadConfig; invalid values are config schema errors, not defaults (PIP-009/R5). Set the key only once each checkout's pinned CLI recognises it.
 - R16: checkCache is optional and accepts only "tickets-excluded" and "strict". Omission uses "tickets-excluded" as in PIP-008/R12. Set the key only after each pinned CLI recognises it.
 - R15: `testTimeout` and `mergeTestTimeout` are optional whole numbers of seconds from 60 through 7200 inclusive, with the defaults in format.Config. Both are shared config keys and can be set through CLI-008/R4. An invalid value fails schema validation, not a fallback to the default. Set either key only once each checkout's pinned CLI recognises it.

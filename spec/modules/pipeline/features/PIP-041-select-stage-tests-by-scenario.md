@@ -11,7 +11,7 @@ Spec selects whole test files from the scenarios the ticket affects. A stage che
 
 ## Behaviour
 ### S1: The selected files cover the ticket and its test changes
-Given the merge-base config sets format.Config.scenarioTestCommand, and the ticket's touches, violates and changed name features directly or by scenario or rule ID
+Given the base revision's config sets format.Config.scenarioTestCommand, and the ticket's touches, violates and changed name features directly or by scenario or rule ID
 And a usable ancestral full report maps each pre-existing current scenario of those features to its own file, including another scenario of the feature of a violated scenario
 And the branch edits a test file, adds a staged test file and adds an untracked test file under format.Config.testGlobs
 And another file under format.Config.testGlobs changed since the report's commit and is present on the stage tree
@@ -20,7 +20,7 @@ And the report maps the retired and old IDs to files still on the stage tree
 And graph.Impact.mustChange names a scenario with its own test file, and graph.Impact.reverify names a scenario in another unchanged test file
 And format.Config.alwaysRunTestGlobs matches an unchanged test file and one of the files already selected, and the selected files total less than half the report's file seconds
 And only the base branch tip after the merge base changes the scenario command and clears the always-run and test globs
-When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage
+When pipeline.CheckReport or pipeline.AdvanceTicket checks an otherwise valid done tester or implementer report
 Then the merge-base command runs and receives each extant file named above once, except the file solely in the re-verify ring, in project-relative path order (R1, R3, R4)
 And a file related to changed code only by imports is omitted, while every test in an included file is eligible to run (R3)
 And an ignored untracked test, a deleted test file and a file changed only on a diverged base branch are omitted (R3)
@@ -60,10 +60,12 @@ But a selection of 50.001 seconds runs only the unfiltered format.Config.testCom
 And a report that lacks usable timing for a file with an executed test or independent failure, or has only zero file seconds, cannot supply that comparison (R4, R9)
 
 ### S6: A shared path forces the full command
-Given the ticket otherwise has a usable selection, and the merge base's format.Config.fullSuiteGlobs is ["tests/setup.ts", "package*.json"]
+Given the ticket otherwise has a usable selection, and the base revision's format.Config.fullSuiteGlobs is ["tests/setup.ts", "package*.json"]
 When pipeline.CheckReport checks a stage that adds, edits, deletes or renames a matching project path
 Then only the unfiltered format.Config.testCommand runs, including when only the old name of a rename matches (R5)
-And the full command still runs when the base branch tip alone clears its glob list, or when the ticket clears the list in its own config and edits "tests/setup.ts" (R1, R5)
+And if the base tip alone clears its glob list after the ticket diverges and selection is otherwise usable, the selected command runs (R1, R5)
+And if the base tip adds the matching glob after the ticket diverges, the full command runs even though the ticket and merge base lack it (R1, R5)
+And the full command also runs when the ticket clears the list in its own config and edits "tests/setup.ts" (R5)
 And a change outside the checked project root or an empty file selection likewise runs only the full command (R5, INV-023)
 
 ### S7: Test first and the hand-off use the stage-tree result
@@ -83,7 +85,7 @@ And a tester's documented claims use a separate selected proof under PIP-033/R1,
 And if stage selection instead falls back to the full command, the required proof also uses the full command on its own tree (R7)
 
 ### S21: The docs lane starts no selected run
-Given the merge-base config sets format.Config.scenarioTestCommand and a docs-lane spec-writer rewords "PRV-002/S1"
+Given the base revision's config sets format.Config.scenarioTestCommand and a docs-lane spec-writer rewords "PRV-002/S1"
 When pipeline.AdvanceTicket records the done report
 Then the record keeps lane "docs" and next is "spec-review", and neither the selected nor the unfiltered command runs (R6, PIP-021/R5, PIP-044/R2)
 
@@ -99,7 +101,7 @@ Given pipeline.CheckReport kept a finished scenario-selected run
 When pipeline.AdvanceTicket recomputes the selection
 Then different file arguments cause advance to run the tests again with those arguments (R8)
 And identical arguments allow reuse when the other conditions of PIP-008/R12 and PIP-026/R6 hold (R8)
-But when the merge base changes to a commit with identical config contents, and the tree, report, commands and arguments stay the same, advance runs the selected command again (R8, PIP-008/R12)
+But changing either the merge base or the config revision forces a fresh run, even when the tree, report, command and arguments stay the same (R8, PIP-008/R12)
 And a kept run with a different or missing config revision is also ineligible when the rest of its context matches (R8, PIP-008/R12)
 
 ### S12: Partial results supply no verdict, and merge still runs the suite
@@ -128,7 +130,7 @@ Then each invocation independently adds a complete record of its full run to "sp
 And a later ticket containing that commit and selecting less than half the suite uses the map from that record in another worktree, including after the merge's temporary worktree is removed (R2, R9)
 And a different project root in the same repository cannot use that record (R9)
 And a finished unfiltered `spec test` or clean stage fallback with failed assertions still supplies a record of the original result (R2)
-And a clean stage fallback still retains its report when the merge-base config sets format.Config.scenarioTestCommand and the tested commit removes the key (R2)
+And a clean stage fallback still retains its report when the base revision's config sets format.Config.scenarioTestCommand and the tested commit removes the key (R2)
 
 ### S16: Ineligible runs leave the store empty
 Given an opted-in project with no retained full report
@@ -153,35 +155,37 @@ When pipeline.CheckReport checks the stage
 Then it runs only the unfiltered format.Config.testCommand (R5)
 
 ### S19: A change to config.json forces the full command
-Given the merge-base config has a scenario command, its format.Config.fullSuiteGlobs is empty and the stage otherwise has a usable selection
+Given the base revision's config has a scenario command, its format.Config.fullSuiteGlobs is empty and the stage otherwise has a usable selection
 When pipeline.CheckReport or pipeline.AdvanceTicket checks a stage whose only edit relative to the merge base is whitespace in the project's config.json
 Then the only initial test command on the stage tree is the unfiltered format.Config.testCommand, and its result supplies the stage-tree evidence (R5, R6, PIP-026/R1)
 And the same holds whether that edit is committed, staged or unstaged (R5, PIP-026/R2)
+And if the ticket instead replaces format.Config.testCommand with a command that would pass while the base's full command fails, only the base command runs and its failure refuses the stage (R5, R6, PIP-046/R2)
 
-### S20: Unreadable base config forces the full command
-Given the merge base and changed path list are known, the stage's valid config.json is unchanged from the merge base and both selection commands are configured
-And reading the committed config.json at the merge base for selection fails
+### S20: Unavailable base config stops the stage before any test command
+Given the ticket and its merge base have valid config with a full test command and both selection commands
+And the resolved base revision's committed config is missing, unreadable or invalid, and in one case a finished run was kept before the committed config became unreadable
 When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage
-Then only the unfiltered format.Config.testCommand runs on the stage tree and its result supplies the stage-tree evidence (R5, R6, PIP-026/R1)
-And for an implementer's done report the same unreadable base policy also leaves the final review undecided, so the check reports the problem of PIP-043/S8 after that one run (PIP-043/R2)
+Then pipeline.CheckReport exits 1 with pipeline.ReportCheck.ok false and a configuration problem that names the base and the config, and pipeline.AdvanceTicket fails with pipeline.CheckCouldNotRun (R5, PIP-046/R3, PIP-022/R1)
+And no check command, stage-tree test, proof, rerun or timeout retry starts, no test turn is taken, and the stage is neither accepted from the kept run nor recorded (R5, PIP-046/R3)
+And when the final review decision also applies, the refusal includes the final-review problem of PIP-043/S8 (PIP-043/R2, PIP-046/R3)
 
 ## Rules
-- R1: For stage checks, the config revision is the unique merge-base commit from PIP-026/R2. Read the project's config.json at that commit, using its repository-relative path, for format.Config.scenarioTestCommand, format.Config.fullSuiteGlobs, format.Config.alwaysRunTestGlobs and the format.Config.testGlobs used by R3. Apply the full-run guards in R5 before choosing a selection mode. Otherwise a scenario command in that config takes precedence over changed-path selection, including in the tests lane, hand-off, build and merge recovery. Only an otherwise required run is selected. When the valid merge-base config omits the scenario command, PIP-026 supplies the previous modes. Standalone spec test and spec gaps keep their own commands. The first merge test run is always full (WSP-010/R1).
-- R2: Retain the original finished report from unfiltered `spec test`, the unfiltered stage fallback in `spec check-report` or `spec ticket advance`, or the first unfiltered run on a merge candidate that is published (WSP-010/R1), only if the applicable valid config sets format.Config.scenarioTestCommand. For standalone tests use the tested project's config; for a stage fallback use the merge-base config from R1; for merge use the attempt's base revision.
+- R1: Read the committed config at the resolved base tip (PIP-046/R1). It supplies format.Config.scenarioTestCommand, format.Config.fullSuiteGlobs, format.Config.alwaysRunTestGlobs and the format.Config.testGlobs used by R3. Use the merge base from PIP-026/R2 for comparisons. Apply R5 before choosing a selection mode. Otherwise a scenario command in that config takes precedence over changed-path selection, including in the tests lane, hand-off, build and merge recovery. Only an otherwise required run is selected. When the valid base config omits the scenario command, use PIP-026/R1. Standalone spec test and spec gaps keep their own commands. The first merge test run is always full (WSP-010/R1).
+- R2: Retain the original finished report from unfiltered `spec test`, the unfiltered stage fallback in `spec check-report` or `spec ticket advance`, or the first unfiltered run on a merge candidate that is published (WSP-010/R1), only if the applicable valid config sets format.Config.scenarioTestCommand. For standalone tests use the tested project's config; for a stage fallback use the base revision's config from R1; for merge use the attempt's base revision.
   Before and after the test command the tested tree must correspond to the same Git commit, with no staged, unstaged or non-ignored untracked changes. A finished timeout retry under PIP-034 can supply that run's original result. Failed assertions are eligible. Filtered runs, proofs, flaky reruns, early-ended runs and discarded merge candidates do not write records. A stage publishes its record after its checks finish.
   Keep complete JSON records in "spec/full-test-reports" in the repository's common Git directory, shared across its worktrees. Each record holds the repository-relative project root, tested commit ID, completion time and full result, with file identities normalized relative to the tested project root under R4 so the reading worktree can resolve them. Concurrent readers see only complete records.
-- R3: Select the union of extant in-project files matching the merge-base format.Config.alwaysRunTestGlobs, the changed test files below, and the report files for the scenarios in this rule. Use PIP-011 to match test names to scenarios, including old names absent from the current spec.
+- R3: Select the union of extant in-project files matching the base revision's format.Config.alwaysRunTestGlobs, the changed test files below, and the report files for the scenarios in this rule. Use PIP-011 to match test names to scenarios, including old names absent from the current spec.
   Include every report file matching a current scenario of a feature in the ticket's scope (GRF-011/R1), a scenario added, changed, reworded, retired or renumbered relative to the merge base (both IDs of a renumbering), or a scenario listed on an entry of graph.Impact.mustChange for the ticket.
   Changed test files are extant paths matching the merge-base format.Config.testGlobs that differ from the merge base under PIP-026/R2 or from the retained report's tested commit, in both cases comparing with the tree to be tested and including additions and rename destinations. For merge recovery also include every extant file that the report associates with a current pipeline.StageRecord.mergeFailures entry by test name, suite name or test file path. The import graph supplies no files.
 - R4: Normalize file identities under PIP-032/R2 using the project root of the tree that produced the report. Select only paths still resolving to files inside the real project root of the tree to be tested. Deduplicate paths, sort them lexicographically by project-relative spelling and pass them as literal arguments with the path protections of PIP-026/R2. Command expansion follows FMT-002/R18.
   Use the longest finite, nonnegative time from pipeline.TestRun.fileDurations once per normalized file (PIP-034/R4). A reported file with no tests or only skipped tests counts as zero seconds, unless it has an independent file or suite failure. Every other reported file needs usable timing. Compare the selected files' known seconds with the full report's positive finite total. A new file absent from the report contributes no historical time.
-- R5: Before choosing any stage selection mode, start with only the unfiltered format.Config.testCommand under PIP-026/R1 if the merge-base config.json is missing, unreadable or invalid, or the project's config.json is among the changed paths under PIP-026/R2. This applies to any change to the file, regardless of which keys changed or whether the merge-base config enables scenario selection.
+- R5: A missing, unreadable or invalid committed config at the base revision stops the stage under PIP-046/R3 before any test command or reuse. With valid base policy and a valid config in the checked tree, if the project's config.json is added, edited or removed relative to the merge base under PIP-026/R2, use the unfiltered format.Config.testCommand from the base revision. This applies regardless of which keys changed or whether scenario selection is enabled.
   For scenario selection also start with only the full command when no report is usable, the selection is empty, the selection exceeds half the full file seconds, any changed path matches the merge-base format.Config.fullSuiteGlobs, any changed path is outside the project root, any graph.Impact.mustChange entry lists no scenarios, or any recorded merge failure required by R3 has no extant file.
   A current scope scenario without an extant mapped file also requires a full run when there are no extant changed test files. Otherwise use the finished selected report to check that every current scope scenario has a test under PIP-011. For an unmapped scenario the test must be in a changed test file from R3.
   If a finished selected report lacks that coverage or lists no executed test on a changed task, run the full command once and use its result as the sole stage-tree evidence, including for rerun targets. A run that gives no results follows PIP-022 and PIP-034. Invalid checked-project config and an indeterminate merge base or change list follow PIP-026/R5. Failure and timeout reruns follow their own rules.
 - R6: Apply the normal stage checks to the selected result or its full fallback under R5. The tester reads its original result for PIP-006/R1 to R4 and R8, and applies PIP-032 to required passes under PIP-006/R10. A selected report may establish scope coverage. The implementer, tests lane and hand-off read the required pass from the same authoritative run after PIP-032, retaining their check-command and stub guards. A build also checks coverage and names of absent scenarios from that result under PIP-024/R1. A docs-lane spec-writer and a spec-review approval start no run, so they never select by scenario (PIP-021/R5, PIP-044/R2, S21). A rerun of the selected command can use its file selection.
 - R7: When a separate proof is required and the stage-tree check used scenario selection as evidence, use the same selection on the proof tree, omitting paths absent there. If the stage used the full command as evidence or no selected path remains on the proof tree, run the full command on the proof tree. Test results are read only as PIP-024 and PIP-033 specify. A stage-tree result cannot replace a proof or vice versa.
-- R8: At advance, recompute the mode and any selection. Reuse requires the same config revision, including for a full fallback, and the same selected file arguments under PIP-026/R6 and PIP-008/R12.
+- R8: At advance, recompute the mode and any selection. Reuse requires the same merge base and config revision, including for a full fallback, and the same selected file arguments under PIP-026/R6 and PIP-008/R12.
 - R9: Use the retained usable report for the same repository and project root with the latest completion time among reports for commits the ticket tip contains, including the tip itself. A usable report has interpretable file identities for all reported tests and failed files or suites (PIP-010) and usable timing under R4. Skip malformed records and reports with a path escaping the project root. If completion times tie, use the lexicographically first tested commit ID, then the lexicographically first file paths, titles and durations in path order.
 
 ## Out of scope
