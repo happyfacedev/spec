@@ -49,7 +49,9 @@ export function protocolStage(options: {
       put(dir, 'models/workspace/turns.gate.json', '{\n  "witnesses": []\n}\n');
       setTicket(dir, ticket, (text) => {
         const history = [];
-        if (role !== 'spec-writer' && ticket === 'PROP-205') history.push(entry('spec-writer'));
+        if (role !== 'spec-writer' && ticket === 'PROP-205') {
+          history.push(entry('spec-writer', lane === 'tests' ? { lane } : {}));
+        }
         if (role !== 'spec-review' && ticket === 'PROP-205' && lane !== 'tests') history.push(entry('spec-review', { verdict: 'approve' }));
         if (role === 'reviewer' || afterImplementer) history.push(entry('implementer'));
         return withHistory(text.replace(/^status: open$/m, 'status: in_progress')

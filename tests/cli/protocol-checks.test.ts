@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { gitFixture } from '../helpers';
-import { TIMEOUT, config, gitOk, put, quote } from './stage-selection-fixture';
+import { TIMEOUT, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 import {
   addProperties, evidence, failureIds, failures, failingProtocolStage, invariantId, protocol, protocolStage,
 } from './protocol-check-fixture';
@@ -71,6 +71,7 @@ it.each(['spec-writer', 'spec-review', 'reviewer'] as const)(
       role, checks: (marker) => [protocol(marker('protocol'), globs), { command: marker('all'), stages: 'all' }],
     });
     put(f.fx.repo, 'locks/selected', 'new\n');
+    commit(f.fx, 'Record the protocol input before checking the report');
     const out = await f.check();
     expect.soft(out.code, output(out)).toBe(0);
     expect(f.events()).toEqual([`all:${f.base}`]);
@@ -89,6 +90,7 @@ it.each(['narrows globs', 'expands globs', 'replaces command'] as const)(
       if (change === 'replaces command') check.command = 'exit 44';
     });
     put(f.fx.repo, change === 'expands globs' ? 'outside/changed' : 'locks/changed', 'changed\n');
+    commit(f.fx, 'Record the ticket config and protocol input before the tester stage');
     const out = await f.check();
     expect.soft(out.code, output(out)).toBe(0);
     expect(f.events()).toEqual(change === 'expands globs' ? [] : [`base:${f.base}`]);
@@ -100,6 +102,7 @@ it('PIP-036/S5 Selects each protocol entry by its own globs', async () => {
     checks: (marker) => [protocol(marker('locks'), ['locks/**']), protocol(marker('turns'), ['turns/**'])],
   });
   put(f.fx.repo, 'turns/nested/state', 'turn state\n');
+  commit(f.fx, 'Record the turn input before the tester stage');
   const out = await f.check();
   expect.soft(out.code, output(out)).toBe(0);
   expect(f.events()).toEqual([`turns:${f.base}`]);
@@ -172,7 +175,7 @@ it.each(refusedEvidence)('PIP-036/S8 Refuses %s', async (_name, text, exit) => {
   expect.soft(checked(out).problems).toContainEqual(expect.stringContaining(`${f.command} fails (exit ${exit})`));
   const advanced = await f.advance(failureIds);
   expect.soft(advanced.code, output(advanced)).toBe(1);
-  expect.soft(output(advanced)).toContain(f.command);
+  expect.soft(checked(advanced).problems).toContainEqual(expect.stringContaining(f.command));
   expect(f.fx.ticket(f.ticket)?.history).not.toContainEqual(expect.objectContaining({ role: 'tester', result: 'done' }));
 }, TIMEOUT);
 
@@ -251,7 +254,7 @@ it.each(['untracked runner', 'tracked package file', 'renamed control file'] as 
     expect.soft(checked(out).problems).toContainEqual(expect.stringContaining(`${f.command} fails (exit 1)`));
     const advanced = await f.advance(failureIds);
     expect.soft(advanced.code, output(advanced)).toBe(1);
-    expect.soft(output(advanced)).toContain(f.command);
+    expect.soft(checked(advanced).problems).toContainEqual(expect.stringContaining(f.command));
     expect(f.fx.ticket(f.ticket)?.history).not.toContainEqual(expect.objectContaining({ role: 'tester', result: 'done' }));
   }, TIMEOUT,
 );
