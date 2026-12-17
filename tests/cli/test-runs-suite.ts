@@ -614,8 +614,11 @@ describe('PIP-009: test-command turns', () => {
       await waitFor(() => existsSync(markers) && readdirSync(markers).filter((name) => name.startsWith('armed-')).length === 2,
         'both runs are ready to take the free turn');
       writeFileSync(go, '');
-      await waitFor(() => runs.some((running) => waitingLines(running.stderr).length > 0) || startedPids(race).length > 1,
-        'one of the simultaneous runs waits');
+      await waitFor(() => {
+        const starts = startedPids(race).length;
+        const waiting = runs.some((running) => waitingLines(running.stderr).length > 0);
+        return starts > 1 || (starts === 1 && waiting);
+      }, 'one of the simultaneous runs starts while the other waits');
       expect(startedPids(race)).toHaveLength(1);
       expect(turnRecordPids(race.repo)).toHaveLength(1);
       releaseAllRuns(race);
