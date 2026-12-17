@@ -51,11 +51,12 @@ export function stageBaseBranch(ws: Workspace, ticket: Ticket, role?: Role): str
   return (role === undefined ? undefined : firstRoutingBase(ws, ticket, role)) ?? ws.config?.baseBranch ?? 'main';
 }
 
-/** A short route needs the base captured at admission or in the first history entry. */
-export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role): TicketPolicy | { error: string } {
+/** Older stages can check path ownership using the project base. Routing decisions require a recorded base. */
+export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role, requireRecordedBase: boolean): TicketPolicy | { error: string } {
   const root = ws.projectRoot;
-  const baseBranch = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
-  if (baseBranch === undefined) return { error: 'no recorded base for this ticket' };
+  const recordedBase = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
+  if (recordedBase === undefined && requireRecordedBase) return { error: 'no recorded base for this ticket' };
+  const baseBranch = recordedBase ?? projectBaseBranch(ws);
   const base = resolveCommit(root, `refs/heads/${baseBranch}`);
   if (!base) return { error: `could not resolve ${baseBranch}` } as const;
   const config = configAt(ws, base);
@@ -63,7 +64,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role): 
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
   const specPrefix = specFolder({ ...ws, projectRoot: project });
   const ticketsPrefix = config.tickets.adapter === 'files' ? toPosix(relative(project, resolve(project, config.tickets.dir))) || '.' : '';
-  return { base, config, project, specPrefix, ticketsPrefix };
+  return { baseBranch, base, config, project, specPrefix, ticketsPrefix };
 }
 
 export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolicy): TicketComparison | { error: string } {
@@ -99,11 +100,11 @@ export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolic
       || (statusOf(unit, before.index.byId) !== 'removed' && statusOf(now, after.index.byId) === 'removed');
   }).map((unit) => unit.id);
 
-  return { base, fork, tree, project, config, configChanged, codePaths, isTest, before, after, delta, editedDefinitions,
-    specPrefix, ticketsPrefix };
+  return { ...policy, fork, tree, configChanged, codePaths, isTest, before, after, delta, editedDefinitions };
 }
 
-interface TicketPolicy {
+export interface TicketPolicy {
+  readonly baseBranch: string;
   readonly base: string;
   readonly project: string;
   readonly config: Config;
