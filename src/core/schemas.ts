@@ -542,6 +542,11 @@ export const ConfigSchema = z.strictObject({
   mergeTestTimeout: testTimeout.optional(),
   testLoad: TestLoadConfigSchema.optional(),
   stageTestCommand: z.string().refine((s) => stageCommandSlots(s) !== null, { error: 'must have {report}; use only {report}, {base} and {files} as whole unquoted shell words' }).optional(),
+  scenarioTestCommand: z.string().refine((s) => stageCommandSlots(s, true) !== null, {
+    error: 'must have {report} and exactly one unquoted {testFiles} word; no other placeholders are allowed',
+  }).optional(),
+  alwaysRunTestGlobs: z.array(ProjectGlob).optional(),
+  fullSuiteGlobs: z.array(ProjectGlob).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
   /** Strings run for testers and implementers; explicit all-stage checks apply to every role. */
   checkCommands: z.array(z.union([

@@ -1145,5 +1145,19 @@
       "symbol": "cmdWorktree",
       "file": "src/cli/worktree.ts"
     }
+  },
+  "members": {
+    "format.Config.alwaysRunTestGlobs": {
+      "symbol": "ConfigSchema.alwaysRunTestGlobs",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Config.fullSuiteGlobs": {
+      "symbol": "ConfigSchema.fullSuiteGlobs",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Config.scenarioTestCommand": {
+      "symbol": "ConfigSchema.scenarioTestCommand",
+      "file": "src/core/schemas.ts"
+    }
   }
 }
