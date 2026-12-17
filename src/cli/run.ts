@@ -45,6 +45,7 @@ export interface RunEnv {
 }
 
 const NO_ROOT = 'no spec root: pass --root, set SPEC_ROOT, use a project .spec/bin/spec launcher, or run from a project with spec/config.json';
+const PLUGIN_HINT_VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-(?:[0-9]{1,4}|(?:alpha|beta|rc)(?:\.[0-9]{1,4})?))?$/;
 
 function isNewerVersion(candidate: string, current: string): boolean {
   const parse = (version: string): number[] | null => {
@@ -200,7 +201,8 @@ function appendPinnedUpgradeHint(out: Out, args: Args, pinnedVersion: string | u
 }
 
 function appendPluginUpgradeHint(out: Out, args: Args, pluginVersion: string | undefined): Out {
-  if (args.positionals[0] !== 'claude-code' || args.positionals[1] !== 'session-start' || !pluginVersion || !isNewerVersion(pluginVersion, VERSION)) return out;
+  if (args.positionals[0] !== 'claude-code' || args.positionals[1] !== 'session-start') return out;
+  if (!pluginVersion || pluginVersion.length > 25 || !PLUGIN_HINT_VERSION.test(pluginVersion) || !isNewerVersion(pluginVersion, VERSION)) return out;
   return appendContextLine(out, `spec plugin ${pluginVersion} is newer than this project's ${VERSION}: edit/commit/history enforcement needs upgrade; run .spec/bin/spec upgrade`);
 }
 
