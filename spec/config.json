@@ -194,7 +194,7 @@
   "testGlobs": [
     "tests/**", "fixtures/**", "models/**/*.gate.json", "models/pipeline/*.explore.ts", "models/pipeline/*.faults.ts",
     "models/pipeline/*.inputs.ts", "models/repro/**", "models/bench/**", "models/rounds/**", "models/workspace/trace.py",
-    "models/_generated/stats-baseline.json", "models/completeness/protocol-controls.json",
+    "models/_generated/stats-baseline.json",
     "models/**/fixtures/**", "models/**/replays/**"
   ],
   "protectedGlobs": [],
@@ -275,7 +275,6 @@
         "src/core/parse/feature.ts",
         "src/core/parse/spec.ts",
         "src/core/parse/units.ts",
-        "src/core/protocol-controls.json",
         "src/core/schemas.ts",
         "src/core/scope.ts",
         "src/core/source.ts",
