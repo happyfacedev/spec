@@ -2,7 +2,8 @@
 id: PROP-174
 type: proposal
 title: Role check-report skips the test run so a delegated stage never times out waiting for the shared test turn
-status: open
+status: absorbed
+resolved_by: ecee3582f8dc6f56f83327292016fd5a439463cf
 stage: null
 touches: [PIP-004, PIP-017, PIP-009]
 violates: []
