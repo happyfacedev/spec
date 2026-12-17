@@ -9,11 +9,24 @@ interface DoneAdmissionWait {
 
 type Evidence = 'recorded' | 'legacy-time' | 'unavailable';
 
-interface PathAdmission {
+interface PathDecision {
   readonly pathComparisonRequired: boolean;
-  readonly pathEvidence: 'readable' | 'no-branch' | 'unavailable';
-  readonly planNeedsPerson: boolean;
-  readonly admissionRefusedForPaths: boolean;
+  readonly pathEvidence: 'readable' | 'no-branch' | 'no-eligible-edits' | 'unavailable';
+  readonly unitOverlapHolds: boolean;
+  readonly outcome: 'refused-naming-base' | 'unit-wait' | 'refused-for-paths' | 'other';
+}
+
+interface PathAdmission {
+  readonly baseMissing: boolean;
+  readonly plan: PathDecision;
+  readonly admission: PathDecision;
+}
+
+function expectedPathOutcome(baseMissing: boolean, decision: PathDecision): PathDecision['outcome'] {
+  if (baseMissing) return 'refused-naming-base';
+  if (decision.unitOverlapHolds) return 'unit-wait';
+  if (decision.pathComparisonRequired && decision.pathEvidence === 'unavailable') return 'refused-for-paths';
+  return 'other';
 }
 
 export const invariants = [
@@ -34,14 +47,11 @@ export const invariants = [
   },
   {
     name: 'plan and live stage admission require committed paths to decide overlap',
-    rule: 'PIP-045/R1, PIP-045/S1, PIP-002/R2, TKT-011/R9',
-    violations: ({ pathComparisonRequired, pathEvidence, planNeedsPerson, admissionRefusedForPaths }: PathAdmission) => {
-      if (!pathComparisonRequired) return [];
-      if (pathEvidence === 'unavailable') {
-        return planNeedsPerson && admissionRefusedForPaths ? [] : ['overlap decision proceeded without committed paths'];
-      }
-      return admissionRefusedForPaths ? ['admission refused despite known committed paths'] : [];
-    },
+    rule: 'PIP-045/R1, PIP-045/S1, PIP-045/S2, PIP-045/S3, PIP-045/S4, PIP-002/R2, TKT-011/R9',
+    violations: ({ baseMissing, plan, admission }: PathAdmission) => [
+      ...(plan.outcome === expectedPathOutcome(baseMissing, plan) ? [] : ['incorrect plan overlap decision']),
+      ...(admission.outcome === expectedPathOutcome(baseMissing, admission) ? [] : ['incorrect live admission decision']),
+    ],
   },
 ];
 
@@ -70,10 +80,18 @@ export const witnesses = [
   {
     name: 'an unreadable running branch holds a file-changing start until evidence is readable',
     rule: 'PIP-045/S1',
-    reached: (admission: PathAdmission & { readonly contenderRunning: boolean; readonly evidenceRestored: boolean;
-      readonly overlapWaitAfter: boolean }) =>
-      admission.contenderRunning && admission.pathComparisonRequired && admission.pathEvidence === 'unavailable'
-      && admission.planNeedsPerson && admission.admissionRefusedForPaths
-      && admission.evidenceRestored && admission.overlapWaitAfter,
+    reached: ({ baseMissing, plan, admission, contenderRunning, evidenceRestored, overlapWaitAfter }: PathAdmission
+      & { readonly contenderRunning: boolean; readonly evidenceRestored: boolean; readonly overlapWaitAfter: boolean }) =>
+      contenderRunning && !baseMissing && !admission.unitOverlapHolds
+      && admission.pathComparisonRequired && admission.pathEvidence === 'unavailable'
+      && plan.outcome === 'refused-for-paths' && admission.outcome === 'refused-for-paths'
+      && evidenceRestored && overlapWaitAfter,
+  },
+  {
+    name: 'an unavailable path list leaves an established unit wait in place',
+    rule: 'PIP-045/S3',
+    reached: ({ baseMissing, plan, admission }: PathAdmission) =>
+      !baseMissing && admission.unitOverlapHolds && admission.pathEvidence === 'unavailable'
+      && plan.outcome === 'unit-wait' && admission.outcome === 'unit-wait',
   },
 ];
