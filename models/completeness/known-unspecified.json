@@ -1,7 +1,6 @@
 [
   {"category":"path","scope":"","name":".git/spec/check-runs/<hash>.json","reason":"Cache of a successful stage check command. PIP-037/R2 specifies when the result is reused."},
   {"category":"path","scope":"","name":".git/spec/reports/<ticket>.transcript","reason":"Internal storage for the transcript path associated with a report taken in under PIP-018."},
-  {"category":"path","scope":"","name":".git/spec/stash.lock","reason":"baseline 2026-12-16"},
   {"category":"path","scope":"","name":".git/spec/test-runs/<ticket>.proof.json","reason":"Internal cache of test-run proof. PIP-024/R6 specifies when advance reuses the proof run and the notice it prints."},
   {"category":"path","scope":"","name":".git/spec/ticket-store-<ticket>.lock","reason":"Internal lock file for serializing updates to one ticket. The observable outcome is the update refusal."},
   {"category":"path","scope":"","name":"tickets/<ticket>.events.jsonl","reason":"baseline 2026-12-16"},
