@@ -2,7 +2,8 @@
 id: TASK-015
 type: task
 title: Restore the proof-source model fault inputs deferred by PROP-248
-status: open
+status: absorbed
+absorbed_into: PROP-250
 stage: null
 touches: [PIP-033]
 violates: []
