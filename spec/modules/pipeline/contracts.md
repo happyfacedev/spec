@@ -467,7 +467,7 @@ Kind: error · Status: active
 
 ### pipeline.StageRefused
 Kind: error · Status: active
-`spec ticket start` will not begin the stage. stderr holds the reason; exit 1. The ticket and branch are left as they were except when a sync or stash conflict blocks the ticket (PIP-002/R5, PIP-002/R6), or a sync cannot be undone safely after a refusal at admission (PIP-002/R6).
+`spec ticket start` will not begin the stage. stderr holds the reason and the exit code is 1. A failed gate read, gate refusal or admission refusal after sync uses the guarded undo in PIP-002/R6, including its checkout handling. A sync or stash conflict can block the ticket as in PIP-002/R5 and PIP-002/R6.
 
 ### pipeline.InvalidReport
 Kind: error · Status: active

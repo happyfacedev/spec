@@ -24,7 +24,7 @@ import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, overlapSpec, planFor, restartTicketStage, stageOverlap, startLockTimeout, startTicket } from './tickets';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, overlapSpec, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -299,7 +299,7 @@ function syncWait(target: Workspace, models: Workspace, ticket: string, sync: Sy
   return waitEntry(ticket, reason, [{ text }]);
 }
 
-async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number): Promise<NextEntry | Out> {
+async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number, deferScope = false): Promise<NextEntry | Out> {
   try {
     const checkout = stageCheckout(ws, ticket);
     if ('error' in checkout) return fail(checkout.error);
@@ -315,7 +315,8 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     const target = await workspaceAt(ws, project);
     const options = {
       model: selectionFor(models, harness, role).model,
-      committedGate: mode !== 'wave',
+      selectedSpec: mode === 'wave',
+      deferScope,
       prepare: (fresh: Workspace, branch: string) => {
         const entry = delegateEntry(fresh, ticket, role, project, harness, models, gate);
         return 'code' in entry ? { error: entry.stderr.trim() } : { entry: { ...entry, branch } };
@@ -333,7 +334,8 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
         return await runningEntry(target, ticket, started.runningTicket, started.error, mode === 'hook' && started.ticketLockBusy ? role : undefined);
       }
       if (started.gate !== undefined && started.gate.length > 0) {
-        return gateWait(ticket, started.gate, started.reason);
+        const wait = gateWait(ticket, started.gate, started.reason);
+        return started.undoWarning === undefined ? wait : { ...wait, blockers: [...started.gate, { text: started.undoWarning }] };
       }
       return started.reason === undefined ? fail(started.error) : waitEntry(ticket, started.reason, [{ text: started.error }]);
     }
@@ -458,7 +460,7 @@ function asOut(entries: readonly NextEntry[], args: Args, singular: boolean, cod
 export type OneNext = { entry: NextEntry; code: number } | { failure: string; code: number } | { unmodelled: StageRole };
 
 type NextMode = 'named' | 'restart' | 'hook' | 'preview';
-type NextDecision = OneNext | { role: StageRole; models: Workspace };
+type NextDecision = OneNext | { role: StageRole; models: Workspace; deferScope: boolean };
 
 /** Decide from the live ticket and committed gate without admitting or preparing a stage. */
 async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null, mode: NextMode): Promise<NextDecision> {
@@ -487,9 +489,10 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       if (data.status === 'done') return terminal(ws, ticket);
       if (data.status === 'in_progress') return { entry: await runningEntry(ws, id, ticket, undefined, undefined, preview), code: 1 };
     }
-    const spec = committedGateSpec(ws, id);
-    const gated = gateFor(ws, id, spec, ticket);
-    if (!gated?.gate.ready) return { entry: gateWait(id, gated?.gate.blockers ?? []), code: 1 };
+    const preflight = preview ? null : stagePreflight(ws, id, ticket);
+    const spec = preflight?.spec ?? committedGateSpec(ws, id);
+    const gated = preflight === null ? gateFor(ws, id, spec, ticket)?.gate : preflight.gate;
+    if (!gated?.ready) return { entry: gateWait(id, gated?.blockers ?? []), code: 1 };
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if ('blocked' in next) return { entry: waitEntry(id, { kind: 'question' }, [{ text: next.blocked }]), code: 1 };
     if (!restart && 'done' in next) return terminal(ws, ticket);
@@ -517,7 +520,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
           : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };
       }
     }
-    return { role, models };
+    return { role, models, deferScope: preflight?.deferScope ?? false };
   } catch (err) {
     return { failure: err instanceof Error ? err.message : String(err), code: 1 };
   }
@@ -525,10 +528,14 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
 
 async function nextOne(ws: Workspace, id: string, harness: string | null, now: () => string, warnings: string[], gate: EffortGate, mode: Exclude<NextMode, 'preview'>, timeout: number): Promise<OneNext> {
   const ticket = ws.tickets.tickets.find((t) => t.id === id);
-  if (!ticket) return { failure: `Unknown ${id}.`, code: 2 };
+  if (!ticket) {
+    const invalid = gateFor(ws, id, ws.spec, null);
+    if (invalid !== null) return { entry: gateWait(id, invalid.gate.blockers), code: 1 };
+    return { failure: `Unknown ${id}.`, code: 2 };
+  }
   const decision = await decideNext(ws, ticket, harness, mode);
   if (!('models' in decision)) return decision;
-  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout);
+  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout, decision.deferScope);
   return 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: entry.action === 'waiting' ? 1 : 0 };
 }
 
