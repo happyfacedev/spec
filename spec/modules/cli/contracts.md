@@ -91,7 +91,7 @@ The self-contained task for a delegate. On a "running" wait, it is the rebuilt c
 Open questions for a person, with their question IDs. Type: cli.NextQuestion[]?
 
 #### cli.Next.blockers
-Gate or start diagnostics, including the diagnostic on a failure. Type: cli.NextBlocker[]?
+Gate, start or merge-order diagnostics, including the diagnostic when a decision cannot be made. Type: cli.NextBlocker[]?
 
 ### cli.NextReason
 Kind: type · Status: active
@@ -181,7 +181,7 @@ The question text. Type: string
 
 ### cli.NextBlocker
 Kind: type · Status: active
-One blocker returned when a ticket cannot start.
+One diagnostic returned when a ticket cannot start or merge.
 
 #### cli.NextBlocker.kind
 The gate blocker kind. Type: string?
@@ -190,7 +190,7 @@ The gate blocker kind. Type: string?
 The gate blocker ID. Type: string?
 
 #### cli.NextBlocker.text
-Why the ticket cannot start. Type: string
+Why the requested stage or merge cannot proceed. Type: string
 
 ### cli.Options
 Kind: type · Status: active

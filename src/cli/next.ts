@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { deltaScenarios } from '../core/delta';
+import { mergeHoldText } from '../core/merge-order';
 import { isBuildStage, nextStage } from '../core/pipeline';
 import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
@@ -22,8 +23,8 @@ import { type Args, USAGE } from './args';
 import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
 import { type Out, json, ok, usageError } from './output';
-import { mergeGitState, mergeOrderFor } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, overlapSpec, planFor, restartTicketStage, stageOverlap, startLockTimeout, startTicket } from './tickets';
+import { mergeGitState } from './overlap';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, overlapSpec, planFor, restartTicketStage, stageOverlap, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -393,11 +394,14 @@ function terminal(ws: Workspace, ticket: Ticket): OneNext {
   const id = ticket.id;
   const state = mergeGitState(ws);
   if (state.mergedIntoBase.has(id)) return { entry: { ticket: id, action: 'done' }, code: 0 };
-  const order = mergeOrderFor(ws, ticket, state);
+  const order = mergeOrderFor(ws, state)(ticket);
   if ('error' in order) return { failure: order.error, code: 1 };
+  if (order.dependencies.length > 0) {
+    return { entry: gateWait(id, order.dependencies, { kind: 'depends_on', tickets: order.dependencies.map((b) => b.id) }), code: 1 };
+  }
   const earlier = order.after[0];
   if (earlier !== undefined) {
-    return { entry: waitEntry(id, { kind: 'overlap', tickets: [earlier] }, [{ text: `merge ${earlier} first` }]), code: 1 };
+    return { entry: waitEntry(id, { kind: 'overlap', tickets: [earlier.id] }, [{ text: mergeHoldText(earlier) }]), code: 1 };
   }
   return { entry: { ticket: id, action: 'merge' }, code: 0 };
 }

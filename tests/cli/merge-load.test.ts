@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { DRAFT, FIRST, LIMIT, SECOND, finish, g, interceptGit, main, noCandidate, project, ticketTree } from './merge-candidate-fixture';
-import { config, waitFor } from './stage-selection-fixture';
+import { APP, DRAFT, FIRST, LIMIT, SECOND, finish, g, interceptGit, main, noCandidate, project, read, ticketTree } from './merge-candidate-fixture';
+import { config, entry, put, setTicket, waitFor, withHistory } from './stage-selection-fixture';
 import { loadClock, loadLines, virtualLoad } from './test-load-fixture';
 
 const turns = (repo: string) => {
@@ -163,4 +163,80 @@ it('WSP-011/S24 A merge that already knows it will not test skips the load wait'
     stop();
     clock();
   }
+  await checkPreflightRefusalsUnderLoad();
 }, LIMIT);
+
+async function checkPreflightRefusalsUnderLoad() {
+  const dependent = 'TASK-103';
+  const unheld = 'TASK-104';
+  const f = project({
+    configure(cfg) {
+      cfg.testLoad = { max1m: 3.5, maxWaitSeconds: 120 };
+      cfg.codeGlobs = ['src/**'];
+    },
+    setup(root) {
+      const task = read(root, `tickets/${FIRST}.md`);
+      for (const id of [dependent, unheld]) {
+        put(root, `tickets/${id}.md`, task.replace(`id: ${FIRST}`, `id: ${id}`));
+      }
+    },
+  });
+  finish(f, FIRST, () => {
+    f.write(APP, 'earlier edit\n');
+    setTicket(f.root, FIRST, (ticket) => withHistory(
+      ticket.replace('status: done', 'status: in_progress').replace('stage: null', 'stage: reviewer'),
+      [entry('tester', { at: '2026-10-27T09:00:00.000Z' }), entry('implementer')],
+    ));
+  });
+  finish(f, SECOND, () => {
+    f.write(APP, 'later edit\n');
+    setTicket(f.root, SECOND, (ticket) => withHistory(ticket, [entry('tester')]));
+  });
+  finish(f, dependent, () => {
+    setTicket(f.root, dependent, (ticket) => ticket.replace('questions: []', `depends_on: [${SECOND}]\nquestions: []`));
+  });
+  finish(f, unheld, () => { f.write('unheld.md', 'independent ticket\n'); });
+
+  const clock = loadClock();
+  let load: [number, number, number] = [8, 9, 10];
+  const stop = virtualLoad(() => load);
+  try {
+    for (const [id, refusal] of [
+      [SECOND, `merge ${FIRST} first: both change ${APP}`],
+      [dependent, `waits for ${SECOND}: it is done, but ticket/${SECOND} is not merged into the base branch yet`],
+    ] as const) {
+      const running = f.spec(['merge', id]);
+      let complete = false;
+      void running.then(() => { complete = true; });
+      try {
+        await vi.waitUntil(() => complete || vi.getTimerCount() > 0, { timeout: 10_000 });
+      } finally {
+        if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(120_000);
+        await running;
+      }
+      const out = await running;
+      expect(out.code, out.stdout + out.stderr).toBe(1);
+      expect(out.stdout).toBe(`${id}: not merged, ${refusal}\n`);
+      expect(loadLines(out.stderr), `${id} skips the load wait`).toEqual([]);
+      expect(f.events()).toEqual([]);
+    }
+
+    let stderr = '';
+    const running = f.spec(['merge', unheld], { stderr(s) { stderr += s; } });
+    try {
+      await vi.waitUntil(() => vi.getTimerCount() > 0, { timeout: 10_000 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(loadLines(stderr)).toEqual(['waiting for load 8.00/9.00 to fall below 3.5/off (60s waited)']);
+      expect(f.events()).toEqual([]);
+    } finally {
+      load = [0, 0, 0];
+      if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(120_000);
+      const out = await running;
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+    }
+    expect(f.events().map(({ label }) => label)).toEqual(['tests']);
+  } finally {
+    stop();
+    clock();
+  }
+}
