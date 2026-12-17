@@ -2,7 +2,7 @@
 id: PROP-255
 type: proposal
 title: Plan and admission fail closed on unreadable path evidence, with the PROP-244 final-review follow-ups
-status: open
+status: done
 stage: null
 touches: [TKT-011, PIP-002, PIP-031]
 violates: []
