@@ -37,11 +37,14 @@ export async function waitForTestLoad(
   environment: NodeJS.ProcessEnv,
   write: (text: string) => void,
   signal: AbortSignal,
+  alreadyWaitedSeconds = 0,
 ): Promise<number> {
   const interrupted = () => signal.aborted;
   if (!hasLoadThreshold(config) || config.maxWaitSeconds === 0 || interrupted()) return 0;
   const { max1m, max5m, maxWaitSeconds = 3600 } = config;
-  const cap = maxWaitSeconds * 1000;
+  const alreadyWaited = alreadyWaitedSeconds * 1000;
+  const cap = maxWaitSeconds * 1000 - alreadyWaited;
+  if (cap <= 0) return 0;
   const pollInterval = lowerMilliseconds(environment, 'SPEC_TEST_LOAD_POLL_INTERVAL_MS', 15_000);
   const noticeInterval = lowerMilliseconds(environment, 'SPEC_TEST_LOAD_NOTICE_INTERVAL_MS', 60_000);
   const started = performance.now();
@@ -51,7 +54,7 @@ export async function waitForTestLoad(
   if (load === null || !exceeded(load)) return 0;
 
   let poll = pollInterval;
-  let notice = noticeInterval;
+  let notice = noticeInterval - alreadyWaited % noticeInterval;
   let elapsed = performance.now() - started;
   while (!interrupted()) {
     await sleep(Math.max(0, Math.min(poll, notice, cap) - elapsed), signal);
@@ -63,14 +66,15 @@ export async function waitForTestLoad(
       if (load === null || !exceeded(load)) break;
       poll = (Math.floor(elapsed / pollInterval) + 1) * pollInterval;
     }
-    const seconds = Math.floor(elapsed / 1000);
+    const total = alreadyWaited + elapsed;
+    const seconds = Math.floor(total / 1000);
     if (atDeadline) {
       write(`load wait limit reached after ${seconds}s; starting tests anyway\n`);
       break;
     }
     if (elapsed >= notice) {
       write(`waiting for load ${displayTestLoad(load)} to fall below ${max1m ?? 'off'}/${max5m ?? 'off'} (${seconds}s waited)\n`);
-      notice = (Math.floor(elapsed / noticeInterval) + 1) * noticeInterval;
+      notice = (Math.floor(total / noticeInterval) + 1) * noticeInterval - alreadyWaited;
     }
   }
   return elapsed / 1000;
