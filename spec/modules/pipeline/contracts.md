@@ -277,7 +277,7 @@ The path as given. Type: string
 
 ### pipeline.ReportCheck
 Kind: type · Status: active
-What `spec check-report --format json` prints.
+What `spec check-report --format json` prints. Its `found` array holds one pipeline.Problem for each entry in `problems`, in the same order.
 
 #### pipeline.ReportCheck.ok
 True when there are no problems. Type: bool
@@ -287,6 +287,18 @@ Each problem with the stage report or its checks. Early-end problems come first,
 
 #### pipeline.ReportCheck.report
 The parsed report, or null when none could be read. Type: pipeline.Report | null
+
+### pipeline.Problem
+Kind: type · Status: active
+An entry in `found` from `spec check-report --format json`. It gives the problem's `kind`, its `class` as determined by that kind, and its `text` as printed in the corresponding `problems` entry.
+
+#### pipeline.Problem.kind
+The kind determines the class used by PIP-037/R1.
+
+- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, and `checklist`.
+- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, and `proof`.
+
+Type: string
 
 ### pipeline.AdvanceTicket
 Kind: operation · Status: active
@@ -353,10 +365,10 @@ Caller-supplied interval in milliseconds between notices while waiting for load.
 
 ### pipeline.TestRunTurn
 Kind: type · Status: active
-One held turn: the JSON object in the file "<git folder>/spec-test-runs/<pid>". Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
+One held turn, recorded as a JSON object in its turn file. Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
 
 #### pipeline.TestRunTurn.pid
-The holder's process number, the same as the file's name. Type: int
+The holder's process number, which names the file under `spec-test-runs` in the repository's Git directory. When that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
 
 #### pipeline.TestRunTurn.command
 Which of the five commands holds the turn, for example "spec check-report"; any other text is shown as an unknown run. Type: string

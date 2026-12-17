@@ -111,6 +111,8 @@ Putting spec into a repository and keeping the Claude Code plugin in step with i
 - INS-020 Delegate and record a ticket stage through Claude Code hooks
 - INS-021 Verify a ticket close from its committed evidence
 - INS-022 Name the merge that carried a history offender
+- INS-023 Verify Git history
+- INS-024 Inspect or cancel a bypass
 
 ## work
 
