@@ -693,7 +693,7 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
     }
     case 'wordingOnly': {
       if (!scope.ticket || writerDocuments(scope.ticket.data.history).length > 0 || wordingOnly.length === 0) return null;
-      return `## Wording-only candidates for documents\nThese changed steps have the same quoted values, IDs and numbers as the base. Check whether they describe existing behaviour; this hint is not proof.\n\n${wordingOnly.map((id) => `- ${id}`).join('\n')}`;
+      return `## Token check: candidates for documents\nThese scenarios have the same quoted values, IDs and numbers as the base. The check misses other text changes and steps added or removed without changing those tokens. Check whether the scenarios describe existing behaviour; this hint is not proof.\n\n${wordingOnly.map((id) => `- ${id}`).join('\n')}`;
     }
     case 'specDelta': {
       if (!specDiff || scope.ticket === null) return null;

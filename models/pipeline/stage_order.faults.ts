@@ -28,6 +28,12 @@ export const lintFinding = (n: number, severity: Finding['severity'] = 'error'):
   rule: 'L008', severity, file: `modules/f${n}.md`, line: n, id: documented, message: `broken ${n}`, fix: 'fix it',
 });
 
+export interface ProofSourceFixture {
+  readonly base: Readonly<Record<string, string>>;
+  readonly tree: Readonly<Record<string, string>>;
+  readonly path: string;
+}
+
 export interface Check {
   readonly kind: 'check';
   /** The name the expected outcome is looked up by. */
@@ -42,6 +48,7 @@ export interface Check {
   readonly ticket?: Partial<TicketFrontmatter>;
   /** The proof run for tester claims and build stages, when it is not the evidence's. */
   readonly proof?: TestRun;
+  readonly proofSource?: ProofSourceFixture;
   /** Also ask whether the report is a candidate for a hand-off to the tester, and what stops one (PIP-008/R13). */
   readonly handoff?: true;
   /** Also ask which scenarios the report's claims document (PIP-006/R10, R11). */
@@ -91,6 +98,7 @@ interface Extra {
   readonly ctx?: Partial<StageContext>;
   readonly ticket?: Partial<TicketFrontmatter>;
   readonly proof?: TestRun;
+  readonly proofSource?: ProofSourceFixture;
   readonly handoff?: true;
   readonly claims?: true;
 }
@@ -120,6 +128,39 @@ const failing = (name: string, line?: string): TestCase =>
   ({ name, status: 'failed', failureKind: 'assertion', ...(line === undefined ? {} : { firstErrorLine: line }) });
 const passing = (name: string): TestCase => ({ name, status: 'passed' });
 const hunks = (path: string, ...added: string[]): FileHunks => ({ path, hunks: [{ removed: [], added }] });
+const baseDefinition = "test('EXP-001/S1', () => { expect(6).toBeGreaterThan(0); });";
+const proofDefinition = "test('EXP-001/S1', () => { expect(6).toBe(6); });";
+const renderPath = 'tests/render.test.tsx';
+const movedPath = 'tests/moved.test.ts';
+const jsx = "const view = <span>Don't</span>; ";
+const regexAndDivision = 'const quote = /"/; const n = (12) / 3 / 2; ';
+const normalBase = { [testPath]: baseDefinition };
+const normalProof = { [testPath]: proofDefinition };
+const proofSourceCases: Readonly<Record<string, ProofSourceFixture>> = {
+  'regex-or-division': {
+    base: { [testPath]: regexAndDivision + baseDefinition },
+    tree: { [testPath]: regexAndDivision + proofDefinition }, path: testPath,
+  },
+  'regex-title': {
+    base: normalBase, tree: { [testPath]: String.raw`export default /test('EXP-001\/S1', () => {})/;` }, path: testPath,
+  },
+  'unchanged-moved-test': {
+    base: { [testPath]: 'const quote = /"/; ' + proofDefinition },
+    tree: { [movedPath]: proofDefinition }, path: movedPath,
+  },
+  'unrelated-base': {
+    base: { ...normalBase, [renderPath]: jsx + "test('Other', () => {});" }, tree: normalProof, path: testPath,
+  },
+  'same-path': {
+    base: { [testPath]: ') /x/;' }, tree: normalProof, path: testPath,
+  },
+  'possible-title': {
+    base: { ...normalBase, [renderPath]: jsx + String.raw`test('EXP-001/S1', () => {});` }, tree: normalProof, path: testPath,
+  },
+  'possible-retitled-copy': {
+    base: { ...normalBase, [renderPath]: jsx + "test('Old title', () => { expect(6).toBe(6); });" }, tree: normalProof, path: testPath,
+  },
+};
 
 /** The fault inputs of a running stage, for the ticket in `state`. */
 export function faultsOf(state: State, stage: Role): Action<Input>[] {
@@ -134,6 +175,7 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
       report: statedReport(state, stage, { ...base.fields, ...fields }),
       ...(extra.ctx ? { ctx: extra.ctx } : {}), ...(extra.ticket ? { ticket: extra.ticket } : {}),
       ...(extra.proof ? { proof: extra.proof } : {}),
+      ...(extra.proofSource ? { proofSource: extra.proofSource } : {}),
       ...(extra.handoff ? { handoff: true as const } : {}),
       ...(extra.claims ? { claims: true as const } : {}),
     },
@@ -355,6 +397,13 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
     add('proof.claim-changed-ok', claim, { proof: proofRun([passing(s1), passing(s1 + ' changed'), failing(s2)]), ctx: { changedScenarios: [documented] } });
     add('proof.claim-fails-changed', claim, { proof: proofRun([failing(s1), failing(s2)]), ctx: { changedScenarios: [documented] } });
     add('proof.claim-unchanged', claim, { proof: proofRun([passing(s1), failing(s2)]), ctx: { changedScenarios: [undocumented] } });
+    for (const [name, proofSource] of Object.entries(proofSourceCases)) {
+      add('proof-source.' + name, claim, {
+        ctx: { changedScenarios: [documented] },
+        proof: proofRun([{ ...passing(documented), identity: { kind: 'file', name: proofSource.path, path: proofSource.path } }], { exitCode: 0 }),
+        proofSource,
+      });
+    }
   }
   if (stage === 'implementer' && delta && isBuildStage(data, stage)) {
     add('proof.build-ok', {}, { proof: proofRun([failing(s1), failing(s2)]) });

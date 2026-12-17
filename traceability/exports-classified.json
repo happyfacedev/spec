@@ -1608,10 +1608,6 @@
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
     },
-    "src/core/plan.ts#mergeOrder": {
-      "class": "internal-helper",
-      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
-    },
     "src/core/plan.ts#renderPlan": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
@@ -2711,10 +2707,6 @@
     "src/io/model-impact.ts#readModelImpact": {
       "class": "internal-helper",
       "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
-    },
-    "src/io/proof-tests.ts#changedProofTests": {
-      "class": "internal-helper",
-      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
     "src/io/proof-tree.ts#ProofTreeSource": {
       "class": "internal-helper",

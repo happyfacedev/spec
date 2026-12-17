@@ -59,6 +59,7 @@ They use the same path rules as `generated.globs`.
 `{ "command": "...", "stages": "all" }` for checks that must pass in every done stage.
 All-stage entries also receive `SPEC_CHECK_BASE`, the ticket's merge base with `baseBranch` or the
 attempt's base commit at merge. See PIP-006 for the tester's string-command failure rules.
+Add every check CI runs on the base branch to `checkCommands` so the merge gate catches drift before CI.
 
 Stage check-command and test-run cache keys omit changes inside the configured in-repository
 ticket directory by default (`"checkCache": "tickets-excluded"`). Set `"checkCache": "strict"`

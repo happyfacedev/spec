@@ -102,5 +102,7 @@
   { "change": "51854a0a9dec6df574b55b553abd6f6837d7a46a03210b48479e611918403a63", "decision": "ADR-079" },
   { "change": "83dfc98cdbf9f12b8e6b8a24a1a335e9cfbbec9f189ae3c3dc96834b4910e482", "decision": "ADR-079" },
   { "change": "7cdd9dd56961a89acd4843ea43651d51125d6d468dd3c8ac0aa5fb91073378fa", "decision": "ADR-079" },
-  { "change": "585ac4ea4b38b703720e7aff9d929465aeaef1b49293aab65a5cfa12217f5192", "decision": "ADR-079" }
+  { "change": "585ac4ea4b38b703720e7aff9d929465aeaef1b49293aab65a5cfa12217f5192", "decision": "ADR-079" },
+  { "change": "32d9094425fb0a3d803030bde9639087f9f42412052c245cc87773edfc99822c", "decision": "ADR-080" },
+  { "change": "16fb65b789c5febc37604b4b77228e2f11349a0c42e1eb1553fed4a070d99d8f", "decision": "ADR-080" }
 ]

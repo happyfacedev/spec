@@ -2,7 +2,8 @@
 id: PROP-211
 type: proposal
 title: Speed up stage checks while retaining every required check
-status: open
+status: absorbed
+resolved_by: 514cd7125b1cd26a7b51550e116aa7a700328cef
 stage: null
 touches: [PIP-004, PIP-005, PIP-008, PIP-017, PIP-022, PIP-026]
 violates: []

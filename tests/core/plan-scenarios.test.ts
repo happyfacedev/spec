@@ -11,6 +11,7 @@ import { buildIndex } from '../../src/core/units';
 import { loadDir } from '../../src/io/fs';
 import { LINT_BASE, fixtureWith, gitFixture, loadFixture, syntheticTicket, tempDir } from '../helpers';
 import { feature, scenario } from '../cli/member-overlap-fixture';
+import { DONE, EARLIER, admittedAfter, reachPair, releasedBy } from '../cli/merge-order-fixture';
 import { commit, g, invoke, replace, ticketPath, tree } from '../cli/next-waits-fixture';
 import { history, plan as cliPlan } from '../cli/overlap-fixture';
 import { expectedChatMiniPlan } from './expected-chat-mini-plan';
@@ -333,7 +334,7 @@ describe('spec plan scenarios', () => {
     expect(out.code).toBe(2);
   }, 30_000);
 
-  it('TKT-011/S17 Done tickets with no merge-order hold are left out', async () => {
+  it('TKT-011/S17 A done ticket without a merge hold takes no wave', async () => {
     const repo = gitFixture('plan-done-no-hold');
     const task = tree(repo, 'TASK-101', join(tempDir('plan-done-no-hold-tree-'), 'TASK-101'));
     replace(task, ticketPath('TASK-101'), 'status: open', 'status: done');
@@ -343,6 +344,23 @@ describe('spec plan scenarios', () => {
     expect(out.code).toBe(0);
     const ids = [...p.running, ...p.now, ...p.later, ...p.blocked].map((e) => e.id);
     expect(ids).not.toContain('TASK-101');
+    const text = await invoke(repo.repo, ['plan']);
+    expect(text.code).toBe(0);
+    expect(text.stdout).not.toMatch(/^- TASK-101\b/m);
+
+    const reached = reachPair('done-takes-no-wave');
+    const separate = await cliPlan(reached.repo);
+    expect(separate.out.code).toBe(0);
+    const { running, now, later, blocked, mergeNotes } = separate.result;
+    expect([...running, ...now, ...later, ...blocked].map(({ id }) => id)).not.toContain(DONE);
+    expect(later.find(({ id }) => id === EARLIER)).toMatchObject({ wave: 2, after: [admittedAfter(DONE)] });
+    expect(mergeNotes).toContainEqual(releasedBy(EARLIER, DONE, DONE));
+    const separateText = await invoke(reached.repo, ['plan']);
+    expect(separateText.code).toBe(0);
+    const sections = separateText.stdout.split(/^## /m);
+    expect(sections.find((section) => section.startsWith('Later'))).toContain(admittedAfter(DONE).reason);
+    expect(sections.find((section) => section.startsWith('Merge order'))).toContain(releasedBy(EARLIER, DONE, DONE).reason);
+    expect(sections.filter((section) => !section.startsWith('Merge order')).join('\n')).not.toMatch(/^- PROP-193\b/m);
   }, 60_000);
 
   it('TKT-011/S18 The JSON result', async () => {

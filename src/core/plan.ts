@@ -2,12 +2,13 @@
 // one depends on the other: explicitly (`depends_on`), or through the spec, when a proposal's blast
 // radius reaches what the other works on, or both change the same unit. Touching the same
 // feature, and so the same files, is fine: merging resolves that.
-import { type Dependencies, gateTicket } from './gate';
+import { type Dependencies, dependencyBlockers, gateTicket } from './gate';
 import { classifyId, compareIds, compareStrings, idsInText, parseContractRef, refsMatch } from './ids';
 import { computeImpact } from './impact';
 import { allocationScope } from './spec-additions';
 import type { Feature, Spec, Ticket, TicketSet } from './model';
 import { changesFiles, compareStarts, missingStartEvidence, nextStage } from './pipeline';
+import type { MergeOrder, TicketReason } from './merge-order';
 import type { Role } from './schemas';
 import { isContractRef, owningFeature, ticketScope } from './scope';
 import type { UnitIndex } from './units';
@@ -196,11 +197,11 @@ function proposalConflict(a: Footprint, b: Footprint): string | null {
 }
 
 /** Why `a` and `b` must not run at the same time, or null when they may. */
-export function conflict(a: Footprint, b: Footprint): string | null {
+export function conflict(a: Footprint, b: Footprint, includeDependencies = true): string | null {
   const ad = a.ticket.data;
   const bd = b.ticket.data;
-  if (ad.depends_on.includes(b.ticket.id)) return `${a.ticket.id} depends on ${b.ticket.id}`;
-  if (bd.depends_on.includes(a.ticket.id)) return `${b.ticket.id} depends on ${a.ticket.id}`;
+  if (includeDependencies && ad.depends_on.includes(b.ticket.id)) return `${a.ticket.id} depends on ${b.ticket.id}`;
+  if (includeDependencies && bd.depends_on.includes(a.ticket.id)) return `${b.ticket.id} depends on ${a.ticket.id}`;
   const proposal = proposalConflict(a, b);
   if (proposal !== null) return proposal;
   for (const [x, y] of [
@@ -239,34 +240,22 @@ export function conflict(a: Footprint, b: Footprint): string | null {
 }
 
 type StartOf = (ticket: Ticket) => number | null;
-type StageOverlap = { kind: 'writer' | 'review' | 'evidence'; reason: string };
-
-function dependencyCheck(tickets: readonly Ticket[]): (from: Ticket, target: string) => boolean {
-  const byId = new Map(tickets.map((t) => [t.id, t]));
-  return (from, target) => {
-    const seen = new Set<string>();
-    const pending = [...from.data.depends_on];
-    for (const id of pending) {
-      if (id === target) return true;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      pending.push(...(byId.get(id)?.data.depends_on ?? []));
-    }
-    return false;
-  };
-}
+export type StageOverlap = { kind: 'writer' | 'review' | 'done' | 'evidence'; reason: string };
 
 /** Live overlaps shared by start and plan admission. */
 export function stageOverlaps(
-  tickets: readonly Ticket[], startOf: StartOf, print: (ticket: Ticket) => Footprint,
+  tickets: readonly Ticket[], startOf: StartOf, print: (ticket: Ticket) => Footprint, deps: Dependencies,
 ) {
-  const contenders = tickets.filter((t) => t.data.status === 'in_progress');
+  const contenders = tickets.filter((t) => t.data.status === 'in_progress' || (
+    t.data.status === 'done' && t.data.history.length > 0 && deps.unmerged.has(t.id) && dependencyBlockers(t, deps).length === 0
+  ));
   return (ticket: Ticket, role: Role): ReadonlyMap<string, StageOverlap> => {
     const waits = new Map<string, StageOverlap>();
     if (!changesFiles(role)) return waits;
     let mine: Footprint | undefined;
     for (const other of contenders) {
-      if (other.id === ticket.id) continue;
+      const done = other.data.status === 'done';
+      if (other.id === ticket.id || (done && ticket.data.history.length === 0)) continue;
       mine ??= print(ticket);
       const reason = conflict(mine, print(other));
       if (reason === null) continue;
@@ -277,7 +266,9 @@ export function stageOverlaps(
         continue;
       }
       const order = compareStarts(theirStart, other.id, myStart, ticket.id);
-      if (changesFiles(other.data.stage)) waits.set(other.id, { kind: 'writer', reason });
+      if (done) {
+        if (order > 0) waits.set(other.id, { kind: 'done', reason: mergeDependencyReason(other.id) });
+      } else if (changesFiles(other.data.stage)) waits.set(other.id, { kind: 'writer', reason });
       else if (order < 0) waits.set(other.id, { kind: 'review', reason });
     }
     return waits;
@@ -289,41 +280,7 @@ export function admissionOverlap(waits: ReadonlyMap<string, StageOverlap>) {
   return [...waits].find(([, wait]) => wait.kind === 'evidence') ?? waits.entries().next().value;
 }
 
-/** PIP-027/R1: merge order uses the same footprints as stage admission, but all unmerged work. */
-export function mergeOrder(
-  spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies,
-  ticket: Ticket, startOf: StartOf, scopeFor?: (ticket: Ticket) => RecordedScope | null,
-): MergeOrder {
-  return mergeOrderByFootprint(
-    [...set.tickets, ...(set.unreadableTiming ?? [])], deps.unmerged, ticket, startOf,
-    (t) => footprint(spec, index, t, scopeFor?.(t)),
-  );
-}
-
-type MergeOrder = { after: readonly string[] } | { error: string };
-
-function mergeOrderByFootprint(
-  tickets: readonly Ticket[], unmerged: ReadonlySet<string>, ticket: Ticket,
-  startOf: StartOf, print: (ticket: Ticket) => Footprint,
-): MergeOrder {
-  if (!unmerged.has(ticket.id)) return { after: [] };
-  const mine = print(ticket);
-  const dependsOn = dependencyCheck(tickets);
-  const predecessors: { id: string; started: number }[] = [];
-  for (const other of tickets) {
-    if (other.id === ticket.id || !unmerged.has(other.id) || other.data.status === 'absorbed') continue;
-    const theirs = print(other);
-    if (conflict(mine, theirs) === null || dependsOn(other, ticket.id)) continue;
-    const started = startOf(other);
-    if (started === Number.POSITIVE_INFINITY) continue; // No stage of this ticket has started.
-    const myStart = startOf(ticket);
-    if (started === null || myStart === null) return { error: missingStartEvidence(started === null ? other.id : ticket.id) };
-    if (!dependsOn(ticket, other.id) && compareStarts(started, other.id, myStart, ticket.id) >= 0) continue;
-    predecessors.push({ id: other.id, started });
-  }
-  predecessors.sort((a, b) => compareStarts(a.started, a.id, b.started, b.id));
-  return { after: predecessors.map(({ id }) => id) };
-}
+const mergeDependencyReason = (id: string) => `${id} is done; merge ticket/${id} first`;
 
 export interface PlanEntry {
   readonly id: string;
@@ -334,7 +291,7 @@ export interface PlanEntry {
   /** 1 is now; null is a wait with no start wave yet. */
   readonly wave: number | null;
   /** The tickets it waits for, each with the reason. */
-  readonly after: readonly { readonly id: string; readonly reason: string }[];
+  readonly after: readonly TicketReason[];
 }
 
 export interface Plan {
@@ -345,9 +302,10 @@ export interface Plan {
   /** Waiting for a ticket in an earlier wave, or for a dependency to be merged. */
   readonly later: readonly PlanEntry[];
   /** Waiting for a person: a gate blocker or a ticket blocked on one. */
-  readonly blocked: readonly { readonly id: string; readonly reason: string }[];
+  readonly blocked: readonly TicketReason[];
   /** Advice that changes no wave (R11): open, unstarted tickets of one type that could be combined. */
   readonly together: readonly PlanGroup[];
+  readonly mergeNotes?: readonly TicketReason[];
 }
 
 export interface PlanGroup {
@@ -359,6 +317,11 @@ export interface PlanGroup {
   /** Distinct scenarios their impact gives to re-verify. */
   readonly reach: number;
   readonly command: string;
+}
+
+interface PlanEvidence {
+  readonly mergeOrder: (ticket: Ticket, includeNotes: boolean) => MergeOrder;
+  readonly gateIndex: (ticket: Ticket, scope: RecordedScope | null) => UnitIndex;
 }
 
 /** R11: a group re-verifies at most this many scenarios. */
@@ -438,12 +401,14 @@ function groupTogether(spec: Spec, index: UnitIndex, tickets: readonly Ticket[],
 export function buildPlan(
   spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies,
   only: readonly string[] | null = null, startOf: StartOf = () => null,
-  scopeFor?: (ticket: Ticket) => RecordedScope | null,
+  scopeFor?: (ticket: Ticket) => RecordedScope | null, evidence?: PlanEvidence,
 ): Plan {
   const byId = new Map(set.tickets.map((t) => [t.id, t]));
   const blocked: { id: string; reason: string }[] = [];
   const asked = only ?? set.tickets.map((t) => t.id);
-  const mergeWaits = new Map<string, readonly string[]>();
+  const mergeWaits = new Map<string, readonly TicketReason[]>();
+  const mergeNotes: TicketReason[] = [];
+  const requested = new Set(asked);
   const mergeTickets = [...set.tickets, ...(set.unreadableTiming ?? [])];
   const recordedScopes = new Map<Ticket, RecordedScope | null>();
   const recorded = (t: Ticket) => {
@@ -461,18 +426,38 @@ export function buildPlan(
     footprints.set(t, made);
     return made;
   };
-  const gateFor = (t: Ticket) => gateTicket(spec, index, t.id, t, set.findings.filter((f) => f.file === t.file), deps, (other) => recorded(other)?.memberOnlyContracts);
-  for (const id of asked) {
-    const t = byId.get(id);
-    if (!t) blocked.push({ id, reason: `${id} is not a ticket` });
-    if (t?.data.status !== 'done') continue;
-    const order = mergeOrderByFootprint(mergeTickets, deps.unmerged, t, startOf, print);
-    if ('error' in order) blocked.push({ id, reason: order.error });
-    else if (order.after.length > 0) mergeWaits.set(id, order.after);
+  const gateFor = (t: Ticket) => {
+    const newScope = [...t.data.touches, ...t.data.violates].some((id) => !index.byId.has(id));
+    const gateIndex = newScope ? evidence?.gateIndex(t, recorded(t)) ?? index : index;
+    return gateTicket(spec, gateIndex, t.id, t, set.findings.filter((f) => f.file === t.file), deps, (other) => recorded(other)?.memberOnlyContracts);
+  };
+  for (const id of asked) if (!byId.has(id)) blocked.push({ id, reason: `${id} is not a ticket` });
+  for (const t of set.tickets) {
+    if (t.data.status !== 'done' || !deps.unmerged.has(t.id)) continue;
+    const order = evidence?.mergeOrder(t, true);
+    if (!order) continue;
+    if ('error' in order) {
+      if (requested.has(t.id)) blocked.push({ id: t.id, reason: order.error });
+      continue;
+    }
+    for (const note of order.notes) {
+      if (requested.has(t.id) || requested.has(note.earlier)) mergeNotes.push({ id: t.id, reason: note.reason });
+    }
+    if (!requested.has(t.id)) continue;
+    const invalid = order.dependencies.find((b) => b.kind !== 'dependency');
+    if (invalid) {
+      blocked.push({ id: t.id, reason: invalid.text });
+      continue;
+    }
+    const waits = [
+      ...order.dependencies.map((b) => ({ id: b.id, reason: b.text })),
+      ...order.after.map(({ id, edit }) => ({ id, reason: `merge after ${id}: both change ${edit}` })),
+    ];
+    if (waits.length > 0) mergeWaits.set(t.id, waits);
   }
 
   const running = mergeTickets.filter((t) => t.data.status === 'in_progress');
-  const overlaps = stageOverlaps(mergeTickets, startOf, print);
+  const overlaps = stageOverlaps(mergeTickets, startOf, print, deps);
   const liveWaits = new Map<string, ReadonlyMap<string, StageOverlap>>();
   const candidates: Ticket[] = [];
   const stageOf = new Map<string, Role | null>();
@@ -501,6 +486,9 @@ export function buildPlan(
   const inFlight = (t: Ticket): boolean => t.data.status !== 'done' && t.data.status !== 'absorbed' && t.data.status !== 'in_progress' && t.data.history.length > 0 && deps.unmerged.has(t.id);
   const held = set.tickets.filter((t) => inFlight(t) && !candidates.includes(t));
   const heldIds = new Set(held.map((t) => t.id));
+  const idleOutsidePlan = new Set(held.filter((t) => !requested.has(t.id)
+    && !gateFor(t).blockers.some((b) => b.kind !== 'dependency')
+    && !('blocked' in nextStage(t.data.type, t.data.history, t.data.questions, t.data.lane))).map((t) => t.id));
 
   // Order: running first, then explicit dependencies before their dependents, then tickets in
   // flight, then as asked.
@@ -508,7 +496,9 @@ export function buildPlan(
   const heldMerges = set.tickets.filter((t) => mergeWaits.has(t.id));
   const pending = [...held, ...candidates.filter(inFlight), ...heldMerges, ...candidates.filter((t) => !inFlight(t))];
   while (pending.length > 0) {
-    const i = pending.findIndex((t) => (mergeWaits.get(t.id) ?? t.data.depends_on).every((d) => !pending.some((p) => p.id === d)));
+    const waitsFor = (t: Ticket) => [...t.data.depends_on, ...(mergeWaits.get(t.id) ?? []).map(({ id }) => id),
+      ...[...(liveWaits.get(t.id) ?? [])].filter(([, wait]) => wait.kind === 'done').map(([id]) => id)];
+    const i = pending.findIndex((t) => waitsFor(t).every((d) => !pending.some((p) => p.id === d)));
     // A dependency cycle: lint reports it; the plan keeps the asked order.
     const [t] = pending.splice(i < 0 ? 0 : i, 1);
     if (t) order.push(t);
@@ -524,9 +514,12 @@ export function buildPlan(
       const wait = liveWaits.get(t.id)?.get(other.id);
       return wait?.kind === 'writer' || wait?.kind === 'review' ? wait.reason : null;
     }
+    if (t.data.history.length > 0 && idleOutsidePlan.has(other.id)) return null;
     return other.data.depends_on.includes(t.id) ? null : conflict(print(t), print(other));
   };
   const wave = new Map<string, number | null>();
+  const hidden = new Map<string, number>();
+  const planned = new Set(order.map((ticket) => ticket.id));
   const outside = new Map<string, { id: string; reason: string }[]>();
   const blockedIds = new Set(blocked.map((b) => b.id));
   /** Tickets that wait for a person through a dependency (R7). */
@@ -539,9 +532,9 @@ export function buildPlan(
     const predecessors = mergeWaits.get(t.id);
     if (predecessors) {
       // A held merge occupies a later wave but is never a stage candidate.
-      const listed = predecessors.map((id) => wave.get(id) ?? 1).filter(Number.isFinite);
+      const listed = predecessors.map(({ id }) => wave.get(id) ?? hidden.get(id) ?? 1).filter(Number.isFinite);
       wave.set(t.id, Math.max(2, ...listed.map((w) => w + 1)));
-      outside.set(t.id, predecessors.map((id) => ({ id, reason: `merge after ${id}` })));
+      outside.set(t.id, [...predecessors]);
       continue;
     }
     let min = 1;
@@ -558,6 +551,7 @@ export function buildPlan(
         min = Number.POSITIVE_INFINITY;
       } else if (placed === null) {
         indefinite.push({ id: dep, reason: `${t.id} depends on ${dep}` });
+        min = Math.max(min, (hidden.get(dep) ?? 1) + 1);
       } else if (placed !== undefined) {
         if (!Number.isFinite(placed)) {
           blocked.push({ id: t.id, reason: `waits for ${dep}, which waits for a person` });
@@ -565,9 +559,17 @@ export function buildPlan(
         }
         min = Math.max(min, placed + 1);
       } else if (st !== undefined) {
-        ext.push({ id: dep, reason: st === 'done' ? `${dep} is done; merge ticket/${dep} first` : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})` });
+        const reason = st === 'done' ? mergeDependencyReason(dep)
+          : planned.has(dep) ? `${t.id} depends on ${dep}`
+            : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})`;
+        ext.push({ id: dep, reason });
         min = Math.max(min, 2);
       }
+    }
+    for (const [id, wait] of liveWaits.get(t.id) ?? []) {
+      if (wait.kind !== 'done') continue;
+      ext.push({ id, reason: wait.reason });
+      min = Math.max(min, (wave.get(id) ?? hidden.get(id) ?? 1) + 1);
     }
     const mine: { id: string; reason: string }[] = [];
     for (const other of order) {
@@ -576,7 +578,11 @@ export function buildPlan(
       if (why !== null) {
         const wait = { id: other.id, reason: why };
         mine.push(wait);
-        if (liveWaits.get(t.id)?.get(other.id)?.kind === 'review' || (wave.get(other.id) === null && inFlight(other))) indefinite.push(wait);
+        const live = liveWaits.get(t.id)?.get(other.id);
+        if (live?.kind === 'review' || (wave.get(other.id) === null && inFlight(other))) indefinite.push(wait);
+        if (live?.kind === 'review' || live?.kind === 'writer' || wave.get(other.id) === null) {
+          min = Math.max(min, (wave.get(other.id) ?? hidden.get(other.id) ?? 1) + 1);
+        }
       }
     }
     // R8: a ticket with no recorded stage takes a wave later than a conflicting ticket in flight, even
@@ -598,7 +604,10 @@ export function buildPlan(
       blocked.push({ id: t.id, reason: `waits for ${stuck.id}, which waits for a person` });
       w = Number.POSITIVE_INFINITY;
     }
-    wave.set(t.id, Number.isFinite(w) && indefinite.length > 0 ? null : w);
+    const waits = new Set([...ext, ...mine, ...indefinite].map(({ id }) => id));
+    const hide = Number.isFinite(w) && indefinite.length > 0 && waits.size === 1;
+    if (hide) hidden.set(t.id, w);
+    wave.set(t.id, hide ? null : w);
     outside.set(t.id, [...new Map([...ext, ...indefinite].map((item) => [item.id, item])).values()]);
   }
   // Each ticket waits for what it conflicts with in an earlier wave, whichever was placed first.
@@ -617,12 +626,21 @@ export function buildPlan(
     after.set(t.id, [...ext, ...earlier.filter((item) => !ext.some((e) => e.id === item.id))]);
   }
 
+  const cycles = new Map<string, boolean>();
+  const cyclic = (id: string): boolean => {
+    const seen = cycles.get(id);
+    if (seen !== undefined) return seen;
+    cycles.set(id, true); // Revisiting a ticket on this route closes a cycle.
+    const cycle = (after.get(id) ?? []).some((wait) => cyclic(wait.id));
+    cycles.set(id, cycle);
+    return cycle;
+  };
   const entry = (t: Ticket): PlanEntry => ({
     id: t.id,
     type: t.data.type,
     title: t.data.title,
     stage: t.data.status === 'in_progress' ? t.data.stage : (stageOf.get(t.id) ?? null),
-    wave: wave.get(t.id) === null ? null : (wave.get(t.id) ?? 1),
+    wave: wave.get(t.id) === null || cyclic(t.id) ? null : (wave.get(t.id) ?? 1),
     after: after.get(t.id) ?? [],
   });
   const byWave = (a: PlanEntry, b: PlanEntry) =>
@@ -637,6 +655,7 @@ export function buildPlan(
     later: [...waiting.filter((t) => wave.get(t.id) !== 1), ...heldMerges].map(entry).sort(byWave),
     blocked: [...new Map(blocked.reverse().map((b) => [b.id, b])).values()].sort((a, b) => compareIds(a.id, b.id)),
     together,
+    ...(mergeNotes.length === 0 ? {} : { mergeNotes }),
   };
 }
 
@@ -652,6 +671,7 @@ export function renderPlan(p: Plan): string {
     out.push(line(e, e.stage === null ? when : `${when}, next ${e.stage}`));
     for (const a of e.after) out.push(`  after ${a.id}: ${a.reason}`);
   }
+  if (p.mergeNotes !== undefined) out.push('', '## Merge order', ...p.mergeNotes.map(({ reason }) => `- ${reason}`));
   out.push('', `## Could run together (${p.together.length})`);
   if (p.together.length === 0) out.push('None');
   for (const g of p.together) out.push(`- ${g.ids.join(' + ')} · ${g.type} · module ${g.module}, contract ${g.contract} · re-verify ${g.reach} scenarios · ${g.command}`);
