@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { removeFolder } from './tmp';
@@ -64,15 +64,26 @@ export default function setup(): () => void {
   process.env['SPEC_TMP_MANIFEST'] = manifest;
   process.env['SPEC_FIXTURE_TEMPLATE'] = chatTemplate;
   process.env['SPEC_FIXTURE_TEMPLATES'] = JSON.stringify(Object.fromEntries([[FIXTURE, chatTemplate], ...templates]));
+  const previousCache = process.env.NODE_COMPILE_CACHE;
+  const previousDisable = process.env.NODE_DISABLE_COMPILE_CACHE;
+  // Each copied CLI has a unique path. Keep its cache entries in the home this run cleans up.
+  const cache = join(home, 'node-compile-cache');
+  process.env.NODE_COMPILE_CACHE = cache;
+  delete process.env.NODE_DISABLE_COMPILE_CACHE;
   return () => {
     delete process.env['SPEC_TMP_HOME'];
     delete process.env['SPEC_TMP_MANIFEST'];
     delete process.env['SPEC_FIXTURE_TEMPLATE'];
     delete process.env['SPEC_FIXTURE_TEMPLATES'];
+    if (previousCache === undefined) delete process.env.NODE_COMPILE_CACHE;
+    else process.env.NODE_COMPILE_CACHE = previousCache;
+    if (previousDisable !== undefined) process.env.NODE_DISABLE_COMPILE_CACHE = previousDisable;
     if (process.env['SPEC_KEEP_TMP'] === '1') return;
     if (existsSync(manifest)) {
       for (const dir of new Set(readFileSync(manifest, 'utf8').split('\n'))) if (dir) removeFolder(dir);
     }
+    // Move the cache out of the way so late worker flushes can't race recursive removal.
+    if (existsSync(cache)) renameSync(cache, `${cache}.cleanup`);
     rmSync(home, { recursive: true, force: true });
   };
 }

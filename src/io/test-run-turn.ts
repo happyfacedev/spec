@@ -72,7 +72,7 @@ export interface TestRunTurnOptions {
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
-  readonly captureIdentity?: boolean;
+  readonly captureIdentity?: 'proof';
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
@@ -785,7 +785,7 @@ export async function runTestCommandWithTurn(
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
         const endLoad = sampleTestLoad();
         const run = {
-          ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity === true || options.retry !== undefined),
+          ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),
           startLoad, endLoad, loadWaitSeconds,
         };
         write(testTimingLine(run) + slowFileNotices(run));
