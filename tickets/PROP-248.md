@@ -2,7 +2,7 @@
 id: PROP-248
 type: proposal
 title: Proof comparison reads only test source files, so a binary fixture cannot block every documents claim
-status: open
+status: done
 stage: null
 touches: [PIP-033]
 violates: []
