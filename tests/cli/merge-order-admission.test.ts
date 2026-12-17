@@ -1,16 +1,22 @@
 import { expect, it } from 'vitest';
-import { g, hook, invoke, next, read, ticket, wait } from './next-waits-fixture';
+import { delegate, g, hook, invoke, next, read, ticket, wait } from './next-waits-fixture';
 import { CONTRACT, PROP, PROVIDER_CONTRACTS, changeProviderId, head, plan, setState, start } from './overlap-fixture';
 import {
   CONFIG_FEATURE, CONFIG_MEMBER, DONE, EARLIER, RUN_FEATURE, SHARED_DONE, admittedAfter, atHour, changeRunScenario, hashOf,
-  land, merge, offerMerge, reachPair, releasedBy, sharedPair,
+  configPair, land, merge, offerMerge, releasedBy, sharedPair,
 } from './merge-order-fixture';
 
 const TIMEOUT = 120_000;
 const EARLIER_REVIEW = 'PROP-147';
 
 it('PIP-027/S19 The PROP-148 tester waits for the done PROP-193 to merge', async () => {
-  const r = reachPair('reach-waits-for-done');
+  const active = configPair('whole-contract-overlaps-added-member');
+  setState(active.done, DONE, { ...active.doneState, status: 'in_progress', stage: 'implementer' });
+  const { out, result } = await plan(active.repo, EARLIER, DONE);
+  expect(out.code, out.stderr).toBe(0);
+  expect.soft(result.later.find(({ id }) => id === EARLIER)?.after).toEqual([{ id: DONE, reason: 'both change ' + CONFIG_MEMBER }]);
+
+  const r = configPair('whole-contract-waits-for-done');
   const base = head(r.repo);
   const earlier = head(r.earlier);
   const state = hashOf(r.earlier, EARLIER);
@@ -41,10 +47,31 @@ it('PIP-027/S19 The PROP-148 tester waits for the done PROP-193 to merge', async
   }
 }, TIMEOUT);
 
+it('PIP-027/S19 The PROP-148 tester starts when its only connection to the done PROP-193 is reach', async () => {
+  for (const command of ['start', 'next', 'hook']) {
+    const r = configPair('reach-only-done-' + command, [], false);
+    const base = head(r.repo);
+    const laterTip = head(r.done);
+    if (command === 'hook') {
+      const requested = await hook(r.fx, EARLIER);
+      expect.soft(requested.decision, requested.reason).toBe('allow');
+      expect.soft(requested.prompt ?? '').toContain('role: tester');
+    } else {
+      const out = await (command === 'start' ? start(r.earlier, EARLIER, 'tester') : next(r.repo, EARLIER));
+      expect.soft(out.code, out.stderr || out.stdout).toBe(0);
+      if (command === 'next' && out.code === 0) delegate(out, EARLIER, 'tester');
+    }
+    expect.soft(ticket(r.earlier, EARLIER)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+    expect(ticket(r.done, DONE)?.status).toBe('done');
+    expect(head(r.repo)).toBe(base);
+    expect(head(r.done)).toBe(laterTip);
+  }
+}, TIMEOUT);
+
 it('PIP-002/S34 A follow-up waits for conflicting done work to land', async () => {
   for (const later of ['done', 'idle', 'merged'] as const) {
     for (const cli of ['start', 'next'] as const) {
-      const r = reachPair('follow-up-' + later + '-' + cli);
+      const r = configPair('follow-up-' + later + '-' + cli);
       if (later === 'idle') {
         setState(r.done, DONE, { ...r.doneState, status: 'open', history: r.doneState.history.slice(0, 2) });
       } else if (later === 'merged') {
@@ -111,7 +138,7 @@ it('PIP-027/S20 A start-admission wait cannot hold the merge it needs', async ()
 it('PIP-027/S23 The plan shows which merge releases the waiting tester', async () => {
   const first = 'TASK-101';
   const dependency = 'TASK-102';
-  const r = reachPair('admission-merge-plan', [EARLIER_REVIEW, first, dependency]);
+  const r = configPair('admission-merge-plan', [EARLIER_REVIEW, first, dependency]);
   const ids = [[], [EARLIER, DONE], [DONE, EARLIER], [EARLIER], [DONE]];
   const note = releasedBy(EARLIER, DONE, DONE);
   for (const selection of ids) {

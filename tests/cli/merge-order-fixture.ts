@@ -64,7 +64,7 @@ export function changeRunScenario(dir: string): void {
   write(dir, RUN_FEATURE, feature('PIP-009', [scenario(1, 'runs the configured tests')], { module: 'pipeline' }));
 }
 
-export function reachPair(prefix: string, extraIds: string[] = []) {
+export function configPair(prefix: string, extraIds: string[] = [], wholeContract = true) {
   const r = orderProject(prefix, [EARLIER, DONE, ...extraIds], (dir) => {
     config(dir, { delegation: { ...models, 'claude-code': { ...models['claude-code'], tester: 'sonnet' } } });
   });
@@ -72,7 +72,8 @@ export function reachPair(prefix: string, extraIds: string[] = []) {
   const done = r.checkout(DONE);
   const earlierState = { touches: [CONFIG_MEMBER], changed: [CONFIG_MEMBER], history: atHour(EARLIER, 10, 'spec-writer', 'spec-review') };
   const doneState = {
-    status: 'done' as const, touches: ['FMT-002'], changed: CONFIG_SCENARIOS, history: atHour(DONE, 12),
+    status: 'done' as const, touches: wholeContract ? ['FMT-002', 'format.Config'] : ['FMT-002'],
+    changed: CONFIG_SCENARIOS, history: atHour(DONE, 12),
   };
   addTestLoad(earlier);
   changeConfigScenarios(done);
