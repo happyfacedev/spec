@@ -7,7 +7,7 @@ import { safeJson } from './build-lane-fixture';
 import {
   ADDED, CONTRACTS, COVERED, DOCS, FALLBACK, FALLBACK_TEST, INVARIANTS, PROVIDERS, REWORDED,
   addFallback, approval, baseRun, begin, branch, change, changeFallback, editBase, headings, inspect,
-  record, rewordFallback, routeFixture, selectResults, stageRecord, ticket, withCoverage, writer, type RouteFixture,
+  record, rewordFallback, routeFixture, selectResults, stageRecord, ticket, withCoverage, type RouteFixture,
 } from './short-route-fixture';
 import { append, commit, config, entry, failed, gitOk, passed, pending, put, quote, TIMEOUT } from './stage-selection-fixture';
 
@@ -116,7 +116,10 @@ function addTest(f: RouteFixture, name: string) {
 async function docsTester(uncovered = UNCOVERED, changes: (dir: string) => void = (dir) => {
   changeFallback(dir); rewordFallback(dir); addFallback(dir);
 }) {
-  const f = routeFixture(DOCS, docs('tester', [writer('docs'), approval({ uncoveredScenarios: uncovered })]), { filterNames: true });
+  const f = routeFixture(DOCS, docs('tester', [
+    entry('spec-writer', { lane: 'docs', routingBase: 'main' }),
+    approval({ uncoveredScenarios: uncovered }),
+  ]), { filterNames: true });
   await baseRun(f, [passed(COVERED)]);
   branch(f, DOCS);
   changes(f.fx.repo);

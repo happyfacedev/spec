@@ -85,7 +85,10 @@ async function assertReopened(f: Selection, id: string, failures: string[], work
 it('WSP-010/S1 Passing selected tests cannot land a failed full suite', async () => {
   for (const isJson of [false, true]) {
     const f = selectionFixture({ recordMergeParents: true, setup(dir) { put(dir, 'tickets/' + ID + '.md', taskFile(ID)); },
-      configure(cfg, _selected, _full, scratch) { cfg.afterMerge = 'touch ' + quote(join(scratch, 'after-merge')); } });
+      configure(cfg, _selected, _full, scratch) {
+        cfg.reviewRiskGlobs = ['src/app.ts'];
+        cfg.afterMerge = 'touch ' + quote(join(scratch, 'after-merge'));
+      } });
     const before = gitOk(f.fx, 'rev-parse', 'HEAD');
     const next = await f.fx.spec('', 'next', ID, '--format', 'json');
     expect(next.code, next.stdout + next.stderr).toBe(0);
