@@ -5,7 +5,7 @@ module: cli
 status: active
 provides: [cli.Run]
 decisions: [ADR-001]
-invariants: [INV-027]
+invariants: [INV-029]
 questions:
   - id: Q1
     kind: preference
@@ -190,19 +190,19 @@ And with an explicit nonexistent `--root /nonexistent`, or with no spec root to 
 ### S18: Git commands from verify-history inherit neither handover value
 Given a project with a pinned CLI and a plugin launcher that can hand commands to it
 When a caller starts the pinned CLI as a process to run `spec verify-history` with cli.Run.SPEC_CLI_DELEGATED and cli.Run.SPEC_PLUGIN_VERSION set in its incoming environment
-Then the Git processes the pinned CLI starts for `verify-history` receive neither variable (R6, INV-027)
-And those Git processes receive neither variable when the plugin launcher starts the pinned CLI for the same command (R6, INV-027)
+Then the Git processes the pinned CLI starts for `verify-history` receive neither variable (R6, INV-029)
+And those Git processes receive neither variable when the plugin launcher starts the pinned CLI for the same command (R6, INV-029)
 
 ### S19: Overlapping session-start calls keep their own plugin versions
 Given a project whose pinned CLI returns main Claude Code session-start context that contains no plugin upgrade hint
 And two distinct version numbers newer than the pinned CLI's version
 When one direct `spec hook claude-code session-start` process is waiting for its input with cli.Run.SPEC_PLUGIN_VERSION set to the first version and a second such process completes with cli.Run.SPEC_PLUGIN_VERSION set to the other
-Then each invocation's cli.CommandResult.stdout retains the session context and adds exactly one line with the hint from INS-014/S9, using its own incoming plugin version and the pinned CLI's version (R6, R7, INV-027)
+Then each invocation's cli.CommandResult.stdout retains the session context and adds exactly one line with the hint from INS-014/S9, using its own incoming plugin version and the pinned CLI's version (R6, R7, INV-029)
 
 ### S20: Only the exact guard value prevents a repeat handover
 Given the plugin launcher has a project with a resolvable spec root and a pinned CLI
 When the caller runs `spec hook claude-code session-start` through cli.Run with cli.Run.SPEC_CLI_DELEGATED set to `1`
-Then the plugin launcher handles the command itself without handing it to the pinned CLI (INS-014/R2, INV-027)
+Then the plugin launcher handles the command itself without handing it to the pinned CLI (INS-014/R2, INV-029)
 And with the variable unset, empty, `01` or `true`, the same launcher hands the command to the pinned CLI with the guard set to `1` (INS-014/R2)
 
 ### S21: Version, detect, init and upgrade stay with the plugin launcher
