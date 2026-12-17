@@ -144,7 +144,7 @@ Status: active
 Applies to: format.GeneratedConfig.command, pipeline.CheckReport, pipeline.AdvanceTicket, tickets.TicketClose
 The project config selects the command and Git identifies the checkout and its index. The report author supplies neither the command nor the temporary index path. Git calls that honor GIT_INDEX_FILE in the configured command see the private staging area. The command itself runs with the caller's filesystem permissions. Spec decides the result from its working-tree comparison and the command's exit. A local process with write access to the Git administrative directory can place a lock that delays or refuses a check, or refuses a filtered close stash. Such a lock cannot let an unchecked report pass or publish a replacement index for spec. A filtered close stash requires the close to take the index lock and prepare the index it will publish (WSP-009/R7, WSP-009/R8, WSP-009/R9).
 
-### INV-027: Merge attribution cannot authorize a commit
+### INV-029: Merge attribution cannot authorize a commit
 Status: active
 Applies to: install.ProjectCli
 Whoever creates a merge can supply its subject and trailers. History verification determines which merge carried an offender from Git ancestry. It treats the displayed ticket ID as a label. A forged subject cannot authorize a commit, and a displayed ID cannot substitute for the ticket or bypass evidence that history verification checks.
