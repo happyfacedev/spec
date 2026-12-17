@@ -240,8 +240,13 @@ export function checkedOutLocalBranch(root: string): string | null {
   return head.startsWith(localRefs) ? head.slice(localRefs.length) : null;
 }
 
+interface LocalBaseOptions {
+  allowUnborn?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
 /** Base writes require a local branch. Ticket commands can also use the unborn initial branch. */
-export function resolveLocalBase(root: string, name: string, options?: { allowUnborn?: boolean; env?: NodeJS.ProcessEnv }):
+export function resolveLocalBase(root: string, name: string, options?: LocalBaseOptions):
   { ref: string; branch: string; tip: string | null } | BaseRefError {
   const base = resolveBaseRef(root, name, options?.env);
   if (!('error' in base)) {
