@@ -200,6 +200,7 @@
         "models/workspace/turns.*",
         "src/io/lock.ts",
         "src/io/test-run-turn.ts",
+        "src/io/test-turn-request.ts",
         "src/io/test-load.ts",
         "src/io/test-command.ts",
         "src/io/test-process-tree.ts",
