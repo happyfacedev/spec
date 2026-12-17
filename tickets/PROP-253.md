@@ -2,7 +2,7 @@
 id: PROP-253
 type: proposal
 title: A gate manifest's known text cannot forge a model-failure evidence line, with the PROP-249 final-review follow-ups
-status: open
+status: done
 stage: null
 touches: [PIP-036]
 violates: []
