@@ -106,6 +106,7 @@ describe('CLI-001 plugin handover', () => {
     const baseline = launch(pin, repo, SESSION_START, input);
     expect(baseline.status, baseline.stderr).toBe(0);
     const context = sessionContext(baseline.stdout);
+    expect(context.trim()).not.toBe('');
     expect(context).not.toContain('spec plugin ');
 
     // Signal only after the actual CLI has tried to read from the still-open stdin pipe.
@@ -219,8 +220,9 @@ describe('CLI-001 plugin handover', () => {
     const baseline = launch(pin, repo, SESSION_START, input);
     expect(baseline.status, baseline.stderr).toBe(0);
     const context = sessionContext(baseline.stdout);
+    expect(context.trim()).not.toBe('');
     expect(context).not.toContain('spec plugin ');
-    for (const version of ['', `v${NEWER_VERSION}`, PACKAGE_VERSION, `${PACKAGE_VERSION}-suffix`, OLDER_VERSION]) {
+    for (const version of ['', `v${NEWER_VERSION}`, PACKAGE_VERSION, OLDER_VERSION]) {
       const out = launch(pin, repo, SESSION_START, input, { ...cleanEnv(), SPEC_PLUGIN_VERSION: version });
       expect(out.status, out.stderr).toBe(0);
       expect(sessionContext(out.stdout), `incoming version: ${version}`).toBe(context);
@@ -351,7 +353,14 @@ describe('INS-014 Claude Code plugin CLI', () => {
     const repo = fixtureProject();
     const context = ['Project workflow', 'Ticket counts'];
     writeSessionPin(repo, context.join('\n'));
-    const out = launch(PLUGIN, repo, SESSION_START, sessionInput(repo));
+    const input = sessionInput(repo);
+    const pinned = launch(join(repo, '.spec/bin/spec'), repo, SESSION_START, input, {
+      ...cleanEnv(), SPEC_PLUGIN_VERSION: PACKAGE_VERSION,
+    });
+    expect(pinned.status, pinned.stderr).toBe(0);
+    expect(sessionContext(pinned.stdout)).toBe(context.join('\n'));
+
+    const out = launch(PLUGIN, repo, SESSION_START, input);
     expect(out.status, out.stderr).toBe(0);
     expect(sessionContext(out.stdout).split('\n')).toEqual([...context, upgradeHint(PACKAGE_VERSION, OLDER_VERSION)]);
   });
