@@ -22,6 +22,7 @@ module concurrency {
   const BUSY_REPORT: bool      // C2 fix, PROP-210, CLI-009/S22: a start lock held by remove or close is reported "busy", not "running"
   const BUSY_ADVANCE: bool     // C9 fix, PROP-212, CLI-009/S22: a start lock held by an advance, once it has recorded the stage (the ticket is no longer in progress), is "busy" too
   const MERGE_LOAD: bool      // WSP-011/R8: a merge headed for tests can wait for load before requesting the lock
+  const SPLIT_GATE: bool      // PROP-145, PIP-002/R1: preflight, checkout and sync, then gate before admission
   // ---------------- bounds and the abstract pipeline ----------------
   pure val TICKETS = Set(1, 2, 3)
   pure val PROCS = Set(1, 2, 3)
@@ -43,13 +44,14 @@ module concurrency {
     // tokens. "recreated" has only the old common marker, and "unmatched" abstracts invalid token pairs.
     wt: str,
     dirty: bool,      // uncommitted work in the worktree
+    saved: bool,      // stopped stage work preserved across a restart refusal
     sy: int,          // base tip merged into the ticket branch (PIP-002/R6 sync)
     cand: bool,       // leftover merge candidate ref+worktree (WSP-011/R1)
     ag: str,          // "none" | "alive" | "dead" | "fin_done" | "fin_blocked": the stage's subagent
   }
 
   type Own = { p: int, inc: int }                  // lock owner: process slot and incarnation; p == 0 is free
-  type Pr = { kind: str, t: int, pc: int, alive: bool, inc: int, mode: str, pre: int, prev: int, tries: int, snap: int }
+  type Pr = { kind: str, t: int, pc: int, alive: bool, inc: int, mode: str, pre: int, syncTip: int, prev: int, tries: int, snap: int }
   type S = {
     tk: int -> Tk, pr: int -> Pr,
     lkStart: int -> Own,   // spec/start/<ID>.lock (PIP-002/R7)
@@ -68,13 +70,13 @@ module concurrency {
 
   pure val FREE: Own = { p: 0, inc: 0 }
   pure val TK0: Tk = { status: "open", next: 0, rec: 0, ord: 0, startRec: false, merged: false, mseq: 0, reopened: false,
-                       wt: "none", dirty: false, sy: 0, cand: false, ag: "none" }
+                       wt: "none", dirty: false, saved: false, sy: 0, cand: false, ag: "none" }
   // What an add (or a start) leaves once git has made the worktree and the setup outcome is not recorded yet: with the pending marker (WSP-001/R7)
   // the marker is durable before the directory, so the two are one step here (a kill between them leaves a marker and no directory, which is ignored).
   pure val MADE: str = if (SETUP_PENDING) "pending" else "made"
   pure def setupRuns(w: str): bool =
     Set("failed", "moved", "pending").contains(w) or (not(TWO_SETUP_TOKENS) and Set("recreated", "unmatched").contains(w))
-  pure val PR0: Pr = { kind: "idle", t: 0, pc: 0, alive: true, inc: 1, mode: "", pre: 0, prev: 0, tries: 0, snap: 0 }
+  pure val PR0: Pr = { kind: "idle", t: 0, pc: 0, alive: true, inc: 1, mode: "", pre: 0, syncTip: -1, prev: 0, tries: 0, snap: 0 }
 
   // ---------------- small state helpers ----------------
   pure def no(s: S): R = { en: false, s2: s }
@@ -184,7 +186,8 @@ module concurrency {
 
   // ---------------- start: `spec next` / `spec ticket start` (PIP-002/R7, CLI-007, CLI-009) ----------------
   // pc: 1 per-ticket lock   2 re-read   3 wt lock   4 make worktree   5 setup   6 release wt   7 sync
-  //     8 repo lock   9 admit + mark running   10 start record   11 release repo lock   12 delegate   13 switch main tree (direct)
+  //     8 repo lock   9 admit + mark running   10 start record   11 release repo lock   12 delegate
+  //     13 switch main tree (direct)   14 deferred gate after sync
   pure def reportRunning(s: S, p: int, t: int): S = {
     val h = s.pr.get(s.lkStart.get(t).p)
     val starting = h.kind == "nx" or h.kind == "rst"           // the holder is a start: "concurrently starting" (CLI-009/R1)
@@ -213,7 +216,52 @@ module concurrency {
   }
   pure def refuseDirect(s: S, p: int, t: int): S = refuseStart(switchBackP(s, p, t), p, t)
 
-  pure def nxP(s: S, p: int, c1: bool, c2: bool): R = {
+  pure def hasStartCheckout(s: S, p: int, t: int): bool =
+    s.mainBr == t or (s.pr.get(p).mode != "direct" and s.tk.get(t).wt != "none")
+  pure def canUndoStartSync(s: S, p: int, t: int): bool = {
+    val x = s.pr.get(p)
+    hasStartCheckout(s, p, t) and s.tk.get(t).sy == x.syncTip
+  }
+  pure def undoStartSync(s: S, p: int, t: int): S = {
+    val x = s.pr.get(p)
+    if (x.syncTip == -1) s
+    else if (canUndoStartSync(s, p, t)) setTk(s, t, y => { ...y, sy: x.pre })
+    else note(s, if (SPLIT_GATE) "undo-unsafe" else "undo-skipped", t)
+  }
+  pure def observeSyncUndo(before: S, after: S, p: int, t: int): S = {
+    val x = before.pr.get(p)
+    val expectedTip = if (canUndoStartSync(before, p, t)) x.pre else before.tk.get(t).sy
+    if (x.syncTip != -1 and after.tk.get(t).sy != expectedTip) note(after, "undo-skipped", t) else after
+  }
+  pure def syncStart(s: S, p: int, t: int, splitGate: bool, conflict: bool, gatePc: int, lockPc: int): R = {
+    val tip = s.tk.get(t).sy
+    val need = tip < s.baseTip
+    val s1 = setPr(s, p, y => { ...y, pre: tip, syncTip: if (need and not(conflict)) s.baseTip else -1 })
+    if (need and conflict) {
+      val refused = note(s1, "rep:sync-conflict", t)
+      yes(if (splitGate) refuseStart(refused, p, t) else refuseDirect(refused, p, t))
+    } else {
+      val synced = if (need) setTk(s1, t, y => { ...y, sy: s.baseTip }) else s1
+      yes(goto(synced, p, if (splitGate) gatePc else lockPc))
+    }
+  }
+  pure def deferredStartGate(s: S, p: int, t: int, passes: bool, unreadable: bool, lockPc: int): R = {
+    if (passes) yes(goto(s, p, lockPc))
+    else {
+      val x = s.pr.get(p)
+      val undone = observeSyncUndo(s, undoStartSync(s, p, t), p, t)
+      val outcome = if (unreadable) "rep:gate-error" else "rep:gate-refused"
+      val s1 = if (x.syncTip != -1 and undone.tk.get(t).sy == x.pre) note(undone, "gate:sync-undone", t) else undone
+      val didUndo = x.syncTip != -1 and s1.tk.get(t).sy == x.pre
+      val s2 = if (x.kind == "rst" and s1.tk.get(t).saved and didUndo)
+        note(s1, "gate:restart-work-kept", t) else s1
+      val refused = refuseStart(note(s2, outcome, t), p, t)
+      val keptCheckout = x.mode == "direct" and x.prev != t and s.mainBr == t and refused.mainBr == t
+      yes(if (didUndo and keptCheckout) note(refused, "gate:direct-checkout-kept", t) else refused)
+    }
+  }
+
+  pure def nxP(s: S, p: int, c1: bool, c2: bool, splitGate: bool): R = {
     val x = s.pr.get(p)
     val t = x.t
     val tt = s.tk.get(t)
@@ -236,6 +284,7 @@ module concurrency {
       else if (tt.status != "open" or tt.next >= K) yes(refuseStart(s, p, t))
       // PIP-002/R7: refuse if the stage started since the first read (a whole stage may have run and been recorded meanwhile)
       else if (tt.rec != x.snap) yes(refuseStart(note(s, "rep:stale", t), p, t))
+      else if (splitGate and (c2 or dependencyHolders(s, t).size() > 0)) yes(refuseStart(note(s, "rep:preflight", t), p, t))
       else yes(goto(s, p, if (x.mode == "direct") 13 else 3))
     }
     else if (x.pc == 3) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 4)) else no(s) }
@@ -260,27 +309,24 @@ module concurrency {
       else if (c2) yes(refuseStart(s, p, t))                                            // uncommitted work: PIP-002/R3
       else yes(goto(setPr({ ...s, mainBr: t }, p, y => { ...y, prev: s.mainBr }), p, 7))
     }
-    else if (x.pc == 7) {
-      val need = tt.sy < s.baseTip
-      val s1 = setPr(s, p, y => { ...y, pre: tt.sy })
-      if (need and c2) yes(refuseDirect(note(s1, "rep:sync-conflict", t), p, t))        // PIP-002/R6: refused, nothing changed
-      else if (need) yes(goto(setTk(s1, t, y => { ...y, sy: s.baseTip }), p, 8))      // durable write: sync commit
-      else yes(goto(s1, p, 8))
-    }
+    else if (x.pc == 7) syncStart(s, p, t, splitGate, c2, 14, 8)
+    else if (x.pc == 14) deferredStartGate(s, p, t, c1, c2, 8)
     else if (x.pc == 8) { if (lockOpen(s, s.lkRepo)) yes(goto(acqRepo(s, p), p, 9)) else no(s) }
     else if (x.pc == 9) {
       val branchOk = x.mode != "direct" or s.mainBr == t                                // PIP-002/R7: still checked out here
-      if (branchOk and admitted(s, t)) {
+      val currentBase = not(splitGate) or tt.sy == s.baseTip
+      if (branchOk and currentBase and admitted(s, t)) {
         val sB = if (tt.rec != x.snap) bad(s, "startedStaleStage") else s
         val o = if (tt.ord == 0) s.clock else tt.ord
         val s1 = setTk(sB, t, y => { ...y, status: "in_progress", ord: o, startRec: false })   // durable write: running mark
         yes(goto({ ...s1, clock: if (tt.ord == 0) s.clock + 1 else s.clock }, p, 10))
       } else {
-        // refused at admission: undo the sync only while the branch is still checked out (PIP-002/R6)
-        val canUndo = x.mode != "direct" or s.mainBr == t
-        val s1 = if (canUndo) setTk(s, t, y => { ...y, sy: x.pre }) else note(s, "undo-skipped", t)
-        val s2 = note(s1, "rep:overlap", t)
-        yes(refuseDirect(relRepo(s2, p), p, t))
+        val s1 = observeSyncUndo(s, undoStartSync(s, p, t), p, t)
+        val s2 = note(s1, if (currentBase) "rep:overlap" else "rep:stale-base", t)
+        val s3 = relRepo(s2, p)
+        val s4 = if (splitGate and currentBase) refuseStart(s3, p, t) else refuseDirect(s3, p, t)
+        val restored = not(currentBase) and x.mode == "direct" and s.mainBr == t and x.prev != t and s4.mainBr == x.prev
+        yes(if (restored and x.syncTip != -1 and s4.tk.get(t).sy == x.pre) note(s4, "admit:stale-checkout-restored", t) else s4)
       }
     }
     else if (x.pc == 10) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 11))   // durable write: start record
@@ -314,8 +360,9 @@ module concurrency {
   }
 
   // ---------------- restart: `spec next <ID> --restart` (CLI-007/R10, R12) ----------------
-  // pc: 1 lock  2 rewrite start record  3 delegate again
-  pure def rstP(s: S, p: int, c1: bool, c2: bool): R = {
+  // pc: 1 lock  2 preflight (or legacy rewrite)  3 delegate again
+  //     4 sync  5 deferred gate  6 repo lock  7 re-admit and rewrite start record
+  pure def rstP(s: S, p: int, c1: bool, c2: bool, splitGate: bool): R = {
     val x = s.pr.get(p)
     val t = x.t
     val tt = s.tk.get(t)
@@ -325,14 +372,31 @@ module concurrency {
       else yes(finish(reportRunning(s, p, t), p))
     }
     else if (x.pc == 2) {
-      if (tt.status == "in_progress" and (tt.ag == "dead" or tt.ag == "none")) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 3))
-      else yes(refuseStart(s, p, t))
+      if (tt.status != "in_progress" or (tt.ag != "dead" and tt.ag != "none")) yes(refuseStart(s, p, t))
+      else if (not(splitGate)) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 3))
+      else if (c2 or dependencyHolders(s, t).size() > 0) yes(refuseStart(note(s, "rep:preflight", t), p, t))
+      else {
+        val s1 = if (tt.wt == "none" and s.mainBr != t) setTk(s, t, y => { ...y, wt: "ready" }) else s
+        yes(goto(setTk(s1, t, y => { ...y, dirty: false, saved: y.dirty or y.saved }), p, 4))
+      }
     }
     else if (x.pc == 3) {
       // A restart finds the stage's checkout like any start (WSP-001): a ticket started in the main tree whose branch a person has since left
       // has none, and the restart makes its worktree (abstracted to one step: the add's own crash windows are in addP).
-      val s1 = setTk(s, t, y => { ...y, ag: "alive", wt: if (y.wt == "none" and s.mainBr != t) "ready" else y.wt })
+      val s1 = setTk(s, t, y => { ...y, ag: "alive", dirty: y.dirty or y.saved, saved: false,
+        wt: if (y.wt == "none" and s.mainBr != t) "ready" else y.wt })
       yes(finish(relStart(note(s1, "rep:restart", t), p, t), p))
+    }
+    else if (x.pc == 4) syncStart(s, p, t, splitGate, c2, 5, 6)
+    else if (x.pc == 5) deferredStartGate(s, p, t, c1, c2, 6)
+    else if (x.pc == 6) { if (lockOpen(s, s.lkRepo)) yes(goto(acqRepo(s, p), p, 7)) else no(s) }
+    else if (x.pc == 7) {
+      if (hasStartCheckout(s, p, t) and tt.sy == s.baseTip and admitted(s, t)) yes(goto(relRepo(setTk(s, t, y => { ...y, startRec: true }), p), p, 3))
+      else {
+        val undone = observeSyncUndo(s, undoStartSync(s, p, t), p, t)
+        val outcome = if (tt.sy == s.baseTip) "rep:overlap" else "rep:stale-base"
+        yes(refuseStart(relRepo(note(undone, outcome, t), p), p, t))
+      }
     }
     else no(s)
   }
@@ -464,17 +528,18 @@ module concurrency {
     else no(s)
   }
 
-  pure def runProc(s: S, p: int, c1: bool, c2: bool): R = {
+  pure def runProcWithGate(s: S, p: int, c1: bool, c2: bool, splitGate: bool): R = {
     val k = s.pr.get(p).kind
-    if (k == "nx") nxP(s, p, c1, c2)
+    if (k == "nx") nxP(s, p, c1, c2, splitGate)
     else if (k == "adv") advP(s, p, c1, c2)
     else if (k == "mrg") mrgP(s, p, c1, c2)
     else if (k == "add") addP(s, p, c1, c2)
     else if (k == "rm") rmP(s, p, c1, c2)
     else if (k == "cls") clsP(s, p, c1, c2)
-    else if (k == "rst") rstP(s, p, c1, c2)
+    else if (k == "rst") rstP(s, p, c1, c2, splitGate)
     else no(s)
   }
+  pure def runProc(s: S, p: int, c1: bool, c2: bool): R = runProcWithGate(s, p, c1, c2, SPLIT_GATE)
 
   // A wait that ends by timeout: a start gives up on the repo lock after 60 s (PIP-002/R7), add and remove after 15 minutes
   // (WSP-001/R6, WSP-002/R2), a merge after 30 minutes for the merge lock and 15 for a ticket's lock (WSP-011/R4, WSP-006/R8).
@@ -484,9 +549,8 @@ module concurrency {
     val tt = s.tk.get(t)
     if (not(x.alive)) no(s)
     else if (x.kind == "nx" and x.pc == 3 and not(lockOpen(s, s.lkWt.get(t)))) yes(refuseStart(note(s, "timeout:wt", t), p, t))
-    else if (x.kind == "nx" and x.pc == 8 and not(lockOpen(s, s.lkRepo))) {
-      val canUndo = x.mode != "direct" or s.mainBr == t                                           // PIP-002/R6 undo
-      val s1 = if (canUndo) setTk(s, t, y => { ...y, sy: x.pre }) else note(s, "undo-skipped", t)
+    else if (((x.kind == "nx" and x.pc == 8) or (x.kind == "rst" and x.pc == 6)) and not(lockOpen(s, s.lkRepo))) {
+      val s1 = observeSyncUndo(s, undoStartSync(s, p, t), p, t)
       yes(refuseDirect(note(s1, "rep:running-timeout", t), p, t))
     }
     else if (x.kind == "mrg" and x.pc == 1 and not(lockOpen(s, s.lkMerge))) yes(finish(note(s, "timeout:merge", t), p))
@@ -514,7 +578,7 @@ module concurrency {
   // The session or a person starts a command in a free process slot.
   pure def spawn(s: S, p: int, kind: str, t: int, mode: str): S =
     setPr(note(s, kind, t), p, x => { ...x, kind: kind, t: t, pc: if (MERGE_LOAD and kind == "mrg") -2 else 1,
-      mode: mode, tries: 0, snap: s.tk.get(t).rec, pre: 0, prev: 0 })
+      mode: mode, tries: 0, snap: s.tk.get(t).rec, pre: 0, syncTip: -1, prev: 0 })
 
   pure def idle(s: S, p: int): bool = s.pr.get(p).alive and s.pr.get(p).kind == "idle"
 
@@ -550,12 +614,13 @@ module concurrency {
   action spawnCls = spawnKind("cls")
   action spawnRst = spawnKind("rst")
 
-  action procStep = {
+  action processStep(splitGate: bool): bool = {
     nondet c1 = Set(true, false).oneOf()
     nondet c2 = Set(true, false).oneOf()
-    nondet p = PROCS.filter(q => runProc(st, q, c1, c2).en).oneOf()
-    st' = runProc(st, p, c1, c2).s2
+    nondet p = PROCS.filter(q => runProcWithGate(st, q, c1, c2, splitGate).en).oneOf()
+    st' = runProcWithGate(st, p, c1, c2, splitGate).s2
   }
+  action procStep = processStep(SPLIT_GATE)
   action giveUp = {
     nondet p = PROCS.filter(q => giveUpP(st, q).en).oneOf()
     st' = giveUpP(st, p).s2
@@ -619,14 +684,36 @@ module concurrency {
   }
 
   // Profiles. `stepSafe`: no process dies and no wait times out, so runs get deep. `step`: faults too.
-  action stepSafe = any {
+  action safeStep(splitGate: bool): bool = any {
     spawnNext, spawnNext, spawnAdv, spawnAdv, spawnMrg, spawnMrg, spawnAdd, spawnRm, spawnRst,
-    procStep, procStep, procStep, procStep, procStep, procStep, procStep, procStep,
+    processStep(splitGate), processStep(splitGate), processStep(splitGate), processStep(splitGate),
+    processStep(splitGate), processStep(splitGate), processStep(splitGate), processStep(splitGate),
     agentFinish, agentFinish, agentFinish, agentWrite, answer, baseMoves, checkout,
   }
-  action step = any {
-    stepSafe, stepSafe, stepSafe, stepSafe, stepSafe, stepSafe, stepSafe, stepSafe,
+  action faultStep(splitGate: bool): bool = any {
+    safeStep(splitGate), safeStep(splitGate), safeStep(splitGate), safeStep(splitGate),
+    safeStep(splitGate), safeStep(splitGate), safeStep(splitGate), safeStep(splitGate),
     crash, reap, giveUp, agentCrash, spawnCls,
+  }
+  action stepSafe = safeStep(SPLIT_GATE)
+  action step = faultStep(SPLIT_GATE)
+
+  // Begin with work from a stopped delegate, then let the synced gate refuse the restart.
+  action stepRestartGate = if (st.baseTip == 0) {
+    val running = setTk(st, 1, t => { ...t, status: "in_progress", wt: "ready", ag: "dead", dirty: true, startRec: true, ord: 1 })
+    st' = spawn({ ...running, baseTip: 1, clock: 2 }, 1, "rst", 1, "")
+  } else {
+    val result = runProc(st, 1, false, false)
+    all { result.en, st' = result.s2 }
+  }
+
+  // Move the base after the synced gate passed and the direct start acquired the admission lock.
+  action stepStaleAdmission = if (st.baseTip == 0) {
+    st' = spawn({ ...st, baseTip: 1 }, 1, "nx", 1, "direct")
+  } else if (st.baseTip == 1 and st.pr.get(1).pc == 9) baseMoves
+  else {
+    val result = runProc(st, 1, true, false)
+    all { result.en, st' = result.s2 }
   }
 
   // WSP-011/S23: begin with two completed tickets ready to merge, then interleave their load and lock waits.
@@ -645,7 +732,8 @@ module concurrency {
     x.alive and x.t == t and (
       (x.kind == "nx" and x.pc >= 2) or (x.kind == "adv" and x.pc >= 2) or (x.kind == "rm" and x.pc >= 2) or
       (x.kind == "cls" and x.pc >= 2) or (x.kind == "rst" and x.pc >= 2))
-  pure def believesRepo(x: Pr): bool = x.alive and x.kind == "nx" and x.pc >= 9 and x.pc <= 11
+  pure def believesRepo(x: Pr): bool = x.alive and ((x.kind == "nx" and x.pc >= 9 and x.pc <= 11)
+    or (x.kind == "rst" and x.pc == 7))
   pure def believesMerge(x: Pr): bool = x.alive and ((x.kind == "mrg" and x.pc >= 2) or (x.kind == "cls" and x.pc >= 3 and x.pc <= 4))
   pure def believesWt(x: Pr, t: int): bool =
     x.alive and x.t == t and ((x.kind == "nx" and x.pc >= 4 and x.pc <= 6) or (x.kind == "add" and x.pc >= 2)
@@ -713,6 +801,10 @@ module concurrency {
     (PROCS.exists(p => st.pr.get(p).alive and st.pr.get(p).kind == "mrg" and st.pr.get(p).t == t) or lockOpen(st, st.lkMerge)))
   // PIP-002/R6, PIP-027/S12: a refused start leaves no sync commit behind when it could undo it.
   val inv_noOrphanSync = not(st.seen.exists(e => e._1 == "undo-skipped"))
+  val w_deferredGateUndo = not(saw(st, "gate:sync-undone")) // PIP-002/R6, CLI-009/S23, CLI-007/S26
+  val w_restartGateKeepsWork = not(saw(st, "gate:restart-work-kept")) // CLI-007/S26
+  val w_directGateKeepsCheckout = not(saw(st, "gate:direct-checkout-kept")) // CLI-009/S27
+  val w_staleAdmissionRestoresCheckout = not(saw(st, "admit:stale-checkout-restored")) // CLI-009/S27
 
   // ---- waits between tickets: a start held back, a merge held back (BUG-005 class) ----
   // waitsFor: whom the ticket's next command waits for. A running ticket waits for no one (its subagent ends or `--restart` follows).
@@ -752,7 +844,7 @@ module concurrency {
     val l: Own =
       if (not(x.alive)) FREE
       else if (x.kind == "nx" and x.pc == 3) s.lkWt.get(t)
-      else if (x.kind == "nx" and x.pc == 8) s.lkRepo
+      else if ((x.kind == "nx" and x.pc == 8) or (x.kind == "rst" and x.pc == 6)) s.lkRepo
       else if (x.kind == "adv" and x.pc == 1) s.lkStart.get(t)
       else if (x.kind == "mrg" and x.pc == 1) s.lkMerge
       else if (x.kind == "mrg" and x.pc == 7) s.lkWt.get(t)
@@ -821,27 +913,27 @@ module concurrency {
 }
 
 // The blind model: the rules read as written (a done ticket is "in flight", no merge exemption, no hook wait, no switch back).
-module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = true).* }
-// The code before PROP-181 (after PROP-229 and PROP-148): a done ticket does not hold a start; an add writes the pending-setup
+module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = true, SPLIT_GATE = false).* }
+// The workspace gate after PROP-145, with the older merge-order policy: a done ticket does not hold a start; an add writes the pending-setup
 // marker before git makes the worktree (WSP-001/R7, C3 fixed); remove refuses a running stage (WSP-002/R4, C4 fixed); a start lock held by
 // a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed);
 // a common setup marker authorizes a retry only with a matching checkout marker (WSP-001/R5, PROP-229).
-module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = true).* }
+module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = true, SPLIT_GATE = true).* }
 // The code before PROP-148 (what `code_now` was after PROP-229): a merge headed for tests takes the merge lock without first waiting for load.
-module prefix_prop148 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = false).* }
+module prefix_prop148 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // The code before PROP-212 (what `code_now` was after PROP-210): an advance that has recorded its stage and still holds the start lock is reported "running" (C9).
-module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // The code before the C3 and C4 fixes (what `code_now` was, apart from PROP-210): the pre-fix variant of the benchmark.
-module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // The code before PROP-210 (what `code_now` was after the C3 and C4 fixes): a remove or a close holding the start lock is reported "running".
-module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // BUG-005 before its fix: older ticket held by the done younger one's merge; the younger refused behind the older. (Same cycle as `blind`.)
-module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // BUG-005 as 0d35bc81 and f6de1033 fixed it: the younger may merge ahead of an idle older ticket it holds.
-module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // PROP-136 round 15 finding 2: a request that waits for the start lock and then answers "running" without reloading.
-module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
-module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
+module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
 // BUG-009 before 9c3ab4b5: the refused start switches the tree back whatever branch it is on now.
-module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
-module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
+module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* }
