@@ -11,21 +11,28 @@ type Evidence = 'recorded' | 'legacy-time' | 'unavailable';
 
 interface PathDecision {
   readonly pathComparisonRequired: boolean;
-  readonly pathEvidence: 'readable' | 'no-branch' | 'no-eligible-edits' | 'unavailable';
+  readonly pathEvidence: 'readable' | 'no-branch' | 'no-eligible-edits' | 'unavailable' | 'unsupported-git';
   readonly unitOverlapHolds: boolean;
-  readonly outcome: 'refused-naming-base' | 'unit-wait' | 'refused-for-paths' | 'other';
+  readonly sharesEligiblePath?: boolean;
+  readonly outcome: 'refused-naming-base' | 'refused-for-tag' | 'refused-for-git-version' | 'unit-wait'
+    | 'path-wait' | 'refused-for-paths' | 'other';
 }
 
 interface PathAdmission {
   readonly baseMissing: boolean;
+  readonly baseIsTag?: boolean;
   readonly plan: PathDecision;
   readonly admission: PathDecision;
 }
 
-function expectedPathOutcome(baseMissing: boolean, decision: PathDecision): PathDecision['outcome'] {
+function expectedPathOutcome({ baseMissing, baseIsTag }: PathAdmission, decision: PathDecision): PathDecision['outcome'] {
+  if (baseIsTag) return 'refused-for-tag';
   if (baseMissing) return 'refused-naming-base';
   if (decision.unitOverlapHolds) return 'unit-wait';
-  if (decision.pathComparisonRequired && decision.pathEvidence === 'unavailable') return 'refused-for-paths';
+  if (!decision.pathComparisonRequired) return 'other';
+  if (decision.pathEvidence === 'unsupported-git') return 'refused-for-git-version';
+  if (decision.pathEvidence === 'unavailable') return 'refused-for-paths';
+  if (decision.pathEvidence === 'readable' && decision.sharesEligiblePath) return 'path-wait';
   return 'other';
 }
 
@@ -47,10 +54,10 @@ export const invariants = [
   },
   {
     name: 'plan and live stage admission require committed paths to decide overlap',
-    rule: 'PIP-045/R1, PIP-045/S1, PIP-045/S2, PIP-045/S3, PIP-045/S4, PIP-002/R2, TKT-011/R9',
-    violations: ({ baseMissing, plan, admission }: PathAdmission) => [
-      ...(plan.outcome === expectedPathOutcome(baseMissing, plan) ? [] : ['incorrect plan overlap decision']),
-      ...(admission.outcome === expectedPathOutcome(baseMissing, admission) ? [] : ['incorrect live admission decision']),
+    rule: 'PIP-045/R1, PIP-045/R2, PIP-045/R3, PIP-045/S1, PIP-045/S2, PIP-045/S3, PIP-045/S4, PIP-045/S5, PIP-045/S6',
+    violations: (state: PathAdmission) => [
+      ...(state.plan.outcome === expectedPathOutcome(state, state.plan) ? [] : ['incorrect plan overlap decision']),
+      ...(state.admission.outcome === expectedPathOutcome(state, state.admission) ? [] : ['incorrect live admission decision']),
     ],
   },
 ];
@@ -93,5 +100,22 @@ export const witnesses = [
     reached: ({ baseMissing, plan, admission }: PathAdmission) =>
       !baseMissing && admission.unitOverlapHolds && admission.pathEvidence === 'unavailable'
       && plan.outcome === 'unit-wait' && admission.outcome === 'unit-wait',
+  },
+  {
+    name: 'the configured remote-tracking base gives a path wait even when local main contains the contender',
+    rule: 'PIP-045/S4',
+    reached: ({ baseMissing, plan, admission, configuredBaseRef, localMainContainsContender, configuredBaseContainsContender }: PathAdmission
+      & { readonly configuredBaseRef: string; readonly localMainContainsContender: boolean; readonly configuredBaseContainsContender: boolean }) =>
+      !baseMissing && configuredBaseRef === 'refs/remotes/origin/main'
+      && localMainContainsContender && !configuredBaseContainsContender
+      && plan.outcome === 'path-wait' && admission.outcome === 'path-wait',
+  },
+  {
+    name: 'a ref probe on unsupported Git produces a version refusal for an absent ticket branch',
+    rule: 'PIP-045/S6',
+    reached: ({ baseMissing, plan, admission, ticketRefAbsent }: PathAdmission & { readonly ticketRefAbsent: boolean }) =>
+      !baseMissing && ticketRefAbsent
+      && plan.pathEvidence === 'unsupported-git' && admission.pathEvidence === 'unsupported-git'
+      && plan.outcome === 'refused-for-git-version' && admission.outcome === 'refused-for-git-version',
   },
 ];
