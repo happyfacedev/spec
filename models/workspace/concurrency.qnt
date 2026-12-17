@@ -21,6 +21,7 @@ module concurrency {
   const REMOVE_GUARD: bool     // C4 fix, WSP-002/R4: remove refuses (under the start lock) while the ticket's stage runs
   const BUSY_REPORT: bool      // C2 fix, PROP-210, CLI-009/S22: a start lock held by remove or close is reported "busy", not "running"
   const BUSY_ADVANCE: bool     // C9 fix, PROP-212, CLI-009/S22: a start lock held by an advance, once it has recorded the stage (the ticket is no longer in progress), is "busy" too
+  const MERGE_LOAD: bool      // WSP-011/R8: a merge headed for tests can wait for load before requesting the lock
   // ---------------- bounds and the abstract pipeline ----------------
   pure val TICKETS = Set(1, 2, 3)
   pure val PROCS = Set(1, 2, 3)
@@ -337,6 +338,8 @@ module concurrency {
   }
 
   // ---------------- merge (WSP-006, WSP-007, WSP-010, WSP-011) ----------------
+  // pc: -2 preliminary check, -1 load wait. c1 abstracts whether configured thresholds are exceeded at that check;
+  //     during the wait, c1 means they are still exceeded and c2 means the separate load deadline arrived.
   // pc: 1 merge lock  2 preflight  3 candidate  4 gate  5 publish  6 drop candidate  7 wt lock  8 remove tree
   //     9 release wt  10 release merge lock  11 failed gate: drop candidate  12 reopen
   pure def refuseMerge(s: S, p: int): S = finish(relMerge(s, p), p)
@@ -345,6 +348,13 @@ module concurrency {
     val t = x.t
     val tt = s.tk.get(t)
     if (not(x.alive) or x.kind != "mrg") no(s)
+    else if (x.pc == -2) {
+      val headedForTests = tt.status == "done" and not(tt.merged) and s.mainBr == 0 and mergeHolders(s, t).size() == 0
+      if (headedForTests and c1) yes(goto(s, p, -1)) else yes(goto(s, p, 1))
+    }
+    else if (x.pc == -1) {
+      if (not(c1) or c2) yes(goto(note(s, "merge:load-finished", t), p, 1)) else no(s)
+    }
     else if (x.pc == 1) { if (lockOpen(s, s.lkMerge)) yes(goto(acqMerge(s, p), p, 2)) else no(s) }
     else if (x.pc == 2) {
       // every merge holding the lock removes the leftovers of dead merges (WSP-011/R1)
@@ -503,7 +513,8 @@ module concurrency {
 
   // The session or a person starts a command in a free process slot.
   pure def spawn(s: S, p: int, kind: str, t: int, mode: str): S =
-    setPr(note(s, kind, t), p, x => { ...x, kind: kind, t: t, pc: 1, mode: mode, tries: 0, snap: s.tk.get(t).rec, pre: 0, prev: 0 })
+    setPr(note(s, kind, t), p, x => { ...x, kind: kind, t: t, pc: if (MERGE_LOAD and kind == "mrg") -2 else 1,
+      mode: mode, tries: 0, snap: s.tk.get(t).rec, pre: 0, prev: 0 })
 
   pure def idle(s: S, p: int): bool = s.pr.get(p).alive and s.pr.get(p).kind == "idle"
 
@@ -618,6 +629,17 @@ module concurrency {
     crash, reap, giveUp, agentCrash, spawnCls,
   }
 
+  // WSP-011/S23: begin with two completed tickets ready to merge, then interleave their load and lock waits.
+  action stepMergeLoad = any {
+    all {
+      st.seen == Set(),
+      val ready = { ...st, tk: TICKETS.mapBy(t => if (t <= 2)
+        { ...TK0, status: "done", rec: K, next: K } else TK0) }
+      st' = spawn(spawn(ready, 1, "mrg", 1, ""), 2, "mrg", 2, "")
+    },
+    procStep, baseMoves, giveUp,
+  }
+
   // ---------------- invariants: what must always hold ----------------
   pure def believesStart(x: Pr, t: int): bool =
     x.alive and x.t == t and (
@@ -637,6 +659,10 @@ module concurrency {
     PROCS.forall(p => believesRepo(st.pr.get(p)) implies mine(st, st.lkRepo, p))
   val inv_mutexMerge = count(st, x => believesMerge(x)) <= 1 and
     PROCS.forall(p => believesMerge(st.pr.get(p)) implies mine(st, st.lkMerge, p))
+  val inv_loadWaitOutsideMergeLock = PROCS.forall(p => {
+    val x = st.pr.get(p)
+    (x.alive and x.kind == "mrg" and x.pc == -1) implies not(mine(st, st.lkMerge, p))
+  })
   val inv_mutexWt = TICKETS.forall(t => count(st, x => believesWt(x, t)) <= 1 and
     PROCS.forall(p => believesWt(st.pr.get(p), t) implies mine(st, st.lkWt.get(t), p)))
   // No finished process still holds a lock (a leak would block everyone until a timeout).
@@ -766,6 +792,9 @@ module concurrency {
   val w_mergeReopened = not(saw(st, "merge:reopened"))
   val w_mergeLandedAfterReopen = not(saw(st, "merge:landed-after-reopen"))
   val w_mergeAlreadyCleanup = not(saw(st, "merge:already"))
+  val w_concurrentMergeLoadWait = not(lockOpen(st, st.lkMerge) and count(st, x => x.alive and x.kind == "mrg" and x.pc == -1) == 2)
+  val w_mergeWaitsForLockAfterLoad = not(st.seen.contains(("merge:load-finished", 2))
+    and st.pr.get(2).kind == "mrg" and st.pr.get(2).pc == 1 and mine(st, st.lkMerge, 1))
   val w_closeBusy = not(saw(st, "close:merge-busy") or saw(st, "close:busy"))
   val w_restart = not(saw(st, "rep:restart"))
   val w_pendingRerun = not(saw(st, "setup:rerun-pending"))                                       // reached only with SETUP_PENDING
@@ -792,25 +821,27 @@ module concurrency {
 }
 
 // The blind model: the rules read as written (a done ticket is "in flight", no merge exemption, no hook wait, no switch back).
-module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
-// The code before PROP-181 (after PROP-229): a done ticket does not hold a start; an add writes the pending-setup
+module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = true).* }
+// The code before PROP-181 (after PROP-229 and PROP-148): a done ticket does not hold a start; an add writes the pending-setup
 // marker before git makes the worktree (WSP-001/R7, C3 fixed); remove refuses a running stage (WSP-002/R4, C4 fixed); a start lock held by
 // a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed);
 // a common setup marker authorizes a retry only with a matching checkout marker (WSP-001/R5, PROP-229).
-module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* }
+module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = true).* }
+// The code before PROP-148 (what `code_now` was after PROP-229): a merge headed for tests takes the merge lock without first waiting for load.
+module prefix_prop148 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = false).* }
 // The code before PROP-212 (what `code_now` was after PROP-210): an advance that has recorded its stage and still holds the start lock is reported "running" (C9).
-module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false).* }
+module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // The code before the C3 and C4 fixes (what `code_now` was, apart from PROP-210): the pre-fix variant of the benchmark.
-module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // The code before PROP-210 (what `code_now` was after the C3 and C4 fixes): a remove or a close holding the start lock is reported "running".
-module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // BUG-005 before its fix: older ticket held by the done younger one's merge; the younger refused behind the older. (Same cycle as `blind`.)
-module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // BUG-005 as 0d35bc81 and f6de1033 fixed it: the younger may merge ahead of an idle older ticket it holds.
-module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // PROP-136 round 15 finding 2: a request that waits for the start lock and then answers "running" without reloading.
-module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
-module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // BUG-009 before 9c3ab4b5: the refused start switches the tree back whatever branch it is on now.
-module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
-module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }

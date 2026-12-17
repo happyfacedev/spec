@@ -20,6 +20,12 @@ The path the CLI was started from, as the shell gave it. Root resolution follows
 #### cli.Run.CLAUDE_PROJECT_DIR
 The `CLAUDE_PROJECT_DIR` environment variable; when set it is the start of the fallback search for the nearest `spec/config.json`. Type: string?
 
+#### cli.Run.SPEC_CLI_DELEGATED
+The `SPEC_CLI_DELEGATED` environment variable at startup. The plugin passes `1` when handing a command to the project's pinned CLI. Only that exact value prevents another handover. Type: string?
+
+#### cli.Run.SPEC_PLUGIN_VERSION
+The `SPEC_PLUGIN_VERSION` environment variable at startup. The plugin passes its own version when handing a command to the project's pinned CLI. The receiving CLI uses the value for the upgrade hint in `spec hook claude-code session-start`. Type: string?
+
 ### cli.CommandResult
 Kind: entity · Status: active
 What one `spec` invocation gives back to the shell.

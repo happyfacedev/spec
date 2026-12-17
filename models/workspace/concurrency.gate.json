@@ -7,7 +7,8 @@
                      "inv_noHalfWorktree", "inv_runningHasWorktree", "inv_busyNotRunning", "inv_runningReportTrue"] },
     { "step": "stepSafe", "samples": 300, "steps": 150,
       "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] },
-    { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] }
+    { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] },
+    { "step": "stepMergeLoad", "samples": 90, "steps": 50, "invariants": ["inv_loadWaitOutsideMergeLock"] }
   ],
   "known": {
     "inv_runningReportStrict": "by design (CLI-009/R1): a loser of a start race reports running before the winner marks the ticket",
@@ -23,7 +24,9 @@
     { "name": "w_stageRetriesSetup", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
     { "name": "w_removeRefusedRunning", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
     { "name": "w_raceReportsBusy", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
-    { "name": "w_raceReportsBusyAdvance", "step": "step", "samples": 3000, "steps": 150, "seed": "1" }
+    { "name": "w_raceReportsBusyAdvance", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_concurrentMergeLoadWait", "step": "stepMergeLoad", "samples": 90, "steps": 50 },
+    { "name": "w_mergeWaitsForLockAfterLoad", "step": "stepMergeLoad", "samples": 90, "steps": 50 }
   ],
   "full": "models/workspace/check.sh code_now"
 }

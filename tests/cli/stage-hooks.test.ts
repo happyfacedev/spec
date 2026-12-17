@@ -16,6 +16,8 @@ import { loadReport, loadReportRefusals } from '../../src/io/report-store';
 import { FIXTURE_SPEC, REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
 import { VERSION_OK, cli, fakeClaude } from './model-lists-helpers';
 import { testGitEnv } from '../git-environment';
+import { config, quote, waitFor } from './stage-selection-fixture';
+import { childLoad, loadClock, loadLines, loadNotice, loadPoll, testTimingLines, virtualLoad } from './test-load-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 type Mode = 'pass' | 'fail' | 'noreport' | 'slow';
@@ -26,6 +28,7 @@ const SCRIPT = [
   'if [ -e "$dir/busy" ]; then echo x >> "$dir/overlaps"; fi',
   'touch "$dir/busy"',
   'echo x >> "$dir/count"',
+  'printf "%s\\n" "$SPEC_TEST_TIMEOUT_MS" >> "$dir/test-limits"',
   'mode=$(cat "$dir/mode")',
   'if [ "$mode" = slow ]; then sleep 2; fi',
   'rm -f "$dir/busy"',
@@ -628,6 +631,78 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
       expect(readFileSync(join(REPO, 'plugin/skills', command, 'SKILL.md'), 'utf8'), command).toContain('entry.effort');
     }
   }, 240_000);
+
+  it('PIP-034/S18 A built-in finish hook does not wait for load', async () => {
+    const make = () => project('spec-finish-load', { only: ['TASK-101'], tweak(dir) {
+      config(dir, (cfg) => { cfg.testLoad = { max1m: 3.5 }; });
+    } });
+    const runningNotices = (s: string) => s.split('\n').filter((line) => line === 'tests: running the test command');
+    for (const event of ['before-handback', 'subagent-stop']) {
+      const fixture = async (high: boolean) => {
+        const e = make();
+        await startStage(e.fx, 'TASK-101');
+        const clock = loadClock();
+        let sample: [number, number, number] = [high ? 8 : 3, 4, 99];
+        const restore = virtualLoad(() => sample);
+        const running = hook(e.fx, event, event === 'before-handback' ? handback(e.fx, VALID) : stop(e.fx, { last_assistant_message: VALID }));
+        try {
+          await waitFor(() => e.runs() === 1, running, `${event} starts its test command without advancing past the load wait`);
+          const out = await running;
+          expect(out.code, out.stdout + out.stderr).toBe(0);
+          if (event === 'before-handback') expect(decided(out).decision).toBe('allow');
+          else expect(out.stdout).toBe('');
+          expect(recorded(e.fx, 'TASK-101')).toBe(1);
+          expect(stageCommits(e.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+          expect(loadLines(out.stderr)).toEqual([]);
+          expect(readFileSync(join(e.scratch, 'test-limits'), 'utf8')).toBe('600000\n');
+          return { notices: runningNotices(out.stderr), timing: testTimingLines(out.stderr) };
+        } finally {
+          sample = [0, 0, 0];
+          if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(15_000);
+          await running;
+          restore();
+          clock();
+        }
+      };
+      const low = await fixture(false);
+      const high = await fixture(true);
+      expect(high.notices).toEqual(low.notices);
+      expect(high.timing).toEqual(low.timing);
+    }
+
+    // An external finish wrapper presents the same report through the ordinary check entry point.
+    const e = make();
+    const entry = await startStage(e.fx, 'TASK-101');
+    const host = childLoad([8, 4, 99]);
+    const file = reportPathOf(entry);
+    writeFileSync(file, VALID);
+    const command = [process.execPath, '--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), MAIN,
+      'check-report', 'implementer', 'TASK-101', '--report-file', file, '--root', join(e.fx.repo, 'spec')];
+    const external = trackChild(spawn('/bin/sh', ['-c', 'exec ' + command.map(quote).join(' ')], {
+      cwd: e.fx.repo, env: { ...cleanEnv(), ...host.env, [loadPoll]: '50', [loadNotice]: '50' }, stdio: ['ignore', 'pipe', 'pipe'],
+    }));
+    let stderr = '';
+    let stdout = '';
+    external.stdout.on('data', (c: Buffer) => { stdout += c.toString(); });
+    external.stderr.on('data', (c: Buffer) => { stderr += c.toString(); });
+    const done = new Promise<number | null>((resolve) => { external.once('close', (code) => { resolve(code); }); });
+    try {
+      await waitFor(() => loadLines(stderr).length > 0, done, 'ordinary check-report waits for load even when called by a finish wrapper');
+      expect(/^waiting for load 8\.00\/4\.00 to fall below 3\.5\/off \(\d+s waited\)$/.test(loadLines(stderr)[0] ?? '')).toBe(true);
+      expect(e.runs()).toBe(0);
+      expect(stdout).toBe('');
+      writeFileSync(host.file + '.next', '[3,4,0]');
+      renameSync(host.file + '.next', host.file);
+      expect(await done, stdout + stderr).toBe(0);
+      expect(stdout).toBe('report ok\n');
+      expect(e.runs()).toBe(1);
+      expect(runningNotices(stderr)).toEqual(['tests: running the test command']);
+      expect(recorded(e.fx, 'TASK-101')).toBe(0);
+    } finally {
+      if (external.exitCode === null) external.kill('SIGTERM');
+      await done;
+    }
+  }, 120_000);
 
   it('INS-020/S17 A handed-back report is recorded before the handback runs', async () => {
     const e = project('ins020-s17', { only: ['TASK-101'] });

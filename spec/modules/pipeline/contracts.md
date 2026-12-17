@@ -345,6 +345,12 @@ How often, in milliseconds, a waiting run repeats its waiting line. Default: 600
 #### pipeline.TestRunSettings.SPEC_TEST_RUN_POLL_INTERVAL_MS
 How often, in milliseconds, a waiting run looks again for a free turn. Default: 100. Type: string?
 
+#### pipeline.TestRunSettings.SPEC_TEST_LOAD_POLL_INTERVAL_MS
+Caller-supplied interval in milliseconds between load checks while waiting for load. Default: 15000. Can only lower that interval (PIP-009/R6). Type: string?
+
+#### pipeline.TestRunSettings.SPEC_TEST_LOAD_NOTICE_INTERVAL_MS
+Caller-supplied interval in milliseconds between notices while waiting for load. Default: 60000. Can only lower that interval (PIP-009/R6). Type: string?
+
 ### pipeline.TestRunTurn
 Kind: type · Status: active
 One held turn: the JSON object in the file "<git folder>/spec-test-runs/<pid>". Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
@@ -402,13 +408,22 @@ Every test the finished report holds, in report order; empty when the run gave n
 Why there are no results, including what ended an early run, or null for a finished run. Type: string | null
 
 #### pipeline.TestRun.elapsedSeconds
-Nonnegative wall-clock seconds from the attempt to start the test command until it ends or fails to start. Excludes waiting for a turn, report reading and other invocations (PIP-034/R3). Type: number
+Nonnegative wall-clock seconds from the attempt to start the test command until it ends or fails to start. Excludes waiting for a turn or for load, report reading and other invocations (PIP-034/R3, PIP-009/R6). Type: number
 
 #### pipeline.TestRun.limitSeconds
 Effective time limit for this invocation in seconds, including any lowering by the caller. Type: number
 
 #### pipeline.TestRun.fileDurations
 Seconds by reported test file path, when the finished report gives usable timing (PIP-034/R4). Left out when no file has usable timing. Type: map<string, number>?
+
+#### pipeline.TestRun.startLoad
+Exactly two numbers, the machine's 1-minute and 5-minute load averages in that order, sampled at the attempt to start the test command after any waits. Null if unavailable; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: (number[] | null)?
+
+#### pipeline.TestRun.endLoad
+The same pair sampled when the test command ends or fails to start. Null if unavailable; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: (number[] | null)?
+
+#### pipeline.TestRun.loadWaitSeconds
+Nonnegative seconds spent waiting for load for this invocation, excluding waits for a turn or merge lock. At merge, attribute any pre-lock load wait only to the first test invocation for that ticket (WSP-011/R8). Zero if there was no load wait; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: number?
 
 ### pipeline.Brief
 Kind: operation · Status: active
