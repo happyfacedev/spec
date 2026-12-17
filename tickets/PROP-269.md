@@ -3,7 +3,7 @@ id: PROP-269
 type: proposal
 lane: docs
 title: Record the 2026-12-17 process decisions D1-D13 as an ADR
-status: open
+status: done
 stage: null
 touches: [PIP-043, PIP-044]
 violates: []
