@@ -245,6 +245,10 @@
       "symbol": "Module",
       "file": "src/core/model.ts"
     },
+    "format.ProtocolCheckCommand": {
+      "symbol": "ConfigSchema.checkCommands",
+      "file": "src/core/schemas.ts"
+    },
     "format.Rule": {
       "symbol": "FeatureRule",
       "file": "src/core/model.ts"
@@ -692,6 +696,10 @@
     "pipeline.NoTestResults": {
       "symbol": "cmdTest",
       "file": "src/cli/report.ts"
+    },
+    "pipeline.Problem": {
+      "symbol": "Problem",
+      "file": "src/core/report.ts"
     },
     "pipeline.RecordFailed": {
       "symbol": "recordStage",
@@ -1156,6 +1164,20 @@
     "workspace.WorktreeRow": {
       "symbol": "cmdWorktree",
       "file": "src/cli/worktree.ts"
+    }
+  },
+  "members": {
+    "format.Config.alwaysRunTestGlobs": {
+      "symbol": "ConfigSchema.alwaysRunTestGlobs",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Config.fullSuiteGlobs": {
+      "symbol": "ConfigSchema.fullSuiteGlobs",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Config.scenarioTestCommand": {
+      "symbol": "ConfigSchema.scenarioTestCommand",
+      "file": "src/core/schemas.ts"
     }
   }
 }

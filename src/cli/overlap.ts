@@ -4,11 +4,11 @@ import { z } from 'zod';
 import { type MemberOnlyFor, dependencies } from '../core/gate';
 import { isSpecPath, matchesAny } from '../core/glob';
 import { type BranchEdits, type Admission, mergeOrder } from '../core/merge-order';
-import type { Spec, Ticket, Unit } from '../core/model';
-import { type RecordedScope, conflict, footprint } from '../core/plan';
+import type { Spec, Ticket } from '../core/model';
+import { type RecordedScope, conflict, directFootprint } from '../core/plan';
 import { memberOnlyContracts, specDelta } from '../core/delta';
 import { parseConfig } from '../core/parse/tickets';
-import { type UnitIndex, buildIndex } from '../core/units';
+import type { UnitIndex } from '../core/units';
 import { classifyId } from '../core/ids';
 import { toPosix } from '../io/fs';
 import { commonDir, git, resolveCommit, catFiles } from '../io/git';
@@ -116,43 +116,19 @@ function readRecordedScope(project: string, root: string, tip: string, location:
     if (prior?.type !== 'feature' || prior.unnumberedText !== current.unnumberedText) changedFeatures.add(current.id);
   }
   for (const [id, prior] of beforeIndex.byId) if (prior.type === 'feature' && !afterIndex.byId.has(id)) changedFeatures.add(id);
-  const numbered = new Map<string, Set<string>>();
   for (const moduleId of units.filter((id) => classifyId(id) === 'module')) {
     for (const feature of [...before.features, ...after.features]) {
       if (feature.module !== moduleId) continue;
       changedFeatures.add(feature.id);
     }
   }
-  for (const id of changedFeatures) {
-    units.push(id);
-    numbered.set(id, new Set([id]));
-  }
-  for (const id of units) {
-    const kind = classifyId(id);
-    if (kind === 'scenario' || kind === 'rule') {
-      const feature = id.split('/')[0] ?? '';
-      if (!numbered.has(feature)) numbered.set(feature, new Set());
-      numbered.get(feature)?.add(id);
-    } else if (kind === 'feature') {
-      numbered.set(id, new Set([id]));
-    }
-  }
-  const numberedText = (unit: Unit | undefined) => unit?.type === 'scenario'
-    ? unit.steps.map((s) => `${s.text}\n${s.attachment}`).join('\n')
-    : unit?.text ?? '';
-  const texts = new Map<string, string>();
-  for (const ids of numbered.values()) {
-    for (const id of ids) {
-      texts.set(id, [numberedText(beforeIndex.byId.get(id)), numberedText(afterIndex.byId.get(id))].join('\n'));
-    }
-  }
+  units.push(...changedFeatures);
   const taken = occupiedIds(beforeIndex);
-  return { units, added: new Set(delta.added.filter((id) => !taken.has(id))), texts, numbered, memberOnlyContracts: memberOnly };
+  return { units, added: new Set(delta.added.filter((id) => !taken.has(id))), memberOnlyContracts: memberOnly };
 }
 
-export function mergeOrderFor(ws: Workspace, admission: (ticket: Ticket) => Admission, state = mergeGitState(ws)) {
-  const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
-  const tickets = [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])];
+/** Committed branch edits classified using the base revision's path configuration. */
+export function branchEditsFor(ws: Workspace, state = mergeGitState(ws)) {
   const base = baseCommit(ws);
   const folder = specFolder(ws);
   const configPath = folder === '.' ? 'config.json' : folder + '/config.json';
@@ -160,7 +136,6 @@ export function mergeOrderFor(ws: Workspace, admission: (ticket: Ticket) => Admi
   const config = blob == null ? null : parseConfig('config.json', new TextDecoder().decode(blob)).config;
   const baseSpec = base === null ? null : committedSpec(ws.projectRoot, folder, base);
   const spec = baseSpec?.spec ?? ws.spec;
-  const index = baseSpec?.index ?? buildIndex(spec);
   const baseWorkspace = { ...ws, spec, config };
   const projectPath = (path: string) => toPosix(relative(ws.projectRoot, resolve(ws.projectRoot, path)));
   const configuredTickets = config?.tickets.adapter === 'files' ? projectPath(config.tickets.dir) : null;
@@ -202,15 +177,20 @@ export function mergeOrderFor(ws: Workspace, admission: (ticket: Ticket) => Admi
         : {}),
     };
   };
-  const editsFor = (ticket: Ticket) => {
+  return (ticket: Ticket) => {
     if (!edits.has(ticket.id)) edits.set(ticket.id, readEdits(ticket));
     return edits.get(ticket.id) ?? null;
   };
-  const prints = new Map<string, ReturnType<typeof footprint>>();
+}
+
+export function mergeOrderFor(ws: Workspace, admission: (ticket: Ticket) => Admission, state = mergeGitState(ws), editsFor = branchEditsFor(ws, state)) {
+  const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
+  const tickets = [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])];
+  const prints = new Map<string, ReturnType<typeof directFootprint>>();
   const print = (ticket: Ticket) => {
     const saved = prints.get(ticket.id);
     if (saved !== undefined) return saved;
-    const made = footprint(spec, index, ticket, recordedScope(ws, ticket));
+    const made = directFootprint(ticket, recordedScope(ws, ticket), editsFor(ticket)?.paths);
     prints.set(ticket.id, made);
     return made;
   };

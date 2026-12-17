@@ -10,7 +10,7 @@ import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
 import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, uncoveredForDocs } from '../core/pipeline';
-import { admissionOverlap, buildPlan, footprint, renderPlan, stageOverlaps } from '../core/plan';
+import { admissionOverlap, buildPlan, directFootprint, renderPlan, stageOverlaps } from '../core/plan';
 import { buildQueue, renderQueue } from '../core/queue';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
@@ -36,7 +36,7 @@ import { committedSpec, specFolder } from './committed-spec';
 import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated, unmergedPaths } from './generated';
 import { gateReason, syncConflict, type NextReason, type SyncConflict } from './next-reason';
 import type { DelegateEntry } from './next';
-import { memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
+import { branchEditsFor, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, offBase } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
@@ -82,10 +82,12 @@ export function planFor(ws: Workspace, only: readonly string[] | null = null) {
   const state = mergeGitState(ws);
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
   const index = buildIndex(ws.spec);
+  const editsFor = branchEditsFor(ws, state);
   let mergeOrder: ReturnType<typeof mergeOrderFor> | undefined;
   return buildPlan(ws.spec, index, ws.tickets, deps, only,
     (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t), {
-      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state))(t, notes),
+      pathsFor: (t) => editsFor(t)?.paths,
+      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state, editsFor))(t, notes),
       gateIndex: (t, scope) => {
         const added = new Set([...(scope?.added ?? [])].filter((id) => !index.byId.has(id)));
         if (![...t.data.touches, ...t.data.violates].some((id) => added.has(id))) return index;
@@ -328,25 +330,10 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
   }
 }
 
-/**
- * The spec a ticket's overlap with running work is read from before its stage starts (TKT-011/R9). A branch that holds the tip of the base
- * branch (a missing one is made from it) reads its own. One behind it carries a stale spec that the start syncs away (PIP-002/R6), so it reads
- * the spec committed on the base branch, as `spec plan` does from the base checkout.
- */
-export function overlapSpec(ws: Workspace, branch: string, base: string): Workspace['spec'] {
-  const root = ws.projectRoot;
-  const tip = branchExists(root, base) ? resolveCommit(root, `refs/heads/${base}`) : null;
-  if (tip === null || !branchExists(root, branch)) return ws.spec;
-  if (git(root, ['merge-base', '--is-ancestor', tip, `refs/heads/${branch}`]).code === 0) return ws.spec;
-  const files = filesAt(root, `refs/heads/${base}`, toPosix(relative(root, ws.specRoot)));
-  return files?.length ? parseSpec(files) : ws.spec;
-}
-
-function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws)) {
-  let index: ReturnType<typeof buildIndex> | undefined;
+function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws), editsFor?: ReturnType<typeof branchEditsFor>) {
   const overlaps = stageOverlaps(
     [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])], (t) => startOf(ws.projectRoot, t),
-    (t) => footprint(ws.spec, index ??= buildIndex(ws.spec), t, recordedScope(ws, t)),
+    (t) => directFootprint(t, recordedScope(ws, t), (editsFor ??= branchEditsFor(ws, state))(t)?.paths),
     dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
   );
   return overlaps(ticket, role);
@@ -366,13 +353,13 @@ export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role): StartRe
   });
 }
 
-export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws)) {
+export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), editsFor = branchEditsFor(ws, state)) {
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
-  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps), state);
+  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps, editsFor), state, editsFor);
 }
 
 /** Snapshot the checks for an idle predecessor without taking a start lock or changing a checkout. */
-function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies): Admission {
+function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies, editsFor: ReturnType<typeof branchEditsFor>): Admission {
   const { id, data } = ticket;
   try {
     const spec = committedGateSpec(ws, id);
@@ -388,7 +375,7 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
     const branch = ticketBranch(id);
     const base = stageBaseBranch(ws, ticket, next.stage);
-    const overlaps = liveStageOverlaps({ ...ws, spec: overlapSpec({ ...ws, spec }, branch, base) }, ticket, next.stage, state);
+    const overlaps = liveStageOverlaps(ws, ticket, next.stage, state, editsFor);
     for (const [other, wait] of overlaps) if (wait.kind !== 'evidence') waits.push(other);
     const evidence = admissionOverlap(overlaps)?.[1];
     if (evidence?.kind === 'evidence') return { waits, error: evidence.reason };
@@ -513,7 +500,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
     if (dirty) return dirty;
   }
 
-  const overlap = stageOverlap({ ...ws, spec: overlapSpec(ws, branch, base) }, ticket, role);
+  const overlap = stageOverlap(ws, ticket, role);
   if (overlap) return overlap;
 
   if (options === undefined) {

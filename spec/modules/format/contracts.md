@@ -72,7 +72,7 @@ Where tickets live. Default: the `files` store in `tickets`. Type: format.Ticket
 The branch finished tickets merge into. Default: "main". Type: string?
 
 #### format.Config.checkCommands
-Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). `spec merge` runs the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand)[]?
+Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand runs at tester and implementer checks when a changed path matches its globs, and on every merge candidate (PIP-036/R4). `spec merge` uses the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?
 
 #### format.Config.checkCache
 Stage cache tree policy. Use "strict" if check or test commands read the ticket directory. See PIP-008/R12 and PIP-037/R2. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
@@ -122,7 +122,16 @@ The base time limit in seconds for each test run of the merge gate: a whole numb
 Optional load wait before a test-command invocation (PIP-009/R6). Default: no wait. Type: format.TestLoadConfig?
 
 #### format.Config.stageTestCommand
-An optional shell command for ticket stage checks. The project supplies a runner that runs every test the changed paths could affect and writes the same kind of test report as format.Config.testCommand. With the key omitted the stage checks use format.Config.testCommand alone. Type: string?
+An optional shell command for changed-path selection in ticket stage checks. The runner receives changed paths and writes the same kind of report as format.Config.testCommand. Eligible when the valid merge-base config omits format.Config.scenarioTestCommand and PIP-026/R1 allows selection. Type: string?
+
+#### format.Config.scenarioTestCommand
+An optional shell command for stage checks, receiving the test files spec selects and writing the same kind of report as format.Config.testCommand. Stage selection reads it from the merge-base config (PIP-041/R1). Default: unset. Type: string?
+
+#### format.Config.alwaysRunTestGlobs
+Project-relative globs of test files included in every scenario selection, read from the merge-base config (PIP-041/R1). Default: empty. Type: string[]?
+
+#### format.Config.fullSuiteGlobs
+Project-relative globs of changed paths that force an unfiltered stage run. Stage selection reads them from the merge-base config (PIP-041/R1). Default: empty, which warns in lint when the config it checks sets format.Config.scenarioTestCommand (LNT-003/R14). Type: string[]?
 
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
@@ -544,3 +553,16 @@ The shell command to run from the project root. Type: string
 
 #### format.StageCheckCommand.stages
 The roles that run the command. Type: "all"
+
+### format.ProtocolCheckCommand
+Kind: type · Status: active
+A configured shell check for concurrent protocols, selected by changed paths at stages and run at every merge (PIP-036/R4).
+
+#### format.ProtocolCheckCommand.command
+The shell command to run from the project root. Type: string
+
+#### format.ProtocolCheckCommand.stages
+Applies path selection at tester and implementer checks and runs once on every merge candidate (PIP-036/R4). Type: "protocol"
+
+#### format.ProtocolCheckCommand.protocolGlobs
+One or more project-relative Git paths or globs selecting the protocol's inputs at stage checks (PIP-036/R4). Type: string[]

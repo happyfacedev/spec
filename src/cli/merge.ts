@@ -8,6 +8,7 @@ import { TICKET_EVENTS_FORMAT, type Config, type HistoryEntry } from '../core/sc
 import { archiveTickets } from './ticket-storage';
 import { flakyNotices, singleLineDiagnostic, testRunPassed, testStartLoadLine, type TestRun } from '../core/test-report';
 import { realPath, toPosix } from '../io/fs';
+import { collectFullReport } from '../io/full-test-reports';
 import { changedPaths, currentBranch, ignoresCase } from '../io/git';
 import { lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { branchMoved, rebasingWorktree, ticketBranch, ticketGitState, worktreeBranches } from '../io/ticket-git';
@@ -272,6 +273,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   }
 
   const enabled = config.flakyRerun !== false;
+  const retained = config.scenarioTestCommand === undefined ? undefined : collectFullReport(candidate.root);
   const retryPreparation: { error: string | null } = { error: null };
   const { run: first } = await runTestGate(candidate.root, config.testCommand, {
     command: 'spec merge',
@@ -282,6 +284,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     location: testRunLocation(checkout.top, null),
     repositoryRoot: root,
     captureIdentity: true,
+    ...retained?.options,
     stderr: life.write,
     beforeStart: () => { life.progress.step('tests'); },
     beforeRetry: () => {
@@ -334,6 +337,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     if ('error' in published) return no(published.error);
     if (published.kind === 'moved') return 'moved';
     if (merged.config) keepBaseCoverage(root, specFolder(ws), commit, merged.config, config, first);
+    retained?.publish(commit);
   } catch (error) {
     return no(publishError(mergeLine(String(error))));
   } finally {

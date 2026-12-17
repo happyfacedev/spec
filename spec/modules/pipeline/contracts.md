@@ -55,6 +55,9 @@ Tester and build stage (PIP-021/R9) only: for each scenario the tests cover, a p
 #### pipeline.Report.lane
 Any role, done or blocked: "full" when the stage found that the ticket needs a stage its light lane skips, so the ticket leaves its lane for good (PIP-021/R4). Only "full" is accepted: no report can make a ticket's lane lighter. Left out, the lane stays as it is. Type: "full"?
 
+#### pipeline.Report.expectedModelFailures
+A done tester's list of verified failures for invariants or witnesses added by the branch before the first implementer stage (PIP-036/R6, PIP-036/R7). Each string is one failure ID from a protocol command. Omit the list when there are no expected failures. Type: string[]?
+
 ### pipeline.Mutation
 Kind: type · Status: active
 A wrong implementation a test is written to catch. Any other key is refused.
@@ -200,8 +203,11 @@ Done tester stages, and done build stages that stay in their lane (PIP-021/R9, R
 #### pipeline.StageRecord.blockers
 Implementer stages that handed their work to the tester only (PIP-008/R13): the report's blockers, kept whole, so the stage order and the tester's brief know it. An implementer record that holds it is a hand-off; any other record leaves it out. Type: pipeline.Blocker[]?
 
+#### pipeline.StageRecord.expectedModelFailures
+Verified IDs of expected protocol model failures on an accepted done tester report (PIP-036/R6), in report order. Left out when the report has none. These IDs describe the completed stage. Later checks use their own results. Type: string[]?
+
 #### pipeline.StageRecord.passed
-Done tester stages that follow a hand-off only (PIP-008/R14): true only when the hand-off checks pass. True goes to the final review decision (PIP-043), and false goes to the implementer (PIP-001). Left out on every other record. Type: bool?
+Done tester stages that follow a hand-off only (PIP-008/R14): true only when the hand-off checks pass, among them the authoritative stage-tree run under PIP-026/R4 (PIP-041/R6). True goes to the final review decision (PIP-043), and false goes to the implementer (PIP-001). Left out on every other record. Type: bool?
 
 #### pipeline.StageRecord.reviewRequired
 The final review decision for an accepted implementation or a passed tester hand-off (PIP-043/R3). True schedules review and false makes that stage the last one before merge. Left out for all other records, including histories from before the decision was recorded. Type: bool?
@@ -283,7 +289,7 @@ The path as given. Type: string
 
 ### pipeline.ReportCheck
 Kind: type · Status: active
-What `spec check-report --format json` prints.
+What `spec check-report --format json` prints. Its `found` array holds one pipeline.Problem for each entry in `problems`, in the same order.
 
 #### pipeline.ReportCheck.ok
 True when there are no problems. Type: bool
@@ -293,6 +299,18 @@ Each problem with the stage report or its checks. Early-end problems come first,
 
 #### pipeline.ReportCheck.report
 The parsed report, or null when none could be read. Type: pipeline.Report | null
+
+### pipeline.Problem
+Kind: type · Status: active
+An entry in `found` from `spec check-report --format json`. It gives the problem's `kind`, its `class` as determined by that kind, and its `text` as printed in the corresponding `problems` entry.
+
+#### pipeline.Problem.kind
+The kind determines the class used by PIP-037/R1.
+
+- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, and `checklist`.
+- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, and `proof`.
+
+Type: string
 
 ### pipeline.AdvanceTicket
 Kind: operation · Status: active
@@ -359,10 +377,10 @@ Caller-supplied interval in milliseconds between notices while waiting for load.
 
 ### pipeline.TestRunTurn
 Kind: type · Status: active
-One held turn: the JSON object in the file "<git folder>/spec-test-runs/<pid>". Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
+One held turn, recorded as a JSON object in its turn file. Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
 
 #### pipeline.TestRunTurn.pid
-The holder's process number, the same as the file's name. Type: int
+The holder's process number, which names the file under `spec-test-runs` in the repository's Git directory. When that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
 
 #### pipeline.TestRunTurn.command
 Which of the five commands holds the turn, for example "spec check-report"; any other text is shown as an unknown run. Type: string

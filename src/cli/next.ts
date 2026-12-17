@@ -15,6 +15,7 @@ import type { Ticket } from '../core/model';
 import type { ShownNext } from '../core/show';
 import { realPath, replaceFileSync } from '../io/fs';
 import { currentBranch, git } from '../io/git';
+import { selectionBase } from '../io/stage-selection';
 import { rebasingWorktree, ticketBranch, worktreeBranches } from '../io/ticket-git';
 import { loadStageStartRecord, rememberedModel, setupUnfinished } from '../io/ticket-state';
 import { busyCommand, lockOwner, startLockPath } from '../io/lock';
@@ -25,7 +26,7 @@ import { ticketSpecEdits } from './spec-delta';
 import { stageBaseBranch } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, overlapSpec, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -90,7 +91,7 @@ function markedWait(ticket: string, models: Workspace, role: StageRole, selectio
 /** The one sentence the review prompts ask for a class with (PIP-017/S13). */
 const CLASS_SENTENCE = `Give each finding a class, as class: <class>: ${Object.entries(FINDING_CLASS_LABELS).map(([id, label]) => `${id} ${label}`).join(', ')}, or other.`;
 
-function rolePrompt(ws: Workspace, role: StageRole): string | null {
+function rolePrompt(ws: Workspace, role: StageRole, ticket: string): string | null {
   const path = join(ws.specRoot, 'roles', `${role}.md`);
   // A project installed before the spec review has no prompt for it: this version's own is used, and not written (PIP-017/R8).
   const bundled = !existsSync(path) && role === 'spec-review';
@@ -101,7 +102,15 @@ function rolePrompt(ws: Workspace, role: StageRole): string | null {
   const expanded = expandRole(source, shared) ?? source;
   const parsed = parseRoleFile(`roles/${role}.md`, expanded).role;
   if (!parsed) return null;
-  let body = parsed.body.replace(/`spec (?=[a-z<])/g, `\`${projectCli(ws)} `);
+  let body = parsed.body;
+  if ((role === 'tester' || role === 'implementer') && body.includes('<!-- scenario-test-command')) {
+    const current = ws.tickets.tickets.find((t) => t.id === ticket);
+    const revision = selectionBase(ws.projectRoot, ws.specRoot, current === undefined ? ws.config?.baseBranch ?? 'main' : stageBaseBranch(ws, current, role), ticket);
+    const scoped = !('error' in revision) && revision.config?.scenarioTestCommand !== undefined;
+    body = body.replace(/^(- [^\r\n]+)\r?\n<!-- scenario-test-command\r?\n(- [^\r\n]+)\r?\n-->/gm,
+      (_block, legacy: string, selected: string) => scoped ? selected : legacy);
+  }
+  body = body.replace(/`spec (?=[a-z<])/g, `\`${projectCli(ws)} `);
   const promptWithoutReport = body.replace(/```report\r?\n[\s\S]*?\r?\n```/g, '');
   if (role === 'spec-writer' && !/(?:`checklist:`|checklist:)/.test(promptWithoutReport)) {
     body += "\n\nWork through every item of the brief's case checklist before finishing, and report each under checklist:. If you could not verify an external fact, end blocked with a blocker marked external: true.";
@@ -188,7 +197,7 @@ const reportFilePath = (ws: Workspace, worktree: string, ticket: string, role: S
   join(dirname(worktreeCheckout(ws, worktree)), `${ticket}-${role}-report.md`);
 
 function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null): string | null {
-  const prompt = rolePrompt(ws, role);
+  const prompt = rolePrompt(ws, role, ticket);
   if (prompt === null) return null;
   const current = ws.tickets.tickets.find((t) => t.id === ticket);
   const data = current?.data;
@@ -517,7 +526,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
             : { entry: { ...syncWait(target, models, id, stopped.sync, stopped.error, false), role }, code: 1 };
         }
       }
-      const overlap = stageOverlap({ ...target, spec: overlapSpec(target, ticketBranch(id), base) }, ticket, role);
+      const overlap = stageOverlap(target, ticket, role);
       if (overlap !== null) {
         return overlap.reason === undefined ? { failure: overlap.error, code: 1 }
           : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };

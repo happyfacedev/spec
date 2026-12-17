@@ -55,7 +55,7 @@ Then none gives the problems of S1 or S5 (R3)
 ## Rules
 - R1: A done spec-writer report of a proposal lists as `changed` only units its branch edits against the merge base with the base branch. A unit is edited when it is added, changed, reworded or removed; a feature holds its scenarios and rules, so one edit of them backs the feature, and a contract and its members back one another. A listed ID that names no unit is PIP-003's problem. One problem names the unbacked units in ID order, at most 12, then the count of the rest.
 - R2: A done spec-writer report of a proposal gives C1 as na only when `spec impact` for its ticket reaches no feature in either ring, counting the ticket's `changed` and the branch's edits as its changes, not the report's own `changed` list, and leaving out the features the branch changes. One problem names the count and the first 5 features.
-- R3: R1 and R2 are problems of the stage's work (PIP-037/R1): they are reported together with the commands' results in one refusal, and one attempt is counted (PIP-018/R3). They are checked only for a done spec-writer report of a proposal whose branch could be compared with the merge base.
+- R3: The problems in R1 and R2 have class `work` according to pipeline.Problem.kind. They are reported together with the commands' results in one refusal (PIP-037/R1), and one attempt is counted (PIP-018/R3). They are checked only for a done spec-writer report of a proposal whose branch could be compared with the merge base.
 
 ## Out of scope
 - Whether the scenarios a C1 item cites show that each neighbour still holds, which is the spec review (PIP-017); reviewers enforce it for some stages only, so it is not a check

@@ -17,15 +17,17 @@ const specced = (set: TicketSet, ...ids: string[]): TicketSet => ({
   tickets: set.tickets.map((x) => (ids.includes(x.id) ? { ...x, data: { ...x.data, history: [{ at: '2026-10-27T12:00:00.000Z', role: 'spec-writer' as const, result: 'done' as const, summary: 'spec', verdict: null, assumed: [] }] } } : x)),
 });
 const printAfterSpec = (id: string) => footprint(fx.spec, fx.index, ticketOf(specced(fx.tickets, id), id));
+const withTouches = (set: TicketSet, touches: Record<string, string[]>): TicketSet => ({
+  ...set,
+  tickets: set.tickets.map((ticket) => ({
+    ...ticket, data: { ...ticket.data, touches: touches[ticket.id] ?? ticket.data.touches },
+  })),
+});
 
-describe('conflicts: dependent tickets never run together; shared files are fine', () => {
-  it('TKT-011/S1 The whole plan: reasons follow actual reach', () => {
-    // PROP-201 changes the type providers.ProviderId; PRV-002 emits an event with a member of that type.
-    expect(conflict(print('PROP-201'), print('BUG-301'))).toBe(
-      'BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-    );
-    // The conflict is reach through ProviderConfig, not sharing the feature's next number.
-    expect(conflict(print('PROP-202'), print('PROP-201'))).toBe('PROP-202 works on SET-001, which PROP-201 reaches (reads providers.ProviderConfig (whole) (uses providers.ProviderId) ← providers.ProviderId)');
+describe('ticket conflicts', () => {
+  it('TKT-011/S1 The whole plan: reach does not establish a conflict', () => {
+    expect.soft(conflict(print('PROP-201'), print('BUG-301'))).toBeNull();
+    expect.soft(conflict(print('PROP-202'), print('PROP-201'))).toBeNull();
   });
 
   it('bugs and tasks change no spec, so two of them on the same feature may run together', () => {
@@ -50,22 +52,17 @@ describe('conflicts: dependent tickets never run together; shared files are fine
 describe('plan', () => {
   it('TKT-011/S1 The whole plan: waves and waits', () => {
     const p = buildPlan(fx.spec, fx.index, fx.tickets, none);
-    // PROP-201 changes providers.ProviderId, which types what every ready bug's and task's feature uses.
-    // None of the proposals has had its spec stage, so each one's footprint is what it touches (TKT-011/R9):
-    // PROP-202 and PROP-205 conflict only with PROP-201; it waits in wave 2, so they fit wave 1 by first fit with the bug and the tasks.
-    expect(p.now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-202', 'PROP-205', 'TASK-101', 'TASK-102', 'TASK-103']);
-    expect(p.now.map((e) => [e.wave, e.after])).toEqual(p.now.map(() => [1, []]));
-    expect(p.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([
-      ['PROP-201', 2, ['BUG-301', 'PROP-202', 'PROP-205', 'TASK-101', 'TASK-102', 'TASK-103']],
-    ]);
-    expect(renderPlan(p)).not.toContain('may reach');
+    expect(p.now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-201', 'PROP-202', 'PROP-205', 'TASK-101', 'TASK-102', 'TASK-103']);
+    for (const entry of p.now) expect(entry).toMatchObject({ wave: 1, after: [] });
+    expect(p.later).toEqual([]);
     expect(p.blocked.map((b) => b.id)).toEqual(['BUG-302', 'PROP-206']);
     expect(renderPlan(p)).toBe(expectedChatMiniPlan);
   });
 
-  it('independent tickets start together; the asked order decides who goes first', () => {
+  it('TKT-011/S8 The order asked decides who goes first', () => {
     expect(buildPlan(fx.spec, fx.index, specced(fx.tickets, 'PROP-205'), none, ['BUG-301', 'PROP-205', 'TASK-103']).now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205', 'TASK-103']);
-    const p = buildPlan(fx.spec, fx.index, fx.tickets, none, ['PROP-201', 'BUG-301']);
+    const set = withTouches(fx.tickets, { 'PROP-201': ['INV-001'], 'BUG-301': ['INV-001'] });
+    const p = buildPlan(fx.spec, fx.index, set, none, ['PROP-201', 'BUG-301']);
     expect(p.now.map((e) => e.id)).toEqual(['PROP-201']);
     expect(p.later.map((e) => e.id)).toEqual(['BUG-301']);
   });
@@ -85,8 +82,11 @@ describe('plan', () => {
     }),
   });
 
-  it('a running ticket holds its place: conflicting writers wait', () => {
-    const p = buildPlan(fx.spec, fx.index, runningSet('PROP-201'), none, ['BUG-301', 'PROP-205'], fixtureStartOf);
+  it('TKT-011/S10 A running ticket holds its place: conflicting writers wait', () => {
+    const set = runningSet('PROP-201');
+    const p = buildPlan(fx.spec, fx.index, set, none, ['BUG-301', 'PROP-205'], fixtureStartOf,
+      ({ id }) => ({ units: id === 'PROP-201' ? ['PRV-002', 'CNV-001'] : [], added: new Set(), texts: new Map(), numbered: new Map() }),
+    );
     expect(p.running.map((e) => [e.id, e.stage])).toEqual([['PROP-201', 'tester']]);
     expect(p.now).toEqual([]);
     expect(p.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([
@@ -95,31 +95,36 @@ describe('plan', () => {
     ]);
   });
 
-  it('first fit: work that is free now starts, even behind a ticket that has to wait', () => {
+  it('TKT-011/S11 First fit: work that is free now starts, even behind a ticket that has to wait', () => {
     // Both proposals are ready for tester and their branches are merged, so neither is in flight (TKT-011/R8, S11).
-    const set = runningSet('BUG-301');
+    const set = withTouches(runningSet('BUG-301'), {
+      'PROP-201': ['INV-001', 'INV-002', 'providers.ProviderId'], 'PROP-205': ['providers.ProviderId'],
+      'BUG-301': ['INV-001'], 'TASK-103': ['INV-002'],
+    });
     const merged = new Set(['PROP-201', 'PROP-205']);
-    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
+    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf,
+      () => ({ units: [], added: new Set(), texts: new Map(), numbered: new Map() }),
+    );
     expect(p.now.map((e) => e.id)).toEqual(['PROP-205', 'TASK-103']);
     expect(p.later.map((e) => [e.id, e.after.map((a) => a.id)])).toEqual([['PROP-201', ['BUG-301', 'PROP-205', 'TASK-103']]]);
   });
 });
 
 describe('a ticket that waits for a person is listed once (TKT-011/R7)', () => {
-  const bug = syntheticTicket('id: BUG-950\ntype: bug\ntitle: Waits\nstatus: open\nviolates: [PRV-002/S3]\ndepends_on: [PROP-206]');
+  const bug = syntheticTicket('id: BUG-950\ntype: bug\ntitle: Waits\nstatus: open\ntouches: [INV-001]\nviolates: [PRV-002/S3]\ndepends_on: [PROP-206]');
   const task = syntheticTicket('id: TASK-961\ntype: task\ntitle: After PROP-201\nstatus: open\ntouches: [CNV-003]\ndepends_on: [PROP-201]');
-  const set: TicketSet = { tickets: [bug, task, ...fx.tickets.tickets], findings: [] };
+  const set = withTouches({ tickets: [bug, task, ...fx.tickets.tickets], findings: [] }, { 'PROP-201': ['INV-001'] });
   const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, new Set(), new Set()));
   const sections = (text: string) => text.split(/^## /m).slice(1);
   const section = (title: string) => sections(renderPlan(p)).find((s) => s.startsWith(title)) ?? '';
 
-  it('a ticket that depends on a person-blocked one, and one that conflicts with it, wait for a person', () => {
+  it('TKT-011/S19 A ticket in conflict with one that waits for a person: waits propagate', () => {
     expect(p.blocked.find((b) => b.id === 'BUG-950')?.reason).toBe('waits for PROP-206, which needs a person');
     expect(p.blocked.find((b) => b.id === 'PROP-201')?.reason).toBe('waits for BUG-950, which waits for a person');
     expect(p.blocked.find((b) => b.id === 'TASK-961')?.reason).toBe('waits for PROP-201, which waits for a person');
   });
 
-  it('it takes no wave and is under Needs a person only', () => {
+  it('TKT-011/S19 A ticket in conflict with one that waits for a person: it takes no wave', () => {
     for (const id of ['PROP-201', 'TASK-961']) {
       expect([...p.now, ...p.later].map((e) => e.id)).not.toContain(id);
       const hits = sections(renderPlan(p)).filter((s) => new RegExp(`^- ${id}\\b`, 'm').test(s));
@@ -131,7 +136,7 @@ describe('a ticket that waits for a person is listed once (TKT-011/R7)', () => {
 
   // R7's one exception, a ticket in flight (R8), needs an unmerged branch: TKT-011/S23 covers it in plan-in-flight.test.ts.
   // Nothing here is in flight, so no ticket may name these in an after list.
-  it('no ticket lists it in an after list', () => {
+  it('TKT-011/S19 A ticket in conflict with one that waits for a person: no ticket lists it in an after list', () => {
     const after = [...p.running, ...p.now, ...p.later].flatMap((e) => e.after.map((a) => a.id));
     for (const id of ['PROP-201', 'TASK-961', 'BUG-950']) expect(after).not.toContain(id);
     expect(renderPlan(p)).not.toMatch(/^ {2}after (PROP-201|TASK-961|BUG-950):/m);

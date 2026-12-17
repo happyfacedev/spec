@@ -85,13 +85,10 @@ it('PIP-026/S1 Both stage check entry points use the selected command', async ()
   expect(f.modes()).toEqual(['selected', 'selected']);
 
   for (const intake of ['file', 'stdin', 'stored', 'hook']) {
-    const main = selectionFixture({ select: false });
+    const main = selectionFixture();
     const delegated = await main.fx.spec('', 'next', TASK, '--format', 'json');
     expect(delegated.code, delegated.stdout + delegated.stderr).toBe(0);
     const { worktree } = JSON.parse(delegated.stdout) as { worktree: string };
-    config(worktree, (cfg) => { cfg.stageTestCommand = main.selected; });
-    gitOk(main.fx, '-C', worktree, 'add', 'spec/config.json');
-    gitOk(main.fx, '-C', worktree, 'commit', '-qm', 'Opt in on the checked branch');
     edit(worktree);
     const input = message('implementer');
     const file = join(main.scratch, 'final.md');
@@ -127,11 +124,9 @@ it('PIP-026/S1 Both stage check entry points use the selected command', async ()
   gitOk(optedOut.fx, '-C', worktree, 'add', 'spec/config.json');
   gitOk(optedOut.fx, '-C', worktree, 'commit', '-qm', 'Configure selected checks only on the ticket branch');
   edit(worktree);
-  const name = 'tests/PRV-001.test.ts';
-  const selectedReport = (row: ReturnType<typeof passed>) =>
-    JSON.stringify({ testResults: [{ name, status: 'passed', assertionResults: [row] }] });
   for (const entry of ['check', 'advance']) {
-    optedOut.sequence('selected', { code: 1, body: selectedReport(failed(SMOKE)) }, { code: 0, body: selectedReport(passed(SMOKE)) });
+    optedOut.results('full', [failed(SMOKE)], { code: 1 });
+    optedOut.results('selected', [failed(SMOKE)], { code: 1 });
     const input = message('implementer');
     const out = entry === 'check'
       ? await cli(worktree, 'spec', input, ['check-report', 'implementer', TASK, '--format', 'json'])
@@ -140,7 +135,7 @@ it('PIP-026/S1 Both stage check entry points use the selected command', async ()
     expect(out.stdout + out.stderr).toContain(`tests fail (exit 1): ${SMOKE}`);
     expect(out.stderr).not.toContain('flaky:');
   }
-  expect(optedOut.modes()).toEqual(['selected', 'selected']);
+  expect(optedOut.modes()).toEqual(['full', 'full']);
   expect(optedOut.calls().map(({ cwd }) => cwd)).toEqual([realpathSync(worktree), realpathSync(worktree)]);
 }, TIMEOUT);
 
@@ -230,7 +225,7 @@ it('PIP-026/S2 The runner receives the merge base and each changed path as data 
   }
 }, TIMEOUT);
 
-it('PIP-026/S3 No changed paths means a full stage run', async () => {
+it('PIP-026/S3 Changed-path selection needs changed paths (legacy mode)', async () => {
   const f = selectionFixture();
   await start(f, 'implementer');
   commit(f.fx, 'Record the running ticket in the common baseline');

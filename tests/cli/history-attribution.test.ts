@@ -67,6 +67,40 @@ function merge(fx: HistoryFixture, branch: string, message: string) {
 
 const short = (sha: string) => sha.slice(0, 12);
 
+it('INS-023/S4 History violations have a text and JSON form', async () => {
+  const fx = historyFixture('TASK-900');
+  const paths = [directPath, 'src/history-second.ts'];
+  for (const path of paths) writeFileSync(join(fx.repo, path), 'export const changed = true;\n');
+  fx.git('add', '--', ...paths);
+  fx.git('commit', '-qm', directSubject);
+  const direct = short(fx.git('rev-parse', 'HEAD'));
+
+  const directOffender = { commit: direct, subject: directSubject, reason: missingTrailer, paths };
+  const directLine = `- ${direct} ${directSubject}: ${missingTrailer} (${paths.join(', ')})`;
+  expect(await fx.spec('', 'verify-history')).toEqual({ code: 1, stderr: '', stdout: `1 history violation:\n${directLine}\n` });
+  const singular = await fx.spec('', 'verify-history', '--format', 'json');
+  expect(singular).toMatchObject({ code: 1, stderr: '' });
+  expect(JSON.parse(singular.stdout)).toMatchObject({ offenders: [directOffender] });
+
+  fx.git('checkout', '-qb', 'feature');
+  const side = short(commitFile(fx, sidePath, 'export const side = true;\n', sideSubject));
+  const merged = short(merge(fx, 'feature', 'Merge ticket/TASK-900: feature'));
+  const plural = await fx.spec('', 'verify-history');
+  expect(plural).toMatchObject({ code: 1, stderr: '' });
+  const formatted = await fx.spec('', 'verify-history', '--format', 'json');
+  expect(formatted).toMatchObject({ code: 1, stderr: '' });
+  const report = JSON.parse(formatted.stdout) as { offenders: { commit: string; subject: string; reason: string; paths: string[] }[] };
+  expect(report.offenders).toHaveLength(2);
+  expect(report.offenders).toContainEqual(directOffender);
+  const sideOffender = report.offenders.find(({ commit }) => commit === side);
+  expect(sideOffender).toEqual({ commit: side, subject: sideSubject, reason: 'missing Spec-Ticket or Spec-Bypass trailer', paths: [sidePath] });
+  const [header, ...lines] = plural.stdout.trimEnd().split('\n');
+  expect(header).toBe('2 history violations:');
+  expect(lines).toHaveLength(2);
+  expect(lines).toContain(directLine);
+  expect(lines).toContain(`- ${side} ${sideSubject} (merged by ${merged}, TASK-900): ${sideOffender?.reason} (${sidePath})`);
+});
+
 it('INS-022/S1 An offending side commit names the base merge that introduced it', async () => {
   const fx = historyFixture('TASK-900');
   const direct = commitFile(fx, directPath, 'export const direct = true;\n', directSubject);

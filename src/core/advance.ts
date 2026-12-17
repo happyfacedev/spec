@@ -93,6 +93,9 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   if (options.reviewRequired !== undefined) entry.reviewRequired = options.reviewRequired;
   if (options.uncoveredScenarios !== undefined) entry.uncoveredScenarios = [...options.uncoveredScenarios];
   if (d.history.length === 0 && options.routingBase !== undefined) entry.routingBase = options.routingBase;
+  if (report.role === 'tester' && report.result === 'done' && report.expectedModelFailures?.length) {
+    entry.expectedModelFailures = [...report.expectedModelFailures];
+  }
   const history = [...d.history, entry];
   const questions = [...d.questions];
   let n = nextQuestionNumber(questions);
