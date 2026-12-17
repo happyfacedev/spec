@@ -2,19 +2,19 @@
 id: PROP-145
 type: proposal
 title: A stage start syncs the branch before its gate, so a scope gap from a newly merged feature can be fixed
-status: blocked
+status: open
 stage: null
 touches: [PIP-002, TKT-008]
 violates: []
 depends_on: []
-changed: []
+changed: [CLI-009/R1, CLI-009/S23, CLI-009/S24, CLI-009/S25, CLI-009/S26, PIP-001, PIP-002, PIP-002/R1, PIP-002/R6, PIP-002/S25, PIP-002/S34, PIP-021, PIP-027, PIP-031, PIP-035, TKT-008/R5, TKT-008/S16, TKT-012, WSP-009, pipeline.StageRefused]
 questions:
   - id: Q1
     kind: blocker
     text: May PROP-145 change CLI-009/R1 and CLI-009/S12, or should open questions still prevent sync? With a moved base, CLI-009/S12 requires an open question to return question without syncing. PROP-145 requires sync before the gate and sync-conflict if that sync conflicts. The same ordinary next request therefore has incompatible outcomes for cli.NextReason.kind.
     default: null
     cites: [PROP-145, CLI-009/R1, CLI-009/S12, PIP-002/R1, PIP-002/R6, cli.NextReason.kind]
-    answer: null
+    answer: "Keep CLI-009/R1 and CLI-009/S12: an open question still returns question without syncing, because a ticket with an open question cannot progress and syncing would change the branch under the person answering. Specify PROP-145 as this order for an ordinary next request: open questions and other reasons that need a person first (unchanged); then the sync with main (a sync conflict returns sync-conflict); then the remaining gate checks, so a scope gap from a newly merged feature is seen and can be fixed. Do not change CLI-009/S12; extend CLI-009/R1 and PIP-002 only as far as this order needs."
     raised_by: spec-writer
 ---
 Seen live on this repository, 2026-11-30. PROP-115 merged and added WSP-010 and PIP-026, which write contracts four running tickets touch. On main their gate then said "WSP-010 writes tickets.Ticket.history ...: add it to touches". After adding WSP-010 to touches in the ticket worktree, `spec next` refused with "WSP-010 does not exist; did you mean WSP-001?", because `next` gates against the ticket branch's spec and the branch only syncs with main after the gate passes. The only way out was a hand `git merge main` in the worktree, which spec's own sync normally does. The owner is away; decisions are written here.
