@@ -105,7 +105,7 @@ Type: "files"
 The folder, relative to the project root. Type: string
 
 #### tickets.FilesStore.archiveOnMerge
-Archive a ticket after its completion merge. Defaults to true in format 3. Type: bool?
+The `archiveOnMerge` key inside the `tickets` object in `config.json` (`tickets.archiveOnMerge`) controls whether to archive a ticket after its completion merge. To set it with `spec config set`, supply the whole `tickets` object (CLI-008/R4). Defaults to true in format 3. Type: bool?
 
 ### tickets.CommandStore
 Kind: type · Status: active

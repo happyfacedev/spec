@@ -2,7 +2,8 @@
 id: PROP-226
 type: proposal
 title: Specify the problem kinds a stage check gives, the kept check result file and three check-message details
-status: open
+status: absorbed
+resolved_by: f67d1ab26616558585a34a4f01f58dcd624adcd2
 stage: null
 touches: [PIP-004, PIP-006, PIP-007, PIP-037]
 violates: []
