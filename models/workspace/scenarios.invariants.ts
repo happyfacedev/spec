@@ -9,6 +9,13 @@ interface DoneAdmissionWait {
 
 type Evidence = 'recorded' | 'legacy-time' | 'unavailable';
 
+interface PathAdmission {
+  readonly pathComparisonRequired: boolean;
+  readonly pathEvidence: 'readable' | 'no-branch' | 'unavailable';
+  readonly planNeedsPerson: boolean;
+  readonly admissionRefusedForPaths: boolean;
+}
+
 export const invariants = [
   {
     name: 'the plan keeps a live done-ticket overlap wait at wave two when it is the only wait',
@@ -24,6 +31,17 @@ export const invariants = [
     rule: 'PIP-027/R3, PIP-027/S8, PIP-027/S17',
     violations: ({ evidence, evidenceRefused }: { readonly evidence: Evidence; readonly evidenceRefused: boolean }) =>
       evidenceRefused === (evidence === 'unavailable') ? [] : ['incorrect first-start evidence decision'],
+  },
+  {
+    name: 'plan and live stage admission require committed paths to decide overlap',
+    rule: 'PIP-045/R1, PIP-045/S1, PIP-002/R2, TKT-011/R9',
+    violations: ({ pathComparisonRequired, pathEvidence, planNeedsPerson, admissionRefusedForPaths }: PathAdmission) => {
+      if (!pathComparisonRequired) return [];
+      if (pathEvidence === 'unavailable') {
+        return planNeedsPerson && admissionRefusedForPaths ? [] : ['overlap decision proceeded without committed paths'];
+      }
+      return admissionRefusedForPaths ? ['admission refused despite known committed paths'] : [];
+    },
   },
 ];
 
@@ -48,5 +66,14 @@ export const witnesses = [
     rule: 'PIP-027/S8, PIP-027/S26',
     reached: (start: { readonly crashedBeforeRecording: boolean; readonly evidenceRefused: boolean }) =>
       start.crashedBeforeRecording && start.evidenceRefused,
+  },
+  {
+    name: 'an unreadable running branch holds a file-changing start until evidence is readable',
+    rule: 'PIP-045/S1',
+    reached: (admission: PathAdmission & { readonly contenderRunning: boolean; readonly evidenceRestored: boolean;
+      readonly overlapWaitAfter: boolean }) =>
+      admission.contenderRunning && admission.pathComparisonRequired && admission.pathEvidence === 'unavailable'
+      && admission.planNeedsPerson && admission.admissionRefusedForPaths
+      && admission.evidenceRestored && admission.overlapWaitAfter,
   },
 ];
