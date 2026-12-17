@@ -13,7 +13,7 @@ import { resolveProjectRoot } from '../io/root';
 import { loadSetupPaths, loadStageStartRecord } from '../io/ticket-state';
 import { treeKey } from '../io/test-run-store';
 import type { Workspace } from '../io/workspace';
-import { committedSpec } from './committed-spec';
+import { committedSpec, specFolder } from './committed-spec';
 import { isGenerated } from './generated';
 
 const isUnder = (path: string, dir: string) => dir === '.' || path === dir || path.startsWith(dir + '/');
@@ -25,7 +25,7 @@ export function firstRoutingBase(ws: Workspace, ticket: Ticket, role: Role): str
 
 /** Read the shared configuration from an immutable Git revision. */
 export function configAt(ws: Workspace, commit: string): Config | null {
-  const path = toPosix(relative(ws.projectRoot, join(ws.specRoot, 'config.json')));
+  const path = toPosix(join(specFolder(ws), 'config.json'));
   const blob = git(ws.projectRoot, ['cat-file', 'blob', `${commit}:./${path}`]);
   return blob.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
 }
@@ -39,7 +39,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role): 
   const config = configAt(ws, base);
   if (!config) return { error: 'the committed config.json is missing or invalid' } as const;
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
-  const specPrefix = toPosix(relative(project, ws.specRoot)) || '.';
+  const specPrefix = specFolder({ ...ws, projectRoot: project });
   const ticketsPrefix = config.tickets.adapter === 'files' ? toPosix(relative(project, resolve(project, config.tickets.dir))) || '.' : '';
   return { base, config, project, specPrefix, ticketsPrefix };
 }
@@ -65,7 +65,7 @@ export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolic
     && !isSpecPath(path, specPrefix, config.specGlobs) && !isTest(path)
     && !matchesAny(path, config.protectedGlobs) && !isGenerated(baseWorkspace, path));
 
-  const folder = toPosix(relative(root, ws.specRoot));
+  const folder = specFolder(ws);
   const before = committedSpec(root, folder, fork);
   const after = committedSpec(root, folder, tree);
   if (!before || !after) return { error: 'could not read the spec on both sides of the comparison' } as const;
