@@ -487,14 +487,17 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
   }, 120_000);
 
   it('PIP-022/S4 A done reviewer report is recorded although the test command would time out', async () => {
-    const e = make('pip022-s4-reviewer');
+    const e = make('pip022-s4-reviewer', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    const implemented = await e.fx.spec(report('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to change'), 'ticket', 'advance', 'TASK-103');
+    appendFileSync(join(e.fx.repo, 'src/app.ts'), '\n// changed\n');
+    const implemented = await e.fx.spec(report('role: implementer\nticket: TASK-103\nresult: done\nsummary: Updated src/app.ts'), 'ticket', 'advance', 'TASK-103');
     expect(implemented.code, implemented.stderr).toBe(0);
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
     e.mode('timeout');
     const runsBefore = e.runs();
-    const out = await e.fx.spec(report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: No change to review\nverdict: approve'), 'ticket', 'advance', 'TASK-103', '--format', 'json');
+    const out = await e.fx.spec(report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: Approved the app change\nverdict: approve'), 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-103', status: 'done', next: null, problems: [] });
     expect(e.runs(), 'the test command did not run for a reviewer').toBe(runsBefore);

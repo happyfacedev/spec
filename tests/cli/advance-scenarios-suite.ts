@@ -11,8 +11,8 @@ import { config } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
-const fresh = (prefix: string): Fx => {
-  const f = gitFixture(prefix);
+const fresh = (prefix: string, setup?: (dir: string) => void): Fx => {
+  const f = gitFixture(prefix, { setup });
   fixtures.push(f);
   return f;
 };
@@ -65,7 +65,9 @@ describe('spec ticket advance', () => {
   }, 60_000);
 
   it('PIP-008/S3 The last stage finishes the ticket', async () => {
-    const f = fresh('adv-s3');
+    const f = fresh('adv-s3', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/providers/fallback.ts']; });
+    });
     await testerStage(f);
     expect((await f.spec(testerReport, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect((await f.spec('', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
@@ -282,11 +284,14 @@ describe('spec ticket advance, refusals and sources', () => {
   }, 60_000);
 
   it('PIP-008/S13 The report stored by the finish check', async () => {
-    const g = fresh('adv-s13');
+    const g = fresh('adv-s13', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    expect((await g.spec(implReport('TASK-103', 'Nothing'), 'ticket', 'advance', 'TASK-103')).code).toBe(0);
+    appendFileSync(join(g.repo, 'src/app.ts'), '\n// changed\n');
+    expect((await g.spec(implReport('TASK-103', 'Updated src/app.ts'), 'ticket', 'advance', 'TASK-103')).code).toBe(0);
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
-    saveReport(g.repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: No change to review\nverdict: approve'));
+    saveReport(g.repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: Approved the app change\nverdict: approve'));
     const out = await g.spec('', 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(JSON.parse(out.stdout)).toMatchObject({ status: 'done' });
     expect(loadReport(g.repo, 'TASK-103')).toBeNull();
