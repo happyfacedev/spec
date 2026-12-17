@@ -37,7 +37,9 @@ export interface Request {
 
 interface Held {
   pid: number;
-  acquisitionId: string;
+  command: string;
+  ticket: string | null;
+  location: string;
   startedAt: string;
 }
 
@@ -105,6 +107,7 @@ export function turnFixture(extra: Record<string, unknown> = {}) {
   const runs: Cli[] = [];
   const requestPath = (pid: number) => join(requests, String(pid));
   const heldPath = (pid: number) => join(turns, String(pid));
+  const acquisitionPath = (pid: number) => join(turns, `${pid}.acquisition`);
   const entry = ['--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), join(REPO, 'src/cli/main.ts')];
   const preload = '--import=' + JSON.stringify(join(REPO, 'tests/cli/ordered-turn-preload.mjs'));
   const request = (cli: Cli) => {
@@ -147,8 +150,13 @@ export function turnFixture(extra: Record<string, unknown> = {}) {
   };
   const closed = (cli: Cli) => observed(() => cli.closed ? true : undefined, 'CLI did not exit').then(() => cli.done);
   return {
-    repo, scratch, turns, requests, requestPath, heldPath, request, names, start, worktree, stage, candidate, closed,
+    repo, scratch, turns, requests, requestPath, heldPath, acquisitionPath, request, names, start, worktree, stage, candidate, closed,
     held: (cli: Cli) => JSON.parse(readFileSync(heldPath(cli.pid), 'utf8')) as Held,
+    acquisition: (cli: Cli) => {
+      const file = acquisitionPath(cli.pid);
+      expect(existsSync(file), `missing acquisition file for pid ${cli.pid}`).toBe(true);
+      return readFileSync(file, 'utf8').trim();
+    },
     holders: () => existsSync(turns) ? readdirSync(turns).filter((name) => /^\d+$/.test(name)).map(Number).sort((a, b) => a - b) : [],
     started: (name: string, cli: Cli, attempt = 1) => {
       const file = join(scratch, `start-${name}-${attempt}`);

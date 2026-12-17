@@ -1022,7 +1022,7 @@ describe('PIP-009: test-command turns', () => {
       const clock = reacquire.clock('before-launch');
       const load = reacquire.start('load', ['test', '--format', 'json'], { env: clock.env });
       await clock.sampled(load, 0);
-      const old = reacquire.held(load);
+      const old = reacquire.acquisition(load);
       clock.set(45_000, true);
       await orderedTurnNotice(load, '(45s waited)');
       rmSync(reacquire.heldPath(load.pid));
@@ -1038,7 +1038,7 @@ describe('PIP-009: test-command turns', () => {
       reacquire.finish('intervening');
       await orderedTurnPassed(replacementHolder);
       await clock.sampled(load, 226_000);
-      expect(reacquire.held(load).acquisitionId).not.toBe(old.acquisitionId);
+      expect(reacquire.acquisition(load)).not.toBe(old);
       clock.set(306_000, true);
       expect((await reacquire.started('load', load)).limit).toBe('60000');
       reacquire.finish('load');

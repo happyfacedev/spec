@@ -194,7 +194,7 @@ it('PIP-039/S4 A turn removed before the first test command must be taken again'
       const load = f.start('load', ['test', '--format', 'json'], { env: clock.env });
       await clock.sampled(load, 0);
       expect(f.holders()).toEqual([load.pid]);
-      const old = f.held(load);
+      const old = f.acquisition(load);
       const check = f.start('stage', stage.args, { cwd: stage.cwd });
       const stageRequest = await waiting(f, check, { command: stageCommand });
       const merge = f.start('merge', mergeArgs, { stop: turnWait });
@@ -229,7 +229,7 @@ it('PIP-039/S4 A turn removed before the first test command must be taken again'
       f.finish('stage');
       await passed(check);
       await clock.sampled(load, 226_000);
-      expect(f.held(load).acquisitionId).not.toBe(old.acquisitionId);
+      expect(f.acquisition(load)).not.toBe(old);
       expect(f.names()).toEqual(['start-merge-1', 'start-stage-1']);
       const previousNotices = load.stderr.split(highLoad).length;
       clock.set(286_000, true);
@@ -262,7 +262,7 @@ it('PIP-039/S5 A retry or rerun also needs a turn when it starts', async () => {
         env: { ...clock.env, SPEC_TEST_RUN_TIMEOUT_MS: expectedLimit } });
       const initial = await f.started('first', first);
       expect(initial.limit).toBe(expectedLimit);
-      const old = f.held(first);
+      const old = f.acquisition(first);
       const second = f.start('second', nextStage.args, { cwd: nextStage.cwd });
       const next = await waiting(f, second, { command: stageCommand });
       clock.set(700, true);
@@ -285,7 +285,7 @@ it('PIP-039/S5 A retry or rerun also needs a turn when it starts', async () => {
       await passed(second);
       const continuation = await f.started('first', first, 2);
       expect(continuation.limit).toBe(expectedLimit);
-      expect(f.held(first).acquisitionId).not.toBe(old.acquisitionId);
+      expect(f.acquisition(first)).not.toBe(old);
       if (!timeout) expect(continuation.filter).toContain('PRV-001/S1');
       f.finish('first', 2, timeout ? 'passed' : 'failed');
       const result = await first.done;
@@ -356,24 +356,34 @@ it('PIP-039/S6 A request can use capacity its predecessor cannot use', async () 
 }, limit);
 
 it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
-  for (const change of ['invalid', 'unreadable', 'replaced', 'replaced-stop', 'mtime', 'folder']) {
-    if (change === 'unreadable' && process.getuid?.() === 0) continue;
+  for (const change of [
+    'invalid', 'unreadable', 'replaced', 'replaced-stop', 'missing-id', 'empty-id', 'unreadable-id',
+    'changed-id', 'changed-id-stop', 'mtime', 'folder',
+  ]) {
+    if (change.startsWith('unreadable') && process.getuid?.() === 0) continue;
     const f = turnFixture(withLoad);
     try {
       const clock = f.clock('load');
       const load = f.start('load', ['test', '--format', 'json'], { env: clock.env });
       await clock.sampled(load, 0);
       const original = f.held(load);
-      expect(original.acquisitionId).toEqual(expect.any(String));
-      expect(original.acquisitionId).not.toBe('');
-      expect(original.pid).toBe(load.pid);
-      expect(original.startedAt).toMatch(new RegExp('^\\d{4}-\\d{2}-\\d{2}T'));
-      expect(Number.isFinite(Date.parse(original.startedAt))).toBe(true);
+      const id = f.acquisition(load);
+      expect(id).not.toBe('');
+      expect(existsSync(f.requestPath(load.pid))).toBe(false);
       const record = f.heldPath(load.pid);
-      const foreign = { ...original, acquisitionId: randomUUID() };
+      const sibling = f.acquisitionPath(load.pid);
+      const siblingText = readFileSync(sibling, 'utf8');
+      const replacement = { ...original, startedAt: new Date(Date.parse(original.startedAt) - 1000).toISOString() };
+      const otherId = randomUUID();
+      const replacedRecord = change.startsWith('replaced');
+      const retainsCapacity = replacedRecord || change.includes('-id');
       if (change === 'invalid') writeFileSync(record, '{not JSON');
       else if (change === 'unreadable') chmodSync(record, 0);
-      else if (change.startsWith('replaced')) writeFileSync(record, JSON.stringify(foreign));
+      else if (replacedRecord) writeFileSync(record, JSON.stringify(replacement));
+      else if (change === 'missing-id') rmSync(sibling);
+      else if (change === 'empty-id') writeFileSync(sibling, '');
+      else if (change === 'unreadable-id') chmodSync(sibling, 0);
+      else if (change.startsWith('changed-id')) writeFileSync(sibling, otherId);
       else if (change === 'mtime') {
         const oldMtime = statSync(record).mtimeMs;
         const time = new Date();
@@ -385,24 +395,46 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
         writeFileSync(f.turns, 'not a directory');
       }
 
-      // Keep another real run's turn occupied after reaping an invalid record, so the fresh request is observable.
+      // Another holder makes the new request observable after the invalid record is reaped.
       let blocker: Cli | undefined;
-      if (change === 'invalid' || change === 'unreadable') blocker = await holder(f);
+      if (change === 'invalid' || change === 'unreadable') {
+        blocker = await holder(f);
+        expect(existsSync(record)).toBe(false);
+        expect(existsSync(sibling)).toBe(false);
+      }
       clock.set(1000, false);
-      if (change.startsWith('replaced') || blocker) {
-        await observed(() => existsSync(f.requestPath(load.pid)) ? f.request(load) : undefined,
-          'unverifiable ownership did not produce a new request', load);
+      if (retainsCapacity || blocker) {
+        await waiting(f, load, { command: testCommand, ticket: null, location: 'main' });
         expect(f.names()).toEqual(blocker ? ['start-holder-1'] : []);
         expect(load.stdout).toBe('');
       }
-      if (change.startsWith('replaced')) {
-        expect(f.held(load)).toMatchObject(foreign);
-        if (change === 'replaced-stop') {
+      if (retainsCapacity) {
+        const expectIntact = () => {
+          expect(f.held(load)).toMatchObject(replacedRecord ? replacement : original);
+          if (change === 'missing-id') expect(existsSync(sibling)).toBe(false);
+          else if (change === 'empty-id') expect(readFileSync(sibling, 'utf8')).toBe('');
+          else if (change === 'unreadable-id') expect(statSync(sibling).mode & 0o777).toBe(0);
+          else expect(readFileSync(sibling, 'utf8')).toBe(replacedRecord ? siblingText : otherId);
+        };
+        expectIntact();
+        if (change.endsWith('-stop')) {
+          const otherTree = f.worktree('other-holder');
+          config(otherTree, (cfg) => { cfg.maxTestRuns = 2; });
+          const other = f.start('other', ['test'], { cwd: otherTree });
+          await f.started('other', other);
+          const otherRecord = readFileSync(f.heldPath(other.pid), 'utf8');
+          const otherSibling = readFileSync(f.acquisitionPath(other.pid), 'utf8');
           load.child.kill('SIGTERM');
           expect((await f.closed(load)).stdout).toBe('');
-          expect(f.held(load)).toMatchObject(foreign);
+          expect(f.names()).toEqual(['start-other-1']);
+          expectIntact();
+          expect(readFileSync(f.heldPath(other.pid), 'utf8')).toBe(otherRecord);
+          expect(readFileSync(f.acquisitionPath(other.pid), 'utf8')).toBe(otherSibling);
+          f.finish('other');
+          await passed(other);
           continue;
         }
+        // A leftover sibling alone cannot block the replacement.
         rmSync(record);
       } else if (change === 'folder') {
         await notice(load, `spec test: cannot keep a required test turn in ${f.turns}; waiting for access\n`);
@@ -412,12 +444,16 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
       }
       if (blocker) {
         expect(f.holders()).toEqual([blocker.pid]);
+        expect(f.acquisition(blocker)).not.toBe('');
         f.finish('holder');
         await passed(blocker);
       }
       await f.started('load', load);
-      if (change === 'mtime') expect(f.held(load).acquisitionId).toBe(original.acquisitionId);
-      else expect(f.held(load).acquisitionId).not.toBe(original.acquisitionId);
+      const newId = f.acquisition(load);
+      expect(newId).not.toBe('');
+      if (change === 'mtime') expect(newId).toBe(id);
+      else expect(newId).not.toBe(id);
+      if (change.startsWith('changed-id')) expect(newId).not.toBe(otherId);
       f.finish('load');
       await passed(load);
     } finally { await f.clean(); }
@@ -522,6 +558,7 @@ it('PIP-039/S11 A pinned CLI can still hold a turn without ordering its requests
     const active = f.start('pinned-holder', ['test'], { pinned });
     await f.started('pinned-holder', active);
     expect(f.held(active)).not.toHaveProperty('acquisitionId');
+    expect(existsSync(f.acquisitionPath(active.pid))).toBe(false);
     expect(existsSync(f.requestPath(active.pid))).toBe(false);
     const merge = f.start('merge', mergeArgs, { stop: turnWait });
     const request = await queued(f, merge, mergeCommand);
@@ -533,6 +570,7 @@ it('PIP-039/S11 A pinned CLI can still hold a turn without ordering its requests
     await f.started('pinned-stage', check);
     expect(f.holders()).toEqual([check.pid]);
     expect(f.held(check)).not.toHaveProperty('acquisitionId');
+    expect(existsSync(f.acquisitionPath(check.pid))).toBe(false);
     expect(existsSync(f.requestPath(check.pid))).toBe(false);
     expect(f.request(merge)).toEqual(request);
     resume(merge);
@@ -544,5 +582,51 @@ it('PIP-039/S11 A pinned CLI can still hold a turn without ordering its requests
     await f.started('merge', merge);
     f.finish('merge');
     await passed(merge);
+  } finally { await f.clean(); }
+}, limit);
+
+it('PIP-039/S12 A pinned CLI waits for a current holder', async () => {
+  const f = turnFixture();
+  try {
+    const pinned = f.installPinnedCli();
+    const cwd = f.worktree('pinned-waiter');
+    const before = Date.now();
+    const current = await holder(f);
+    const record = f.heldPath(current.pid);
+    const sibling = f.acquisitionPath(current.pid);
+    const originalRecord = readFileSync(record, 'utf8');
+    const { startedAt } = f.held(current);
+    expect(startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(Date.parse(startedAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(startedAt)).toBeLessThanOrEqual(Date.now());
+    expect(JSON.parse(originalRecord)).toEqual({
+      pid: current.pid, command: testCommand, ticket: null, startedAt, location: 'main',
+    });
+    const originalSibling = existsSync(sibling) ? readFileSync(sibling, 'utf8') : undefined;
+
+    const older = f.start('pinned-waiter', ['test'], { cwd, pinned });
+    const prefix = `${testCommand}: ${turnWait}`;
+    const line = `${prefix} ''spec test'' in the main checkout (pid ${current.pid})`;
+    const waits = () => older.stderr.split('\n').filter((text) => text.startsWith(prefix));
+    await notice(older, prefix);
+    expect(waits()[0]).toBe(line);
+    expect(f.names()).toEqual(['start-holder-1']);
+    expect(readFileSync(record, 'utf8')).toBe(originalRecord);
+    if (originalSibling !== undefined) expect(readFileSync(sibling, 'utf8')).toBe(originalSibling);
+
+    await observed(() => waits().length >= 2 ? true : undefined, 'pinned CLI printed no second turn-wait notice', older);
+    expect(waits()[1]).toBe(line);
+    expect(f.names()).toEqual(['start-holder-1']);
+    expect(readFileSync(record, 'utf8')).toBe(originalRecord);
+    expect(originalSibling).toEqual(expect.stringMatching(/\S/));
+    expect(readFileSync(sibling, 'utf8')).toBe(originalSibling);
+
+    f.finish('holder');
+    await passed(current);
+    await f.started('pinned-waiter', older);
+    expect(existsSync(record)).toBe(false);
+    expect(existsSync(sibling)).toBe(false);
+    f.finish('pinned-waiter');
+    await passed(older);
   } finally { await f.clean(); }
 }, limit);

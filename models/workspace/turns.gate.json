@@ -8,6 +8,7 @@
       "steps": 90,
       "invariants": [
         "inv_noRecordWithoutFolder",
+        "inv_noAcquisitionWithoutFolder",
         "inv_noLeakedRecord",
         "inv_noOwnRecordWhenWaiting",
         "inv_nestedDoesNotPublish",
