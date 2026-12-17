@@ -323,7 +323,7 @@ A blocked stage, or a build stage that gives up its lane, only: the git stash th
 
 ### pipeline.RunTests
 Kind: operation · Status: active
-`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Every run of the test command spec starts first waits for its turn, shared by the main checkout and every worktree of the repository, and says on stderr whose run it waits for.
+`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Waiting merge test runs take precedence over other waiting runs, and within each priority requests are served in order (PIP-039/R1). A run that loses its own turn before launch takes a new turn before starting (PIP-039/R2).
 Output: pipeline.TestRun | pipeline.InvalidScenarioFilter | pipeline.NoTestResults | pipeline.MissingTestCommand
 
 #### pipeline.RunTests.scenario
