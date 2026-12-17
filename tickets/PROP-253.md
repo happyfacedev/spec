@@ -2,7 +2,7 @@
 id: PROP-253
 type: proposal
 title: A gate manifest's known text cannot forge a model-failure evidence line, with the PROP-249 final-review follow-ups
-status: open
+status: blocked
 stage: null
 touches: [PIP-036]
 violates: []
@@ -72,5 +72,12 @@ questions:
     cites: [INS-014/S8, INS-005/S20]
     answer: "Tester: add models/completeness/protocol-controls.json to the copy tests/cli/later-cli-fixture.ts builds the later CLI from."
     raised_by: implementer
+  - id: Q10
+    kind: blocker
+    text: 'The protocol model command exited 1. The stage validator truncated its output before the failing check, so the model result still needs diagnosis. Its changes are kept in git stash "PROP-253 tester: blocked"; the next tester stage gets them back.'
+    default: null
+    cites: [PIP-036/R3, PIP-036/R5]
+    answer: null
+    raised_by: tester
 ---
 a newline inside a manifest's `known` text can forge a `SPEC_MODEL_FAILURES` evidence line that hides a tool error. Fix it. Bundle the other PROP-249 final-review items: add `models/completeness/*` to the control list, give a new invariant in an existing run its evidence, state the base-config rule in PIP-036/R4 and S5, and note the old-pinned-bundle upgrade. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
