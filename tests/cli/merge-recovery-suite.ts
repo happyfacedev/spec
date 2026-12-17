@@ -336,6 +336,33 @@ function doneDocs() {
     history: [entry('spec-writer', { lane: 'docs' }), entry('spec-review', { verdict: 'approve', uncoveredScenarios: [] })] });
 }
 
+it('PIP-044/S7 Reopened legacy docs need a recorded base at approval', async () => {
+  const { f, id, worktree } = makeDone({ id: PROP, select: false, lane: 'docs',
+    history: [entry('spec-writer', { lane: 'docs' }), approved, reviewed] });
+  f.results('full', [failed(DRAFT)], { code: 1 });
+  const refused = await merge(f, id, '--format', 'json');
+  expect(refused.code, refused.stdout + refused.stderr).toBe(1);
+  expect(safeJson(refused.stdout)).toMatchObject([{ ticket: id, ok: false, next: 'spec-writer' }]);
+
+  const writerStarted = await cli(worktree, 'spec', '', ['ticket', 'start', id, 'spec-writer']);
+  expect(writerStarted.code, writerStarted.stdout + writerStarted.stderr).toBe(0);
+  config(worktree, (cfg) => { cfg.baseBranch = branch(id); });
+  const written = await cli(worktree, 'spec', stageReport('spec-writer', id), ['ticket', 'advance', id, '--format', 'json']);
+  expect(written.code, written.stdout + written.stderr).toBe(0);
+  expect(safeJson(written.stdout)).toMatchObject({ next: 'spec-review' });
+  const committedConfig = JSON.parse(g(worktree, 'show', 'HEAD:spec/config.json')) as Record<string, unknown>;
+  expect(committedConfig.baseBranch).toBe(branch(id));
+
+  const reviewStarted = await cli(worktree, 'spec', '', ['ticket', 'start', id, 'spec-review']);
+  expect(reviewStarted.code, reviewStarted.stdout + reviewStarted.stderr).toBe(0);
+  const before = readMergeTicket(f.fx.repo, id, worktree);
+  const out = await cli(worktree, 'spec', stageReport('spec-review', id, 'verdict: approve'),
+    ['ticket', 'advance', id, '--format', 'json']);
+  expect.soft(out.code, out.stdout + out.stderr).toBe(3);
+  expect.soft(out.stdout + out.stderr).toContain('no recorded base for this ticket');
+  expect.soft(readMergeTicket(f.fx.repo, id, worktree)).toEqual(before);
+}, TIMEOUT);
+
 for (const scenario of ['PIP-044/S6', 'WSP-010/S7', 'PIP-012/S26']) {
   it(`${scenario} A refused docs merge returns its diagnostics to the spec-writer`, async () => {
     const { f, id, before, worktree } = doneDocs();
