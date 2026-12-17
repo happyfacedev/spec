@@ -2,7 +2,8 @@
 id: PROP-160
 type: proposal
 title: check-report tells a spec-writer that a unit new on its branch belongs under changed, not touches
-status: open
+status: absorbed
+absorbed_into: PROP-159
 stage: null
 touches: [PIP-007, TKT-008]
 violates: []

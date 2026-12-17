@@ -2,7 +2,8 @@
 id: PROP-235
 type: proposal
 title: In the tests lane, a review finding about tests sends the ticket back to the tester and keeps the lane
-status: open
+status: absorbed
+absorbed_into: PROP-165
 stage: null
 touches: [PIP-021]
 violates: []
