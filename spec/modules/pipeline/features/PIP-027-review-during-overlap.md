@@ -147,13 +147,15 @@ And if its merge is run and passes the ordinary gate, it may land first; the old
 
 ### S19: The PROP-148 tester waits for the done PROP-193 to merge
 Given "PROP-148" started first, has an approved spec review and has tester next; "PROP-193" started later, is approved and done but unmerged, and both have usable first-start evidence
-And as in ADR-074, "PROP-148" adds "format.Config.testLoad", which reaches "FMT-002", while "PROP-193" edits "FMT-002/S12" and "FMT-002/S13"; their branch edits are disjoint, and neither ticket has an explicit dependency on the other
+And "PROP-148" adds "format.Config.testLoad", which is absent from the base spec and reaches "FMT-002", while "PROP-193" edits "FMT-002/S12" and "FMT-002/S13" and explicitly names "format.Config" in touches; their branch edits are disjoint with no shared eligible paths, and neither depends on the other
 And both tickets have recorded stages, the later branch has no unmerged dependency, and both otherwise pass their respective start or merge checks
 When the session requests `spec next PROP-148 --format json`, `spec ticket start PROP-148 tester` through pipeline.StartStage in its worktree, or the equivalent Claude Code stage request
-Then next reports cli.Next.action "waiting", cli.Next.reason.kind "overlap" and cli.Next.reason.tickets ["PROP-193"]; the direct start and stage request refuse, and every response names "PROP-193" as the ticket that must merge (PIP-002/R2)
+Then the direct overlap reason is "both change format.Config.testLoad" (PIP-031/R2, TKT-011/R2)
+And next reports cli.Next.action "waiting", cli.Next.reason.kind "overlap" and cli.Next.reason.tickets ["PROP-193"]; the direct start and stage request refuse, and every response gives the done-ticket wait "PROP-193 is done; merge ticket/PROP-193 first" (PIP-002/R2)
 When the session requests `spec next PROP-193` or attempts `spec merge PROP-193 --format json` through workspace.Merge
 Then next offers cli.Next.action "merge", or workspace.MergeResult.ok is true and "PROP-193" lands without an explicit dependency or an owner bypass (R1)
 And no tester starts as part of deciding that order; a later tester start checks and syncs against the base containing "PROP-193" (R1, PIP-002/R6)
+But when "PROP-193" names only "FMT-002" in touches, the connection is through reach alone: next starts the tester and returns cli.Next.action "delegate", or from the same initial state the direct start and the equivalent stage request each start the tester while "PROP-193" is still done and unmerged (PIP-002/R2, TKT-011/R2)
 
 ### S20: A start-admission wait cannot hold the merge it needs
 Given earlier-started "PROP-201" has an approved spec review and tester next, "PROP-203" is done, and both have usable first-start evidence and an unmerged recorded spec stage
@@ -164,7 +166,7 @@ But when "PROP-201" is held by a conflicting running writer whose only shared ed
 And if a separate earlier-started ticket also edits "providers.ProviderId" and is running, the merge and next still identify that running ticket as the merge predecessor (R1)
 
 ### S21: Only shared spec units and eligible code or test paths hold a merge
-Given the otherwise startable earlier proposal and done later ticket in WSP-007/S28, but their spec diffs change different scenarios of the same feature and also overlap through reach
+Given the otherwise startable earlier proposal and done later ticket in WSP-007/S28, but their spec diffs change different scenarios of the same feature
 And both branches regenerate "spec/index.md", paths under "spec/_generated/" and ".spec/bin/", and the same output selected by format.Config.generated inside format.Config.codeGlobs
 And both also edit a ticket file selected by format.Config.codeGlobs, an additional spec file selected by format.Config.specGlobs, and a lockfile outside format.Config.codeGlobs and format.Config.testGlobs, with no overlapping edits to those files' contents
 When the session requests `spec next PROP-202` or runs `spec merge PROP-202 --format json` through workspace.Merge with the ordinary merge checks passing
