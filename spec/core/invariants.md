@@ -134,3 +134,13 @@ Status: active
 Applies to: format.Scenario.cites, format.Link
 The spec author marks copied output or other example input as literal. Even if the example contains forged references or reproduces valid unit IDs, the spec reader decides from the enclosing markup and does not let literal contents add, satisfy or change a cite or derived link. Lint may diagnose a lost format 2 link, but the old reading does not restore that link.
 
+### INV-027: Setup failure belongs to the checkout that failed
+Status: active
+Applies to: workspace.Worktree, workspace.AddWorktree
+Spec writes both failure tokens when setup fails and uses Git to locate the ticket's checkout and its administrative directory. Anyone with local write access to the Git directories can edit the markers. A missing, unreadable, empty or mismatched token pair establishes no failure, even when the checkout has the same path or branch as before. Forging both tokens to match can cause another setup run in the checkout Git identifies. The token files supply no path or command. The project still supplies format.Config.worktreeSetup and the pending-setup rule is checked independently (WSP-001/R5, WSP-001/R7).
+
+### INV-028: The generated-files check and filtered close stash use the checkout's index safely
+Status: active
+Applies to: format.GeneratedConfig.command, pipeline.CheckReport, pipeline.AdvanceTicket, tickets.TicketClose
+The project config selects the command and Git identifies the checkout and its index. The report author supplies neither the command nor the temporary index path. Git calls that honor GIT_INDEX_FILE in the configured command see the private staging area. The command itself runs with the caller's filesystem permissions. Spec decides the result from its working-tree comparison and the command's exit. A local process with write access to the Git administrative directory can place a lock that delays or refuses a check, or refuses a filtered close stash. Such a lock cannot let an unchecked report pass or publish a replacement index for spec. A filtered close stash requires the close to take the index lock and prepare the index it will publish (WSP-009/R7, WSP-009/R8, WSP-009/R9).
+

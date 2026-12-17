@@ -1,7 +1,7 @@
 // LNT-018: lint --base and --ci report IDs a branch reuses or drops against its base (L035).
 // Each scenario starts from the base spec of LNT-001, committed on "main" in a git repository, with the
 // branch "ticket/TASK-001" made from it and checked out.
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
@@ -27,6 +27,9 @@ interface Finding {
 
 const ALP = 'modules/alpha/features/ALP-001-make-a-widget.md';
 const CONTRACTS = 'modules/alpha/contracts.md';
+const SCREEN = 'ui/UI-001-widget-card.md';
+const LINT_FEATURE = 'modules/lint/features/LNT-018-id-reuse.md';
+const LINT_CONTRACTS = 'modules/lint/contracts.md';
 
 const read = (dir: string, path: string) => readFileSync(join(dir, 'spec', path), 'utf8');
 /** Edit one spec file of a checkout. */
@@ -55,6 +58,20 @@ const addRule = (dir: string, text: string) => {
 const addGizmo = (dir: string, text: string) => {
   patch(dir, CONTRACTS, (t) => `${t.trimEnd()}\n\n### alpha.Gizmo\nKind: entity · Status: active\n${text}\n`);
 };
+
+function addLintFeature(dir: string, title: string, rule: string): void {
+  mkdirSync(join(dir, 'spec/modules/lint/features'), { recursive: true });
+  writeFileSync(join(dir, 'spec/modules/lint/_module.md'), [
+    '---', 'id: lint', 'prefix: LNT', 'domain: check', 'status: active', '---',
+    'Checks the spec.', '', '## Owns', '- Lint findings', '', '## Non-goals', 'None', '',
+  ].join('\n'));
+  writeFileSync(join(dir, 'spec', LINT_FEATURE), [
+    '---', 'id: LNT-018', 'title: Compare IDs', 'module: lint', 'status: active', '---',
+    '## Intent', 'Check for reused IDs.', '',
+    '## Behaviour', `### S1: ${title}`, 'Given a spec', 'When lint runs', 'Then lint reports reused IDs (R1)', '',
+    '## Rules', `- R1: ${rule}`, '', '## Out of scope', 'None', '',
+  ].join('\n'));
+}
 
 /**
  * The base spec on "main" with "ticket/TASK-001" made from it. `mainEdit` is committed on main after the
@@ -216,5 +233,50 @@ describe('LNT-018: Report IDs a branch reuses against its base (L035)', () => {
     expect(out.code).toBe(2);
     expect(out.stdout).toBe('');
     expect(out.stderr.startsWith('--base nope is not a commit in this repository')).toBe(true);
+  });
+
+  it('LNT-018/S7 A malformed screen ID collides with a scenario ID', async () => {
+    const fx = scene(
+      (dir) => { addLintFeature(dir, 'Detect reused IDs', 'Lint reports reused IDs'); },
+      (dir) => { replace(dir, SCREEN, 'id: UI-001\n', 'id: LNT-018/S1\n'); },
+    );
+
+    const out = await lintJson(fx, '--base', 'main');
+    expect(out.findings).toContainEqual(expect.objectContaining({
+      rule: 'L035',
+      severity: 'error',
+      file: SCREEN,
+      line: 1,
+      id: 'LNT-018/S1',
+      message: 'LNT-018/S1 is defined differently here and on main, and each side added it after they parted',
+    }));
+    expect(out.code).toBe(1);
+  });
+
+  it('LNT-018/S8 Only the children differ in independently added definitions', async () => {
+    const addDefinitions = (title: string, rule: string, message: string) => (dir: string) => {
+      addLintFeature(dir, title, rule);
+      writeFileSync(join(dir, 'spec', LINT_CONTRACTS), [
+        '# Contracts', '', '### lint.Finding', 'Kind: entity · Status: active', 'A finding from lint.', '',
+        '#### lint.Finding.message', `${message} Type: string`, '',
+      ].join('\n'));
+    };
+    const fx = scene(
+      addDefinitions('A new ID is reused', 'Lint compares the base ref', 'What went wrong.'),
+      addDefinitions('Two definitions share an ID', 'Lint compares each side with the merge base', 'The text shown to the user.'),
+    );
+
+    const out = await lintJson(fx, '--base', 'main');
+    const collisions = l035(out.findings);
+    for (const [id, file, heading] of [
+      ['LNT-018/S1', LINT_FEATURE, '### S1:'],
+      ['LNT-018/R1', LINT_FEATURE, '- R1:'],
+      ['lint.Finding.message', LINT_CONTRACTS, '#### lint.Finding.message'],
+    ] as const) {
+      expect(collisions).toContainEqual(expect.objectContaining({ severity: 'error', id, file, line: lineOf(fx.repo, file, heading) }));
+    }
+    expect(collisions.map((finding) => finding.id)).not.toContain('LNT-018');
+    expect(collisions.map((finding) => finding.id)).not.toContain('lint.Finding');
+    expect(out.code).toBe(1);
   });
 });

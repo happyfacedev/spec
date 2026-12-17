@@ -1,7 +1,7 @@
 // Scripted scenarios for concurrency.qnt: each `run` replays one counterexample or witness step by step.
 // `npx quint test models/workspace/scenarios.qnt` runs them all.
 module scenarios {
-  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* from "./concurrency"
+  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* from "./concurrency"
 
   action setConf(c: Set[Set[int]]): bool = st' = { ...st, conf: c, edits: c }
   action setEdits(e: Set[Set[int]]): bool = st' = { ...st, edits: e }

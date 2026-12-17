@@ -1,6 +1,6 @@
 // PIP-027/R1 model variant with the current worktree and lock behaviour.
 module merge_order {
-  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* from "./concurrency"
+  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* from "./concurrency"
 
   // PIP-027/S20: the older ticket waits between its review and writer while the younger is done.
   action stepRelease = {
