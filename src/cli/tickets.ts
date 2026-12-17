@@ -9,7 +9,7 @@ import { type Dependencies, type GateBlocker, type GateResult, dependencies, gat
 import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
-import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf } from '../core/pipeline';
+import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, routingBase, uncoveredForDocs } from '../core/pipeline';
 import { admissionOverlap, buildPlan, footprint, renderPlan, stageOverlaps } from '../core/plan';
 import { buildQueue, renderQueue } from '../core/queue';
 import { parseSpec } from '../core/parse/spec';
@@ -29,7 +29,7 @@ import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
-import { clearStageStart, saveStageStart } from '../io/ticket-state';
+import { clearStageStart, loadStageStartRecord, saveStageStart } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
@@ -239,6 +239,9 @@ function stageOrder(ticket: Ticket, role: Role): StartRefusal | null {
   const { id, data: d } = ticket;
   if (d.status === 'done') return no(`${id} is done`);
   const next = nextStage(d.type, d.history, d.questions, d.lane);
+  if ('stage' in next && next.stage === 'tester' && uncoveredForDocs(d)?.length && role !== next.stage) {
+    return no(`the next stage of ${id} is ${next.stage}, not ${role}`);
+  }
   // A role the lane skips can still be next, e.g. after the reviewer's unmarked changes (PIP-021/R1).
   const lane = laneOf(d.type, d.lane, d.history);
   const pipeline = pipelineOf(d.type, d.lane, d.history);
@@ -491,7 +494,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
     const stopped = manualSync(ws, id);
     if (stopped) return stopped;
   }
-  const base = ws.config?.baseBranch ?? 'main';
+  const base = routingBase(d.history) ?? ws.config?.baseBranch ?? 'main';
   const previousBranch = currentBranch(root);
   const switching = previousBranch !== branch;
   const switchBack = (refusal: StartRefusal): StartRefusal => {
@@ -648,7 +651,10 @@ async function markRunning(ws: Workspace, id: string, branch: string, base: stri
     const updated = await ws.store.update(id, { status: 'in_progress', stage: role }, `${id} ${role}: started`);
     if (!updated.ok) return no(updated.error);
     marked = true;
-    saveStageStart(root, id, role, now(), model, entries);
+    const route = entries > 0 ? undefined : live.data.status === 'in_progress'
+      ? loadStageStartRecord(root, id, role)?.routingBase
+      : base;
+    saveStageStart(root, id, role, now(), model, entries, route);
     return { ...updated, previous: { status: live.data.status, stage: live.data.stage } };
   } catch (error) {
     // Admission has already published the running ticket. A start record error cannot undo its sync.

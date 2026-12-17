@@ -177,6 +177,10 @@
       "symbol": "ConfigSchema",
       "file": "src/core/schemas.ts"
     },
+    "format.Config.reviewRiskGlobs": {
+      "symbol": "ConfigSchema.reviewRiskGlobs",
+      "file": "src/core/schemas.ts"
+    },
     "format.Contract": {
       "symbol": "Contract",
       "file": "src/core/model.ts"
@@ -731,6 +735,14 @@
     },
     "pipeline.StageRecord": {
       "symbol": "HistoryEntry",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.StageRecord.reviewRequired": {
+      "symbol": "HistoryEntry.reviewRequired",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.StageRecord.uncoveredScenarios": {
+      "symbol": "HistoryEntry.uncoveredScenarios",
       "file": "src/core/schemas.ts"
     },
     "pipeline.StageRefused": {

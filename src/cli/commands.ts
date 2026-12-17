@@ -64,6 +64,10 @@ export function cmdLint(ws: Workspace, args: Args, cwd: string): Out {
       (ticket.data.history.length > 0 || version >= TICKET_EVENTS_FORMAT));
   const layout = inline === undefined ? [] : [finding('L039', 'config.json', 1, null,
     `the file ticket store still has inline stage history in ${inline.file}`, 'run spec migrate tickets, then spec migrate tickets --write', 'warning')];
+  const reviewRisk = ws.config?.reviewRiskGlobs.length === 0 && (files === null || files.includes('config.json'))
+    ? [finding('L041', 'config.json', 1, null, 'reviewRiskGlobs is empty; no path matches the final-review risk list',
+      "list the project's gate and pipeline paths in reviewRiskGlobs", 'warning')]
+    : [];
   const core = lintSpec(ws.spec, { tickets, ci: args.ci, files, budgets: ws.config?.budgets ?? {} });
   // L024 verifies authored Code: pointers against the checked-out source.
   const code = args.ci ? codeFiles(ws) : null;
@@ -105,6 +109,7 @@ export function cmdLint(ws: Workspace, args: Args, cwd: string): Out {
   const findings = normalizeFindings([
     ...core,
     ...layout,
+    ...reviewRisk,
     ...compared.findings,
     ...local,
     ...unreadableFindings,

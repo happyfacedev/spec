@@ -72,7 +72,9 @@ export interface TestRunTurnOptions {
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
-  readonly captureIdentity?: 'proof';
+  readonly captureIdentity?: true | 'proof';
+  /** Name selection for the first invocation, using the same shell-safe expansion as a rerun. */
+  readonly namePattern?: string;
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
@@ -762,9 +764,10 @@ export async function runTestCommandWithTurn(
       try {
         let command: string | null;
         const env = { ...environment };
-        if (retry?.pattern !== undefined) {
+        const pattern = retry === undefined ? options.namePattern : retry.pattern;
+        if (pattern !== undefined) {
           const variable = '_spec_filter_' + randomUUID().replaceAll('-', '');
-          env[variable] = retry.pattern;
+          env[variable] = pattern;
           command = retryCommand(template, report, variable);
         } else {
           command = selection === undefined
@@ -780,7 +783,7 @@ export async function runTestCommandWithTurn(
         const childProcess = process.getBuiltinModule('node:child_process');
         const startLoad = sampleTestLoad();
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
-        const outcome = selection === undefined && retry?.pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
+        const outcome = selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
         const endLoad = sampleTestLoad();

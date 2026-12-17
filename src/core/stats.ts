@@ -2,7 +2,7 @@
 import { MAX_BOUNCES } from './finish-report';
 import { compareIds } from './ids';
 import type { Ticket } from './model';
-import { LIGHT_PIPELINES, laneOf } from './pipeline';
+import { laneOf, uncoveredForDocs } from './pipeline';
 import { terminalLine } from './test-report';
 import { FINDING_CLASSES, ROLES, type Role, type TicketType } from './schemas';
 
@@ -97,12 +97,15 @@ function sumCounts(parts: readonly Readonly<Record<string, number>>[]): Record<s
 function minimumOf(ticket: Ticket): number {
   const { type, history, lane } = ticket.data;
   const running = laneOf(type, lane, history);
-  if (running !== 'full') return LIGHT_PIPELINES[running].length;
+  const review = history.findLast((h) => h.reviewRequired !== undefined)?.reviewRequired === false ? 0 : 1;
+  if (running === 'docs') return ticket.data.status === 'done' && uncoveredForDocs(ticket.data)?.length === 0 ? 2 : 3;
+  if (running === 'tests') return ticket.data.status === 'done' && history.at(-1)?.role === 'tester' ? 2 : 3;
+  if (running === 'build') return 3 + review;
   // A proposal that left its light lane runs the full order, whatever its tester stage did first; the rule of 4 is for legacy histories only.
-  if (type === 'proposal' && history.some((h) => h.lane === 'full')) return MINIMUM[type];
+  if (type === 'proposal' && history.some((h) => h.lane === 'full')) return MINIMUM[type] - 1 + review;
   const ran = (role: Role) => history.some((h) => h.role === role && h.result !== 'reopened');
-  if (type === 'proposal' && history.some((h) => h.role === 'tester' && h.result === 'done') && !ran('spec-review')) return 4;
-  return MINIMUM[type];
+  if (type === 'proposal' && history.some((h) => h.role === 'tester' && h.result === 'done') && !ran('spec-review')) return 3 + review;
+  return MINIMUM[type] - 1 + review;
 }
 
 type PendingRefusals = (ticket: Ticket, role: Role) => number | null;

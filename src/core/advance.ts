@@ -29,8 +29,11 @@ export interface AdvanceOptions {
   /** Why a report that asked for a hand-off was refused; each is added to the last question. */
   readonly notHanded?: readonly string[];
   /** A done tester stage that follows a hand-off: whether the combined tree passes every done-implementer check (PIP-008/R14). */
-  readonly passed?: boolean;
+  readonly passed?: boolean | undefined;
   readonly flakyTests?: readonly string[];
+  readonly reviewRequired?: boolean | undefined;
+  readonly uncoveredScenarios?: readonly string[] | undefined;
+  readonly routingBase?: string | undefined;
   /** The CLI found, from git and its own test run, that the ticket needs a stage its light lane skips (PIP-021/R5 to R7). */
   readonly widen?: boolean;
 }
@@ -87,6 +90,9 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   const namesMutations = report.role === 'tester' || (build && lane !== 'full');
   const entry: HistoryEntry = { at, role: report.role, result: report.result, summary: oneLine(report.summary), verdict: report.verdict, ...((report.role === 'reviewer' || report.role === 'spec-review') && report.findings.length > 0 ? { findings: report.findings } : {}), ...(report.role === 'spec-writer' && report.result === 'done' && report.checklist !== undefined && report.checklist.length > 0 ? { checklist: report.checklist } : {}), ...((report.role === 'spec-writer' || report.role === 'tester') && report.result === 'done' && report.documents !== undefined && report.documents.length > 0 ? { documents: report.documents } : {}), ...(namesMutations && report.result === 'done' && report.mutations !== undefined && report.mutations.length > 0 ? { mutations: report.mutations } : {}), ...(handoff ? { blockers: report.blockers } : {}), ...(report.role === 'tester' && report.result === 'done' && options.passed !== undefined ? { passed: options.passed } : {}), ...(lane === undefined ? {} : { lane }), assumed: report.assumed, ...measured };
   if (report.result === 'done' && options.flakyTests?.length) entry.flakyTests = [...options.flakyTests];
+  if (options.reviewRequired !== undefined) entry.reviewRequired = options.reviewRequired;
+  if (options.uncoveredScenarios !== undefined) entry.uncoveredScenarios = [...options.uncoveredScenarios];
+  if (d.history.length === 0 && options.routingBase !== undefined) entry.routingBase = options.routingBase;
   const history = [...d.history, entry];
   const questions = [...d.questions];
   let n = nextQuestionNumber(questions);
@@ -138,11 +144,12 @@ export const stashNote = (role: Role, stash: string | null, lane?: Lane): string
  * A report that failed its checks still ends the stage: the ticket blocks on a person. `stash`
  * names where the stage's changes were kept, or null when it left none.
  */
-export function planInvalid(ticket: Ticket, role: Role, problems: readonly string[], at: string, measured: Measured = { duration_s: 0 }, stash: string | null = null): AdvancePlan {
+export function planInvalid(ticket: Ticket, role: Role, problems: readonly string[], at: string, measured: Measured = { duration_s: 0 }, stash: string | null = null, routingBase?: string): AdvancePlan {
   const d = ticket.data;
   const text = `The ${role} stage ended with an invalid report: ${problems.join('; ')}.${stashNote(role, stash, isBuildStage(d, role) ? 'build' : undefined)} Answer to resume.`;
   const questions = withBlocker(d.questions, text, role);
   const lane = firstLane(ticket);
-  const history = [...d.history, { at, role, result: 'blocked' as const, summary: 'invalid report', verdict: null, ...(lane === undefined ? {} : { lane }), assumed: [], ...measured }];
+  const history = [...d.history, { at, role, result: 'blocked' as const, summary: 'invalid report', verdict: null, ...(lane === undefined ? {} : { lane }),
+    ...(d.history.length === 0 && routingBase !== undefined ? { routingBase } : {}), assumed: [], ...measured }];
   return { patch: { status: 'blocked', stage: null, questions, history }, next: null, status: 'blocked', commitMessage: '' };
 }

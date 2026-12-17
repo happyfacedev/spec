@@ -245,6 +245,8 @@ export const HistoryEntry = z.looseObject({
   blockers: z.array(z.looseObject({ text: z.string(), cites: z.array(z.string()).optional(), external: z.boolean().optional(), tests: z.boolean().optional() })).optional(),
   /** Done tester stages that follow a hand-off only: whether the combined tree passes every done-implementer check (PIP-008/R14). */
   passed: z.boolean().optional(),
+  reviewRequired: z.boolean().optional(),
+  uncoveredScenarios: z.array(scenarioId).optional(),
   /** The first record holds the light lane the ticket started in; any record holds "full" when it moved the ticket out of one (PIP-021/R2, R3). */
   lane: z.enum(LANES).optional(),
   /** Defaults the stage applied, kept so the main session can report them. */
@@ -556,6 +558,7 @@ export const ConfigSchema = z.strictObject({
   codeGlobs: z.array(z.string()).default([]),
   testGlobs: z.array(z.string()).default([]),
   protectedGlobs: z.array(z.string()).default([]),
+  reviewRiskGlobs: z.array(ProjectGlob).default([]),
   /** Deprecated: read as more `generated.globs` without a command; lint warns L036 (FMT-002/R9). */
   generatedGlobs: z.array(ProjectGlob).default([]),
   budgets: z.record(z.string(), z.number().int().positive()).default({}),
