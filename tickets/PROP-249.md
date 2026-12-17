@@ -2,7 +2,8 @@
 id: PROP-249
 type: proposal
 title: A tester's model fault inputs may fail before the fix, the way its tests do
-status: open
+status: absorbed
+resolved_by: 65a642a881f610c50977071edb47d5f4961c312f
 stage: null
 touches: [PIP-006, PIP-036]
 violates: []
