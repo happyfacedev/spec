@@ -528,7 +528,7 @@ The question belongs to a spec unit, not to the ticket. Exits 1.
 
 ### tickets.StoreRefused
 Kind: error · Status: active
-The store did not save the ticket: the ID is taken, the tracker refused, or the tickets command failed. Prints why on stderr, exits 1 and changes nothing.
+The store did not save the ticket. Possible causes include a taken ID, a refused file-store update, a tracker refusal, or a failed tickets command. Prints why on stderr, exits 1 and changes nothing.
 
 ### tickets.NotOnBaseBranch
 Kind: error · Status: active
