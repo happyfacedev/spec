@@ -144,6 +144,11 @@ Status: active
 Applies to: format.GeneratedConfig.command, pipeline.CheckReport, pipeline.AdvanceTicket, tickets.TicketClose
 The project config selects the command and Git identifies the checkout and its index. The report author supplies neither the command nor the temporary index path. Git calls that honor GIT_INDEX_FILE in the configured command see the private staging area. The command itself runs with the caller's filesystem permissions. Spec decides the result from its working-tree comparison and the command's exit. A local process with write access to the Git administrative directory can place a lock that delays or refuses a check, or refuses a filtered close stash. Such a lock cannot let an unchecked report pass or publish a replacement index for spec. A filtered close stash requires the close to take the index lock and prepare the index it will publish (WSP-009/R7, WSP-009/R8, WSP-009/R9).
 
+### INV-029: Handover values belong to one CLI invocation
+Status: active
+Applies to: cli.Run.SPEC_CLI_DELEGATED, cli.Run.SPEC_PLUGIN_VERSION
+Any caller that can start a CLI process can set these two variables. The receiving CLI decides from its own incoming values. A caller-supplied `1` can suppress handover, and a caller-supplied newer version number can add a session-start hint even on a direct invocation. When the plugin hands off a command, it sets both values itself and replaces any values from its caller. A program that inherits the CLI's process environment receives neither value (CLI-001/R6).
+
 ### INV-029: Merge attribution cannot authorize a commit
 Status: active
 Applies to: install.ProjectCli
