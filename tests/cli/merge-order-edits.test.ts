@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { tempDir } from '../helpers';
 import { commit, config, entry, g, invoke, next, read, replace, ticketPath, write } from './next-waits-fixture';
 import { CONTRACT, PROP, PROVIDER_CONTRACTS, SECOND, changeProviderId, mergeEntries, plan, setState } from './overlap-fixture';
-import { CONFIG_CONTRACTS, CONFIG_FEATURE, CONFIG_MEMBER, addTestLoad, atHour, committedFile, land, merge, offerMerge, orderProject } from './merge-order-fixture';
+import { CONFIG_FEATURE, atHour, committedFile, land, merge, offerMerge, orderProject } from './merge-order-fixture';
 
 const TIMEOUT = 120_000;
 const CODE = 'src/app.ts';
@@ -42,7 +42,7 @@ function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } 
   const earlier = r.checkout(PROP);
   const done = r.checkout(SECOND);
   const earlierState = {
-    touches: ['FMT-002', CONFIG_MEMBER], changed: ['FMT-002/S12', CONFIG_MEMBER], history: atHour(PROP, 10, 'spec-writer'),
+    touches: ['FMT-002'], changed: ['FMT-002/S12'], history: atHour(PROP, 10, 'spec-writer'),
   };
   const doneState = { status: 'done' as const, touches: ['FMT-002'], changed: ['FMT-002/S13'], history: atHour(SECOND, 12) };
   for (const [dir, side] of [[earlier, 'earlier'], [done, 'done']] as const) {
@@ -55,8 +55,7 @@ function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } 
   }
   replace(earlier, CONFIG_FEATURE, 'uses the parent folder', 'resolves a parent folder');
   replace(done, CONFIG_FEATURE, 'uses a configured folder', 'resolves a configured folder');
-  addTestLoad(earlier);
-  setState(earlier, PROP, earlierState, CONFIG_CONTRACTS, CONFIG_FEATURE, TRACKED_TICKET, ...paths);
+  setState(earlier, PROP, earlierState, CONFIG_FEATURE, TRACKED_TICKET, ...paths);
   setState(done, SECOND, doneState, CONFIG_FEATURE, TRACKED_TICKET, ...paths);
   return { ...r, earlier, done, earlierState, doneState };
 }
