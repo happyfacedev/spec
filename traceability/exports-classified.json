@@ -2704,6 +2704,10 @@
       "class": "internal-helper",
       "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
     },
+    "src/io/model-impact.ts#citedRuleIds": {
+      "class": "internal-helper",
+      "reason": "reads rule and scenario annotations for protocol failure evidence in models/guard.ts"
+    },
     "src/io/model-impact.ts#readModelImpact": {
       "class": "internal-helper",
       "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
