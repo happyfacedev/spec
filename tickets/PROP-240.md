@@ -2,7 +2,7 @@
 id: PROP-240
 type: proposal
 title: A session-start upgrade hint accepts only a plain plugin version, so caller text cannot reach the context
-status: open
+status: done
 stage: null
 touches: [CLI-001, INS-014]
 violates: []
