@@ -2,7 +2,7 @@
 id: PROP-253
 type: proposal
 title: A gate manifest's known text cannot forge a model-failure evidence line, with the PROP-249 final-review follow-ups
-status: open
+status: blocked
 stage: null
 touches: [PIP-036]
 violates: []
@@ -44,5 +44,33 @@ questions:
     cites: [PIP-036/R8, PIP-036/S12, PIP-036/S13, PIP-036/S19]
     answer: "Owner decision: move the control list out of code into models/completeness/protocol-controls.json, which this project's testGlobs give to the tester and the existing protocolGlobs entry models/completeness/** already covers (no config change). Tester: create it there with the content of /Users/alexpavelm/dev/happyface/spec.worktrees/_stage-tasks/PROP-253-protocol-controls.json (drop the src/core/protocol-controls.json entry from the list itself), and point models/run.ts at './completeness/protocol-controls.json'. Lint and typecheck then pass on your tree. The implementer will point src/io/check-commands.ts at the same file and drop src/core/protocol-controls.json from its stash work. The stale src/core/protocol-controls.json glob in spec/config.json is harmless; keep the S12 pin as is."
     raised_by: tester
+  - id: Q6
+    kind: blocker
+    text: 'git stash "PROP-253 implementer: blocked" does not apply to ticket/PROP-253: it conflicts in models/run.ts. It also holds new files that only git stash show --include-untracked lists: src/core/protocol-controls.json. A person must apply it by hand (git stash list names it), then answer to resume.'
+    default: null
+    cites: []
+    answer: "Resolved by hand: the stash was rebuilt on the current branch with only the implementer's code (src/cli/report.ts, src/io/check-commands.ts), the import now pointing at models/completeness/protocol-controls.json; the runner edits are already committed by the tester and src/core/protocol-controls.json is dropped (Q5). Bundles need rebuilding."
+    raised_by: implementer
+  - id: Q7
+    kind: blocker
+    text: After syncing PROP-230, the protocol runner loads src/io/test-turn-request.ts through src/io/test-run-turn.ts. The stage globs and shared control list must cover it, and the S12 test must pin the updated globs.
+    default: null
+    cites: [PIP-036/R8, PIP-036/S12]
+    answer: null
+    raised_by: implementer
+  - id: Q8
+    kind: blocker
+    text: The in-place build fixture in tests/dist.test.ts omits models/completeness/protocol-controls.json, a required source build input under PROP-253#Q5.
+    default: null
+    cites: [INS-019/S3, INS-019/S4]
+    answer: null
+    raised_by: implementer
+  - id: Q9
+    kind: blocker
+    text: 'tests/cli/later-cli-fixture.ts omits models/completeness/protocol-controls.json from the copy it uses to build the later CLI. Its changes are kept in git stash "PROP-253 implementer: blocked"; the next implementer stage gets them back.'
+    default: null
+    cites: [INS-014/S8, INS-005/S20]
+    answer: null
+    raised_by: implementer
 ---
 a newline inside a manifest's `known` text can forge a `SPEC_MODEL_FAILURES` evidence line that hides a tool error. Fix it. Bundle the other PROP-249 final-review items: add `models/completeness/*` to the control list, give a new invariant in an existing run its evidence, state the base-config rule in PIP-036/R4 and S5, and note the old-pinned-bundle upgrade. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
