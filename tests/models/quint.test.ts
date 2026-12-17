@@ -145,8 +145,8 @@ it('PIP-036/S4 accounts for a mixed manifest and fails when required Quint check
   const violated = models([]);
   expect(violated.status, violated.output).toBe(1);
   expect(violated.output).toContain('2 invariants, step | VIOLATED');
-  expect(violated.output).toContain('4/5 required checks completed');
-  expect(violated.output).toMatch(/^MISSING .*: inv_holds$/m);
+  expect(violated.output).toContain('5/5 required checks completed');
+  expect(violated.output).not.toMatch(/^MISSING /m);
 }, 120_000);
 
 it('PIP-036/S4 reports a Quint timeout separately from a violation', () => {

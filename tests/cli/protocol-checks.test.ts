@@ -247,6 +247,7 @@ it('PIP-036/S9 Does not cache an accepted nonzero result as a success', async ()
 
 const completeness = 'models/completeness/exports.ts';
 const nestedCompleteness = 'models/completeness/nested/check.ts';
+const outsideCompleteness = 'tests/outside-completeness.ts';
 const transitiveImport = 'src/io/model-impact.ts';
 
 it.each([
@@ -256,8 +257,8 @@ it.each([
   ['tracked completeness file', (f) => { appendFileSync(join(f.repo, completeness), '\n'); }],
   ['untracked completeness file', (f) => { put(f.repo, 'models/completeness/untracked.ts', 'export {};\n'); }],
   ['deleted nested completeness file', (f) => { rmSync(join(f.repo, nestedCompleteness)); }],
-  ['rename into completeness', (f) => gitOk(f, 'mv', 'outside.ts', 'models/completeness/moved.ts')],
-  ['rename out of completeness', (f) => gitOk(f, 'mv', completeness, 'moved-exports.ts')],
+  ['rename into completeness', (f) => gitOk(f, 'mv', outsideCompleteness, 'models/completeness/moved.ts')],
+  ['rename out of completeness', (f) => gitOk(f, 'mv', completeness, 'tests/moved-exports.ts')],
   ['transitive import', (f) => { appendFileSync(join(f.repo, transitiveImport), '\n'); }],
 ] satisfies [string, (f: ReturnType<typeof gitFixture>) => void][])(
   'PIP-036/S13 Editing the check removes eligibility for the tester exception (%s)',
@@ -265,7 +266,7 @@ it.each([
     const command = 'sh protocol-fixture.sh';
     const f = protocolStage({ checks: () => [protocol(command)], setup(dir) {
       put(dir, 'protocol-fixture.sh', `printf '%s\\n' ${quote(evidence())}\nexit 1\n`);
-      for (const path of [completeness, nestedCompleteness, transitiveImport, 'outside.ts']) {
+      for (const path of [completeness, nestedCompleteness, transitiveImport, outsideCompleteness]) {
         put(dir, path, 'export {};\n');
       }
     } });

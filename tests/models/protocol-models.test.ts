@@ -372,6 +372,14 @@ it('PIP-036/S12 This project\'s stage globs cover all five protocols', () => {
     'models/quint.ts', 'models/approvals.json', 'models/workspace/check.sh', 'models/workspace/check.ts', 'models/workspace/run.sh',
     'models/completeness/**',
   ];
+  const importedControls = [
+    'src/core/citations.ts', 'src/core/derive.ts', 'src/core/findings.ts', 'src/core/frontmatter.ts', 'src/core/glob.ts',
+    'src/core/ids.ts', 'src/core/markdown.ts', 'src/core/model.ts', 'src/core/parse/common.ts', 'src/core/parse/contracts.ts',
+    'src/core/parse/core-files.ts', 'src/core/parse/feature.ts', 'src/core/parse/spec.ts', 'src/core/parse/units.ts',
+    'src/core/protocol-controls.json', 'src/core/schemas.ts', 'src/core/scope.ts', 'src/core/source.ts',
+    'src/core/stage-command.ts', 'src/core/stubs.ts', 'src/core/test-report.ts', 'src/core/transcript.ts', 'src/core/types.ts',
+    'src/io/fs.ts', 'src/io/model-impact.ts', 'src/io/stage-command.ts', 'src/io/test-gate.ts', 'src/io/test-run-store.ts',
+  ];
   const inputs = [
     'models/workspace/concurrency.*', 'models/workspace/merge-order.*', 'models/workspace/turns.*',
     'src/io/lock.ts', 'src/io/test-run-turn.ts', 'src/io/test-load.ts', 'src/io/test-command.ts', 'src/io/test-process-tree.ts',
@@ -389,6 +397,7 @@ it('PIP-036/S12 This project\'s stage globs cover all five protocols', () => {
   expect(entries).toHaveLength(1);
   expect(entries[0]).toMatchObject({ command, stages: 'protocol' });
   const globs = entries[0]?.protocolGlobs ?? [];
+  expect.soft(globs.toSorted()).toEqual([...inputs, ...features, ...control, ...importedControls].sort());
   const fixture = (protocolGlobs: string[]) => modelProject((dir) => {
     config(dir, (cfg) => { cfg.checkCommands = [protocol(command, protocolGlobs)]; });
   });

@@ -33,20 +33,22 @@ async function quintCommand(args: readonly string[], timeout: number) {
   try {
     child = spawn(process.execPath, [quint, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
-    return { status: null, output: String(error), timedOut: false, ms: Math.round(performance.now() - start) };
+    return { status: null, stdout: '', stderr: String(error), timedOut: false, ms: Math.round(performance.now() - start) };
   }
-  return new Promise<{ status: number | null; output: string; timedOut: boolean; ms: number }>((done) => {
-    let output = '';
+  return new Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; ms: number }>((done) => {
+    let stdout = '';
+    let stderr = '';
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = child.kill('SIGKILL'); }, timeout);
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { output += chunk; });
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { output += chunk; });
-    child.on('error', (error) => { output += `\n${error.message}`; });
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    child.on('error', (error) => { stderr += `\n${error.message}`; });
     child.on('exit', () => { clearTimeout(timer); });
     child.on('close', (status, signal) => {
       clearTimeout(timer);
-      if (signal && !timedOut) output += `\nQuint was stopped by ${signal}`;
-      done({ status, output: stripVTControlCharacters(output), timedOut, ms: Math.round(performance.now() - start) });
+      if (signal && !timedOut) stderr += `\nQuint was stopped by ${signal}`;
+      done({ status, stdout: stripVTControlCharacters(stdout), stderr: stripVTControlCharacters(stderr), timedOut,
+        ms: Math.round(performance.now() - start) });
     });
   });
 }
@@ -72,16 +74,23 @@ export async function simulateQuint({ file, main, step, samples, steps, seed, na
   const run = await quintCommand(['run', file, ...(main === undefined ? [] : [`--main=${main}`]), `--step=${step}`,
     ...(names.length === 0 ? [] : ['--invariants', ...names]), `--seed=${seed}`,
     `--max-samples=${samples}`, `--max-steps=${steps}`, '--n-threads=1', '--backend=typescript', '--verbosity=2'], timeout);
-  const violated = [...run.output.matchAll(/^\s*❌ (\S+)\s*$/gm)].map((match) => match[1] ?? '');
-  const checked = /^Checked invariants: (.+)$/m.exec(run.output)?.[1]?.split(', ') ?? [];
-  const firstLine = (pattern: RegExp) => run.output.split('\n').find((line) => pattern.test(line.trim()))?.trim();
-  const violation = run.status === 1 && firstLine(/^\[violation\] Found an issue/);
-  const holds = run.status === 0 && firstLine(/^\[(?:ok|warning)\] No violation found/);
-  const error = firstLine(/^(?:error:|\[error\]|\[QNT\d+\])/i) ?? run.output;
-  const diagnostic = error.replace(/\s+/g, ' ').trim().slice(0, 400) || `Quint exited ${run.status ?? 'without a status'}`;
+  const stdout = run.stdout.split(/\r?\n/).map((line) => line.trim());
+  const stderr = run.stderr.split(/\r?\n/).map((line) => line.trim());
+  const toolError = [...stderr, ...stdout].find((line) =>
+    /^(?:error:|\[error\]|\[QNT\d+\])/i.test(line) && line !== 'error: Invariant violated');
+  const violation = !toolError && run.status === 1 && stdout.find((line) => /^\[violation\] Found an issue/.test(line));
+  const holds = !toolError && run.status === 0 && stdout.some((line) => /^\[(?:ok|warning)\] No violation found/.test(line));
   if (run.timedOut) return { result: 'TIMEOUT', names: [], ms: run.ms, example: `Quint exceeded ${timeout} ms` };
-  if (violation) return { result: 'VIOLATED', names: violated, ms: run.ms, example: violated.join(', ') || violation };
-  if (holds) return { result: 'PASS', names: checked, ms: run.ms, example: '' };
+  if (violation) {
+    const violated = stdout.flatMap((line) => /^❌ (\S+)$/.exec(line)?.[1] ?? []);
+    return { result: 'VIOLATED', names: violated, ms: run.ms, example: violated.join(', ') || violation };
+  }
+  if (holds) {
+    const checked = stdout.find((line) => line.startsWith('Checked invariants: '))?.slice('Checked invariants: '.length).split(', ') ?? [];
+    return { result: 'PASS', names: checked, ms: run.ms, example: '' };
+  }
+  const diagnostic = (toolError ?? `${run.stdout}\n${run.stderr}`).replace(/\s+/g, ' ').trim().slice(0, 400)
+    || `Quint exited ${run.status ?? 'without a status'}`;
   return { result: 'ERROR', names: [], ms: run.ms, example: diagnostic };
 }
 
@@ -107,23 +116,42 @@ interface Job {
   label: string;
   kind: Kind;
   required: readonly string[];
-  run: (timeout: number) => Promise<{ row: Row; completed: readonly string[] }>;
+  run: (timeout: number) => Promise<{ row: Row; completed: readonly string[]; failed?: readonly string[] }>;
+}
+
+async function checkSimulation(settings: Simulation, timeout: number, retryRemaining: boolean) {
+  const completed = new Set<string>();
+  const violated: string[] = [];
+  let ms = 0;
+  let names = [...new Set(settings.names)];
+  for (;;) {
+    const answer = await simulateQuint({ ...settings, names }, timeout);
+    ms += answer.ms;
+    if (answer.result === 'ERROR' || answer.result === 'TIMEOUT') return { ...answer, ms, completed, violated };
+    if (!answer.names.length || answer.names.some((name) => !names.includes(name))) {
+      return { result: 'ERROR' as const, ms, completed, violated,
+        example: 'Quint did not confirm the requested properties' + (answer.example ? `: ${answer.example}` : '') };
+    }
+    for (const name of answer.names) completed.add(name);
+    if (answer.result === 'VIOLATED') violated.push(...names.filter((name) => completed.has(name)));
+    names = names.filter((name) => !completed.has(name));
+    if (!retryRemaining || answer.result !== 'VIOLATED' || names.length === 0) {
+      return { result: violated.length ? 'VIOLATED' as const : answer.result, ms, completed, violated, example: violated.join(', ') };
+    }
+    // Quint stops at a counterexample. Checks still missing a result use the original run settings.
+  }
 }
 
 function simulationJob(settings: Simulation, kind: Exclude<Kind, 'scripted'>, label: string, known?: { why: string; full?: string }): Job {
   const { file, main, step, samples, steps, seed, names } = settings;
   return {
     file,
-    label: `${file} (${main}, ${label}, ${step}, ${samples}×${steps}, seed ${seed})`, kind, required: names,
+    label: `${file} (${main}, ${label}, ${step}, ${samples}×${steps}, seed ${seed})`, kind, required: [...new Set(names)],
     async run(timeout) {
-      const answer = await simulateQuint(settings, timeout);
-      const completed = names.filter((name) => answer.names.includes(name));
+      const answer = await checkSimulation(settings, timeout, kind === 'invariant');
+      const completed = [...answer.completed];
       let result: string = answer.result;
       let example = answer.example;
-      if ((result === 'PASS' || result === 'VIOLATED') && completed.length === 0) {
-        result = 'ERROR';
-        example = 'Quint did not confirm any requested property' + (example ? `: ${example}` : '');
-      }
       if (kind === 'known' && result === 'VIOLATED') {
         result = 'KNOWN';
         example = `${known?.why}; still violated in the cheap re-check, the full check is ${known?.full ?? 'not named'}`;
@@ -137,7 +165,8 @@ function simulationJob(settings: Simulation, kind: Exclude<Kind, 'scripted'>, la
         result = 'UNREACHED';
       }
       const property = kind === 'invariant' ? `${names.length} invariants, ${step}` : names.join(', ');
-      return { row: { model: `${file} (${main})`, property, result, states: `${samples}×${steps}`, depth: steps, ms: answer.ms, example }, completed };
+      const failed = kind === 'invariant' ? answer.violated : result === 'UNREACHED' ? completed : [];
+      return { row: { model: `${file} (${main})`, property, result, states: `${samples}×${steps}`, depth: steps, ms: answer.ms, example }, completed, failed };
     },
   };
 }
@@ -149,10 +178,10 @@ function scriptedJob(file: string): Job {
     label: `${file} (seed ${gateSeed})`, kind: 'scripted', required: [property],
     async run(timeout) {
       const run = await quintCommand(['test', file, `--seed=${gateSeed}`, '--backend=typescript'], timeout);
-      const passed = run.status === 0 && /^\s*[1-9]\d* passing\b/m.test(run.output);
-      const failed = run.status === 1 && /^\s*[1-9]\d* failing\b/m.test(run.output);
+      const passed = run.status === 0 && /^\s*[1-9]\d* passing\b/m.test(run.stdout);
+      const failed = run.status === 1 && /^\s*[1-9]\d* failing\b/m.test(run.stdout);
       const result = run.timedOut ? 'TIMEOUT' : passed ? 'PASS' : failed ? 'FAIL' : 'ERROR';
-      const example = run.timedOut ? `Quint exceeded ${timeout} ms` : passed ? '' : run.output.trim().replace(/\s+/g, ' ').slice(0, 400);
+      const example = run.timedOut ? `Quint exceeded ${timeout} ms` : passed ? '' : `${run.stdout}\n${run.stderr}`.trim().replace(/\s+/g, ' ').slice(0, 400);
       return { row: { model: file, property, result, states: '—', depth: 0, ms: run.ms, example }, completed: passed || failed ? [property] : [] };
     },
   };
@@ -199,34 +228,32 @@ async function bounded<T>(tasks: readonly (() => Promise<T>)[]): Promise<T[]> {
 }
 
 const glob = (pattern: string) => globSync(pattern, { exclude: ['models/.mutation/**'] }).sort();
-const key = (job: Job, name: string) => `${job.label}: ${name}`;
-
 export async function quintGates(protocolManifests?: readonly string[]) {
   const timeout = quintTimeout();
   const models = protocolManifests === undefined ? glob('models/**/*.qnt') : [];
   const gates = protocolManifests ?? glob('models/**/*.gate.json');
   const gatedModels = new Set(gates.map((path) => path.replace(/\.gate\.json$/, '.qnt')));
   const jobs = gates.flatMap((path) => jobsFor(path.replace(/\.gate\.json$/, '.qnt'), gateSchema.parse(JSON.parse(readFileSync(path, 'utf8')))));
-  const required = new Map(jobs.flatMap((job) => job.required.map((name) => [key(job, name), job.kind] as const)));
-  const completed = new Set<string>();
   const rows = await bounded([
     ...jobs.map((job) => async () => {
       const run = await job.run(timeout);
-      for (const name of run.completed) completed.add(key(job, name));
       const { file, kind } = job;
-      const attributable = (kind === 'invariant' && run.row.result === 'VIOLATED') || (kind === 'witness' && run.row.result === 'UNREACHED');
-      const failures: QuintFailure[] = attributable ? run.completed.map((name) => ({ file, kind, name })) : [];
-      return { row: run.row, failures };
+      const failures: QuintFailure[] = kind === 'invariant' || kind === 'witness'
+        ? (run.failed ?? []).map((name) => ({ file, kind, name })) : [];
+      const missing = job.required.filter((name) => !run.completed.includes(name)).map((name) => `${job.label}: ${name}`);
+      return { row: run.row, failures, missing, knownCompleted: kind === 'known' ? run.completed.length : 0 };
     }),
-    ...models.filter((model) => !gatedModels.has(model)).map((file) => async () => ({ row: await smokeQuint(file, timeout), failures: [] })),
+    ...models.filter((model) => !gatedModels.has(model)).map((file) => async () => ({
+      row: await smokeQuint(file, timeout), failures: [], missing: [], knownCompleted: 0,
+    })),
   ]);
-  const missing = [...required.keys()].filter((id) => !completed.has(id));
-  const counts = [...required.values()];
-  const count = (kind: Kind) => counts.filter((item) => item === kind).length;
+  const missing = rows.flatMap((row) => row.missing);
+  const required = jobs.reduce((sum, job) => sum + job.required.length, 0);
+  const count = (kind: Kind) => jobs.reduce((sum, job) => sum + (job.kind === kind ? job.required.length : 0), 0);
   const scripted = count('scripted');
-  const accounting = [`Quint gate accounting: ${required.size - missing.length}/${required.size} required checks completed ` +
+  const accounting = [`Quint gate accounting: ${required - missing.length}/${required} required checks completed ` +
     `(${count('invariant')} invariants, ${count('known')} known re-checks, ${count('witness')} witnesses, ${scripted} scripted suite${scripted === 1 ? '' : 's'})`,
   ...missing.map((id) => `MISSING ${id}`)];
-  const knownCompleted = [...completed].filter((id) => required.get(id) === 'known').length;
+  const knownCompleted = rows.reduce((sum, row) => sum + row.knownCompleted, 0);
   return { rows: rows.map(({ row }) => row), failures: rows.flatMap(({ failures }) => failures), accounting, incomplete: missing.length > 0, knownCompleted };
 }
