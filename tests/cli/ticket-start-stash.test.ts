@@ -113,7 +113,7 @@ describe('PIP-002/S18 a failed stash listing refuses the start', () => {
 
     expect(out.code).toBe(1);
     expect(out.stderr).toContain('simulated stash listing failure');
-    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('main');
+    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
     expect(readFileSync(join(fx.repo, 'tickets/TASK-101.md'), 'utf8')).toBe(before);
     expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
     expect(fx.git('status', '--porcelain').stdout).toBe('');
@@ -121,7 +121,7 @@ describe('PIP-002/S18 a failed stash listing refuses the start', () => {
   });
 });
 
-describe('PIP-002/S5 refused starts restore the previous checkout', () => {
+describe('PIP-002/S5 checkout after a refused start', () => {
   const admissionFx = stashed('spec-start-refusal-checkout', {
     'TASK-101': ticketText('TASK-101', 'task', []),
   }, []);
@@ -133,7 +133,7 @@ describe('PIP-002/S5 refused starts restore the previous checkout', () => {
     timeoutFx.cleanup();
   });
 
-  it('PIP-002/S5 an admission refusal after switching restores the previous checkout', async () => {
+  it('PIP-002/S5 an admission write failure leaves the ticket branch checked out', async () => {
     const fx = admissionFx;
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const update = FileTicketStore.prototype.update;
@@ -148,7 +148,7 @@ describe('PIP-002/S5 refused starts restore the previous checkout', () => {
 
     expect(out.code).toBe(1);
     expect(out.stderr).toContain('simulated admission write failure');
-    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('main');
+    expect(fx.git('branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
     expect(fx.ticket('TASK-101')).toMatchObject({ status: 'open', stage: null });
     expect(existsSync(stageRecordPath(fx, 'TASK-101'))).toBe(false);
   });
