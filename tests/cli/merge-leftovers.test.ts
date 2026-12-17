@@ -502,6 +502,7 @@ describe('WSP-007: what merge refuses before it merges', () => {
     const fx = project((cfg) => {
       cfg.baseBranch = 'develop';
     });
+    g(fx.repo, 'branch', 'develop', 'refs/heads/main');
     finish(fx, ID);
     const out = await fx.spec('', 'merge', ID);
     expect(out.stdout).toBe(`${ID}: not merged, merging happens on develop; this tree has main checked out\n`);
