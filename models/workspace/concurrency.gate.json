@@ -30,7 +30,8 @@
     { "name": "w_deferredGateUndo", "step": "step", "samples": 400, "steps": 120 },
     { "name": "w_restartGateKeepsWork", "step": "stepRestartGate", "samples": 1, "steps": 12 },
     { "name": "w_directGateKeepsCheckout", "step": "step", "samples": 400, "steps": 120 },
-    { "name": "w_staleAdmissionRestoresCheckout", "step": "stepStaleAdmission", "samples": 1, "steps": 12 }
+    { "name": "w_staleAdmissionRestoresCheckout", "step": "stepStaleAdmission", "samples": 1, "steps": 12 },
+    { "name": "w_secondMergeGatesOnNewBase", "step": "stepMergeLoad", "samples": 150, "steps": 70 }
   ],
   "full": "models/workspace/check.sh code_now"
 }
