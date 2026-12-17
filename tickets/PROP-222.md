@@ -2,7 +2,8 @@
 id: PROP-222
 type: proposal
 title: Say what a run does when its turn is freed before it starts, and in what order waiting runs get a turn
-status: open
+status: absorbed
+absorbed_into: PROP-230
 stage: null
 touches: [PIP-009]
 violates: []
