@@ -16,6 +16,7 @@ module concurrency {
   const PRE_RELOAD: bool       // PROP-136 round 15 finding 2: after that wait, answer "running" without reading the ticket again
   const SWITCH_BACK: str       // refused direct start: "none" (the rules say nothing) | "always" (BUG-009, before 9c3ab4b5) | "guarded" (after it)
   const SETUP_PENDING: bool    // C3 fix, WSP-001/R7: an add writes spec/setup/<ID>.pending before git makes the worktree and clears it with the outcome
+  const TWO_SETUP_TOKENS: bool // WSP-001/R5: a common marker authorizes retry only with a matching checkout marker
   const REMOVE_GUARD: bool     // C4 fix, WSP-002/R4: remove refuses (under the start lock) while the ticket's stage runs
   const BUSY_REPORT: bool      // C2 fix, PROP-210, CLI-009/S22: a start lock held by remove or close is reported "busy", not "running"
   const BUSY_ADVANCE: bool     // C9 fix, PROP-212, CLI-009/S22: a start lock held by an advance, once it has recorded the stage (the ticket is no longer in progress), is "busy" too
@@ -36,7 +37,9 @@ module concurrency {
     merged: bool,
     mseq: int,        // order in which merges landed
     reopened: bool,   // WSP-010 reopened it at least once
-    wt: str,          // "none" | "made" (dir exists, no marker) | "pending" (dir and .pending marker, WSP-001/R7) | "ready" | "failed" (.failed exists), WSP-001/R5
+    // "made" and "pending" are interrupted creation states. "failed" and "moved" have two matching
+    // tokens. "recreated" has only the old common marker, and "unmatched" abstracts invalid token pairs.
+    wt: str,
     dirty: bool,      // uncommitted work in the worktree
     sy: int,          // base tip merged into the ticket branch (PIP-002/R6 sync)
     cand: bool,       // leftover merge candidate ref+worktree (WSP-011/R1)
@@ -64,7 +67,8 @@ module concurrency {
   // What an add (or a start) leaves once git has made the worktree and the setup outcome is not recorded yet: with the pending marker (WSP-001/R7)
   // the marker is durable before the directory, so the two are one step here (a kill between them leaves a marker and no directory, which is ignored).
   pure val MADE: str = if (SETUP_PENDING) "pending" else "made"
-  pure def setupRuns(w: str): bool = w == "failed" or w == "pending"                    // WSP-001/R5, R7: setup runs again
+  pure def setupRuns(w: str): bool =
+    Set("failed", "moved", "pending").contains(w) or (not(TWO_SETUP_TOKENS) and Set("recreated", "unmatched").contains(w))
   pure val PR0: Pr = { kind: "idle", t: 0, pc: 0, alive: true, inc: 1, mode: "", pre: 0, prev: 0, tries: 0, snap: 0 }
 
   // ---------------- small state helpers ----------------
@@ -73,6 +77,17 @@ module concurrency {
   pure def note(s: S, e: str, n: int): S = { ...s, seen: s.seen.union(Set((e, n))) }
   pure def bad(s: S, v: str): S = { ...s, viol: s.viol.union(Set(v)) }
   pure def setTk(s: S, t: int, f: Tk => Tk): S = { ...s, tk: s.tk.setBy(t, f) }
+  pure def recordSetupChoice(s: S, t: int, retry: bool): S = {
+    val w = s.tk.get(t).wt
+    if (w == "pending" and retry) note(s, "setup:rerun-pending", t)
+    else if (w == "moved" and retry) note(s, "setup:retry-moved", t)
+    else if (Set("recreated", "unmatched").contains(w)) {
+      if (retry) bad(s, "retried-without-matching-token")
+      else if (w == "recreated") note(s, "setup:ignore-recreated", t)
+      else note(s, "setup:ignore-unmatched", t)
+    }
+    else s
+  }
   pure def setPr(s: S, p: int, f: Pr => Pr): S = { ...s, pr: s.pr.setBy(p, f) }
   pure def goto(s: S, p: int, n: int): S = setPr(s, p, x => { ...x, pc: n })
   pure def finish(s: S, p: int): S = setPr(s, p, x => { ...x, kind: "idle", pc: 0, t: 0, mode: "" })
@@ -195,11 +210,16 @@ module concurrency {
     else if (x.pc == 3) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 4)) else no(s) }
     else if (x.pc == 4) {
       if (tt.wt == "none") yes(goto(setTk(s, t, y => { ...y, wt: MADE }), p, 5))       // durable write: worktree made
-      else if (setupRuns(tt.wt)) yes(goto(if (tt.wt == "pending") note(s, "setup:rerun-pending", t) else s, p, 5))   // WSP-001/R5, R7: setup runs again
-      else yes(goto(s, p, 6))                                                           // "already at": no setup (WSP-001/R2)
+      else {
+        val retry = setupRuns(tt.wt)
+        yes(goto(recordSetupChoice(s, t, retry), p, if (retry) 5 else 6))
+      }
     }
     else if (x.pc == 5) {
-      if (c1) yes(goto(setTk(s, t, y => { ...y, wt: "ready" }), p, 6))
+      if (c1) {
+        val prepared = setTk(s, t, y => { ...y, wt: "ready" })
+        yes(goto(if (tt.wt == "failed") note(prepared, "setup:stage-retried-failure", t) else prepared, p, 6))
+      }
       else yes(refuseStart(relWt(setTk(s, t, y => { ...y, wt: "failed" }), p, t), p, t))   // WorktreeSetupFailed
     }
     else if (x.pc == 6) yes(goto(relWt(s, p, t), p, 7))
@@ -346,8 +366,10 @@ module concurrency {
     else if (x.pc == 1) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 2)) else no(s) }
     else if (x.pc == 2) {
       if (tt.wt == "none") yes(goto(setTk(s, t, y => { ...y, wt: MADE }), p, 3))                 // durable: worktree made
-      else if (setupRuns(tt.wt)) yes(goto(if (tt.wt == "pending") note(s, "setup:rerun-pending", t) else s, p, 3))   // WSP-001/R5, R7: setup runs again
-      else yes(goto(s, p, 4))                                                                     // "already at" (WSP-001/S6)
+      else {
+        val retry = setupRuns(tt.wt)
+        yes(goto(recordSetupChoice(s, t, retry), p, if (retry) 3 else 4))
+      }
     }
     else if (x.pc == 3) yes(goto(setTk(s, t, y => { ...y, wt: if (c1) "ready" else "failed" }), p, 4))   // marker written
     else if (x.pc == 4) yes(finish(relWt(s, p, t), p))
@@ -537,6 +559,17 @@ module concurrency {
     st' = { ...(if (TICKETS.contains(st.mainBr) and running(st, st.mainBr)) note(st, "person-left", st.mainBr) else st), mainBr: b }
   }
 
+  // WSP-001/S26-S28: an external change leaves an existing checkout and the common failure marker.
+  action changeFailedCheckout = {
+    nondet t = TICKETS.filter(u => st.tk.get(u).wt == "failed" and lockOpen(st, st.lkWt.get(u))).oneOf()
+    nondet kind = Set("moved", "recreated", "unmatched").oneOf()
+    st' = setTk(st, t, y => { ...y, wt: kind })
+  }
+
+  action stepSetup = any {
+    spawnAdd, spawnNext, changeFailedCheckout, procStep, procStep, procStep, procStep, procStep,
+  }
+
   // Profiles. `stepSafe`: no process dies and no wait times out, so runs get deep. `step`: faults too.
   action stepSafe = any {
     spawnNext, spawnNext, spawnAdv, spawnAdv, spawnMrg, spawnMrg, spawnAdd, spawnRm, spawnRst,
@@ -595,6 +628,8 @@ module concurrency {
       implies st.tk.get(a).mseq < st.tk.get(b).mseq))
   // WSP-001/R6: no half-made worktree: "made" (no marker) exists only while a live add or start holds the ticket's lock.
   val inv_noHalfWorktree = TICKETS.forall(t => st.tk.get(t).wt == "made" implies PROCS.exists(p => believesWt(st.pr.get(p), t)))
+  // WSP-001/R5: neither add nor stage preparation retries setup for a different or absent token.
+  val inv_checkoutSetupMatches = not(st.viol.contains("retried-without-matching-token"))
   // WSP-002/R1, PIP-002/R2: a running stage has its worktree.
   // (Unless a person took the main tree off the ticket's branch under a running direct start: saw(person-left), a restart then makes the worktree.)
   val inv_runningHasWorktree = TICKETS.forall(t => (running(st, t) and st.tk.get(t).ag == "alive") implies
@@ -689,6 +724,10 @@ module concurrency {
   val w_closeBusy = not(saw(st, "close:merge-busy") or saw(st, "close:busy"))
   val w_restart = not(saw(st, "rep:restart"))
   val w_pendingRerun = not(saw(st, "setup:rerun-pending"))                                       // reached only with SETUP_PENDING
+  val w_movedSetupRetries = not(saw(st, "setup:retry-moved"))                                     // WSP-001/S26
+  val w_recreatedSetupIgnored = not(saw(st, "setup:ignore-recreated"))                            // WSP-001/S27
+  val w_unmatchedSetupIgnored = not(saw(st, "setup:ignore-unmatched"))                            // WSP-001/S28
+  val w_stageRetriesSetup = not(saw(st, "setup:stage-retried-failure"))                           // WSP-001/S29
   val w_raceReportsBusy = not(saw(st, "rep:busy"))                                             // reached only with BUSY_REPORT: a request met a remove or a close
   val w_raceReportsBusyAdvance = not(saw(st, "rep:busyAdvance"))                                // reached only with BUSY_ADVANCE: a request met an advance that had recorded its stage
   val w_removeRefusedRunning = not(saw(st, "rm:refused-running"))                              // reached only with REMOVE_GUARD
@@ -708,24 +747,24 @@ module concurrency {
 }
 
 // The blind model: the rules read as written (a done ticket is "in flight", no merge exemption, no hook wait, no switch back).
-module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
 // The code as it is on this branch: a done ticket does not hold a start (plan.ts inFlight, waitFor); an add writes the pending-setup
 // marker before git makes the worktree (WSP-001/R7, C3 fixed); remove refuses a running stage (WSP-002/R4, C4 fixed); a start lock held by
 // a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed).
-module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* }
+module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true).* }
 // The code before PROP-212 (what `code_now` was after PROP-210): an advance that has recorded its stage and still holds the start lock is reported "running" (C9).
-module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false).* }
+module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false).* }
 // The code before the C3 and C4 fixes (what `code_now` was, apart from PROP-210): the pre-fix variant of the benchmark.
-module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
 // The code before PROP-210 (what `code_now` was after the C3 and C4 fixes): a remove or a close holding the start lock is reported "running".
-module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
 // BUG-005 before its fix: older ticket held by the done younger one's merge; the younger refused behind the older. (Same cycle as `blind`.)
-module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
 // BUG-005 as 0d35bc81 and f6de1033 fixed it: the younger may merge ahead of an idle older ticket it holds.
-module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
 // PROP-136 round 15 finding 2: a request that waits for the start lock and then answers "running" without reloading.
-module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
-module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
 // BUG-009 before 9c3ab4b5: the refused start switches the tree back whatever branch it is on now.
-module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
-module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }
+module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false).* }

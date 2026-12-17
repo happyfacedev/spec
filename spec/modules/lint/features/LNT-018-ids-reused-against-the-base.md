@@ -51,12 +51,27 @@ When the developer runs lint.Lint with lint.Lint.base "nope"
 Then cli.CommandResult.exitCode is 2 and cli.CommandResult.stdout is empty
 And cli.CommandResult.stderr starts with "--base nope is not a commit in this repository" (R5)
 
+### S7: A malformed screen ID collides with a scenario ID
+Given the base adds scenario "LNT-018/S1" and the working tree uses the same ID in the frontmatter of "ui/UI-001-widget-card.md"
+And the merge base has no unit with that ID
+When lint.Lint runs with lint.Lint.base set to the base ref
+Then lint.Report.findings includes an "L035" error at "ui/UI-001-widget-card.md" line 1, id "LNT-018/S1" (INV-001, R1)
+And its message is "LNT-018/S1 is defined differently here and on <ref>, and each side added it after they parted", with "<ref>" replaced by the supplied ref
+
+### S8: Only the children differ in independently added definitions
+Given the base and the working tree each add feature "LNT-018" and contract "lint.Finding", absent from the merge base
+And the feature definitions differ only in the title of "LNT-018/S1" and the text of "LNT-018/R1"
+And the contract definitions differ only in the text of the member "lint.Finding.message"
+When lint.Lint runs with lint.Lint.base set to the base ref
+Then among those definitions lint.Report.findings contains an "L035" error at each differing scenario, rule and member, and no "L035" for "LNT-018" or "lint.Finding" (INV-001, R1, R6)
+
 ## Rules
-- R1: A unit that the merge base of HEAD and the base lacks, while the base and the working tree both define it, is reused when the two differ: a scenario in its title, a rule in its text, any other unit in its text, ignoring whitespace. It is an L035 error at the working tree's definition, naming the base's title and this one's for a scenario or a rule.
+- R1: A unit that the merge base of HEAD and the base lacks, while the base and the working tree both define it, is reused when the two differ. The comparison uses a scenario's title, a rule's text and any other unit's text as delimited by R6, ignoring whitespace. An L035 error points to the working tree's definition. It quotes both titles for two scenarios and both texts for two rules. A collision between different kinds, or between two units of any other kind, uses the generic different-definition message.
 - R2: A unit the merge base already has is the same unit on both sides, however either side changed or renamed it, and a unit both sides added alike is one unit; neither is an L035.
 - R3: A unit that the merge base and the base both have and the working tree does not is an L035 error unless its number is in its feature's `retired:` list (a scenario or rule); any other unit must stay as a tombstone. A scenario or rule is reported at line 1 of its feature's file, any other unit at line 1 of the file that held it.
 - R4: The comparison runs with `--base <ref>`, or with `--ci` against format.Config.baseBranch ("main" when unset); `--ci` compares nothing when the project is not a git repository or the base branch does not exist, and lint without either option compares nothing.
 - R5: A `--base` that git cannot resolve to a commit is refused with exit 2 before any finding is printed.
+- R6: A feature comparison uses the text outside the Behaviour and Rules bodies, including the frontmatter. A contract comparison uses the text before its member sections. Each scenario, rule and member is compared under its own ID.
 
 ## Out of scope
 - Lint rule codes, which are the CLI's own and not spec units: INV-007
