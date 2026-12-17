@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { run } from '../src/cli/run';
-import { tempDir } from './helpers';
+import { CLI_SOURCE_PATHS, tempDir } from './helpers';
 import { testGitEnv } from './git-environment';
 
 const REPO = join(import.meta.dirname, '..');
@@ -741,8 +741,8 @@ describe('in-place build of a copy', () => {
     const copy = tempDir('spec-inplace-build-');
     copies.push(copy);
     const sources = [
-      'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs',
-      'models/completeness/protocol-controls.json',
+      'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'templates', 'roles', 'plugin', 'docs',
+      ...CLI_SOURCE_PATHS,
     ];
     for (const path of sources) cpSync(join(REPO, path), join(copy, path), { recursive: true });
     symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'));

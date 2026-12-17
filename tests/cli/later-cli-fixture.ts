@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
-import { REPO, tempDir } from '../helpers';
+import { CLI_SOURCE_PATHS, REPO, tempDir } from '../helpers';
 import { testGitEnv } from '../git-environment';
 
 let laterCache: { version: string; bin: string; tester: string } | undefined;
@@ -18,8 +18,8 @@ export const laterCli = (): { version: string; bin: string; tester: string } => 
   const version = `${major ?? 0}.${minor ?? 0}.${(patch ?? 0) + 1}`;
   const copy = tempDir('spec-ins005-later-');
   const sources = [
-    'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'tsconfig.json', 'src', 'scripts', 'roles', 'templates', 'docs', 'plugin',
-    'models/completeness/protocol-controls.json',
+    'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'tsconfig.json', 'scripts', 'roles', 'templates', 'docs', 'plugin',
+    ...CLI_SOURCE_PATHS,
   ];
   for (const path of sources) cpSync(join(REPO, path), join(copy, path), { recursive: true });
   symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'), 'dir');

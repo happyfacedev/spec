@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { globSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { closeSync, globSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
@@ -29,28 +30,44 @@ export function quintTimeout(env = process.env): number {
 
 async function quintCommand(args: readonly string[], timeout: number) {
   const start = performance.now();
-  let child;
+  let directory: string | undefined;
+  let stdoutFd: number | undefined;
+  let stderrFd: number | undefined;
+  let timedOut = false;
   try {
-    child = spawn(process.execPath, [quint, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (error) {
-    return { status: null, stdout: '', stderr: String(error), timedOut: false, ms: Math.round(performance.now() - start) };
-  }
-  return new Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean; ms: number }>((done) => {
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = child.kill('SIGKILL'); }, timeout);
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
-    child.on('error', (error) => { stderr += `\n${error.message}`; });
-    child.on('exit', () => { clearTimeout(timer); });
-    child.on('close', (status, signal) => {
-      clearTimeout(timer);
-      if (signal && !timedOut) stderr += `\nQuint was stopped by ${signal}`;
-      done({ status, stdout: stripVTControlCharacters(stdout), stderr: stripVTControlCharacters(stderr), timedOut,
-        ms: Math.round(performance.now() - start) });
+    // Quint calls process.exit() immediately after reporting. Node writes to regular files
+    // synchronously, so a long trace cannot leave the verdict queued on a pipe at exit.
+    directory = mkdtempSync(join(tmpdir(), 'spec-quint-'));
+    const stdoutPath = join(directory, 'stdout');
+    const stderrPath = join(directory, 'stderr');
+    stdoutFd = openSync(stdoutPath, 'w');
+    stderrFd = openSync(stderrPath, 'w');
+    const child = spawn(process.execPath, [quint, ...args], { stdio: ['ignore', stdoutFd, stderrFd] });
+    let diagnostic = '';
+    const status = await new Promise<number | null>((done) => {
+      const timer = setTimeout(() => { timedOut = child.kill('SIGKILL'); }, timeout);
+      child.once('error', (error) => { diagnostic += `\n${error.message}`; });
+      child.once('exit', () => { clearTimeout(timer); });
+      child.once('close', (status, signal) => {
+        clearTimeout(timer);
+        if (signal && !timedOut) diagnostic += `\nQuint was stopped by ${signal}`;
+        done(status);
+      });
     });
-  });
+    return {
+      status,
+      stdout: stripVTControlCharacters(readFileSync(stdoutPath, 'utf8')),
+      stderr: stripVTControlCharacters(readFileSync(stderrPath, 'utf8') + diagnostic),
+      timedOut,
+      ms: Math.round(performance.now() - start),
+    };
+  } catch (error) {
+    return { status: null, stdout: '', stderr: String(error), timedOut, ms: Math.round(performance.now() - start) };
+  } finally {
+    if (stdoutFd !== undefined) closeSync(stdoutFd);
+    if (stderrFd !== undefined) closeSync(stderrFd);
+    if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 interface Simulation {
@@ -82,7 +99,7 @@ export async function simulateQuint({ file, main, step, samples, steps, seed, na
   const holds = !toolError && run.status === 0 && stdout.some((line) => /^\[(?:ok|warning)\] No violation found/.test(line));
   if (run.timedOut) return { result: 'TIMEOUT', names: [], ms: run.ms, example: `Quint exceeded ${timeout} ms` };
   if (violation) {
-    const violated = stdout.flatMap((line) => /^❌ (\S+)$/.exec(line)?.[1] ?? []);
+    const violated = stdout.flatMap((line) => /^❌\s+(\S+)$/.exec(line)?.[1] ?? []);
     return { result: 'VIOLATED', names: violated, ms: run.ms, example: violated.join(', ') || violation };
   }
   if (holds) {

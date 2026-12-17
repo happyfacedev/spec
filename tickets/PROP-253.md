@@ -2,12 +2,12 @@
 id: PROP-253
 type: proposal
 title: A gate manifest's known text cannot forge a model-failure evidence line, with the PROP-249 final-review follow-ups
-status: blocked
+status: open
 stage: null
 touches: [PIP-036]
 violates: []
 depends_on: []
-changed: [PIP-032/S3, PIP-036/R3, PIP-036/R4, PIP-036/R5, PIP-036/R6, PIP-036/R7, PIP-036/R8, PIP-036/S4, PIP-036/S5, PIP-036/S6, PIP-036/S12, PIP-036/S13, PIP-036/S15, PIP-036/S16, PIP-036/S17, PIP-036/S18, PIP-036/S19, PIP-037/S3]
+changed: [PIP-029/S13, PIP-032/S3, PIP-036/R3, PIP-036/R4, PIP-036/R5, PIP-036/R6, PIP-036/R7, PIP-036/R8, PIP-036/S4, PIP-036/S5, PIP-036/S6, PIP-036/S12, PIP-036/S13, PIP-036/S15, PIP-036/S16, PIP-036/S17, PIP-036/S18, PIP-036/S19, PIP-037/S3]
 questions:
   - id: Q1
     kind: blocker
@@ -77,7 +77,7 @@ questions:
     text: 'The protocol model command exited 1. The stage validator truncated its output before the failing check, so the model result still needs diagnosis. Its changes are kept in git stash "PROP-253 tester: blocked"; the next tester stage gets them back.'
     default: null
     cites: [PIP-036/R3, PIP-036/R5]
-    answer: null
+    answer: "Coordinator diagnosis: the protocol command is intermittent. On the same commit (28d8ad64) one run gave 65/65 and the next gave 64/65 with w_raceReportsBusyAdvance ERROR, and its diagnostic was the raw state dump, so simulateQuint found no verdict. Raw Quint output for that witness is about 8,086 stdout lines: line 8085 is '[violation] Found an issue (...)' and line 8086 is '  ❌ w_raceReportsBusyAdvance' with TWO leading spaces. The PROP-253 runner patch (models/quint.ts) changed the name pattern from /^\\s*❌ (\\S+)\\s*$/m over all output to /^❌ (\\S+)$/ per stdout line, and the verdict search to stdout lines only. Tester (models/quint.ts is tester-owned on the base): restore whitespace-tolerant name parsing, make sure quintCommand captures the whole stdout for large outputs (check for maxBuffer or chunk/line-splitting loss), run that witness through the runner 5 times, and add a runner test with a large output and an indented ❌ line."
     raised_by: tester
 ---
 a newline inside a manifest's `known` text can forge a `SPEC_MODEL_FAILURES` evidence line that hides a tool error. Fix it. Bundle the other PROP-249 final-review items: add `models/completeness/*` to the control list, give a new invariant in an existing run its evidence, state the base-config rule in PIP-036/R4 and S5, and note the old-pinned-bundle upgrade. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
