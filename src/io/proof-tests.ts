@@ -1,20 +1,24 @@
 // PIP-033: read definitions from the two Git trees, not from mutable runner output.
-import { extname } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { matchesAny } from '../core/glob';
 import type { ProofTests } from '../core/report';
 import { coversScenario, type TestIdentity } from '../core/test-report';
 import { toPosix } from './fs';
 import { catFiles, git } from './git';
-import { identifier, punctuator, quotedSpans, sourceTokens } from './proof-source-tokens';
+import { identifier, punctuator, quotedSpans, sourceTokens, testSourceExtension } from './proof-source-tokens';
 
-function testBlobs(root: string, tree: string, globs: readonly string[]): Map<string, string> | null {
+type TestBlob = { hash: string; ext: string };
+
+function testBlobs(root: string, tree: string, globs: readonly string[]): Map<string, TestBlob> | null {
   const result = git(root, ['ls-tree', '-r', '-z', tree, '--', '.']);
   if (result.code !== 0) return null;
-  const blobs = new Map<string, string>();
+  const blobs = new Map<string, TestBlob>();
   for (const entry of result.stdout.split('\0')) {
     const row = /^100[0-7]{3} blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
-    if (row?.[1] && row[2] && matchesAny(row[2], globs)) blobs.set(row[2], row[1]);
+    if (!row?.[1] || !row[2]) continue;
+    const [, hash, path] = row;
+    const ext = testSourceExtension(path);
+    if (ext && matchesAny(path, globs)) blobs.set(path, { hash, ext });
   }
   return blobs;
 }
@@ -144,18 +148,16 @@ const titleMatches = (name: string, title: string | undefined) => title !== unde
 export function proofTests(root: string, base: string, tree: string, globs: readonly string[]): ProofTests {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const parsed = new Map<string, SourceTests | null>();
-  let proof: Map<string, string> | null | undefined;
-  let previous: Map<string, string> | null | undefined;
+  let proof: Map<string, TestBlob> | null | undefined;
+  let previous: Map<string, TestBlob> | null | undefined;
   const stage = () => {
     if (proof === undefined) proof = testBlobs(root, tree, globs);
     return proof;
   };
-  const read = (files: Map<string, string>, paths: readonly string[]): (SourceTests | null)[] => {
+  const read = (files: Map<string, TestBlob>, paths: readonly string[]): (SourceTests | null)[] => {
     const rows = paths.flatMap((path) => {
-      const hash = files.get(path);
-      if (hash === undefined) return [];
-      const ext = extname(path);
-      return [{ hash, ext, key: ext + ':' + hash }];
+      const blob = files.get(path);
+      return blob === undefined ? [] : [{ ...blob, key: blob.ext + ':' + blob.hash }];
     });
     const wanted = [...new Set(rows.filter(({ key }) => !parsed.has(key)).map(({ hash }) => hash))];
     const blobs = new Map(wanted.map((hash, i) => [hash, i]));
@@ -178,6 +180,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
     });
   };
   const sources = (identity: TestIdentity | undefined) => {
+    if (identity?.kind === 'file' && !testSourceExtension(identity.name)) return [];
     const files = stage();
     if (!files) return [{ path: '', source: null }];
     const path = identity?.path ? toPosix(identity.path) : '';

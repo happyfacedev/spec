@@ -97,12 +97,18 @@ And "TASK-938" touches "FMT-006/S2"
 When the developer runs `spec gate TASK-938` through tickets.Gate
 Then tickets.GateResult.blockers is exactly one tickets.GateBlocker: kind "removed", id "FMT-006/S2", text "FMT-006/S2 is removed; use FMT-016/S1" (R2, R6)
 
+### S16: A scope gap names the ticket file in its worktree
+Given the scope gap of S12, with the ticket checked out at workspace.Worktree.path "/work/chat trees/PROP-903" and tickets.FilesStore.dir "tickets"
+When the developer runs `spec gate PROP-903` through tickets.Gate from the main checkout, in text or JSON
+Then the scope_gap tickets.GateBlocker.text is "SET-002 writes settings.ApiKey: add SET-002 to touches in /work/chat trees/PROP-903/tickets/PROP-903.md" in both formats (R5)
+And with tickets.FilesStore.dir "work/tickets" the blocker names "/work/chat trees/PROP-903/work/tickets/PROP-903.md" instead (R5)
+
 ## Rules
 - R1: Every ID in touches and violates names a unit of the spec; one that does not is refused, with the closest ID when one is near enough to be a typo
 - R2: A removed unit is history and is refused, naming what superseded it when anything did; a deprecated unit is still served, so work on it may start
 - R3: A unit whose module is removed is refused, once per module, whatever its own status
 - R4: Work never builds on a draft: a drafted unit in scope is refused, as is any draft that a feature in scope names in its links, directly or through the types those contracts use; a scenario, rule or member is reported as its feature or contract
-- R5: Every active feature that writes or emits a contract in touches or changed must itself be in scope; a contract and its members match each other
+- R5: Every active feature that writes or emits a contract in touches or changed must itself be in scope; a contract and its members match each other. When the ticket is a file and has a worktree, the scope-gap blocker ends with "add <feature ID> to touches in <absolute path to the ticket file in its worktree>", using its ticket folder (TKT-003/R1) regardless of the caller's checkout. Without a worktree or with a command-backed ticket, the blocker ends with "add it to touches".
 - R6: A retired scenario or rule with a `moved:` entry is refused as removed, with its replacement named from that map
 
 ## Out of scope

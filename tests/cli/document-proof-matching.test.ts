@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { parseTestReport } from '../../src/core/test-report';
 import { gitFixture, report, tempDir, validTesterMutations } from '../helpers';
@@ -60,7 +61,13 @@ process.exitCode = code;
 
 type Call = { tree: 'stage' | 'proof'; cwd: string; files: Record<string, string | null> };
 
-function claim(options: { base?: Record<string, string | Buffer>; fallbackName?: string; alias?: boolean; onlyTestFiles?: boolean } = {}) {
+function claim(options: {
+  base?: Record<string, string | Buffer>;
+  fallbackName?: string;
+  alias?: boolean;
+  onlyTestFiles?: boolean;
+  extraTestGlobs?: string[];
+} = {}) {
   const id = options.fallbackName === undefined ? PRV : FALLBACK;
   const feature = id.split('/')[0] ?? '';
   const featureFile = id === PRV ? STREAM_FEATURE : FALLBACK_FEATURE;
@@ -87,7 +94,7 @@ function claim(options: { base?: Record<string, string | Buffer>; fallbackName?:
   const root = realpathSync(fx.repo);
   config(root, (cfg) => {
     cfg.testCommand = `${quote(process.execPath)} ${quote(runner)} ${quote(scratch)} ${quote(root)} "{report}"`;
-    cfg.testGlobs = ['tests/**', 'test/**'];
+    cfg.testGlobs = ['tests/**', 'test/**', ...(options.extraTestGlobs ?? [])];
   });
   commit(fx, 'Configure proof runner on base');
   gitOk(fx, 'switch', '-qc', 'ticket/' + TICKET);
@@ -267,9 +274,9 @@ it('PIP-033/S9 The reported name matches a literal title after its group prefix'
 
 it('PIP-033/S10 An identifier-named test cannot document a scenario', async () => {
   const name = 'test_PRV_002_S1_fallback';
-  const file = 'tests/test_fallback.py';
+  const file = 'tests/fallback.test.ts';
   const stage = claim({ fallbackName: name });
-  stage.put(file, `def ${name}():\n    assert 'Hello' in 'Hello'\n`);
+  stage.put(file, `function ${name}() { expect('Hello').toContain('Hello'); }\n`);
   const out = await stage.check(jest(fileResult(file, name)));
   expect(out).toMatchObject({ code: 1, ok: false, problems: [
     `the test "${name}" needs a literal title to document an existing behaviour claim`,
@@ -377,7 +384,8 @@ const originalFallback = fallbackDefinition('toBeGreaterThan(0)');
 const changedFallback = fallbackDefinition('toBe(6)');
 const needsChangedFallback = 'the documentation claim for PRV-002/S1 needs a passing test on the code before the build that the branch added or changed';
 
-const fallbackClaim = (base: Record<string, string | Buffer>) => claim({ base, fallbackName: FALLBACK, onlyTestFiles: true });
+const fallbackClaim = (base: Record<string, string | Buffer>, extraTestGlobs?: string[]) =>
+  claim({ base, fallbackName: FALLBACK, onlyTestFiles: true, extraTestGlobs });
 
 function fallbackRefused(out: Checked, label: string, unverifiable = false) {
   expect.soft(out, label).toMatchObject({ code: 1, ok: false });
@@ -476,6 +484,61 @@ it('PIP-033/S22 An uncertain base file blocks only when it could hold the test',
     if (ok) expect.soft(out, label).toMatchObject({ code: 0, ok: true });
     else fallbackRefused(out, label, true);
   }
+}, TIMEOUT);
+
+it('PIP-033/S23 Proof checks ignore fixtures with unlisted extensions', async () => {
+  const base = {
+    [FALLBACK_FILE]: originalFallback,
+    'fixtures/pinned.cjs.gz': gzipSync(changedFallback),
+    'fixtures/copied-test.txt': changedFallback,
+  };
+  const stage = fallbackClaim(base, ['fixtures/**']);
+  stage.put(FALLBACK_FILE, changedFallback);
+  const result = jest(fileResult(FALLBACK_FILE, FALLBACK));
+  accepted(await stage.check(result), 'passing result with a file path');
+  accepted(await stage.check(junit(FALLBACK)), 'passing JUnit result with a suite name alone');
+
+  const unreadable = 'tests/unreadable.test.ts';
+  const stageWithUnreadableBase = fallbackClaim({ ...base, [unreadable]: Buffer.from([0xff]) }, ['fixtures/**']);
+  rmSync(join(stageWithUnreadableBase.root, unreadable));
+  stageWithUnreadableBase.put(FALLBACK_FILE, changedFallback);
+  fallbackRefused(await stageWithUnreadableBase.check(result), 'unreadable source at the merge base', true);
+}, TIMEOUT);
+
+it('PIP-033/S24 A test call in a file with an unlisted extension supplies no evidence', async () => {
+  const unlisted = 'tests/fallback.test.rb';
+  const stage = fallbackClaim({ [FALLBACK_FILE]: originalFallback, [unlisted]: changedFallback });
+  stage.put(FALLBACK_FILE, changedFallback);
+  accepted(await stage.check(jest(fileResult(FALLBACK_FILE, FALLBACK))), 'base copy has an unlisted extension');
+
+  const unlistedResult = jest(fileResult(unlisted, FALLBACK));
+  refused(await stage.check(unlistedResult), 'reported path names a file with an unlisted extension');
+
+  rmSync(join(stage.root, unlisted));
+  symlinkSync('fallback.test.ts', join(stage.root, unlisted));
+  refused(await stage.check(unlistedResult), 'reported path has an unlisted extension and resolves to listed source');
+}, TIMEOUT);
+
+it('PIP-033/S25 Every listed extension qualifies regardless of letter case', async () => {
+  for (const ext of ['.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.TS']) {
+    const file = `tests/fallback.test${ext}`;
+    const stage = fallbackClaim({ [file]: originalFallback });
+    const result = jest(fileResult(file, FALLBACK));
+    stage.put(file, changedFallback);
+    accepted(await stage.check(result), `${ext}: changed definition`);
+    stage.put(file, originalFallback);
+    fallbackRefused(await stage.check(result), `${ext}: unchanged definition`);
+  }
+
+  const file = 'test/prv_test.Dart';
+  const reportedPath = 'alias/prv_test.Dart';
+  const original = dart(dartTest(PRV_TITLE, 'Hel'));
+  const stage = claim({ alias: true, base: { [file]: original } });
+  const result = jest(fileResult(reportedPath, PRV_TITLE));
+  stage.put(file, dart(dartTest(PRV_TITLE)));
+  accepted(await stage.check(result), '.Dart: changed definition');
+  stage.put(file, original);
+  unchanged(await stage.check(result), '.Dart: unchanged definition');
 }, TIMEOUT);
 
 it('PIP-033/S20 An expected failure cannot document existing behaviour', async () => {
