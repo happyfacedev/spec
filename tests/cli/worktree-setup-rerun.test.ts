@@ -49,6 +49,11 @@ function repo(prefix: string, edit: (cfg: Record<string, unknown>, scratch: stri
     trees,
     tree: (id: string) => join(trees, id),
     failed: (id: string) => join(setupDir, `${id}.failed`),
+    checkoutFailure: (id: string) => {
+      const admin = fx.git('-C', join(trees, id), 'rev-parse', '--absolute-git-dir');
+      expect(admin.code, admin.stderr).toBe(0);
+      return join(admin.stdout.trimEnd(), 'spec-setup-failed');
+    },
     record: (id: string) => join(setupDir, `${id}.txt`),
     // One line per setup run: "<ticket> <SPEC_MAIN_ROOT> <cwd>", paths resolved (macOS: /private/var for /var).
     runs: () =>
@@ -161,8 +166,16 @@ describe('WSP-001: Give a ticket its own worktree', () => {
     expect(out.code).toBe(1);
     expect(out.stderr).toBe(`worktreeSetup failed in ${r.tree('TASK-101')}: npm ERR! a | npm ERR! b | npm ERR! c\n`);
     expect(existsSync(r.tree('TASK-101'))).toBe(true);
-    expect(existsSync(r.failed('TASK-101'))).toBe(true);
+    const token = readFileSync(r.failed('TASK-101'), 'utf8');
+    expect(token.trim()).not.toBe('');
+    expect(readFileSync(r.checkoutFailure('TASK-101'), 'utf8')).toBe(token);
     expect(existsSync(r.record('TASK-101'))).toBe(false);
+
+    expect((await r.add('TASK-101')).code).toBe(1);
+    const nextToken = readFileSync(r.failed('TASK-101'), 'utf8');
+    expect(nextToken.trim()).not.toBe('');
+    expect(nextToken.trim()).not.toBe(token.trim());
+    expect(readFileSync(r.checkoutFailure('TASK-101'), 'utf8')).toBe(nextToken);
   }, 60_000);
 
   it('WSP-001/S8 SetupFailed keeps the last three lines across stdout and stderr', async () => {
@@ -250,20 +263,47 @@ describe('WSP-001: Give a ticket its own worktree', () => {
   it('WSP-001/S16 A failed setup runs again on the next add', async () => {
     const r = repo('spec-wt-rerun-s16', failsOnce);
     expect((await r.add('TASK-101')).code).toBe(1);
-    const tip = r.fx.git('rev-parse', 'ticket/TASK-101').stdout.trim();
+    const branches = r.fx.git('show-ref', '--heads').stdout;
+    const worktrees = r.fx.git('worktree', 'list', '--porcelain').stdout;
+    const token = readFileSync(r.failed('TASK-101'), 'utf8').trim();
+    const checkoutFailure = r.checkoutFailure('TASK-101');
+    expect(readFileSync(checkoutFailure, 'utf8').trim()).toBe(token);
+    writeFileSync(checkoutFailure, `  ${token}\n\n`);
 
     const out = await r.add('TASK-101');
     expect(out.code, out.stderr).toBe(0);
     expect(out.stdout).toBe(`TASK-101: set up ${r.tree('TASK-101')} on ticket/TASK-101\n`);
     expect(r.runs()).toEqual([`TASK-101 ${r.top} ${r.tree('TASK-101')}`, `TASK-101 ${r.top} ${r.tree('TASK-101')}`]);
-    expect(r.fx.git('rev-parse', 'ticket/TASK-101').stdout.trim()).toBe(tip);
-    expect(r.fx.git('worktree', 'list', '--porcelain').stdout.match(/^worktree /gm)).toHaveLength(2);
-    expect(readFileSync(r.record('TASK-101'), 'utf8').split('\n')).toContain('partial.log');
+    expect(r.fx.git('show-ref', '--heads').stdout).toBe(branches);
+    expect(r.fx.git('worktree', 'list', '--porcelain').stdout).toBe(worktrees);
+    const untracked = r.fx.git('-C', r.tree('TASK-101'), 'ls-files', '--others', '--exclude-standard', '-z');
+    expect(untracked.code, untracked.stderr).toBe(0);
+    const recorded = readFileSync(r.record('TASK-101'), 'utf8').split('\n').filter(Boolean);
+    expect(recorded).toContain('partial.log');
+    expect(recorded.sort()).toEqual(untracked.stdout.split('\0').filter(Boolean).sort());
     expect(existsSync(r.failed('TASK-101'))).toBe(false);
 
     const third = await r.add('TASK-101');
     expect(third.stdout).toBe(`TASK-101: already at ${r.tree('TASK-101')} on ticket/TASK-101\n`);
     expect(r.runs()).toHaveLength(2);
+  }, 60_000);
+
+  it('WSP-001/S29 Stage preparation retries setup in the failed checkout', async () => {
+    const id = 'PROP-201';
+    const r = repo('spec-wt-retry-stage', failsOnce);
+    expect((await r.add(id)).code).toBe(1);
+    const token = readFileSync(r.failed(id), 'utf8').trim();
+    expect(token).not.toBe('');
+    expect(readFileSync(r.checkoutFailure(id), 'utf8').trim()).toBe(token);
+
+    const out = await r.fx.spec('', 'next', id, '--harness', 'astro', '--format', 'json');
+
+    expect(out.code, out.stderr).toBe(0);
+    const entry = JSON.parse(out.stdout) as { action: string; worktree: string };
+    expect(entry.action).toBe('delegate');
+    expect(realpathSync(entry.worktree)).toBe(r.tree(id));
+    expect(r.runs()).toEqual([r.tree(id), r.tree(id)].map((cwd) => `${id} ${r.top} ${cwd}`));
+    expect(existsSync(r.failed(id))).toBe(false);
   }, 60_000);
 
   it('WSP-001/S17 The JSON form after a failed setup', async () => {
