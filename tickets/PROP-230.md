@@ -2,7 +2,7 @@
 id: PROP-230
 type: proposal
 title: A merge takes the next test turn ahead of stage runs, and waiting runs are served in the order they asked
-status: open
+status: blocked
 stage: null
 touches: [PIP-009]
 violates: []
@@ -30,6 +30,13 @@ questions:
     cites: []
     answer: "Resolved by hand: the conflict in models/workspace/concurrency.gate.json was two witness appends (main's PROP-145 witnesses and this stage's w_secondMergeGatesOnNewBase); kept main's file and appended the stage's witness. The stash 'PROP-230 tester: blocked' was rebuilt on the synced branch with all 11 files (including the four new test files) and the old one dropped, so the next start restores it cleanly."
     raised_by: tester
+  - id: Q4
+    kind: blocker
+    text: "The pinned CLI at c91e3647 rejects acquisitionId as an unknown field and reaps the current CLI's held record even while its owner is alive. Which compatibility or rollout rule should preserve shared capacity when current holders publish the required field? Its changes are kept in git stash \"PROP-230 implementer: blocked\"; the next implementer stage gets them back."
+    default: null
+    cites: [PIP-009/R3, PIP-039/R1, PIP-039/S11, pipeline.TestRunTurn.acquisitionId]
+    answer: null
+    raised_by: implementer
 ---
 Measured on 2026-12-16: with maxTestRuns 1 and 8 tickets in flight, `spec merge` waited up to 6,727 s for a test turn while stage runs took it ahead of it (it has no place in line), and two merges gave up. A merge is the only step that delivers work, so it is the constraint to protect (theory of constraints; Google TAP and Uber SubmitQueue give the integration run priority). Want: (1) a waiting `spec merge` gets the next free turn before any waiting stage run; (2) among runs of the same kind, the one that asked first goes first, and a waiter that dies loses its place. This takes over part (2) of PROP-222 (order of waiting runs); PROP-222 part (1) (a run whose turn is freed before it starts) stays with it. Keep the turn limits, nested runs and stale-record reaping as they are, and keep the turns model (models/workspace/turns.qnt) in step: it should get a witness that a waiting merge runs next.
 
