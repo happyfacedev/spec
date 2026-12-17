@@ -34,15 +34,20 @@ interface StartGateState {
   readonly preflightBlocked: boolean;
 }
 
-type StartGateAction = { readonly request: 'start' | 'restart' };
+type StartGateAction = { readonly request: 'direct-start' | 'start' | 'restart' };
 type StartEvent = 'preflight-passed' | 'checkout' | 'sync' | 'branch-gate' | 'admit';
 
 interface StartGateResult {
-  readonly outcome: 'preflight-refused' | 'sync-conflict' | 'scope-gap' | 'spec-error' | 'admission-refused' | 'stale-base' | 'started';
+  readonly outcome: 'preflight-refused' | 'sync-conflict' | 'scope-gap' | 'unresolved' | 'spec-error'
+    | 'admission-refused' | 'stale-base' | 'lock-timeout' | 'stash-conflict' | 'started';
   readonly events: readonly StartEvent[];
   readonly containsBaseAtAdmission: boolean;
   readonly canUndo: boolean;
   readonly syncUndone: boolean;
+  readonly switchedToTicket: boolean;
+  readonly ticketCheckedOutBeforeRestore: boolean;
+  readonly restoreAttempted: boolean;
+  readonly checkoutAfter: 'ticket' | 'previous' | 'other' | 'none';
 }
 
 type StartGate = Edge<StartGateState, StartGateAction, StartGateResult>;
@@ -122,7 +127,7 @@ export const invariants: readonly IntentInvariant[] = [
     name: 'admission requires a passed branch gate and the current base',
     rule: 'PIP-002/R1, PIP-002/R6, CLI-009/S26',
     violations: ({ output }: StartGate) =>
-      output.events.includes('admit') && !(output.outcome === 'started'
+      output.events.includes('admit') && !((output.outcome === 'started' || output.outcome === 'stash-conflict')
         && precedes(output.events, 'branch-gate', 'admit') && output.containsBaseAtAdmission)
         ? ['stage was admitted without gating on a branch that contains the current base']
         : [],
@@ -131,8 +136,33 @@ export const invariants: readonly IntentInvariant[] = [
     name: 'a refusal after sync undoes the sync when safe',
     rule: 'PIP-002/R6, CLI-009/S4, CLI-009/S26',
     violations: ({ output }: StartGate) =>
-      precedes(output.events, 'sync', 'branch-gate') && output.outcome !== 'started' && output.syncUndone !== output.canUndo
+      precedes(output.events, 'sync', 'branch-gate') && !output.events.includes('admit') && output.syncUndone !== output.canUndo
         ? ['a refusal or read error did not follow the guarded sync undo']
+        : [],
+  },
+  {
+    name: 'only a base move before admission or a lock timeout can restore a direct start checkout',
+    rule: 'PIP-002/R5, PIP-002/R6, PIP-002/R7, CLI-009/S27',
+    violations: ({ action, output }: StartGate) => {
+      const shouldAttemptRestore = action.input.request === 'direct-start'
+        && output.switchedToTicket && output.ticketCheckedOutBeforeRestore
+        && (output.outcome === 'stale-base' || output.outcome === 'lock-timeout');
+      if (output.restoreAttempted !== shouldAttemptRestore) {
+        return ['start handled the previous branch incorrectly'];
+      }
+      if (output.ticketCheckedOutBeforeRestore && !shouldAttemptRestore && output.checkoutAfter !== 'ticket') {
+        return ['start did not keep the ticket branch checked out'];
+      }
+      return [];
+    },
+  },
+  {
+    name: 'a repository-lock timeout keeps a worktree created for the attempt',
+    rule: 'PIP-002/R7, PIP-002/S23',
+    violations: ({ before, action, output }: StartGate) =>
+      action.input.request !== 'direct-start' && !before.hasCheckout && output.events.includes('checkout')
+        && output.outcome === 'lock-timeout' && output.checkoutAfter !== 'ticket'
+        ? ['start lost the worktree it created before the lock timeout']
         : [],
   },
 ];
@@ -216,5 +246,26 @@ export const witnesses: readonly IntentWitness[] = [
     rule: 'CLI-009/S26, PIP-002/R6',
     reached: ({ output }: StartGate) => output.outcome === 'stale-base'
       && precedes(output.events, 'sync', 'branch-gate') && !output.containsBaseAtAdmission && output.syncUndone,
+  },
+  {
+    name: 'a direct start leaves a scope gap in the ticket checkout',
+    rule: 'CLI-009/S11, CLI-009/S27',
+    reached: ({ action, output }: StartGate) => action.input.request === 'direct-start'
+      && output.switchedToTicket && output.outcome === 'scope-gap' && output.syncUndone
+      && !output.restoreAttempted && output.checkoutAfter === 'ticket',
+  },
+  {
+    name: 'a direct start can return to the previous branch after the base moves',
+    rule: 'CLI-009/S27',
+    reached: ({ action, output }: StartGate) => action.input.request === 'direct-start'
+      && output.switchedToTicket && output.outcome === 'stale-base' && output.syncUndone
+      && output.restoreAttempted && output.checkoutAfter === 'previous',
+  },
+  {
+    name: 'a timeout keeps the worktree created by next',
+    rule: 'PIP-002/S23',
+    reached: ({ before, action, output }: StartGate) => action.input.request === 'start'
+      && !before.hasCheckout && output.events.includes('checkout') && output.outcome === 'lock-timeout'
+      && output.syncUndone && output.checkoutAfter === 'ticket',
   },
 ];
