@@ -16,6 +16,9 @@ import { existsSync, globSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { parseSpec } from '../../src/core/parse/spec';
+import { buildIndex, statusOf } from '../../src/core/units';
+import { loadDir } from '../../src/io/fs';
 
 const defaultRoot = resolve(fileURLToPath(import.meta.url), '../../..');
 export const codeMapPath = 'traceability/code-map.json';
@@ -133,7 +136,19 @@ export function checkCodeMap(root = defaultRoot): CodeMapReport {
   parsed.clear();
   const map = loadCodeMap(root);
   const problems: string[] = [];
-  const live = specContracts(join(root, 'spec')).filter((c) => c.status !== 'removed');
+  const specRoot = join(root, 'spec');
+  const live = specContracts(specRoot).filter((c) => c.status !== 'removed');
+  // Whole contracts need mappings. Individual members can also map to their specific declarations.
+  const members = Object.keys(map.contracts).filter((id) => id.split('.').length === 3);
+  if (members.length > 0) {
+    const index = buildIndex(parseSpec(loadDir(specRoot)));
+    for (const id of members) {
+      const field = index.byId.get(id);
+      if (field?.type === 'field' && statusOf(field, index.byId) !== 'removed') {
+        live.push({ id, file: field.file, status: field.status });
+      }
+    }
+  }
   const liveIds = new Set(live.map((c) => c.id));
   let mapped = 0;
   let decidedNull = 0;

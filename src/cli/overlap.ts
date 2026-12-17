@@ -18,6 +18,7 @@ import { ticketGitState } from '../io/ticket-git';
 import { loadStageStart } from '../io/ticket-state';
 import type { Workspace } from '../io/workspace';
 import { isGenerated } from './generated';
+import { stageBaseBranch } from './ticket-comparison';
 
 const timestamp = z.iso.datetime({ offset: true, local: true });
 const millis = (value: string | null): number =>
@@ -55,8 +56,7 @@ interface ScopeCache {
 }
 
 const scopeCache = new AsyncLocalStorage<ScopeCache>();
-const baseCommit = (ws: Workspace) => {
-  const base = ws.config?.baseBranch ?? 'main';
+const baseCommit = (ws: Workspace, base = ws.config?.baseBranch ?? 'main') => {
   return (base.startsWith('refs/') ? null : resolveCommit(ws.projectRoot, `refs/heads/${base}`)) ?? resolveCommit(ws.projectRoot, base);
 };
 
@@ -68,7 +68,7 @@ export function withRecordedScopeCache<T>(command: () => T): T {
 export function recordedScope(ws: Workspace, ticket: Ticket): RecordedScope | null {
   if (ticket.data.type !== 'proposal' || !ticket.data.history.some((h) => h.role === 'spec-writer')) return null;
   // Resolve mutable refs again for the admission recheck, and compare the exact commits resolved.
-  const base = baseCommit(ws);
+  const base = baseCommit(ws, stageBaseBranch(ws, ticket));
   const tip = resolveCommit(ws.projectRoot, `refs/heads/ticket/${ticket.id}`);
   if (base === null || tip === null) return null;
   return committedScope(ws, base, tip);

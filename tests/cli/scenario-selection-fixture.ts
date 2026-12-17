@@ -15,6 +15,7 @@ export function withScenarioCommand(settings: Settings = {}): Settings {
     configure(cfg, selected, full, scratch) {
       cfg.scenarioTestCommand = scenarioCommand(selected);
       cfg.fullSuiteGlobs = ['package*.json'];
+      cfg.reviewRiskGlobs = ['src/**'];
       settings.configure?.(cfg, selected, full, scratch);
     },
   };

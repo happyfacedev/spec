@@ -77,7 +77,7 @@ it('WSP-011/S1 Only the tested commit lands', async () => {
 }, LIMIT);
 
 it('WSP-011/R2 Merge gates a matching tree again even after successful stage checks', async () => {
-  const f = project({ configure(cfg) { cfg.checkCommands = [{ command: 'sh check.sh', stages: 'all' }]; } });
+  const f = project({ configure(cfg) { cfg.checkCommands = [{ command: 'sh check.sh', stages: 'all' }]; cfg.reviewRiskGlobs = [APP]; } });
   f.write('check.sh', `${f.command('check')}\n`);
   g(f.repo, 'add', '--', 'check.sh');
   g(f.repo, 'commit', '-qm', 'Configure checks');
@@ -85,8 +85,11 @@ it('WSP-011/R2 Merge gates a matching tree again even after successful stage che
   for (const role of ['implementer', 'reviewer']) {
     const message = report(`role: ${role}\nticket: ${FIRST}\nresult: done\nsummary: Verified stage`
       + (role === 'reviewer' ? '\nverdict: approve' : ''));
+    const started = await spec('', 'ticket', 'start', FIRST, role);
+    // A change to a reviewRiskGlobs path sends the implementer's work to the reviewer (PIP-043/R1).
+    if (role === 'implementer') f.write(APP, 'ticket app\n');
     for (const out of [
-      await spec('', 'ticket', 'start', FIRST, role),
+      started,
       await spec(message, 'check-report', role, FIRST),
       await spec(message, 'ticket', 'advance', FIRST),
     ]) expect(out.code, out.stdout + out.stderr).toBe(0);

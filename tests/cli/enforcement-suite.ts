@@ -41,7 +41,7 @@ const callPinned = (repo: string, ...args: string[]) => traceChild('spec', args,
 const call = (repo: string, ...argv: string[]) => runCli(repo, join(repo, '.spec/bin/spec'), argv);
 const hook = async (fx: ReturnType<typeof gitFixture>, event: string, input: unknown) =>
   fx.spec(JSON.stringify(input), 'hook', 'claude-code', event);
-const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus = 'open', options: { afterMerge?: string; testCommand?: string } = {}) => {
+const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus = 'open', options: { afterMerge?: string; testCommand?: string; reviewRiskGlobs?: string[] } = {}) => {
   const fx = gitFixture(name, {
     setup: (dir) => {
       const configPath = join(dir, 'spec/config.json');
@@ -49,6 +49,7 @@ const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus 
       config.generatedGlobs = generatedGlobs;
       if (options.afterMerge !== undefined) config.afterMerge = options.afterMerge;
       if (options.testCommand !== undefined) config.testCommand = options.testCommand;
+      if (options.reviewRiskGlobs !== undefined) config.reviewRiskGlobs = options.reviewRiskGlobs;
       writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
       for (const [id, status] of [['TASK-900', taskStatus], ['TASK-901', 'open']]) {
         writeFileSync(join(dir, `tickets/${id}.md`), `---\nid: ${id}\ntype: task\ntitle: ${id}\nstatus: ${status}\nstage: null\ntouches: [CNV-001]\nviolates: []\ndepends_on: []\nchanged: []\nquestions: []\nhistory: []\n---\nHistory fixture.\n`);
@@ -3231,7 +3232,7 @@ describe('INS-016 pipeline history', () => {
 
   /** TASK-103 through start, advance (done, blocked), answer, a sync and approval, ready for `spec merge`. */
   async function pipelineTicket(name: string, hooked: boolean) {
-    const fx = historyFixture(name, [], 'open', { testCommand: emptyTestReport });
+    const fx = historyFixture(name, [], 'open', { testCommand: emptyTestReport, reviewRiskGlobs: ['src/fallback.ts'] });
     if (hooked) await installFixtureHooks(fx.repo, true);
     const since = fx.git('rev-parse', 'HEAD').stdout.trim();
     const step = async (stdin: string, ...argv: string[]) => {

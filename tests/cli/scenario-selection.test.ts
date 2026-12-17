@@ -409,7 +409,9 @@ it('PIP-041/S20 Unreadable base config forces the full command', async () => {
     expect(gitOk(f.fx, 'diff', '--name-only', 'main')).not.toContain(relative(repo, join(repo, CONFIG)));
     const before = f.calls().length;
     const out = await check(f);
-    expect.soft(out.code, out.stdout + out.stderr).toBe(0);
+    // The unreadable base policy also leaves the final review undecided (PIP-043/S8).
+    expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+    expect.soft(out.stdout).toContain('final review: cannot determine ticket changes: the committed config.json is missing or invalid');
     callsSince(f, before, ['full'], []);
   } finally {
     renameSync(hidden, object);

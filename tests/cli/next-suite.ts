@@ -1847,7 +1847,7 @@ describe('spec next', () => {
     expect(restarted.code, restarted.stderr).toBe(0);
     const next = JSON.parse(restarted.stdout) as Delegate;
     expect(next.model).toBe('haiku');
-    expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toMatchObject({
       stage: 'implementer', started: '2026-10-30T13:00:00.000Z', model: 'haiku', entries: 0,
     });
 
@@ -1866,7 +1866,9 @@ describe('spec next', () => {
     expect(restartedNoModel.code, restartedNoModel.stderr).toBe(0);
     const entry = JSON.parse(restartedNoModel.stdout) as Delegate;
     expect(entry.model).toBeNull();
-    expect(JSON.parse(readFileSync(stageRecordFile(noModel, 'TASK-101'), 'utf8'))).toEqual({ stage: 'implementer', started: '2026-10-30T13:00:00.000Z' });
+    const startRecord: unknown = JSON.parse(readFileSync(stageRecordFile(noModel, 'TASK-101'), 'utf8'));
+    expect(startRecord).toMatchObject({ stage: 'implementer', started: '2026-10-30T13:00:00.000Z' });
+    expect(startRecord).not.toHaveProperty('model');
     const record = await recordNextEntry(noModel, entry, report('role: implementer\nticket: TASK-101\nresult: blocked\nsummary: Need a decision\nblockers: [{ text: Needs an answer, cites: [conversation.Message.meta] }]'), '2026-10-30T13:10:00.000Z');
     expect(record?.history.at(-1)).not.toHaveProperty('model');
     expect(record?.history.at(-1)).not.toHaveProperty('cost_usd');

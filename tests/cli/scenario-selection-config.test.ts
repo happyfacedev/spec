@@ -78,7 +78,9 @@ it('FMT-002/S30 Bad scenario selection config is a configuration error (invalid 
   commit(f.fx, 'Repair only the ticket configuration');
   await start(f, 'implementer');
   const out = await check(f);
-  expect.soft(out.code, out.stdout + out.stderr).toBe(0);
+  // The invalid base policy also leaves the final review undecided (PIP-043/S8), but only the full command runs.
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect.soft(out.stdout).toContain('final review: cannot determine ticket changes: the committed config.json is missing or invalid');
   callsSince(f, 0, ['full'], []);
 }, TIMEOUT);
 

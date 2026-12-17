@@ -136,6 +136,9 @@ Project-relative globs of changed paths that force an unfiltered stage run. Stag
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
 
+#### format.Config.reviewRiskGlobs
+Project-relative code path globs for gate and pipeline changes that require final review. Read from the configured base branch's shared spec/config.json for the review decision (PIP-043/R2). Default: []. Type: string[]?
+
 #### format.Config.specGlobs
 Project-relative globs of additional files owned by the spec-writer and included in spec review. Default: empty. Type: string[]?
 

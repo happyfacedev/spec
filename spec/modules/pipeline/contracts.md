@@ -191,7 +191,7 @@ Formerly selected-stage test history. It is not written and makes no decision. T
 Names of tests that failed and then passed on the stage check's rerun (PIP-032). Left out when none were found or no stage was accepted. Ignore a malformed value without a lint error (PIP-020/R11). Data only, never test evidence for another gate. Type: string[]?
 
 #### pipeline.StageRecord.mergeFailures
-Only on an implementer "reopened" entry for a refused merge under WSP-010. The unresolved and new failed test names followed by failed files or suites and their diagnostics from the finished merge reports, as WSP-010/R2 specifies; duplicates are kept. Type: string[]?
+Only on a spec-writer or implementer "reopened" entry for a refused merge under WSP-010. The unresolved and new failed test names followed by failed files or suites and their diagnostics from the finished merge reports, as WSP-010/R2 specifies; duplicates are kept. Type: string[]?
 
 #### pipeline.StageRecord.mergeFailedTests
 Status: removed
@@ -207,7 +207,13 @@ Implementer stages that handed their work to the tester only (PIP-008/R13): the 
 Verified IDs of expected protocol model failures on an accepted done tester report (PIP-036/R6), in report order. Left out when the report has none. These IDs describe the completed stage. Later checks use their own results. Type: string[]?
 
 #### pipeline.StageRecord.passed
-Done tester stages that follow a hand-off only (PIP-008/R14): true only when the tree, the implementer's committed code with the tester's tests, passes the hand-off checks: the authoritative stage-tree run under PIP-026/R4 passes after applying PIP-032, every command of format.Config.checkCommands exits 0, and no "SPEC-STUB" line the branch added is left; false otherwise. It decides whether the reviewer or the implementer runs next (PIP-001). Left out on every other record. Type: bool?
+Done tester stages that follow a hand-off only (PIP-008/R14): true only when the hand-off checks pass, among them the authoritative stage-tree run under PIP-026/R4 (PIP-041/R6). True goes to the final review decision (PIP-043), and false goes to the implementer (PIP-001). Left out on every other record. Type: bool?
+
+#### pipeline.StageRecord.reviewRequired
+The final review decision for an accepted implementation or a passed tester hand-off (PIP-043/R3). True schedules review and false makes that stage the last one before merge. Left out for all other records, including histories from before the decision was recorded. Type: bool?
+
+#### pipeline.StageRecord.uncoveredScenarios
+Only on an accepted spec-review approval that stays in the "docs" lane. The scenario IDs needing tests after that approval. [] means the ticket finishes at approval (PIP-044/R2). Type: string[]?
 
 #### pipeline.StageRecord.lane
 The ticket's first record holds the light lane the ticket started in, "docs", "tests" or "build", read from tickets.Ticket.lane, and from then on the order reads the lane from here alone (PIP-021/R2). Any record holds "full" when recording it moved the ticket out of a light lane: the report asked for it, or the CLI found the ticket needs a stage the lane skips (PIP-021/R3); from that record on, the ticket runs the full order of its type. Left out on every other record, and a first record without it means the full lane. Type: tickets.Lane?
@@ -302,7 +308,7 @@ An entry in `found` from `spec check-report --format json`. It gives the problem
 The kind determines the class used by PIP-037/R1.
 
 - Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, and `checklist`.
-- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, and `proof`.
+- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, `proof`, and `unavailableEvidence`.
 
 Type: string
 
@@ -485,7 +491,7 @@ No report reached `spec ticket advance`: nothing is recorded and the stage keeps
 
 ### pipeline.CheckCouldNotRun
 Kind: error · Status: active
-`spec ticket advance` could not check the report because a required run gave no results, including when it ended early (PIP-022/R2), and there is no independent reason to refuse it: nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last line tells the driver to run the same command again; exit 3.
+`spec ticket advance` could not establish the evidence for a required check under PIP-022/R1, and there is no independent reason to refuse the report: nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last line tells the driver to run the same command again; exit 3.
 
 ### pipeline.NoStageRunning
 Kind: error · Status: active

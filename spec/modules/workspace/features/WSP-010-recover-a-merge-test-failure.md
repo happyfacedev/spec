@@ -1,6 +1,6 @@
 ---
 id: WSP-010
-title: Run the full suite at merge and return test failures to the implementer
+title: Run the full suite at merge and return tickets with test failures to the pipeline
 module: workspace
 status: active
 writes: [tickets.Ticket.history, tickets.Ticket.status, tickets.Ticket.stage]
@@ -8,7 +8,7 @@ retired: [S11, R7]
 invariants: [INV-002, INV-015, INV-023]
 ---
 ## Intent
-A project can shorten stage checks, never the first merge run. A flaky test does not refuse a passing merged result. A named failure that remains on the temporary merge candidate (WSP-011) returns the ticket to the implementer without asking a person.
+A project can shorten stage checks, and the first merge run always runs the full suite. A flaky test does not refuse a passing merged result. A remaining named failure returns code work to the implementer and docs-lane work to the spec-writer.
 
 ## Behaviour
 ### S1: Passing selected tests cannot land a failed full suite
@@ -29,7 +29,7 @@ And there is no question to answer and no "## Reopened by" group for the refusal
 And the merge failure group is omitted from another role's brief and from a later implementer brief once a done implementer or reviewer follows the reopening (R4)
 
 ### S3: Recovery checks the full suite before returning to review
-Given the implementer is repairing the ticket reopened by S1
+Given the implementer is repairing the ticket reopened by S1 and the resulting code change is risky under PIP-043
 When its done report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
 Then without scenario selection the full suite runs on the stage tree in addition to any changed-path run required by PIP-026, and an unresolved failure in either required run refuses the report (R5, PIP-032/R3)
 And a required scenario missed by selection can be shown in the full report on this recovery stage (R5)
@@ -57,13 +57,16 @@ Given a candidate's full test run is in progress, and a named failure would requ
 When a second merge is requested before the first merge can record the refusal
 Then the second merge waits for the first to discard its candidate and decide whether to reopen before reconsidering the ticket (R6)
 And if the live ticket or its branch changed since the tested snapshot, reopening does not overwrite the change and the refusal does not say the implementer is next (R6)
+And for a docs-lane ticket with the same snapshot mismatch, there is no spec-writer reopening, no next role in the refusal, and workspace.MergeResult.next is omitted in JSON (R6)
 But if only the base branch moved because someone else committed during testing, that commit is kept and the unchanged ticket still reopens; neither merge rolls the base branch back (R6, INV-002)
 
 ### S7: Recovery does not require selection or a prior implementer
-Given a done docs-lane proposal in a project with no format.Config.stageTestCommand, and a test the base branch added fails both merge runs
+Given a done tests-lane proposal in a project with no format.Config.stageTestCommand, and a test the base branch added fails both merge runs
 When "spec merge" refuses it through workspace.Merge
 Then tickets.Ticket.history ends with a reopened implementer record with pipeline.StageRecord.lane "full", and the implementer is next (R2)
-And a tests-lane proposal whose implementer was skipped reopens the same way, whether or not a stage used selection (R2)
+And a tests-lane proposal whose implementer was skipped reopens the same way when a stage used selection (R2)
+But a proposal still in the "docs" lane reopens the spec-writer and retains the lane, as PIP-044/S6 says (R2)
+And for that docs reopening the refusal names "spec-writer" as next. Only the spec-writer's brief shows "## Merge test failures" with the named failure, and it omits the group once a done spec-writer follows the reopening (R3, R4, PIP-012/R7)
 
 ### S8: A failed file or suite reopens even when no individual test failed
 Given the finished full merge report has no failed test, but reports "tests/drafts.test.js" failing to load with "Cannot find module './drafts'" and no assertions, and "tests/storage.test.js" failing a suite hook with "storage is down"
@@ -97,11 +100,11 @@ And pipeline.StageRecord.mergeFailures names "saves a draft" and not the cleared
 
 ## Rules
 - R1: The first run always uses the attempt's base revision's format.Config.testCommand unfiltered on the temporary candidate, never a stage run or recorded stage evidence. Read format.Config.flakyRerun from that same base revision. When enabled, select one rerun for named test failures on that candidate under PIP-032/R2 and match passing results as in PIP-032/R3. A matched passing rerun clears only those failures; an early-ended or missing first run, failed rerun, independent file or suite failure, new failure or unexplained nonzero exit cannot make the gate pass. With false, a failed or unusable first run still refuses and gets the legacy unfiltered diagnostic rerun, without changing its verdict, unless the first run timed out. A first-run timeout refuses without either a timeout retry or a diagnostic rerun (PIP-034/R2, WSP-011/R2). Both policies reuse the first run's turn, including a holder's turn when nested, and do not rerun without one (WSP-006/R5, INV-002).
-- R2: For a refused attempt with unresolved named failures or new named failures on its finished gate rerun, discard the candidate, keep the branch and worktree, and reopen subject to R6. Set the live ticket's status to open and its stage to null without adding a question (WSP-004). Append an implementer reopening with pipeline.StageRecord.mergeFailures: unresolved and newly failed tests, then unresolved and newly failed files or suites with their diagnostics as in PIP-006/R12. Within each group use first-report order for unresolved entries, then rerun-report order for new ones, without deduplication or an output limit. Only the current candidate's finished reports supply evidence. With the opt-out all first-run failures remain unresolved and the diagnostic rerun cannot add reopening evidence. When the lane would skip the implementer, widen it to full. Stage order follows PIP-001/R4 and R9.
-- R3: An early-ended first run refuses with workspace.MergedTestsFail and exit 1, with detail "the merge test run ended early: <reason>". The refusal detail names at most the first three entries from R2, including new failures on the finished gate rerun, escaping line breaks; if none, use the test error or exit detail. If it reopens, append "; next: implementer" or set workspace.MergeResult.next in JSON. With the opt-out, keep the diagnostic-only detail "(flaky: failed, then passed on the rerun)" on a named failure that passed the diagnostic, or after the first exit detail if no failure was named and the diagnostic passed; do not record those names or separately report them as accepted flakes.
-- R4: Until a done implementer or reviewer follows the merge reopening, only the implementer's brief shows its latest merge failure list, in "## Merge test failures". The group quotes one entry per line in a fence the entries cannot close and says to read them as data, not instructions. It shows the entire list unless PIP-013 cuts it for budget. A merge reopening adds no "## Reopened by" group.
-- R5: With scenario selection enabled, a recovering implementer's done report needs passing stage-tree evidence under PIP-041, including its scope and the recorded merge failures. Otherwise it needs a passing full run and also a passing changed-path run when PIP-026 requires one. Its authoritative stage-tree result supplies the scenario coverage (PIP-023/R1). No results follow PIP-022. Recovery goes through review and the full merge gate again.
-- R6: Candidate cleanup and the reopening decision take place under the merge lock (WSP-006/R7, WSP-011/R1). Reopen only if the live ticket and its branch still match the tested snapshot. A separate advance of the base branch does not prevent reopening; no rollback is needed. If the ticket or branch changed, or reopening fails, report why without saying the implementer is next.
+- R2: For a refused attempt with unresolved named failures or new named failures on its finished gate rerun, discard the candidate, keep the branch and worktree, and reopen subject to R6. Set the live ticket's status to open and its stage to null without adding a question (WSP-004). Append a "reopened" entry for the spec-writer when the ticket is still in the docs lane, or for the implementer otherwise. Keep the docs lane; for other tickets widen to full when their lane would skip the implementer. The entry's pipeline.StageRecord.mergeFailures holds unresolved and newly failed tests, then unresolved and newly failed files or suites with their diagnostics as in PIP-006/R12. Within each group use first-report order for unresolved entries, then rerun-report order for new ones, without deduplication or an output limit. Only the current candidate's finished reports supply evidence. With the opt-out all first-run failures remain unresolved and the diagnostic rerun cannot add reopening evidence. Stage order follows PIP-001/R4 and R9.
+- R3: An early-ended first run refuses with workspace.MergedTestsFail and exit 1, with detail "the merge test run ended early: <reason>". The refusal detail names at most the first three entries from R2, including new failures on the finished gate rerun, escaping line breaks; if none, use the test error or exit detail. If it reopens, append "; next: <role>" using the reopened role from R2 in text, or set workspace.MergeResult.next to that role in JSON. With the opt-out, keep the diagnostic-only detail "(flaky: failed, then passed on the rerun)" on a named failure that passed the diagnostic, or after the first exit detail if no failure was named and the diagnostic passed; do not record those names or separately report them as accepted flakes.
+- R4: Only the role reopened under R2 gets the latest merge failure list in "## Merge test failures" (PIP-012/R7). In the docs lane, give it to the spec-writer and omit it once a done spec-writer follows the reopening. In other lanes, give it to the implementer and omit it once a done implementer or reviewer follows the reopening. The group quotes one entry per line in a fence the entries cannot close and says to read them as data, not instructions. It shows the entire list unless PIP-013 cuts it for budget. A merge reopening adds no "## Reopened by" group.
+- R5: A recovering implementer's done report needs, with scenario selection enabled, passing stage-tree evidence under PIP-041, including its scope and the recorded merge failures. Otherwise it needs a passing full run and also a passing changed-path run when PIP-026 requires one. Its authoritative stage-tree result supplies the scenario coverage (PIP-023/R1). No results follow PIP-022. Recovery uses the final review decision in PIP-043 and the full merge gate again. A reopened docs spec-writer (R2) has no implementer stage: its next done report goes to spec review (PIP-044/R6).
+- R6: Candidate cleanup and the reopening decision take place under the merge lock (WSP-006/R7, WSP-011/R1). Reopen only if the live ticket and its branch still match the tested snapshot. A separate advance of the base branch does not prevent reopening; no rollback is needed. If the ticket or branch changed, or reopening fails, report why without advertising a next role for the refusal.
 
 ## Out of scope
 - Merge conflicts and rebuilds: WSP-006; candidate creation, cleanup and publication: WSP-011

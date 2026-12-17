@@ -20,7 +20,7 @@ And format.Config.enforce is { edits: true, commits: true, history: true }
 And format.Config.budgets is empty
 
 ### S11: Format 3 is current and format 2 remains readable
-Given format.Config.formatVersion is 3 and format.Config.testCommand is set
+Given format.Config.formatVersion is 3, format.Config.testCommand is set and format.Config.reviewRiskGlobs is nonempty
 When `spec lint` runs on an otherwise clean spec
 Then it prints "lint clean" (R3)
 But with format.Config.formatVersion 2 the CLI still reads the project and lint reports no format error (R3)
@@ -41,7 +41,7 @@ Then stdout has an L020 finding for the missing title at "tickets/TASK-001.md:1"
 Given config.json is `{ "formatVersion": 2, "testCommand": "npm test" }`
 When the CLI reads it
 Then format.Config.maxParallel is not set, which means no cap (R1)
-And when config.json also holds `"maxParallel": 2`, `spec lint` on an otherwise clean spec prints "lint clean"
+And when config.json also holds `"maxParallel": 2` and a nonempty format.Config.reviewRiskGlobs, `spec lint` on an otherwise clean spec prints "lint clean"
 And when it holds `"maxParallel": 0`, `spec lint` reports a finding on format.Config.maxParallel (R5)
 
 ### S16: afterMerge is optional and a shell command
@@ -56,12 +56,12 @@ And when it holds `"afterMerge": 5`, `spec lint` reports a finding on format.Con
 Given config.json is `{ "formatVersion": 2, "testCommand": "npm test" }`
 When the CLI reads it
 Then format.Config.generated is not set (R1)
-And when config.json also holds `"generated": { "globs": ["src/generated/**"], "command": "npm run build --silent" }`, `spec lint` on an otherwise clean spec prints "lint clean"
+And when config.json also holds a nonempty format.Config.reviewRiskGlobs and `"generated": { "globs": ["src/generated/**"], "command": "npm run build --silent" }`, `spec lint` on an otherwise clean spec prints "lint clean"
 And when it holds `"generated": { "globs": ["src/generated/**"] }`, with no format.GeneratedConfig.command, `spec lint` on an otherwise clean spec prints "lint clean" (R8)
 And when "generated" holds an empty format.GeneratedConfig.globs, a glob "../outside/**", or an empty format.GeneratedConfig.command, `spec lint` reports an error "L001" on that member and exits 1 (R8)
 
 ### S19: generatedGlobs is read as generated without a command
-Given config.json holds `"generatedGlobs": ["plugin/generated/**"]` and no `generated`
+Given config.json holds a nonempty format.Config.reviewRiskGlobs, `"generatedGlobs": ["plugin/generated/**"]` and no `generated`
 When the user runs `spec lint` on an otherwise clean spec
 Then it reports one warning "L036" at "config.json" with message "generatedGlobs is replaced by generated; it is read as generated.globs without a command" and fix "move its globs into generated.globs and remove generatedGlobs", and exits 0 (R9)
 And a conflict under "plugin/generated/" in `spec merge` is handled as `"generated": { "globs": ["plugin/generated/**"] }` would handle it, as WSP-009/S4 shows (R9)
@@ -107,7 +107,7 @@ But a string, number or null makes the config invalid: spec lint reports an erro
 And an older pinned CLI that does not know the key refuses the config as it does any unknown key (R14)
 
 ### S25: Test limits are optional and bounded
-Given an otherwise clean format 2 config written without either timeout key
+Given an otherwise clean format 2 config with nonempty format.Config.reviewRiskGlobs, written without either timeout key
 When `spec lint` runs
 Then it prints "lint clean" and exits 0; format.Config.testTimeout defaults to 600 seconds and format.Config.mergeTestTimeout inherits it (R15)
 And with either key set to 60 or 7200 as a JSON number, lint still prints "lint clean" and exits 0 (R15)
@@ -151,8 +151,15 @@ When the CLI lints the config or checks a stage
 Then lint reports L001 naming "scenarioTestCommand", and the stage check runs neither the selected nor the full command (R18, LNT-004/R1, PIP-026/R5)
 And a non-array glob list or a list containing a non-string, empty string, absolute path, backslash, "." segment or ".." segment gives L001 naming that key instead (R18)
 But when only the merge-base config fails this validation and the checked config is valid, the stage runs only the unfiltered format.Config.testCommand (R18, PIP-041/R5)
+And an implementer's done report still gets the final-review problem of PIP-043/S8 when the base branch's own config is the invalid one (R18, PIP-043/R2)
 
+### S31: Final review path patterns are an optional shared setting
+Given an otherwise clean spec with shared "spec/config.json"
+When the developer runs `spec lint` with format.Config.reviewRiskGlobs omitted, set to [], or set to ["src/gate/**", "src/cli/next.ts"]
+Then lint accepts the config in each case and warns under LNT-004/S33 when the list is omitted or empty (R19)
+But when the key is a string or the list contains an empty string, an absolute path, a backslash or a "." or ".." path segment, lint reports an error "L001" on that key and exits 1 (R19)
 ## Rules
+- R19: format.Config.reviewRiskGlobs is an optional array of project-relative POSIX globs of the form in R8. An empty array is allowed and is the default. Lint warns under LNT-004/R4 when the effective list is empty. The shared key governs PIP-043/R2, which reads it from the base branch's tip; R18's keys are read from the merge-base commit instead (PIP-041/R1), and both bases ignore the ticket's own config edits. Set it after each checkout's pinned CLI recognises it.
 - R18: format.Config.scenarioTestCommand is optional. When present it is a non-blank shell command with one unquoted whole-word {testFiles} placeholder and a {report} placeholder. Substitute {testFiles} as separate literal arguments and {report} as in PIP-009/R2, including quoted or embedded uses of {report}. No other placeholder is allowed; shell parameter expansion is distinct (R13). format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs are optional arrays of project-relative POSIX globs of the R8 form; either array may be empty. Setting either list alone does not enable selection. Stage checks use these keys from the merge-base config under PIP-041/R1 and apply the full fallback of PIP-041/R5. Lint warns under LNT-003/R14 when the config it checks sets the scenario command and has no full-suite globs. Invalid values fail config validation. Older pinned CLIs refuse unknown keys as in R13.
 - R17: format.Config.testLoad is an optional object. Its only allowed members are the three optional finite, nonnegative numbers in format.TestLoadConfig; invalid values are config schema errors, not defaults (PIP-009/R5). Set the key only once each checkout's pinned CLI recognises it.
 - R16: checkCache is optional and accepts only "tickets-excluded" and "strict". Omission uses "tickets-excluded" as in PIP-008/R12. Set the key only after each pinned CLI recognises it.

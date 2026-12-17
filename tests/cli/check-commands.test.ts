@@ -20,6 +20,7 @@ const results = (...tests: [string, 'passed' | 'failed'][]) =>
 
 const TESTER_RESULTS = results(['CNV-001/S1 Send to active provider', 'failed'], ['CNV-001/S2 Active provider disabled', 'passed']);
 const IMPLEMENTER_RESULTS = results(['CNV-001/S1 Send to active provider', 'passed'], ['CNV-001/S2 Active provider disabled', 'passed']);
+const REVIEWED_PATH = 'src/providers/select.ts';
 
 /** A chat-mini copy with the check commands set, `ticket` started in `role`, and the test run's results in place. */
 async function stage(ticket: string, role: string, checkCommands: Config['checkCommands'], runnerReport: string,
@@ -30,6 +31,7 @@ async function stage(ticket: string, role: string, checkCommands: Config['checkC
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
       cfg.testCommand = 'touch .git/test-command-ran && cp test-report.json "{report}"';
+      cfg.reviewRiskGlobs = [REVIEWED_PATH];
       // `{repo}` in a command is the fixture's root, so a command can print absolute paths.
       if (checkCommands) cfg.checkCommands = checkCommands.map((check) =>
         typeof check === 'string' ? check.replaceAll('{repo}', dir) : check);
@@ -72,6 +74,7 @@ describe('PIP-037 stage check command reuse', () => {
   it('PIP-037/S2 A matching successful check command serves advance and a read-only role', async () => {
     const external = tempDir('check-command-tickets-');
     const fx = await stage('TASK-101', 'implementer', [{ command: countCheck, stages: 'all' }], IMPLEMENTER_RESULTS, { external });
+    writeFileSync(join(fx.repo, REVIEWED_PATH), 'export const select = 1;\n');
     const before = treeKey(fx.repo);
     expect(before).not.toBeNull();
     expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
@@ -89,6 +92,7 @@ describe('PIP-037 stage check command reuse', () => {
   it.each([undefined, 'strict'] as const)('PIP-037/S5 Stage checks with tracked ticket records (%s)', async (checkCache) => {
     const fx = await stage('TASK-101', 'implementer', [{ command: countCheck, stages: 'all' }], IMPLEMENTER_RESULTS,
       { dir: 'ticket records', checkCache });
+    writeFileSync(join(fx.repo, REVIEWED_PATH), 'export const select = 1;\n');
     const before = treeKey(fx.repo);
     expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
     const advanced = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');

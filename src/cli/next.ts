@@ -23,6 +23,7 @@ import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/works
 import { type Args, USAGE } from './args';
 import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
+import { stageBaseBranch } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
 import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
@@ -103,7 +104,8 @@ function rolePrompt(ws: Workspace, role: StageRole, ticket: string): string | nu
   if (!parsed) return null;
   let body = parsed.body;
   if ((role === 'tester' || role === 'implementer') && body.includes('<!-- scenario-test-command')) {
-    const revision = selectionBase(ws.projectRoot, ws.specRoot, ws.config?.baseBranch ?? 'main', ticket);
+    const current = ws.tickets.tickets.find((t) => t.id === ticket);
+    const revision = selectionBase(ws.projectRoot, ws.specRoot, current === undefined ? ws.config?.baseBranch ?? 'main' : stageBaseBranch(ws, current, role), ticket);
     const scoped = !('error' in revision) && revision.config?.scenarioTestCommand !== undefined;
     body = body.replace(/^(- [^\r\n]+)\r?\n<!-- scenario-test-command\r?\n(- [^\r\n]+)\r?\n-->/gm,
       (_block, legacy: string, selected: string) => scoped ? selected : legacy);
@@ -199,7 +201,8 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   if (prompt === null) return null;
   const current = ws.tickets.tickets.find((t) => t.id === ticket);
   const data = current?.data;
-  const edits = data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role)) ? ticketSpecEdits(ws) : undefined;
+  const edits = current && data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role))
+    ? ticketSpecEdits(ws, stageBaseBranch(ws, current, role)) : undefined;
   const report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
   let roleText = prompt
     .replace(/\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/, '')
@@ -515,8 +518,9 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       const checkout = stageCheckout(ws, id);
       if ('error' in checkout) return { failure: checkout.error, code: 1 };
       const target = checkout.project === null ? { ...ws, spec } : await workspaceAt(ws, realPath(checkout.project));
+      const base = stageBaseBranch(ws, ticket, role);
       if (checkout.project !== null) {
-        const stopped = manualSync(target, id);
+        const stopped = manualSync(target, id, base);
         if (stopped !== null) {
           return stopped.sync === undefined ? { failure: stopped.error, code: 1 }
             : { entry: { ...syncWait(target, models, id, stopped.sync, stopped.error, false), role }, code: 1 };

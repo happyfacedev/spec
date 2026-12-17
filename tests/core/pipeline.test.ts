@@ -39,7 +39,8 @@ describe('nextStage', () => {
     expect(nextStage('proposal', reopened)).toEqual({ stage: 'tester' });
     const testerDone = [...reopened, h('tester')];
     expect(nextStage('proposal', testerDone)).toEqual({ stage: 'implementer' });
-    expect(nextStage('proposal', [...testerDone, h('implementer')])).toEqual({ stage: 'reviewer' });
+    const risky = { ...h('implementer'), reviewRequired: true };
+    expect(nextStage('proposal', [...testerDone, risky])).toEqual({ stage: 'reviewer' });
   });
 
   it('PIP-001/S12 A reopened stage after a round of changes', () => {

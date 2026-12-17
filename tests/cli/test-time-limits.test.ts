@@ -29,6 +29,7 @@ function runner() {
 
 it('FMT-002/S25 Test limits are optional and bounded', async () => {
   const { fx, seen } = runner();
+  config(fx.repo, (cfg) => { cfg.reviewRiskGlobs = ['src/gate/**']; });
   setTicket(fx.repo, 'BUG-302', (body) => body.replace(/^violates: \[\]$/m, 'violates: [PRV-002/S3]'));
   const lint = () => fx.spec('', 'lint');
   expect(await lint()).toMatchObject({ code: 0, stdout: 'lint clean\n' });

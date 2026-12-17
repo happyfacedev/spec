@@ -261,7 +261,7 @@ it("PIP-029/S10 Block when a bug's test requires restructuring a shared test fil
 it('PIP-029/S11 The tester prompt explains how to document a scenario that already passes', async () => {
   const { task, prompt } = await taskFor('tester');
   expectRule(prompt, 'eligible done proposal tester before the first implementer',
-    /\b(?:done|result: done)\b/i, /\bproposal\b/i, /\bimplementer\b/i, /\b(?:no|before|has not|without)\b/i, /\bdocuments\b/);
+    /\b(?:done|result: done)\b/i, /\bproposals?\b/i, /\bimplementer\b/i, /\b(?:no|before|has not|without)\b/i, /\bdocuments\b/);
   expectRule(prompt, 'added or changed scenarios that pass on base',
     /\b(?:added|new)\b/i, /\bchanged\b/i, /\bscenarios?\b/i, /\bpass\w*\b/i, /\b(?:base|pre.change|before the build)\b/i);
   expectRule(prompt, 'a changed scenario needs a new or changed test',

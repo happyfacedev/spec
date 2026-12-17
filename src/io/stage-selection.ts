@@ -76,10 +76,10 @@ const diffPaths = (cwd: string, from: string, to: string) =>
   gitPaths(cwd, ['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-commit-id', from, to]);
 
 export function selectionContext(
-  ws: Workspace, ticket: Ticket, config: Config, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
+  ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
 ): StageRunContext | { error: string } | null {
   const root = ws.projectRoot;
-  const revision = selectionBase(root, ws.specRoot, config.baseBranch, ticket.id);
+  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id);
   const legacy = context.role === 'spec-writer' ? undefined : config.stageTestCommand;
   if ('error' in revision) {
     if (legacy !== undefined || config.scenarioTestCommand !== undefined) {

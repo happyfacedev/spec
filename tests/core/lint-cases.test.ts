@@ -31,6 +31,7 @@ const PENDING: Partial<Record<string, string>> = {
   L036: 'CLI level: tests/cli/lint-scenarios.test.ts',
   L037: 'CLI level: tests/cli/lint-unreadable-scenarios.test.ts',
   L039: 'CLI level: tests/cli/ticket-storage.test.ts',
+  L041: 'CLI level: tests/cli/review-risk-config.test.ts',
 };
 
 const CaseFile = z.strictObject({

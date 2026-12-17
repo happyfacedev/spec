@@ -308,29 +308,14 @@ async function docsLane() {
   return { ...f, input };
 }
 
-it('PIP-041/S9 The docs lane uses its selected pass', async () => {
+it('PIP-041/S21 The docs lane starts no selected run', async () => {
   const f = await docsLane();
   const before = f.calls().length;
   const out = await f.fx.spec(f.input, 'ticket', 'advance', PROP, '--report', '-');
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);
   expect.soft(f.fx.ticket(PROP)?.history.at(-1)).toMatchObject({ role: 'spec-writer', lane: 'docs' });
-  callsSince(f, before, ['scenario'], [FIRST]);
-}, TIMEOUT);
-
-it('PIP-021/S17 The docs-lane gate does not rerun a failed test (scenario selection)', async () => {
-  const f = await docsLane();
-  const title = f.rows[0]?.title ?? 'PRV-002/S1 Fallback enabled';
-  f.sequence('scenario',
-    { body: body(file(FIRST, [failed(title), ...f.rows.slice(1)])), code: 1 },
-    { body: body(file(FIRST, [passed(title)])), code: 0 },
-  );
-  const before = f.calls().length;
-  const out = await f.fx.spec(f.input, 'ticket', 'advance', PROP, '--report', '-');
-  expect.soft(out.code, out.stdout + out.stderr).toBe(0);
-  expect.soft(f.fx.ticket(PROP)?.history.at(-1)).toMatchObject({ lane: 'full' });
   expect.soft(out.stdout).toContain('next: spec-review');
-  expect.soft(out.stderr).not.toContain('flaky:');
-  callsSince(f, before, ['scenario'], [FIRST]);
+  callsSince(f, before, []);
 }, TIMEOUT);
 
 it('PIP-009/S4 The report path (scenario file selection)', async () => {

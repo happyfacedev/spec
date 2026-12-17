@@ -1488,10 +1488,6 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/core/pipeline.ts#LIGHT_PIPELINES": {
-      "class": "internal-helper",
-      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
-    },
     "src/core/pipeline.ts#MAX_HANDOFFS": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"

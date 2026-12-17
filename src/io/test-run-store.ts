@@ -1,7 +1,8 @@
 // PIP-008/R12: the test run a check made, kept in the repository's common git directory (never
 // committed) with the time and the context it ran in, so `ticket advance` need not run the same
 // tests on the same tree again. Anything unreadable or different means no reuse.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { scenarioOfTest, testRunPassed, type TestRun } from '../core/test-report';
@@ -10,6 +11,8 @@ import { toPosix } from './fs';
 import { commonDir, git, gitProcessEnvironment } from './git';
 import { isSignalExit } from './test-command';
 import { resolveTestGate } from './test-gate';
+import type { Config } from '../core/schemas';
+import { PATTERNS } from '../core/ids';
 
 /** What a kept run is valid for. */
 export interface RunContext {
@@ -22,9 +25,10 @@ export interface RunContext {
   readonly tree: string;
   readonly excludedTickets?: string;
   readonly selection?: StageSelection;
+  readonly namePattern?: string;
   readonly fullRun?: 'required' | 'if-empty';
   readonly retainFull?: true;
-  /** A build stage's proof run only (PIP-024/R6): the merge base its code is read from, and the setup command ('' for none). */
+  /** The Git revision used by a proof run or by a docs tester's base policy. */
   readonly base?: string;
   readonly worktreeSetup?: string;
   readonly scopedProof?: true;
@@ -180,12 +184,54 @@ export function usableRun(value: unknown, allowRetry = true): value is TestRun {
     && (outputTail === undefined || (Array.isArray(outputTail) && outputTail.every((line: unknown) => typeof line === 'string')));
 }
 
+const baseCoverageFile = (cwd: string, specPrefix: string, revision: string): string | null => {
+  const dir = commonDir(cwd);
+  return dir && PATTERNS.objectId.test(revision)
+    ? join(dir, 'spec', 'base-coverage', revision, encodeURIComponent(specPrefix) + '.json') : null;
+};
+
+const testPolicy = (config: Config) => JSON.stringify([
+  config.projectRoot ?? null, config.testCommand, config.testGlobs, config.specGlobs, config.flakyRerun !== false,
+]);
+
+/** Retain the original outcomes, under the policy of the published revision. */
+export function keepBaseCoverage(cwd: string, specPrefix: string, revision: string, config: Config, tested: Config, first: TestRun): void {
+  const file = baseCoverageFile(cwd, specPrefix, revision);
+  const policy = testPolicy(config);
+  const run = { ...first };
+  delete run.rerun;
+  delete run.retryTargets;
+  if (file === null || policy !== testPolicy(tested) || !usableRun(run, false)) return;
+  const temporary = file + '.' + randomUUID();
+  try {
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(temporary, JSON.stringify({ finished: true, revision, policy, run }), { flag: 'wx' });
+    renameSync(temporary, file);
+  } catch {
+    // Missing evidence will be reported when an approval needs it.
+    try { rmSync(temporary, { force: true }); } catch { /* An incomplete temporary file is never read. */ }
+  }
+}
+
+export function readBaseCoverage(cwd: string, specPrefix: string, revision: string, config: Config): TestRun | null {
+  const file = baseCoverageFile(cwd, specPrefix, revision);
+  if (file === null) return null;
+  try {
+    const kept = JSON.parse(readFileSync(file, 'utf8')) as { finished?: unknown; revision?: unknown; policy?: unknown; run?: TestRun };
+    return kept.finished === true && kept.revision === revision && kept.policy === testPolicy(config)
+      && usableRun(kept.run, false) ? kept.run ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
 export function sameRunContext(a: RunContext, b: RunContext): boolean {
   const x = a.selection;
   const y = b.selection;
   return a.specRoot === b.specRoot && a.ticket === b.ticket && a.role === b.role && a.testCommand === b.testCommand && a.tree === b.tree
     && a.configRevision !== undefined && a.configRevision === b.configRevision
     && a.excludedTickets === b.excludedTickets && a.flakyRerun === b.flakyRerun
+    && a.namePattern === b.namePattern
     && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.scopedProof === b.scopedProof && a.fullRun === b.fullRun
     && a.retainFull === b.retainFull
     && (x === undefined ? y === undefined : y !== undefined && x.command === y.command && x.base === y.base
