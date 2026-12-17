@@ -2,13 +2,20 @@
 id: PROP-225
 type: proposal
 title: Specify lint code L039 and three role, screen-image and ID-reuse details of lint that no rule states
-status: open
+status: done
 stage: null
 touches: [LNT-003, LNT-006, LNT-008, LNT-018]
 violates: []
 depends_on: []
-changed: []
-questions: []
+changed: [LNT-003, LNT-003/R13, LNT-003/S31, LNT-003/S32, LNT-003/S33, LNT-006, LNT-006/R4, LNT-006/S20, LNT-008, LNT-008/R7, LNT-008/S22, LNT-018, LNT-018/R1, LNT-018/R6, LNT-018/S7, LNT-018/S8]
+questions:
+  - id: Q1
+    kind: blocker
+    text: 'The model guard rejects the stale models/_generated/surface.json after these spec edits. The inventory is outside the spec root and format.Config.specGlobs and falls under testGlobs. The pipeline needs a way to refresh this derived inventory during a spec-only stage. Its changes are kept in git stash "PROP-225 spec-writer: blocked"; the next spec-writer stage gets them back.'
+    default: null
+    cites: [format.Config.specGlobs, PIP-005/S2, LNT-003/R13, LNT-006/R4, LNT-008/R7, LNT-018/R6]
+    answer: "Resolved on main by 93a8dfdc: generated indexes (surface, unowned exports, model impact) are no longer committed or checked for staleness; the surface baseline models/completeness/known-unspecified.json is now in specGlobs, so remove the entries your spec now names; the impact index is computed when needed. Rerun the stage checks; nothing generated needs refreshing."
+    raised_by: spec-writer
 ---
 Specify behaviour the code already has and no rule states, so the spec is complete. Change no code. Each item below is current behaviour; write it as rules and scenarios in the owning feature (or a new feature where none fits), and keep each scenario true of today's code.
 
