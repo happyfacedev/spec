@@ -191,11 +191,71 @@ export function mergeBase(cwd: string, a: string, b: string): string | null {
 }
 
 /** The commit a ref (branch, tag or commit) names, or null when git cannot resolve it to one. */
-export function resolveCommit(cwd: string, ref: string): string | null {
+export function resolveCommit(cwd: string, ref: string, env?: NodeJS.ProcessEnv): string | null {
   // A leading dash would be read as an option.
   if (ref === '' || ref.startsWith('-')) return null;
-  const r = git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  const r = git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], env);
   return r.code === 0 ? r.stdout.trim() : null;
+}
+
+const localRefs = 'refs/heads/';
+const remoteRefs = 'refs/remotes/';
+const tagRefs = 'refs/tags/';
+type BaseRef = { ref: string; tip: string; branch: string | null };
+type BaseRefError = { error: string };
+
+/** PIP-045/R2: select an exact ref before resolving its object to a commit. */
+export function resolveBaseRef(root: string, name: string, env?: NodeJS.ProcessEnv): BaseRef | BaseRefError {
+  const local = localRefs + name;
+  const remote = remoteRefs + name;
+  const tag = tagRefs + name;
+  const full = name.startsWith('refs/');
+  const tagError = { error: `format.Config.baseBranch names a tag (${name}). Configure a branch instead` };
+  if (name.startsWith(tagRefs)) return tagError;
+  const missing = { error: `base ref ${name} does not exist` };
+  if (name === '' || name.includes('\0')) return missing;
+  const listed = git(root, ['for-each-ref', '--format=%(refname)%09%(objectname)', '--', ...(full ? [name] : [local, remote, tag])], env);
+  if (listed.code !== 0) return missing;
+  const refs = new Map(listed.stdout.split('\n').map((line) => {
+    const [ref = '', object = ''] = line.split('\t');
+    return [ref, object];
+  }));
+  if (!full && refs.has(local) && refs.has(remote)) {
+    return { error: `base ref ${name} is ambiguous (${local}, ${remote}); set baseBranch to the full ref` };
+  }
+  const ref = full ? name : refs.has(local) ? local : remote;
+  const object = refs.get(ref);
+  if (object === undefined) return !full && refs.has(tag) ? tagError : missing;
+  const tip = resolveCommit(root, object, env);
+  if (tip === null) return missing;
+  return { ref, tip, branch: ref.startsWith(localRefs) ? ref.slice(localRefs.length) : null };
+}
+
+export const nonlocalBaseError = (name: string): string =>
+  `base ref ${name} is outside the local branch namespace. Configure a local branch and check it out`;
+
+/** Read the actual local branch name, even if a tag or remote makes the short spelling ambiguous. */
+export function checkedOutLocalBranch(root: string): string | null {
+  const head = git(root, ['symbolic-ref', '--quiet', 'HEAD']).stdout.trim();
+  return head.startsWith(localRefs) ? head.slice(localRefs.length) : null;
+}
+
+/** Base writes require a local branch. Ticket commands can also use the unborn initial branch. */
+export function resolveLocalBase(root: string, name: string, options?: { allowUnborn?: boolean; env?: NodeJS.ProcessEnv }):
+  { ref: string; branch: string; tip: string | null } | BaseRefError {
+  const base = resolveBaseRef(root, name, options?.env);
+  if (!('error' in base)) {
+    return base.branch === null ? { error: nonlocalBaseError(name) } : { ...base, branch: base.branch };
+  }
+  if (options?.allowUnborn) {
+    const branch = checkedOutLocalBranch(root);
+    const ref = name.startsWith('refs/') ? name : localRefs + name;
+    if (branch !== null && ref === localRefs + branch) {
+      const history = git(root, ['rev-list', '--all', '--max-count=1']);
+      if (history.code === 0 && history.stdout === '') return { ref, branch, tip: null };
+    }
+  }
+  return base;
 }
 
 /**
