@@ -2,7 +2,8 @@
 id: PROP-237
 type: proposal
 title: On a bug, the tester may correct a model's intent check that encodes the bug, with the guard's approval
-status: open
+status: absorbed
+resolved_by: ADR-081
 stage: null
 touches: [PIP-005, PIP-036]
 violates: []

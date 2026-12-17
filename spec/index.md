@@ -85,6 +85,7 @@ How every `spec` command is invoked and answers: finding the spec root, global o
 - CLI-007 Prepare a pipeline stage for the main session to delegate
 - CLI-008 Detect the current project and set its config
 - CLI-009 Report and resume stage waits
+- CLI-010 Validate the session-start hint version
 
 ### install · INS
 Putting spec into a repository and keeping the Claude Code plugin in step with it: the pinned project CLI, stage role prompts, plugin skills, hooks, manifest and the happyface marketplace registration.

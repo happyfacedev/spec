@@ -5,6 +5,7 @@
   "baseBranch": "main",
   "enforceSince": "00e06d51",
   "testCommand": "npx vitest run -t \"{filter}\" --reporter=json --outputFile=\"{report}\"",
+  "testTimeout": 1200,
   "mergeTestTimeout": 1800,
   "reviewRiskGlobs": [
     ".spec/bin/**",
