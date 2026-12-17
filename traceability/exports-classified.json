@@ -608,10 +608,6 @@
       "class": "internal-helper",
       "reason": "reached from startTicket (pipeline.StageRefused)"
     },
-    "src/cli/tickets.ts#overlapSpec": {
-      "class": "internal-helper",
-      "reason": "reached from startTicket (pipeline.StageRefused)"
-    },
     "src/cli/tickets.ts#planFor": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
