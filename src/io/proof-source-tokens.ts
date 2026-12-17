@@ -1,4 +1,14 @@
 // PIP-033: preserve regex literals as single tokens and distinguish them from division.
+import { extname } from 'node:path';
+
+const javascriptExtension = /^\.(?:[cm]?[jt]s|[jt]sx)$/;
+
+/** PIP-033/R1: only these final extensions can supply proof source. */
+export function testSourceExtension(path: string): string | undefined {
+  const ext = extname(path).toLowerCase();
+  return ext === '.dart' || javascriptExtension.test(ext) ? ext : undefined;
+}
+
 const quoted = /"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60/;
 const wordsAndOperators = String.raw`[\p{L}\p{N}_$]+|===|!==|=>|\+\+|--|&&|\|\||\?\?`;
 const comments = String.raw`/\*[\s\S]*?(?:\*/|$)|^#![^\r\n]*`;
@@ -167,7 +177,7 @@ function templateEnd(source: string, ext: string, start: number, nested: boolean
 }
 
 function scan(source: string, ext: string, start: number, substitution: boolean): { code: string[]; unverifiable: boolean; end: number } {
-  const js = /^\.(?:[cm]?[jt]s|[jt]sx)$/.test(ext);
+  const js = javascriptExtension.test(ext);
   const jsx = /^\.(?:[cm]?js|[jt]sx)$/.test(ext);
   const context = js ? new JavascriptContext() : undefined;
   if (context && substitution) context.position = 'operand';
@@ -185,11 +195,6 @@ function scan(source: string, ext: string, start: number, substitution: boolean)
     let token = tokenAt.exec(source)?.[0];
     if (token === undefined) break;
     if (/^\s/.test(token) || token.startsWith('//') || token.startsWith('/*') || token.startsWith('#!')) continue;
-    if (token === '#' && (ext === '.py' || ext === '.rb')) {
-      const end = source.indexOf('\n', tokenAt.lastIndex);
-      tokenAt.lastIndex = end === -1 ? source.length : end;
-      continue;
-    }
     if (context && token.startsWith('`')) {
       const end = templateEnd(source, ext, at, substitution);
       if (end === undefined) unverifiable = true;
