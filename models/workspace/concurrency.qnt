@@ -12,6 +12,7 @@ module concurrency {
   // ---------------- variants (the benchmark of models/FINDINGS.md): every constant is the blind model's value in `blind` ----------------
   const INFLIGHT_DONE: bool    // TKT-011/R8 read widely: a done, unmerged ticket is "in flight" and holds a conflicting start in the plan
   const MERGE_EXEMPT: bool     // BUG-005 fix: a done younger ticket may merge ahead of an older open ticket whose next stage it holds
+  const LIVE_ORDER: bool       // PIP-027/R1: actual edits and current admission decide merge order
   const HOOK: bool             // a start request (Claude Code hook) that waits for the busy per-ticket lock instead of refusing
   const PRE_RELOAD: bool       // PROP-136 round 15 finding 2: after that wait, answer "running" without reading the ticket again
   const SWITCH_BACK: str       // refused direct start: "none" (the rules say nothing) | "always" (BUG-009, before 9c3ab4b5) | "guarded" (after it)
@@ -56,6 +57,9 @@ module concurrency {
     lkMerge: Own,          // spec/merge.lock (WSP-006/R7)
     lkWt: int -> Own,      // spec/worktree-<ID>.lock (WSP-001/R6)
     conf: Set[Set[int]],   // which tickets have overlapping footprints (PIP-031, TKT-011/R9)
+    edits: Set[Set[int]],  // which pairs share a committed unit or eligible file (PIP-027/R2)
+    deps: Set[(int, int)], // directed, explicit waits on unmerged dependencies
+    released: Set[(int, int)], // older, younger pairs permitted out of order at merge preflight
     baseTip: int, mainBr: int,   // mainBr: branch checked out in the main tree: 0 base, t ticket, 9 other
     clock: int, mclock: int,
     viol: Set[str], seen: Set[(str, int)],
@@ -128,14 +132,40 @@ module concurrency {
   // PIP-002/R2: order by first stage start; a ticket starting its first stage comes after every started ticket.
   pure def older(s: S, u: int, t: int): bool = s.tk.get(u).ord > 0 and (s.tk.get(t).ord == 0 or s.tk.get(u).ord < s.tk.get(t).ord)
   pure def blocksStart(s: S, u: int, t: int): bool = running(s, u) and (writes(s, u) or older(s, u, t))
+  pure def dependencyHolders(s: S, t: int): Set[int] =
+    TICKETS.filter(u => s.deps.contains((t, u)) and not(s.tk.get(u).merged))
+  pure def doneAdmissionHold(s: S, u: int, t: int): bool =
+    LIVE_ORDER and s.tk.get(t).rec > 0 and older(s, t, u) and s.tk.get(u).status == "done"
+      and s.tk.get(u).rec > 0 and not(s.tk.get(u).merged) and dependencyHolders(s, u).size() == 0
+  pure def startHolders(s: S, t: int): Set[int] =
+    if (not(writes(s, t))) Set() else TICKETS.filter(u =>
+      conflicts(s, t, u) and (blocksStart(s, u, t) or doneAdmissionHold(s, u, t)))
+  pure def unknownStart(s: S, t: int): bool =
+    writes(s, t) and TICKETS.exists(u => conflicts(s, t, u) and unavailable(s, u))
   // PIP-002/R2: a read-only stage skips the overlap check; a file-changing one waits.
   pure def admitted(s: S, t: int): bool =
-    not(writes(s, t)) or TICKETS.forall(u => not(conflicts(s, t, u)) or (not(blocksStart(s, u, t)) and not(unavailable(s, u))))
-  // PIP-027/R1: merge is refused while an earlier-started conflicting ticket has an unmerged branch.
-  pure def mergeHolders(s: S, t: int): Set[int] =
+    dependencyHolders(s, t).size() == 0 and startHolders(s, t).size() == 0 and not(unknownStart(s, t))
+  pure def legacyMergeHolders(s: S, t: int): Set[int] =
     TICKETS.filter(u => conflicts(s, t, u) and s.tk.get(u).status != "absorbed" and not(s.tk.get(u).merged)
                         and (older(s, u, t) or unavailable(s, u))
                         and not(MERGE_EXEMPT and s.tk.get(u).status == "open" and writes(s, u)))
+  pure def shareEdits(s: S, u: int, t: int): bool =
+    s.tk.get(u).rec > 0 and s.tk.get(t).rec > 0 and s.edits.contains(Set(u, t))
+  // Eligible idle stages must be admissible without starting. A done predecessor must be able to merge.
+  pure def potentialHolders(s: S, t: int): Set[int] =
+    TICKETS.filter(u => older(s, u, t) and shareEdits(s, u, t) and not(s.tk.get(u).merged) and
+      (running(s, u) or
+        (s.tk.get(u).status == "open" and admitted(s, u)) or
+        (s.tk.get(u).status == "done" and dependencyHolders(s, u).size() == 0)))
+  // Only older tickets are candidates; in this three-ticket model there are at most two levels below t.
+  pure def afterOlderDone(s: S, candidates: Set[int]): Set[int] =
+    candidates.filter(u => s.tk.get(u).status != "done" or potentialHolders(s, u).size() == 0)
+  pure def mergeHolders(s: S, t: int): Set[int] =
+    if (not(LIVE_ORDER)) legacyMergeHolders(s, t)
+    else potentialHolders(s, t).filter(u => s.tk.get(u).status != "done" or afterOlderDone(s, potentialHolders(s, u)).size() == 0)
+  pure def mergeEvidenceMissing(s: S, t: int): bool =
+    LIVE_ORDER and TICKETS.exists(u => (conflicts(s, t, u) and unavailable(s, u)) or
+      (older(s, u, t) and shareEdits(s, u, t) and s.tk.get(u).status == "open" and unknownStart(s, u)))
 
   // TKT-011/R8: in flight while the branch holds a recorded stage not merged, whatever the status.
   pure def inFlight(s: S, u: int): bool = s.tk.get(u).rec > 0 and not(s.tk.get(u).merged) and s.tk.get(u).status != "absorbed"
@@ -145,12 +175,12 @@ module concurrency {
   // Who the plan puts ahead of t's file-changing next stage (so `spec next` with no ID does not start it).
   pure def planHolders(s: S, t: int): Set[int] =
     if (not(writes(s, t))) Set()                        // TKT-011/R5: a read-only next stage ignores overlap waits
+    else if (LIVE_ORDER) startHolders(s, t).union(TICKETS.filter(u =>
+      conflicts(s, t, u) and s.tk.get(u).status == "open" and ahead(s, u, t) and admitted(s, u)))
     else TICKETS.filter(u => conflicts(s, t, u) and s.tk.get(u).status != "absorbed" and
            (if (running(s, u)) blocksStart(s, u, t) else ahead(s, u, t)))
-  pure def planNow(s: S, t: int): bool = s.tk.get(t).status == "open" and s.tk.get(t).next < K and planHolders(s, t).size() == 0
-  // The start admission (`spec next <ID>`): only running tickets hold a start.
-  pure def startHolders(s: S, t: int): Set[int] =
-    if (not(writes(s, t))) Set() else TICKETS.filter(u => conflicts(s, t, u) and blocksStart(s, u, t))
+  pure def planNow(s: S, t: int): bool = s.tk.get(t).status == "open" and s.tk.get(t).next < K
+    and planHolders(s, t).size() == 0 and dependencyHolders(s, t).size() == 0 and not(unknownStart(s, t))
 
   // ---------------- start: `spec next` / `spec ticket start` (PIP-002/R7, CLI-007, CLI-009) ----------------
   // pc: 1 per-ticket lock   2 re-read   3 wt lock   4 make worktree   5 setup   6 release wt   7 sync
@@ -332,8 +362,14 @@ module concurrency {
       if (tt.merged) yes(goto(setPr(note(s0, "merge:already", t), p, y => { ...y, mode: "already" }), p, 7))   // WSP-007/R1
       else if (tt.status != "done") yes(refuseMerge(s0, p))
       else if (s.mainBr != 0) yes(refuseMerge(note(s0, "merge:not-on-base", t), p))
+      else if (dependencyHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-dependency", t), p))
+      else if (mergeEvidenceMissing(s0, t)) yes(refuseMerge(note(s0, "merge:missing-evidence", t), p))
       else if (mergeHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-order", t), p))   // PIP-027/R1
-      else yes(goto(setPr(s0, p, y => { ...y, snap: s.baseTip, tries: 0 }), p, 3))
+      else {
+        val passedEarlier = TICKETS.filter(u => older(s, u, t) and not(s.tk.get(u).merged) and shareEdits(s, u, t))
+        val preflight = if (LIVE_ORDER) { ...s0, released: s0.released.union(passedEarlier.map(u => (u, t))) } else s0
+        yes(goto(setPr(preflight, p, y => { ...y, snap: s.baseTip, tries: 0 }), p, 3))
+      }
     }
     else if (x.pc == 3) yes(goto(setTk(s, t, y => { ...y, cand: true }), p, 4))               // durable: temp ref and worktree
     else if (x.pc == 4) yes(goto(note(s, "merge:gate", t), p, if (c1) 5 else 11))
@@ -469,9 +505,10 @@ module concurrency {
 
   action init = {
     nondet cf = CONFS.oneOf()
+    nondet edited = CONFS.oneOf()
     st' = { tk: TICKETS.mapBy(t => TK0), pr: PROCS.mapBy(p => PR0),
             lkStart: TICKETS.mapBy(t => FREE), lkRepo: FREE, lkMerge: FREE, lkWt: TICKETS.mapBy(t => FREE),
-            conf: cf, baseTip: 0, mainBr: 0, clock: 1, mclock: 1, viol: Set(), seen: Set() }
+            conf: cf, edits: edited, deps: Set(), released: Set(), baseTip: 0, mainBr: 0, clock: 1, mclock: 1, viol: Set(), seen: Set() }
   }
 
   // The session or a person starts a command in a free process slot.
@@ -648,9 +685,14 @@ module concurrency {
   val inv_busyNotRunning = not(st.viol.contains("runningForRemoveClose"))
   // The strict reading: "running" only if the ticket is already marked running.
   val inv_runningReportStrict = not(st.seen.exists(e => e._1 == "running-before-mark"))
-  // PIP-027/R1: conflicting tickets land in start order.
+  // The earlier rules held overlapping tickets in start order.
   val inv_mergeOrder = TICKETS.forall(a => TICKETS.forall(b =>
     (conflicts(st, a, b) and st.tk.get(a).merged and st.tk.get(b).merged and st.tk.get(a).ord < st.tk.get(b).ord)
+      implies st.tk.get(a).mseq < st.tk.get(b).mseq))
+  // PIP-027/R1: an earlier shared edit lands first unless preflight released the order.
+  val inv_progressMergeOrder = TICKETS.forall(a => TICKETS.forall(b =>
+    (shareEdits(st, a, b) and not(st.released.contains((a, b))) and
+      st.tk.get(a).merged and st.tk.get(b).merged and st.tk.get(a).ord < st.tk.get(b).ord)
       implies st.tk.get(a).mseq < st.tk.get(b).mseq))
   // WSP-001/R6: no half-made worktree: "made" (no marker) exists only while a live add or start holds the ticket's lock.
   val inv_noHalfWorktree = TICKETS.forall(t => st.tk.get(t).wt == "made" implies PROCS.exists(p => believesWt(st.pr.get(p), t)))
@@ -676,14 +718,14 @@ module concurrency {
   // waitsFor: whom the ticket's next command waits for. A running ticket waits for no one (its subagent ends or `--restart` follows).
   pure def waitsWave(s: S, t: int): Set[int] = {
     val tt = s.tk.get(t)
-    if (tt.status == "open" and tt.next < K) planHolders(s, t)
-    else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t)
+    if (tt.status == "open" and tt.next < K) planHolders(s, t).union(dependencyHolders(s, t))
+    else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t).union(dependencyHolders(s, t))
     else Set()
   }
   pure def waitsDirect(s: S, t: int): Set[int] = {
     val tt = s.tk.get(t)
-    if (tt.status == "open" and tt.next < K) startHolders(s, t)
-    else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t)
+    if (tt.status == "open" and tt.next < K) startHolders(s, t).union(dependencyHolders(s, t))
+    else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t).union(dependencyHolders(s, t))
     else Set()
   }
   pure def terminal(s: S, t: int): bool = s.tk.get(t).merged or s.tk.get(t).status == "absorbed"
@@ -743,6 +785,9 @@ module concurrency {
                                   and st.tk.get(a).ord < st.tk.get(b).ord and running(st, a) and running(st, b))))
   val w_startRefusedOverlap = not(saw(st, "rep:overlap"))
   val w_mergeRefusedOlder = not(saw(st, "merge:refused-order"))
+  val w_waitReleasesMerge = not(TICKETS.exists(u => TICKETS.exists(t =>
+    st.tk.get(u).status == "open" and st.tk.get(t).status == "done" and
+    shareEdits(st, u, t) and startHolders(st, u).contains(t) and not(mergeHolders(st, t).contains(u)))))
   val w_mergeLanded = not(saw(st, "merge:landed"))
   val w_mergeReopened = not(saw(st, "merge:reopened"))
   val w_mergeLandedAfterReopen = not(saw(st, "merge:landed-after-reopen"))
@@ -776,25 +821,27 @@ module concurrency {
 }
 
 // The blind model: the rules read as written (a done ticket is "in flight", no merge exemption, no hook wait, no switch back).
-module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = true).* }
-// The code as it is on this branch: a done ticket does not hold a start (plan.ts inFlight, waitFor); an add writes the pending-setup
+module blind { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = true).* }
+// The code before PROP-181 (after PROP-229 and PROP-148): a done ticket does not hold a start; an add writes the pending-setup
 // marker before git makes the worktree (WSP-001/R7, C3 fixed); remove refuses a running stage (WSP-002/R4, C4 fixed); a start lock held by
-// a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed).
-module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = true).* }
-module prefix_prop148 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = false).* }
+// a remove or a close is reported busy, not running (CLI-009/S22, PROP-210, C2 fixed), and so is an advance that has recorded its stage (PROP-212, C9 fixed);
+// a common setup marker authorizes a retry only with a matching checkout marker (WSP-001/R5, PROP-229).
+module code_now { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = true).* }
+// The code before PROP-148 (what `code_now` was after PROP-229): a merge headed for tests takes the merge lock without first waiting for load.
+module prefix_prop148 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = true, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = true, MERGE_LOAD = false).* }
 // The code before PROP-212 (what `code_now` was after PROP-210): an advance that has recorded its stage and still holds the start lock is reported "running" (C9).
-module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_prop212 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = true, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // The code before the C3 and C4 fixes (what `code_now` was, apart from PROP-210): the pre-fix variant of the benchmark.
-module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_c3c4 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // The code before PROP-210 (what `code_now` was after the C3 and C4 fixes): a remove or a close holding the start lock is reported "running".
-module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_prop210 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = true, TWO_SETUP_TOKENS = false, REMOVE_GUARD = true, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // BUG-005 before its fix: older ticket held by the done younger one's merge; the younger refused behind the older. (Same cycle as `blind`.)
-module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // BUG-005 as 0d35bc81 and f6de1033 fixed it: the younger may merge ahead of an idle older ticket it holds.
-module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module fixed_bug005 { import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = true, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // PROP-136 round 15 finding 2: a request that waits for the start lock and then answers "running" without reloading.
-module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
-module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = true, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module fixed_prop136 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = true, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
 // BUG-009 before 9c3ab4b5: the refused start switches the tree back whatever branch it is on now.
-module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
-module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module prefix_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "always", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
+module fixed_bug009 { import concurrency(INFLIGHT_DONE = false, MERGE_EXEMPT = false, LIVE_ORDER = false, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "guarded", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false).* }
