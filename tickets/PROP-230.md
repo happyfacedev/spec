@@ -2,7 +2,7 @@
 id: PROP-230
 type: proposal
 title: A merge takes the next test turn ahead of stage runs, and waiting runs are served in the order they asked
-status: open
+status: done
 stage: null
 touches: [PIP-009]
 violates: []
