@@ -2,7 +2,7 @@
 id: PROP-145
 type: proposal
 title: A stage start syncs the branch before its gate, so a scope gap from a newly merged feature can be fixed
-status: open
+status: done
 stage: null
 touches: [PIP-002, TKT-008]
 violates: []
