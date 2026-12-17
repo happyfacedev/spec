@@ -2,7 +2,8 @@
 id: PROP-147
 type: proposal
 title: A retired scenario leaves the ticket's changed list, and PIP-023/S3 names every case with no selected run
-status: open
+status: absorbed
+absorbed_into: PROP-166
 stage: null
 touches: [PIP-008, PIP-023]
 violates: []

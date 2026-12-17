@@ -2,7 +2,8 @@
 id: PROP-238
 type: proposal
 title: A reviewer finding marked tests goes to the tester even when it cites a tester-documented scenario
-status: open
+status: absorbed
+absorbed_into: PROP-165
 stage: null
 touches: [PIP-001, PIP-014]
 violates: []
