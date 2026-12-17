@@ -2,7 +2,7 @@
 id: PROP-270
 type: proposal
 title: A remote-tracking or tag baseBranch resolves for path evidence as it did before PROP-255
-status: open
+status: done
 stage: null
 touches: [PIP-045, PIP-031]
 violates: []
