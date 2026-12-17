@@ -40,6 +40,8 @@ export const RULES = {
   L037: 'unreadable-entry',
   L038: 'moved-unit',
   L039: 'inline-ticket-history',
+  L040: 'scenario-selection-without-full-suite-globs',
+  L041: 'empty-review-risk-globs',
 } as const;
 
 export type RuleId = keyof typeof RULES;

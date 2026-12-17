@@ -21,7 +21,7 @@ questions:
 ### S1: The base spec lints clean
 Given the base spec, which holds:
 | file | holds |
-| "config.json" | "formatVersion": 2, tickets in "tickets/" of the project root |
+| "config.json" | "formatVersion": 2, tickets in "tickets/" of the project root, "reviewRiskGlobs": ["src/gate/**"] |
 | "modules/alpha/_module.md" | module "alpha", prefix "ALP" |
 | "modules/alpha/contracts.md" | entity "alpha.Widget" with members "name" and "size", event "alpha.WidgetMade" with member "name" |
 | "modules/alpha/features/ALP-001-make-a-widget.md" | feature "ALP-001", writing "alpha.Widget", with rule "R1" citing "INV-001" and one scenario showing "UI-001" |

@@ -1,0 +1,11 @@
+[
+  {
+    "rule": "L040",
+    "severity": "warning",
+    "file": "config.json",
+    "line": 1,
+    "id": null,
+    "message": "scenarioTestCommand is set but fullSuiteGlobs is empty",
+    "fix": "add project-relative fullSuiteGlobs for test setup and config files"
+  }
+]

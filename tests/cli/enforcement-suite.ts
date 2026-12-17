@@ -1,7 +1,7 @@
 // INS-015: the edit, Git and history guards run through copied repositories, never this checkout's .git.
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { delimiter, join, relative } from 'node:path';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { afterAll, expect, vi } from 'vitest';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
 const describe = partitionedDescribe(8, ['INS-015 enforcement', 'INS-016 symlinks and the pinned CLI'], {
@@ -41,7 +41,7 @@ const callPinned = (repo: string, ...args: string[]) => traceChild('spec', args,
 const call = (repo: string, ...argv: string[]) => runCli(repo, join(repo, '.spec/bin/spec'), argv);
 const hook = async (fx: ReturnType<typeof gitFixture>, event: string, input: unknown) =>
   fx.spec(JSON.stringify(input), 'hook', 'claude-code', event);
-const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus = 'open', options: { afterMerge?: string; testCommand?: string } = {}) => {
+const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus = 'open', options: { afterMerge?: string; testCommand?: string; reviewRiskGlobs?: string[] } = {}) => {
   const fx = gitFixture(name, {
     setup: (dir) => {
       const configPath = join(dir, 'spec/config.json');
@@ -49,6 +49,7 @@ const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus 
       config.generatedGlobs = generatedGlobs;
       if (options.afterMerge !== undefined) config.afterMerge = options.afterMerge;
       if (options.testCommand !== undefined) config.testCommand = options.testCommand;
+      if (options.reviewRiskGlobs !== undefined) config.reviewRiskGlobs = options.reviewRiskGlobs;
       writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
       for (const [id, status] of [['TASK-900', taskStatus], ['TASK-901', 'open']]) {
         writeFileSync(join(dir, `tickets/${id}.md`), `---\nid: ${id}\ntype: task\ntitle: ${id}\nstatus: ${status}\nstage: null\ntouches: [CNV-001]\nviolates: []\ndepends_on: []\nchanged: []\nquestions: []\nhistory: []\n---\nHistory fixture.\n`);
@@ -390,8 +391,17 @@ describe('INS-015 enforcement', () => {
     });
     const opened = await invoke(before, 'bypass', '--approved-by-person', 'expires');
     expect(opened.code).toBe(0);
+    const state = join(fx.repo, '.git/spec-bypass.json');
+    expect(existsSync(state)).toBe(true);
+    writeFileSync(join(fx.repo, 'src/bypass-expiry.ts'), 'export const expires = true;\n');
+    expect(fx.git('add', 'src/bypass-expiry.ts').code).toBe(0);
+    expect(await invoke(before, 'hook', 'git', 'pre-commit')).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(fx.git('diff', '--cached', '--name-only').stdout.trim().split('\n')).toEqual([BYPASS_LOG, 'src/bypass-expiry.ts']);
     const atExpiry = new Date(Date.parse(before) + 60 * 60 * 1000).toISOString();
-    expect((await invoke(atExpiry, 'bypass', '--status')).stdout).toBe('no active bypass\n');
+    expect(await invoke(atExpiry, 'bypass', '--status')).toEqual({ code: 0, stdout: 'no active bypass\n', stderr: '' });
+    expect(existsSync(state)).toBe(false);
+    expect(existsSync(join(fx.repo, BYPASS_LOG))).toBe(false);
+    expect(fx.git('diff', '--cached', '--name-only').stdout.trim()).toBe('src/bypass-expiry.ts');
   });
 
   it('INS-015/S25 init inserts enforceSince without reserializing config.json', async () => {
@@ -513,6 +523,45 @@ describe('INS-015 enforcement', () => {
     const decision = JSON.parse(out.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
     expect(decision.hookSpecificOutput.permissionDecision).toBe('deny');
     expect(decision.hookSpecificOutput.permissionDecisionReason).toContain('simulated git check failure');
+  });
+
+  it('INS-002/S10 Repository metadata distinguishes bare and broken checkouts', async () => {
+    const fx = fixture('spec-ins002-git-metadata');
+    rmSync(join(fx.repo, '.git'), { recursive: true, force: true });
+    const governed = join(fx.repo, 'src', 'nested');
+    mkdirSync(governed);
+    const edit = async () => {
+      expect(gitAt(governed, 'rev-parse', '--is-bare-repository').status).not.toBe(0);
+      return hook(fx, 'before-edit', { tool_name: 'Edit', tool_input: { file_path: join(governed, 'new.ts') }, agent: 'main', cwd: governed });
+    };
+    const denied = async () => {
+      const out = await edit();
+      expect(out).toMatchObject({ code: 0, stderr: '' });
+      const { hookSpecificOutput } = JSON.parse(out.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
+      expect(hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(hookSpecificOutput.permissionDecisionReason).toContain(gitAt(governed, 'rev-parse', '--show-toplevel').stderr.trim());
+    };
+    const allowed = { code: 0, stdout: '', stderr: '' };
+    expect(await edit()).toEqual(allowed);
+
+    // The parent .git is detected unless all four bare entries exist in a closer folder.
+    mkdirSync(join(fx.repo, '.git'));
+    await denied();
+    const bare = join(fx.repo, 'src');
+    writeFileSync(join(bare, 'HEAD'), 'invalid head\n');
+    writeFileSync(join(bare, 'config'), '');
+    mkdirSync(join(bare, 'objects'));
+    await denied();
+    mkdirSync(join(bare, 'refs'));
+    expect(await edit()).toEqual(allowed);
+    rmSync(join(bare, 'refs'), { recursive: true });
+    mkdirSync(join(bare, 'other-refs'));
+    symlinkSync(join(bare, 'other-refs'), join(bare, 'refs'));
+    await denied();
+    rmSync(join(bare, 'refs'));
+    mkdirSync(join(bare, 'refs'));
+    mkdirSync(join(bare, '.git'));
+    await denied();
   });
 
   it('INS-016/S3/S4 allows a detached HEAD away from the configured base tip', async () => {
@@ -656,23 +705,29 @@ describe('INS-015 enforcement', () => {
     expect(JSON.parse(edit.stdout)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
   });
 
-  it('INS-016/S8/S3 identifies an initialized nested project through common hooks and bypass state', async () => {
+  it('INS-016/S8 Recognizes common hooks, bypass state and commit tokens as ownership evidence', async () => {
     const { parent, project } = nestedProject('common-hook', false);
     const initialized = await call(project, 'init', '.', '--name', 'chat');
     expect(initialized.status, initialized.stdout + initialized.stderr).toBe(0);
     const hookFile = join(parent, '.git/hooks/pre-commit');
     expect(readFileSync(hookFile, 'utf8')).toContain('# spec-managed-hook v1');
     rmSync(join(project, 'spec/config.json'));
+    rmSync(join(parent, '.git/spec/projects'), { recursive: true });
 
     const editPayload = JSON.stringify({ tool_name: 'Write', tool_input: { file_path: join(project, 'spec/modules/install/_module.md') }, agent: 'main', cwd: project });
-    const byHook = await run({ argv: ['hook', 'claude-code', 'before-edit', '--root', join(project, 'spec')], env: {}, cwd: project, scriptPath: undefined, stdin: () => Promise.resolve(editPayload) });
+    const edit = () => run({ argv: ['hook', 'claude-code', 'before-edit', '--root', join(project, 'spec')], env: {}, cwd: project, scriptPath: undefined, stdin: () => Promise.resolve(editPayload) });
+    const byHook = await edit();
     expect(JSON.parse(byHook.stdout)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
 
     for (const name of ['pre-commit', 'pre-merge-commit', 'commit-msg']) rmSync(join(parent, '.git/hooks', name));
     writeFileSync(join(parent, '.git/spec-bypass.json'), JSON.stringify({ id: 'ADR-001', reason: 'expired', expiresAt: '2000-01-01T00:00:00.000Z' }));
-    const byBypassState = await run({ argv: ['hook', 'claude-code', 'before-edit', '--root', join(project, 'spec')], env: {}, cwd: project, scriptPath: undefined, stdin: () => Promise.resolve(editPayload) });
+    const byBypassState = await edit();
     expect(JSON.parse(byBypassState.stdout)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
     expect(existsSync(join(parent, '.git/spec-bypass.json'))).toBe(false);
+    expect(await edit()).toEqual({ code: 0, stdout: '', stderr: '' });
+    writeFileSync(join(parent, '.git/spec/commit-token'), 'not a valid token\n');
+    const byToken = await edit();
+    expect(JSON.parse(byToken.stdout)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
   });
 
   it('INS-016/S8/S4 identifies an initialized nested project through a resolvable enforceSince', async () => {
@@ -1236,6 +1291,48 @@ describe('INS-015 enforcement', () => {
     expect(fx.git('add', 'README.local.md').code).toBe(0);
     expect(gitAt(fx.repo, 'commit', '-q', '-m', 'local documentation').status).toBe(0);
   };
+
+  it('INS-016/S11 The pull hook reads the pending message from the checkout Git names', async () => {
+    const fx = await hookedHistoryFixture('spec-ins016-pending-message');
+    expect(fx.git('checkout', '-qb', 'incoming').code).toBe(0);
+    handCommit(fx, { 'src/incoming-unapproved.ts': 'export const incoming = true;\n' }, 'unguarded incoming commit');
+    const linked = join(tempDir('spec-ins016-pending-worktree-'), 'linked');
+    expect(fx.git('worktree', 'add', '-q', linked, 'main').code).toBe(0);
+    expect(gitAt(linked, 'fetch', '.', 'incoming').status).toBe(0);
+    expect(gitAt(linked, 'merge', '--no-commit', '--no-ff', 'FETCH_HEAD').status).toBe(0);
+    const pending = (name: string) => {
+      const location = gitAt(linked, 'rev-parse', '--git-path', name);
+      expect(location.status, location.stderr).toBe(0);
+      return resolve(linked, location.stdout.trim());
+    };
+    const message = pending('MERGE_MSG');
+    const head = pending('MERGE_HEAD');
+    const invoke = () => run({
+      argv: ['hook', 'git', 'pre-merge-commit', '--root', join(linked, 'spec')],
+      env: {}, cwd: linked, scriptPath: undefined,
+    });
+    const incomingRefusal = async () => {
+      const out = await invoke();
+      expect(out).toMatchObject({ code: 1, stdout: '' });
+      expect(out.stderr).toMatch(/^spec refused this base-branch pull merge: .*missing Spec-Ticket or Spec-Bypass trailer/);
+    };
+
+    await incomingRefusal();
+    for (const trailer of ['Spec-Ticket: TASK-900', 'Spec-Bypass: BYPASS-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']) {
+      writeFileSync(message, `Merge branch 'incoming'\n\n${trailer}\n`);
+      const out = await invoke();
+      expect(out).toMatchObject({ code: 1, stdout: '' });
+      expect(out.stderr).toContain('governed paths are staged (src/incoming-unapproved.ts)');
+    }
+
+    rmSync(message);
+    expect(await invoke()).toEqual({
+      code: 1, stdout: '',
+      stderr: 'spec refused this base-branch pull merge: could not validate incoming history: pending merge message is missing.\n',
+    });
+    rmSync(head);
+    await incomingRefusal();
+  }, 120_000);
 
   it('INS-016/S11 The pull hook reads earlier IDs without re-validating history: an older invalid ticket merge makes its ID used', async () => {
     const { fx, peer } = await pullFixture('spec-ins016-pull-used-ticket');
@@ -2399,7 +2496,13 @@ describe('INS-015 enforcement', () => {
     const fx = fixture('spec-ins015-ticket-token');
     const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
     expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    expect(readFileSync(join(fx.repo, '.git/hooks/pre-commit'), 'utf8')).toContain('# spec-managed-hook v1');
+    const hookFile = join(fx.repo, '.git/hooks/pre-commit');
+    const hookText = readFileSync(hookFile, 'utf8');
+    expect(hookText).toContain('# spec-managed-hook v1');
+    const evidence = join(fx.repo, '.git/token-observed.json');
+    const tokenPath = join(fx.repo, '.git/spec/commit-token');
+    writeFileSync(hookFile, hookText.replace('# spec-managed-hook v1\n', '# spec-managed-hook v1\ncp .git/spec/commit-token .git/token-observed.json || exit 1\n'));
+    const started = Date.now();
     const created = await fx.spec(JSON.stringify({ type: 'task', title: 'review token', touches: ['CNV-001'], body: 'Exercise tokenized ticket filing.' }), 'ticket', 'new');
     expect(created.code, created.stdout + created.stderr).toBe(0);
     const id = /TASK-\d+/.exec(created.stdout)?.[0];
@@ -2407,6 +2510,49 @@ describe('INS-015 enforcement', () => {
     const commit = fx.git('show', '--format=%B', '--name-only', 'HEAD').stdout;
     expect(commit).toContain(`Spec-Ticket: ${id}`);
     expect(commit.trim().split('\n').at(-1)).toBe(`tickets/${id}.md`);
+    const token = JSON.parse(readFileSync(evidence, 'utf8')) as { createdAt: string; nonce: string };
+    expect(token).toMatchObject({
+      purpose: { kind: 'ticket', ticket: id }, paths: [`tickets/${id}.md`],
+    });
+    expect(token.nonce).toMatch(/^[a-f0-9]{64}$/);
+    expect(Date.parse(token.createdAt)).toBeGreaterThanOrEqual(started);
+    expect(Date.parse(token.createdAt)).toBeLessThanOrEqual(Date.now());
+    expect(existsSync(tokenPath)).toBe(false);
+  });
+
+  it('INS-015/S9 The staged Git hooks check the token lifetime, purpose and exact paths', async () => {
+    const fx = fixture('spec-ins015-token-receipt');
+    const ticket = 'TASK-101';
+    const path = `tickets/${ticket}.md`;
+    writeFileSync(join(fx.repo, path), 'An edited ticket\n');
+    expect(fx.git('add', '--', path).code).toBe(0);
+    const file = join(fx.repo, '.git/spec/commit-token');
+    mkdirSync(join(fx.repo, '.git/spec'), { recursive: true });
+    const token = {
+      nonce: 'a'.repeat(64), createdAt: '2026-10-27T11:59:00.001Z',
+      purpose: { kind: 'ticket', ticket }, paths: [path],
+    };
+    const silent = { code: 0, stdout: '', stderr: '' };
+    writeFileSync(file, JSON.stringify(token));
+    expect(await fx.spec('', 'hook', 'git', 'pre-merge-commit')).toEqual(silent);
+    expect(existsSync(file)).toBe(true);
+    expect(await fx.spec('', 'hook', 'git', 'pre-commit')).toEqual(silent);
+    expect(existsSync(file)).toBe(false);
+
+    for (const invalid of [
+      { createdAt: '2026-10-27T11:59:00.000Z' },
+      { createdAt: '2026-10-27T12:00:00.001Z' },
+      { nonce: 'A'.repeat(64) },
+      { purpose: { kind: 'ticket', ticket: 'TASK-102' } },
+      { paths: [path, 'README.md'] },
+      { parent: '1'.repeat(40) },
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...token, ...invalid }));
+      const refused = await fx.spec('', 'hook', 'git', 'pre-commit');
+      expect(refused, JSON.stringify(invalid)).toMatchObject({ code: 1, stdout: '' });
+      expect(refused.stderr).toContain(`governed paths are staged (${path})`);
+      expect(existsSync(file)).toBe(false);
+    }
   });
 
   it('INS-015/S29 ticket new commits only its path and leaves unrelated staged files', async () => {
@@ -3086,7 +3232,7 @@ describe('INS-016 pipeline history', () => {
 
   /** TASK-103 through start, advance (done, blocked), answer, a sync and approval, ready for `spec merge`. */
   async function pipelineTicket(name: string, hooked: boolean) {
-    const fx = historyFixture(name, [], 'open', { testCommand: emptyTestReport });
+    const fx = historyFixture(name, [], 'open', { testCommand: emptyTestReport, reviewRiskGlobs: ['src/fallback.ts'] });
     if (hooked) await installFixtureHooks(fx.repo, true);
     const since = fx.git('rev-parse', 'HEAD').stdout.trim();
     const step = async (stdin: string, ...argv: string[]) => {

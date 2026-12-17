@@ -2,7 +2,8 @@
 id: PROP-251
 type: proposal
 title: The final code review runs only for risky changes, and spec-only changes skip the tester and implementer
-status: open
+status: absorbed
+resolved_by: bd68ee4ac35848b2fa0a2a2e5a4778b0f068d0bb
 stage: null
 touches: [PIP-001, PIP-021]
 violates: []

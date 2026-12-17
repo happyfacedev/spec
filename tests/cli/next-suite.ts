@@ -677,6 +677,35 @@ describe('spec next', () => {
     worktrees.push({ fx, path: entry.worktree });
     return { entry, prompt: entry.task.split('\n## Working folder\n')[0] ?? '' };
   };
+
+  it('INS-005/S23 Delegated tasks expand shared role text', async () => {
+    const shared = 'Follow this project-specific shared instruction.';
+    for (const text of [shared, null]) {
+      const { entry, prompt } = await promptOf(gitFixture('spec-next-shared-text', {
+        setup: (dir) => {
+          writeFileSync(join(dir, 'spec/roles/spec-writer.md'), [
+            '---', 'role: spec-writer', 'description: Writes the spec', 'capabilities: [read, edit, spec]', '---',
+            'Before shared instructions.', '{shared}', 'After shared instructions.', '',
+          ].join('\n'));
+          const file = join(dir, 'spec/roles/_shared.md');
+          if (text === null) rmSync(file, { force: true });
+          else writeFileSync(file, text);
+        },
+      }));
+      expect(entry).toMatchObject({ action: 'delegate', role: 'spec-writer' });
+      expect(prompt).toContain(`Before shared instructions.\n${text ?? ''}\nAfter shared instructions.`);
+    }
+
+    const { entry, prompt } = await promptOf(specReviewReady('spec-next-shared-fallback', (dir) => {
+      rmSync(join(dir, 'spec/roles/spec-review.md'), { force: true });
+      writeFileSync(join(dir, 'spec/roles/_shared.md'), shared);
+    }));
+    expect(entry).toMatchObject({ action: 'delegate', role: 'spec-review' });
+    const sharedOpening = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8').split('\n').slice(0, 3).join('\n');
+    expect(prompt).toContain(sharedOpening);
+    expect(prompt).not.toContain(shared);
+    expect(prompt).not.toContain('{shared}');
+  });
   const doneStage = (role: string, verdict = 'null') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: x, verdict: ${verdict}, assumed: [] }`;
   const installShippedRole = (dir: string, role: string) => {
     writeFileSync(join(dir, `spec/roles/${role}.md`), readFileSync(join(REPO, `roles/${role}.md`), 'utf8'));
@@ -1818,7 +1847,7 @@ describe('spec next', () => {
     expect(restarted.code, restarted.stderr).toBe(0);
     const next = JSON.parse(restarted.stdout) as Delegate;
     expect(next.model).toBe('haiku');
-    expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toMatchObject({
       stage: 'implementer', started: '2026-10-30T13:00:00.000Z', model: 'haiku', entries: 0,
     });
 
@@ -1837,7 +1866,9 @@ describe('spec next', () => {
     expect(restartedNoModel.code, restartedNoModel.stderr).toBe(0);
     const entry = JSON.parse(restartedNoModel.stdout) as Delegate;
     expect(entry.model).toBeNull();
-    expect(JSON.parse(readFileSync(stageRecordFile(noModel, 'TASK-101'), 'utf8'))).toEqual({ stage: 'implementer', started: '2026-10-30T13:00:00.000Z' });
+    const startRecord: unknown = JSON.parse(readFileSync(stageRecordFile(noModel, 'TASK-101'), 'utf8'));
+    expect(startRecord).toMatchObject({ stage: 'implementer', started: '2026-10-30T13:00:00.000Z' });
+    expect(startRecord).not.toHaveProperty('model');
     const record = await recordNextEntry(noModel, entry, report('role: implementer\nticket: TASK-101\nresult: blocked\nsummary: Need a decision\nblockers: [{ text: Needs an answer, cites: [conversation.Message.meta] }]'), '2026-10-30T13:10:00.000Z');
     expect(record?.history.at(-1)).not.toHaveProperty('model');
     expect(record?.history.at(-1)).not.toHaveProperty('cost_usd');

@@ -111,13 +111,15 @@ Putting spec into a repository and keeping the Claude Code plugin in step with i
 - INS-020 Delegate and record a ticket stage through Claude Code hooks
 - INS-021 Verify a ticket close from its committed evidence
 - INS-022 Name the merge that carried a history offender
+- INS-023 Verify Git history
+- INS-024 Inspect or cancel a bypass
 
 ## work
 
 ### pipeline · PIP
 Running one ticket's stages: which roles run in which order, what each role is told, and how each finished stage is checked and recorded.
 
-- PIP-001 Run each ticket type's stages in a fixed order
+- PIP-001 Run each ticket type's stages in order
 - PIP-002 Start a stage on the ticket's branch
 - PIP-003 Read the report block a stage ends with
 - PIP-004 Check a finished stage's report
@@ -155,6 +157,10 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-037 Order stage checks and reuse successful commands
 - PIP-038 Refuse a spec-writer report whose changed list or neighbour answer the stage contradicts
 - PIP-039 Serve test-turn requests in priority order
+- PIP-041 Select a stage's test files by scenario
+- PIP-042 Refuse when the stash lock is unavailable
+- PIP-043 Run the final reviewer for risky code changes
+- PIP-044 Finish a spec-only proposal in the docs lane
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.
@@ -172,6 +178,8 @@ Tickets, where they live, and whether each may start: the unit of work that chan
 - TKT-011 Plan parallel work with spec plan
 - TKT-012 Combine tickets, or close one that another made redundant
 - TKT-013 Retire a running ticket or one resolved outside the pipeline
+- TKT-014 Archive closed tickets from the command line
+- TKT-015 Preview or apply the ticket storage migration
 
 ### workspace · WSP
 Where tickets run and how they land: one git worktree and branch per ticket, listing startable work for the session, and merging done tickets.
@@ -185,5 +193,5 @@ Where tickets run and how they land: one git worktree and branch per ticket, lis
 - WSP-007 What merge refuses before it merges
 - WSP-008 Orchestrate waves of dispatch and merge (removed → CLI-007)
 - WSP-009 Rebuild a project's own generated files when they conflict
-- WSP-010 Run the full suite at merge and return test failures to the implementer
+- WSP-010 Run the full suite at merge and return tickets with test failures to the pipeline
 - WSP-011 Check a merge before moving the base and show its progress

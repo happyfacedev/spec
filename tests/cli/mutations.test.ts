@@ -84,7 +84,7 @@ describe('PIP-019 mutations in a tester stage', () => {
   }, 60_000);
 });
 
-describe('PIP-019/S4 The tester names what each test catches, and the reviewer checks it', () => {
+describe('PIP-019/S4 The tester names what each test catches, and the final reviewer checks it when due', () => {
   type Entry = { worktree: string; task: string };
   const done = (role: string, extra = '') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: x, verdict: null, assumed: []${extra} }`;
   const approved = '  - { at: "2026-10-28T10:00:00.000Z", role: spec-review, result: done, summary: x, verdict: approve, assumed: [] }';
@@ -130,7 +130,7 @@ describe('PIP-019/S4 The tester names what each test catches, and the reviewer c
   }, 120_000);
 
   it('PIP-019/S4 The reviewer\'s prompt checks one named mutation per test, chosen at random', async () => {
-    const entry = await task('spec-mutations-reviewer-prompt', [done('spec-writer'), approved, done('tester', mutations), done('implementer')]);
+    const entry = await task('spec-mutations-reviewer-prompt', [done('spec-writer'), approved, done('tester', mutations), done('implementer', ', reviewRequired: true')]);
     expect(entry.task).toContain('You are the reviewer.');
     const text = prose(entry);
     expect(text).toContain('mutations');

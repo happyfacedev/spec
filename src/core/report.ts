@@ -28,6 +28,9 @@ export interface ReportCheck {
   /** Set by `ticket advance` for a done tester stage that follows a hand-off (PIP-008/R14). */
   passed?: boolean;
   flakyTests?: string[];
+  reviewRequired?: boolean;
+  uncoveredScenarios?: readonly string[];
+  widensLane?: boolean;
 }
 
 /**
@@ -213,6 +216,7 @@ export const PROBLEM_CLASSES = {
   checkCommands: 'work',
   generated: 'work',
   proof: 'work',
+  unavailableEvidence: 'work',
 } as const satisfies Record<string, 'structural' | 'work'>;
 
 export type ProblemKind = keyof typeof PROBLEM_CLASSES;
@@ -258,6 +262,9 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   if (report.ticket !== ticket.id) add('identity', `the report is for ${report.ticket}, but this stage is for ${ticket.id}`);
   if (ticket.data.stage !== role || ticket.data.status !== 'in_progress') {
     add('identity', `${ticket.id} is not in stage ${role} (status ${ticket.data.status}, stage ${ticket.data.stage ?? 'none'}); stages begin with spec ticket start`);
+  }
+  if (report.expectedModelFailures?.length && (role !== 'tester' || report.result !== 'done' || implementerRan(ticket.data.type, ticket.data.history))) {
+    add('fieldOwner', 'only a done tester before the first implementer may list expectedModelFailures');
   }
 
   // Ticket files are written by ticket start and advance, so path checks ignore them.
@@ -562,7 +569,8 @@ const NO_RESULTS = 'the test command gave no results: ';
  * only if no other problem would refuse it and the project set a test command.
  */
 export function couldNotRun(check: ReportCheck, hasTestCommand: boolean): boolean {
-  return !check.ok && hasTestCommand && check.problems.length > 0 && check.problems.every((problem) => problem.startsWith(NO_RESULTS));
+  return !check.ok && check.problems.length > 0 && check.problems.every((text, index) =>
+    check.found?.[index]?.kind === 'unavailableEvidence' || (hasTestCommand && text.startsWith(NO_RESULTS)));
 }
 
 export const uncheckedDiagnostic = (problems: readonly string[]): string =>

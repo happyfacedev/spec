@@ -8,6 +8,7 @@ import { parseTicket } from '../../src/core/parse/tickets';
 import { git } from '../../src/io/git';
 import { loadReport, saveReport } from '../../src/io/report-store';
 import { FIXTURE, REPO, validTesterMutations, tempDir } from '../helpers';
+import { config } from './stage-selection-fixture';
 
 let repo = '';
 const saved: Record<string, string | undefined> = {};
@@ -26,6 +27,7 @@ beforeAll(() => {
   }
   repo = tempDir('spec-pipeline-');
   cpSync(FIXTURE, repo, { recursive: true, filter: (src) => !src.includes('/node_modules') });
+  config(repo, (cfg) => { cfg.reviewRiskGlobs = ['src/providers/fallback.ts']; });
   symlinkSync(join(REPO, 'node_modules'), join(repo, 'node_modules'), 'dir');
   git(repo, ['init', '-q', '-b', 'main']);
   git(repo, ['add', '-A']);
@@ -110,13 +112,14 @@ describe('ticket advance finds the report without a copy, and never loses a stag
   }, 60_000);
 
   it('report YAML that lost its fence is still recorded', async () => {
+    appendFileSync(join(repo, 'src/providers/fallback.ts'), '\n// Keep the fallback behavior unchanged.\n');
     const adv = await spec('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to simplify safely', 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(JSON.parse(adv.stdout)).toMatchObject({ next: 'reviewer', status: 'open', problems: [] });
   }, 60_000);
 
   it('with empty stdin, the report stored by the finish check is used', async () => {
     expect((await spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
-    saveReport(repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: No change to review\nverdict: approve'));
+    saveReport(repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: The fallback matches the spec\nverdict: approve'));
     const adv = await spec('', 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(JSON.parse(adv.stdout)).toMatchObject({ next: null, status: 'done' });
     expect(loadReport(repo, 'TASK-103')).toBeNull();

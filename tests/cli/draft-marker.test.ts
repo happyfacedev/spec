@@ -4,6 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { gitFixture } from '../helpers';
+import { config } from './stage-selection-fixture';
 
 type Fixture = ReturnType<typeof gitFixture>;
 type Draft = { id: string; title: string; sources: string[]; file: string };
@@ -34,12 +35,13 @@ function replaceIn(spec: string, file: string, from: string, to: string) {
 /**
  * A copy of chat-mini whose spec `edit` has changed, built as the CLI leaves it. BUG-302 is taken out
  * of the copy: it is a bug with no violates, which lint warns about, and these scenarios need an
- * otherwise clean spec.
+ * otherwise clean spec. A nonempty review risk list avoids the L041 config warning.
  */
 async function draftedSpec(prefix: string, edit: (spec: string) => void): Promise<Fixture> {
   const fx = gitFixture(prefix, {
     setup: (repo) => {
       rmSync(join(repo, 'tickets/BUG-302.md'));
+      config(repo, (cfg) => { cfg.reviewRiskGlobs = ['src/providers/fallback.ts']; });
       edit(join(repo, 'spec'));
     },
   });
