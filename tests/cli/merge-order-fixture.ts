@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import type { Role } from '../../src/core/schemas';
 import { tempDir } from '../helpers';
 import { feature, featurePath, scenario } from './member-overlap-fixture';
-import { commit, config, entry, g, invoke, next, quote, ticketPath, tree, write } from './next-waits-fixture';
+import { commit, config, entry, g, invoke, models, next, quote, ticketPath, tree, write } from './next-waits-fixture';
 import { CONTRACT, PROP, PROVIDER_CONTRACTS, changeProviderId, finishedHistory, history, mergeEntries, overlapTicket, setState } from './overlap-fixture';
 import { project } from './sync-renumber-fixture';
 
@@ -65,7 +65,9 @@ export function changeRunScenario(dir: string): void {
 }
 
 export function reachPair(prefix: string, extraIds: string[] = []) {
-  const r = orderProject(prefix, [EARLIER, DONE, ...extraIds]);
+  const r = orderProject(prefix, [EARLIER, DONE, ...extraIds], (dir) => {
+    config(dir, { delegation: { ...models, 'claude-code': { ...models['claude-code'], tester: 'sonnet' } } });
+  });
   const earlier = r.checkout(EARLIER);
   const done = r.checkout(DONE);
   const earlierState = { touches: [CONFIG_MEMBER], changed: [CONFIG_MEMBER], history: atHour(EARLIER, 10, 'spec-writer', 'spec-review') };

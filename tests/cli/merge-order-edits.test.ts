@@ -1,4 +1,4 @@
-import { symlinkSync } from 'node:fs';
+import { rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { tempDir } from '../helpers';
@@ -12,12 +12,9 @@ const TEST = 'tests/app.test.ts';
 const SETTINGS = 'providers.ProviderConfig';
 const LOCK = 'package-lock.json';
 const LEGACY = 'src/legacy-generated.ts';
-const GENERATED_CLI = '.spec/bin/generated-fixture';
 const TRACKED_TICKET = ticketPath('TASK-499');
-const EXCLUDED = [
-  'spec/index.md', 'spec/_generated/fixture.txt', GENERATED_CLI,
-  'src/generated/fixture.ts', 'governed/fixture.txt', LOCK,
-];
+const IGNORED_GENERATED = ['spec/_generated/fixture.txt', '.spec/bin/generated-fixture'];
+const EXCLUDED = ['spec/index.md', 'src/generated/fixture.ts', 'governed/fixture.txt', LOCK];
 const original = ['first', ...Array.from({ length: 10 }, (_, i) => `common ${i}`), 'last'].map((line) => '// ' + line).join('\n') + '\n';
 const branchText = (side: 'earlier' | 'done', before: string) => side === 'earlier'
   ? before + '\n// Earlier branch edit\n'
@@ -25,6 +22,7 @@ const branchText = (side: 'earlier' | 'done', before: string) => side === 'earli
 
 function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } = {}) {
   const paths = [...EXCLUDED, ...(legacy ? [LEGACY] : [])];
+  const branchPaths = [...paths, ...IGNORED_GENERATED];
   const r = orderProject(prefix, [PROP, SECOND, 'TASK-499'], (dir) => {
     config(dir, {
       codeGlobs: ['src/**', 'tickets/**', 'governed/**', '.spec/bin/**', 'spec/**'],
@@ -34,10 +32,13 @@ function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } 
     for (const path of paths) write(dir, path, original);
     write(dir, TRACKED_TICKET, read(dir, TRACKED_TICKET) + original);
     write(dir, TEST, original);
-    if (!caseDistinct) write(dir, CODE, original);
+    if (caseDistinct) rmSync(join(dir, CODE));
+    else write(dir, CODE, original);
   });
-  g(r.repo, 'add', '-f', '--', GENERATED_CLI);
-  commit(r.repo, 'Track the generated CLI fixture', GENERATED_CLI);
+  // Give both branches tracked generated fixtures to edit.
+  for (const path of IGNORED_GENERATED) write(r.repo, path, original);
+  g(r.repo, 'add', '-f', '--', ...IGNORED_GENERATED);
+  g(r.repo, 'commit', '-qm', 'Track the ignored generated fixtures');
   const earlier = r.checkout(PROP);
   const done = r.checkout(SECOND);
   const earlierState = {
@@ -45,7 +46,8 @@ function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } 
   };
   const doneState = { status: 'done' as const, touches: ['FMT-002'], changed: ['FMT-002/S13'], history: atHour(SECOND, 12) };
   for (const [dir, side] of [[earlier, 'earlier'], [done, 'done']] as const) {
-    for (const path of paths) write(dir, path, branchText(side, original));
+    for (const path of branchPaths) write(dir, path, branchText(side, original));
+    g(dir, 'add', '-f', '--', ...IGNORED_GENERATED);
     const body = read(dir, TRACKED_TICKET);
     write(dir, TRACKED_TICKET, side === 'earlier'
       ? body + '\nEarlier ticket-file edit\n'
