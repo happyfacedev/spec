@@ -228,7 +228,7 @@ Then the exit code is 0 and pipeline.StageStarted.stage is "spec-writer" (R2, TK
 And `spec next PROP-205`, run instead, does not refuse it with "PROP-205 must wait for TASK-102" (R2)
 And when "PROP-202", which touches only "SET-001", is running its first spec-writer stage, a second proposal with no recorded stage that touches only "SET-001" starts its spec-writer in its own worktree through either command; the first stage keeps running (R2, TKT-011/R3)
 
-### S34: A direct start checks scope on the synced branch
+### S35: A direct start checks scope on the synced branch
 Given "PROP-201" touches only "settings.ApiKey" and its branch is checked out at "/work/chat trees/PROP-201" and can sync cleanly with "main", which added "SET-002" that writes that contract
 When the developer runs `spec ticket start PROP-201 spec-writer` in the ticket worktree through pipeline.StartStage
 Then it fails with pipeline.StageRefused and stderr includes "SET-002 writes settings.ApiKey: add SET-002 to touches in /work/chat trees/PROP-201/tickets/PROP-201.md"; the branch returns to its pre-sync commit and no stage starts (R1, R6, TKT-008/R5)

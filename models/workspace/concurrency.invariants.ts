@@ -116,7 +116,7 @@ export const startGateInvariants: readonly Invariant<StartGateState, StartGateAc
 export const startGateWitnesses: readonly Witness<StartGateState, StartGateAction, StartGateResult>[] = [
   {
     name: 'sync exposes a scope gap',
-    rule: 'PIP-002/S34, CLI-009/S23',
+    rule: 'PIP-002/S35, CLI-009/S23',
     reached: ({ before, output }) => before.hasCheckout && output.outcome === 'scope-gap'
       && precedes(output.events, 'sync', 'branch-gate') && !output.events.includes('admit'),
   },

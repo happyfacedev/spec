@@ -189,7 +189,7 @@ And "spec next TASK-101 --restart --format json" while "TASK-101" has a running 
 But when "TASK-101" is done and merged while a remove or the advance that recorded its last stage holds the lock, "spec next TASK-101" gives its done answer, not "busy" (R1)
 
 ### S23: Next can repair a scope gap introduced on the base
-Given the ticket, existing worktree and new feature in PIP-002/S34, with a model available for a Claude Code stage request
+Given the ticket, existing worktree and new feature in PIP-002/S35, with a model available for a Claude Code stage request
 When the main session runs `spec next PROP-201 --format json` from the main checkout
 Then cli.Next.action is "waiting", cli.Next.reason.kind is "question", and cli.Next.blockers contains the "scope_gap" with text "SET-002 writes settings.ApiKey: add SET-002 to touches in /work/chat trees/PROP-201/tickets/PROP-201.md" (R1, TKT-008/R5)
 And no stage starts or new question is written, and the text output and an equivalent Claude Code stage request show the same blocker in separate runs from the same state (R1, INV-022)
