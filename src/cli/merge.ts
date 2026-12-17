@@ -1,6 +1,7 @@
 // Merge a done ticket only after its off-branch candidate passes the full gate.
 import { join, relative, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
+import { mergeHoldText } from '../core/merge-order';
 import { parseConfig } from '../core/parse/tickets';
 import { pipelineOf } from '../core/pipeline';
 import { TICKET_EVENTS_FORMAT, type Config, type HistoryEntry } from '../core/schemas';
@@ -22,13 +23,12 @@ import { cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, pr
 import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
 import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError } from './merge-publish';
 import { type Out, json, ok, usageError } from './output';
-import { mergeOrderFor } from './overlap';
 import { SETUP_LOCK_WAIT_MS, busyMessage } from './worktree';
 import { specFolder } from './committed-spec';
 import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
 import { prepareRenumber, type RenumberPlan } from './sync-renumber';
-import { syncWithBase } from './tickets';
+import { mergeOrderFor, syncWithBase } from './tickets';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' };
 
@@ -202,10 +202,12 @@ function mergePreflight(ws: Workspace, id: string, { base, before }: MergeBase) 
   if (ticket.data.status !== 'done') return { error: `${id} is ${ticket.data.status.replace('_', ' ')}, not done` } as const;
   if (!tip) return { error: `${branch} does not exist` } as const;
   if (mergeGit(root, ['merge-base', '--is-ancestor', tip, before]).code === 0) return { merged: branch } as const;
-  const order = mergeOrderFor(ws, ticket);
+  const order = mergeOrderFor(ws)(ticket);
   if ('error' in order) return { error: order.error } as const;
+  const dependency = order.dependencies[0];
+  if (dependency !== undefined) return { error: dependency.text } as const;
   const earlier = order.after[0];
-  if (earlier !== undefined) return { error: `merge ${earlier} first` } as const;
+  if (earlier !== undefined) return { error: mergeHoldText(earlier) } as const;
   const renumber = prepareRenumber(ws, id, tip, before);
   if (renumber && 'error' in renumber) return { error: renumber.error } as const;
   return { checkout, branch, tip, ticket, renumber };

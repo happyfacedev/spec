@@ -1,0 +1,11 @@
+{
+  "main": "merge_order",
+  "runs": [
+    { "step": "step", "samples": 300, "steps": 120, "invariants": ["inv_progressMergeOrder"] },
+    { "step": "stepSafe", "samples": 300, "steps": 150, "invariants": ["inv_noWaitCycleWave", "inv_noWaitCycleDirect"] }
+  ],
+  "known": {},
+  "witnesses": [
+    { "name": "w_waitReleasesMerge", "step": "stepRelease", "samples": 1, "steps": 2, "seed": "1" }
+  ]
+}
