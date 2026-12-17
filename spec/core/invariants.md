@@ -147,7 +147,7 @@ The project config selects the command and Git identifies the checkout and its i
 ### INV-029: Handover values belong to one CLI invocation
 Status: active
 Applies to: cli.Run.SPEC_CLI_DELEGATED, cli.Run.SPEC_PLUGIN_VERSION
-Any caller that can start a CLI process can set these two variables. The receiving CLI decides from its own incoming values. A caller-supplied `1` can suppress handover, and a caller-supplied newer version number can add a session-start hint even on a direct invocation. When the plugin hands off a command, it sets both values itself and replaces any values from its caller. A program that inherits the CLI's process environment receives neither value (CLI-001/R6).
+Any caller that can start a CLI process can set these two variables. The receiving CLI decides from its own incoming values. A caller-supplied `1` can suppress handover. A caller-supplied newer version that meets CLI-001/R7 can add a session-start hint even on a direct invocation. The hint repeats a caller-supplied version only when it has the complete bounded shape in CLI-010/R1. A malformed version leaves the hook output unchanged. When the plugin hands off a command, it sets both values itself and replaces any values from its caller. A program that inherits the CLI's process environment or a Git subprocess from `spec hook git` receives neither value (CLI-001/R6).
 
 ### INV-030: Merge attribution cannot authorize a commit
 Status: active

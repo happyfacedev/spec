@@ -2,7 +2,8 @@
 id: PROP-232
 type: proposal
 title: spec next stops starting new tickets while too many finished tickets wait to merge
-status: open
+status: absorbed
+resolved_by: ADR-081
 stage: null
 touches: [CLI-007, TKT-011]
 violates: []
