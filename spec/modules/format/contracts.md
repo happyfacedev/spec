@@ -122,7 +122,16 @@ The base time limit in seconds for each test run of the merge gate: a whole numb
 Optional load wait before a test-command invocation (PIP-009/R6). Default: no wait. Type: format.TestLoadConfig?
 
 #### format.Config.stageTestCommand
-An optional shell command for ticket stage checks. The project supplies a runner that runs every test the changed paths could affect and writes the same kind of test report as format.Config.testCommand. With the key omitted the stage checks use format.Config.testCommand alone. Type: string?
+An optional shell command for changed-path selection in ticket stage checks. The runner receives changed paths and writes the same kind of report as format.Config.testCommand. Eligible when the valid merge-base config omits format.Config.scenarioTestCommand and PIP-026/R1 allows selection. Type: string?
+
+#### format.Config.scenarioTestCommand
+An optional shell command for stage checks, receiving the test files spec selects and writing the same kind of report as format.Config.testCommand. Stage selection reads it from the merge-base config (PIP-041/R1). Default: unset. Type: string?
+
+#### format.Config.alwaysRunTestGlobs
+Project-relative globs of test files included in every scenario selection, read from the merge-base config (PIP-041/R1). Default: empty. Type: string[]?
+
+#### format.Config.fullSuiteGlobs
+Project-relative globs of changed paths that force an unfiltered stage run. Stage selection reads them from the merge-base config (PIP-041/R1). Default: empty, which warns in lint when the config it checks sets format.Config.scenarioTestCommand (LNT-003/R14). Type: string[]?
 
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
