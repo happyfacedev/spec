@@ -8,7 +8,7 @@ import type { Config, Role } from '../core/schemas';
 import { owningFeature } from '../core/scope';
 import { statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
-import { git, mergeBase, projectRelative, resolveCommit } from '../io/git';
+import { currentBranch, git, mergeBase, projectRelative, resolveCommit } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
 import { loadSetupPaths, loadStageStartRecord } from '../io/ticket-state';
 import { treeKey } from '../io/test-run-store';
@@ -30,10 +30,32 @@ export function configAt(ws: Workspace, commit: string): Config | null {
   return blob.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
 }
 
-/** Compare the accepted stage tree with its fork, interpreting paths under the resolved base policy. */
+/** Legacy stages can still sync and run their existing checks using the project base. */
+export function projectBaseBranch(ws: Workspace): string {
+  const root = ws.projectRoot;
+  const primary = ws.ticketGit.primaryWorktree
+    ?? git(root, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0', 1)[0]?.match(/^worktree (.+)$/s)?.[1];
+  const branch = currentBranch(primary ?? root);
+  if (branch !== null && !branch.startsWith('ticket/')) {
+    const config = configAt(ws, `refs/heads/${branch}`);
+    if (config && !config.baseBranch.startsWith('ticket/')) return config.baseBranch;
+  }
+  const remote = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).stdout.trim();
+  const name = /^refs\/remotes\/origin\/(.+)$/.exec(remote)?.[1];
+  return name !== undefined && !name.startsWith('ticket/') ? name : 'main';
+}
+
+export function stageBaseBranch(ws: Workspace, ticket: Ticket, role?: Role): string {
+  const { history } = ticket.data;
+  if (history.length > 0) return routingBase(history) ?? projectBaseBranch(ws);
+  return (role === undefined ? undefined : firstRoutingBase(ws, ticket, role)) ?? ws.config?.baseBranch ?? 'main';
+}
+
+/** A short route needs the base captured at admission or in the first history entry. */
 export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role): TicketPolicy | { error: string } {
   const root = ws.projectRoot;
-  const baseBranch = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role) ?? ws.config?.baseBranch ?? 'main';
+  const baseBranch = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
+  if (baseBranch === undefined) return { error: 'no recorded base for this ticket' };
   const base = resolveCommit(root, `refs/heads/${baseBranch}`);
   if (!base) return { error: `could not resolve ${baseBranch}` } as const;
   const config = configAt(ws, base);

@@ -9,7 +9,7 @@ import { type Dependencies, type GateBlocker, type GateResult, dependencies, gat
 import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
-import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, routingBase, uncoveredForDocs } from '../core/pipeline';
+import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, uncoveredForDocs } from '../core/pipeline';
 import { admissionOverlap, buildPlan, footprint, renderPlan, stageOverlaps } from '../core/plan';
 import { buildQueue, renderQueue } from '../core/queue';
 import { parseSpec } from '../core/parse/spec';
@@ -40,6 +40,7 @@ import { memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, record
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, offBase } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
+import { stageBaseBranch } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 
@@ -177,7 +178,7 @@ export function stagePreflight(ws: Workspace, id: string, ticket: Ticket, option
   let deferScope = exists && options.deferScope === true;
   if (exists && !deferScope) {
     const checkedOut = ws.ticketGit.worktrees.has(id) || currentBranch(root) === branch;
-    const base = ws.config?.baseBranch ?? 'main';
+    const base = stageBaseBranch(ws, ticket);
     const baseTip = resolveCommit(root, `refs/heads/${base}`);
     deferScope = !checkedOut || (baseTip !== null && !holdsBase(root, `refs/heads/${branch}`, base, baseTip));
   }
@@ -280,7 +281,7 @@ export async function startTicket(ws: Workspace, id: string, role: Role, now: ()
       return running(id, `${id} already has its ${live.data.stage} stage running; it started after this command read the ticket`, live);
     }
     if (options === undefined && live.data.status === 'in_progress' && live.data.stage === role && currentBranch(root) === ticketBranch(id)) {
-      return { ok: true, branch: ticketBranch(id), created: false, base: current.config?.baseBranch ?? 'main', synced: false };
+      return { ok: true, branch: ticketBranch(id), created: false, base: stageBaseBranch(current, live, role), synced: false };
     }
     // An advance may have recorded a stage after the initial read.
     const { gate, deferScope } = stagePreflight(current, id, live, options);
@@ -313,7 +314,7 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
     const { data } = live;
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if ('blocked' in next) return question(`${id} is blocked: ${next.blocked}`);
-    const stopped = manualSync(current, id);
+    const stopped = manualSync(current, id, stageBaseBranch(current, live, role));
     if (stopped) return stopped;
     const name = blockedStashName(id, role, data);
     const stashed = stashStage(root, current.ticketsRel, id, name, projectGlobs(current));
@@ -386,7 +387,7 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
     const branch = ticketBranch(id);
-    const base = ws.config?.baseBranch ?? 'main';
+    const base = stageBaseBranch(ws, ticket, next.stage);
     const overlaps = liveStageOverlaps({ ...ws, spec: overlapSpec({ ...ws, spec }, branch, base) }, ticket, next.stage, state);
     for (const [other, wait] of overlaps) if (wait.kind !== 'evidence') waits.push(other);
     const evidence = admissionOverlap(overlaps)?.[1];
@@ -398,7 +399,7 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     const checkout = state.worktrees.get(id) ?? rebasingWorktree(ws.projectRoot, branch);
     if (checkout !== undefined) {
       const target = { ...ws, projectRoot: join(checkout, state.prefix), specRoot: join(checkout, state.prefix, specFolder(ws)), spec };
-      const stopped = manualSync(target, id);
+      const stopped = manualSync(target, id, base);
       if (stopped?.sync !== undefined) return { waits, reason: stopped.error };
       if (stopped !== null) throw new Error(stopped.error);
       const dirty = stageChanges(target.projectRoot, ws.ticketsRel, id, true, { GIT_OPTIONAL_LOCKS: '0' });
@@ -451,7 +452,7 @@ function prospectiveSyncWait(ws: Workspace, id: string, branch: string, base: st
 }
 
 /** Detect an in-progress Git operation before any stage changes are set aside. */
-export function manualSync(ws: Workspace, id: string): StartRefusal | null {
+export function manualSync(ws: Workspace, id: string, base: string): StartRefusal | null {
   const top = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
   if (top.code !== 0) return no(`cannot find the checkout for ${id}: ${top.stderr.trim()}`);
   const worktree = realPath(top.stdout.slice(0, -1));
@@ -470,7 +471,7 @@ export function manualSync(ws: Workspace, id: string): StartRefusal | null {
     : [];
   const incoming = incomingDeletions(worktree, generated);
   if ('error' in incoming) return no(incoming.error);
-  const sync = syncConflict(ws, worktree, ws.config?.baseBranch ?? 'main', paths, generated, incoming.deleted, merging);
+  const sync = syncConflict(ws, worktree, base, paths, generated, incoming.deleted, merging);
   return no(`finish the manual sync in ${worktree} before starting ${id}`, { sync });
 }
 
@@ -490,11 +491,11 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
     ? [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])].find((t) => t.id === here && t.data.status === 'in_progress')
     : undefined;
   if (busy) return question(`${busy.id} has its ${busy.data.stage ?? 'current'} stage running in this tree; wait for it to finish and run spec ticket advance ${busy.id} first, or give ${id} its own worktree (spec worktree add ${id})`);
+  const base = stageBaseBranch(ws, ticket, role);
   if (options !== undefined && !restart) {
-    const stopped = manualSync(ws, id);
+    const stopped = manualSync(ws, id, base);
     if (stopped) return stopped;
   }
-  const base = routingBase(d.history) ?? ws.config?.baseBranch ?? 'main';
   const previousBranch = currentBranch(root);
   const switching = previousBranch !== branch;
   const switchBack = (refusal: StartRefusal): StartRefusal => {
@@ -639,7 +640,7 @@ async function markRunning(ws: Workspace, id: string, branch: string, base: stri
     if (baseTip !== null && !holdsBase(root, branch, base, baseTip)) {
       return no(`${base} moved before admission; run it again`, { restoreCheckout: true });
     }
-    const ticketGit = ticketGitState(root, null, ws.config?.baseBranch ?? 'main');
+    const ticketGit = ticketGitState(root, null, base);
     const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role);
     if (refusal) return refusal;
     const entries = live.data.history.length;

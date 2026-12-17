@@ -30,6 +30,7 @@ import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
 import { prepareRenumber, type RenumberPlan } from './sync-renumber';
 import { mergeOrderFor, syncWithBase } from './tickets';
+import { projectBaseBranch } from './ticket-comparison';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' | 'spec-writer' };
 
@@ -167,7 +168,8 @@ interface MergeBase {
 
 function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   const root = ws.projectRoot;
-  const base = ws.config?.baseBranch ?? 'main';
+  const base = currentBranch(root)?.startsWith('ticket/') === true
+    ? projectBaseBranch(ws) : ws.config?.baseBranch ?? 'main';
   const baseRef = `refs/heads/${base}`;
   if (!ws.config) return { error: 'config.json has no testCommand to run on the merged result' };
   const preflight = branchIssue(root, base) ?? indexLockIssue(root);
