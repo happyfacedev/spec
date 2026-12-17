@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,6 +11,7 @@ import {
   fixture, get, git, head, hook, inTree, keptStash, put, relativeRoot, snapshot, stashList, ticketPath, ticketText, tip,
 } from './ticket-close-fixture';
 import { testGitEnv } from '../git-environment';
+import { interceptGit } from './merge-candidate-fixture';
 
 const warning = (tree: string) => `a subagent may still be running tester in ${tree}`;
 const ADR = 'ADR-042';
@@ -25,6 +26,106 @@ function closeStash(repo: string) {
   expect(stashList(repo)).toMatch(/^[a-f0-9]+ (?:.*: )?spec: PROP-205 closed$/m);
   return sha;
 }
+
+const generatedOutput = 'spec/index.md';
+const stagedSource = 'staged source edit\n';
+const stagedGenerated = 'staged generated edit\n';
+const workingGenerated = 'working generated edit\n';
+
+function filteredCloseFixture() {
+  const fx = fixture();
+  fx.start();
+  put(fx.tree, 'staged.txt', stagedSource);
+  put(fx.tree, generatedOutput, stagedGenerated);
+  git(fx.tree, 'add', '--', 'staged.txt', generatedOutput);
+  put(fx.tree, generatedOutput, workingGenerated);
+  const index = git(fx.tree, 'rev-parse', '--path-format=absolute', '--git-path', 'index').trimEnd();
+  return { ...fx, index, indexLock: `${index}.lock`, stageRecord: `.git/spec/stages/${ID}.json` };
+}
+
+it('WSP-009/S11 A close stash preserves excluded staged edits in a linked worktree', async () => {
+  const fx = filteredCloseFixture();
+  const headSource = git(fx.tree, 'show', 'HEAD:staged.txt');
+  const headGenerated = git(fx.tree, 'show', `HEAD:${generatedOutput}`);
+
+  const out = await fx.supersede();
+
+  expect(out.code, out.stderr).toBe(0);
+  const stash = closeStash(fx.repo);
+  expect(git(fx.repo, 'show', `${stash}^2:staged.txt`)).toBe(stagedSource);
+  expect(git(fx.repo, 'show', `${stash}^2:${generatedOutput}`)).toBe(headGenerated);
+  expect(git(fx.tree, 'show', ':staged.txt')).toBe(headSource);
+  expect(git(fx.tree, 'show', `:${generatedOutput}`)).toBe(stagedGenerated);
+  expect(get(fx.tree, generatedOutput)).toBe(workingGenerated);
+  expect(existsSync(fx.indexLock)).toBe(false);
+}, 60_000);
+
+it('WSP-009/S12 A concurrent Git index update prevents a filtered close stash', async () => {
+  const fx = filteredCloseFixture();
+  keptStash(fx.repo, 'keep the prior stash');
+  const before = snapshot(fx);
+  const stage = get(fx.repo, fx.stageRecord);
+  const pendingIndex = 'another Git writer owns the lock\n';
+  const writer = openSync(fx.indexLock, 'wx');
+  try {
+    writeFileSync(writer, pendingIndex);
+    const identity = fstatSync(writer);
+
+    const out = await fx.supersede();
+
+    expect(out.code).toBe(1);
+    expect(out.stderr.startsWith("git could not stash the stage's changes: ")).toBe(true);
+    expect(out.stderr).toContain('EEXIST');
+    expect(out.stderr).toContain(fx.indexLock);
+    expect(statSync(fx.indexLock).ino).toBe(identity.ino);
+    expect(readFileSync(fx.indexLock, 'utf8')).toBe(pendingIndex);
+    expect(snapshot(fx)).toEqual(before);
+    expect(get(fx.repo, fx.stageRecord)).toBe(stage);
+  } finally {
+    closeSync(writer);
+  }
+}, 60_000);
+
+it('WSP-009/S15 A filtered close refuses when Git cannot read or prepare its index', async () => {
+  for (const step of ['list staged paths', 'prepare stash copy', 'prepare worktree copy'] as const) {
+    const fx = filteredCloseFixture();
+    keptStash(fx.repo, 'keep the prior stash');
+    const before = snapshot(fx);
+    const stage = get(fx.repo, fx.stageRecord);
+    const detail = `fixture Git could not ${step}`;
+    const stderr = `${detail}\n`;
+    let injected = false;
+    const intercept = interceptGit(({ args, options }) => {
+      if (options.cwd !== fx.tree) return undefined;
+      const listing = args.join(' ') === 'diff --cached --name-only --no-renames -z';
+      const tempIndex = options.env?.['GIT_INDEX_FILE'];
+      const resetting = tempIndex !== undefined && tempIndex !== fx.index && args[0] === 'reset';
+      if (
+        (step === 'list staged paths' && listing)
+        || (step === 'prepare stash copy' && resetting && args.includes(`:(top,literal)${generatedOutput}`))
+        || (step === 'prepare worktree copy' && resetting && args.includes(':(top,literal)staged.txt'))
+      ) {
+        injected = true;
+        return { pid: process.pid, status: 1, signal: null, stdout: '', stderr, output: [null, '', stderr] };
+      }
+      return undefined;
+    });
+    let out;
+    try {
+      out = await fx.supersede();
+    } finally {
+      intercept.mockRestore();
+    }
+
+    expect(injected, step).toBe(true);
+    const prefix = step === 'list staged paths' ? 'git could not read the stash index' : "git could not stash the stage's changes";
+    expect(out.code, step).toBe(1);
+    expect(out.stderr, step).toBe(`${prefix}: ${detail}\n`);
+    expect(snapshot(fx), step).toEqual(before);
+    expect(get(fx.repo, fx.stageRecord), step).toBe(stage);
+    expect(existsSync(fx.indexLock), step).toBe(false);
+  }
+}, 60_000);
 
 it('TKT-013/S1 Supersede a stage that spec next started', async () => {
   const fx = fixture({ tickets: { [ID]: ticketText(ID, 'open', { history: HISTORY }) } });
