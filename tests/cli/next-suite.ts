@@ -19,6 +19,7 @@ import {
   liveBrief, overlap, pinnedLayout, rebuiltRunning, replace, startOverlap, taskBrief, ticket, ticketPath, tree, treeState, wait, write,
 } from './next-waits-fixture';
 import { plan as planOutput } from './overlap-fixture';
+import { gapText } from './deferred-gate-fixture';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
 const worktrees: { fx: ReturnType<typeof gitFixture>; path: string }[] = [];
@@ -1340,7 +1341,7 @@ describe('spec next', () => {
   }, 60_000);
 
   it('CLI-007/S10 Restarts from inside the ticket worktree', async () => {
-    const fx = gitFixture('spec-next-restart-inside-worktree');
+    const fx = fixture('spec-next-restart-inside-worktree', [TASK], pinnedLayout);
     fixtures.push(fx);
     const added = await fx.spec('', 'worktree', 'add', 'TASK-101', '--format', 'json');
     expect(added.code, added.stderr).toBe(0);
@@ -1361,6 +1362,21 @@ describe('spec next', () => {
 
     const git = vi.spyOn(gitModule, 'git');
     try {
+      const stageEdits = ['src/restart.ts', ticketPath(TASK)];
+      const checkUnchanged = async (reason: string) => {
+        const before = treeState(project, stageEdits);
+        const refused = wait(await next(fx.repo, TASK, '--restart', '--harness', 'claude-code'), TASK, reason);
+        expect(refused).not.toHaveProperty('task');
+        expect(treeState(project, stageEdits)).toEqual(before);
+        expect(git.mock.calls.some(([, args]) => args[0] === 'stash' && args[1] === 'push')).toBe(false);
+      };
+      replace(project, ticketPath(TASK), 'questions: []', blocker('Q3'));
+      await checkUnchanged('question');
+      replace(project, ticketPath(TASK), blocker('Q3'), 'questions: []');
+      writeLocal(fx, { unavailableModels: { sonnet: true } });
+      await checkUnchanged('models-unavailable');
+      writeLocal(fx, {});
+
       delegate(await at('', 'next', 'TASK-101', '--restart', '--format', 'json'), TASK, 'implementer');
       expect(git.mock.calls.map(([, args]) => args).filter(([command, subcommand]) => command === 'stash' && subcommand === 'push'))
         .toEqual([expect.arrayContaining(['-m', 'TASK-101 implementer: blocked'])]);
@@ -1475,6 +1491,7 @@ describe('spec next', () => {
       return { fx, wt };
     };
     const removed = await make('spec-next-restart-no-base-gap');
+    expect(g(removed.wt, 'merge-base', 'HEAD', 'main')).toBe(g(removed.fx.repo, 'rev-parse', 'main'));
     const restarted = await next(removed.fx.repo, PROP, '--restart', '--harness', 'claude-code');
     expect(restarted.code, restarted.stderr || restarted.stdout).toBe(0);
     expect(JSON.parse(restarted.stdout)).toMatchObject({ action: 'delegate', role: 'spec-writer' });
@@ -1489,7 +1506,8 @@ describe('spec next', () => {
     const before = treeState(active.wt, paths);
     const startRecord = readFileSync(stageRecordFile(active.fx, PROP), 'utf8');
     const refused = wait(await next(active.fx.repo, PROP, '--restart', '--harness', 'claude-code'), PROP, 'question');
-    expect(refused.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'SET-002', kind: 'scope_gap' })]));
+    expect(refused.blockers).toContainEqual(expect.objectContaining({ id: 'SET-002', kind: 'scope_gap', text: gapText(active.wt) }));
+    expect(refused).not.toHaveProperty('task');
     expect(treeState(active.wt, paths)).toEqual(before);
     expect(readFileSync(stageRecordFile(active.fx, PROP), 'utf8')).toBe(startRecord);
     expect(ticket(active.wt, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
