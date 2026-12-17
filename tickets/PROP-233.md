@@ -2,7 +2,8 @@
 id: PROP-233
 type: proposal
 title: A ticket that changes no spec unit does not hold other tickets by overlap
-status: open
+status: absorbed
+resolved_by: 2edb5f706ebbab25c1a34d31b2c72167113e381e
 stage: null
 touches: [PIP-002, TKT-011, PIP-031]
 violates: []
