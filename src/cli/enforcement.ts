@@ -996,6 +996,16 @@ interface HistoryOffender {
   readonly reason: string;
 }
 
+interface HistoryVerification {
+  since: string | null;
+  base: string;
+  scanned: number;
+  offenders: HistoryOffender[];
+  error?: string;
+}
+
+const HISTORY_SHA_LENGTH = 12;
+
 function historyGit(root: string, args: readonly string[]): ReturnType<typeof git> {
   const context = activeHistoryRead?.root === root ? activeHistoryRead : null;
   const commit = args[0] === 'show' && args[1] === '-s' && (args[2] === '--format=%B' || args[2] === '--format=%s') && args[3] !== undefined
@@ -1443,7 +1453,7 @@ function mergeCommitIssues(ws: Workspace, root: string, commit: string, parents:
   const second = parents[1] ?? '';
   const tree = historyCommit(root, commit).tree;
   return mergeResultIssues(ws, first, second, tree).map((issue) => ({
-    commit: commit.slice(0, 12),
+    commit,
     subject,
     paths: [issue.path],
     reason: issue.reason,
@@ -1680,7 +1690,7 @@ function ticketMergeSideOffenders(ws: Workspace, root: string, merge: string, ti
       : ticketTrailerValidity(ws, root, sideCommit, paths, ticketId, validMerges, true);
     if (!validity.valid) {
       const subject = historyGit(root, ['show', '-s', '--format=%s', sideCommit]).stdout.trim();
-      offenders.push({ commit: sideCommit.slice(0, 12), subject, paths, reason: `invalid side commit: ${validity.reason}` });
+      offenders.push({ commit: sideCommit, subject, paths, reason: `invalid side commit: ${validity.reason}` });
     }
   }
   return offenders;
@@ -1714,7 +1724,7 @@ function validatePullSideHistory(
     }
     if (!validation.valid) {
       const subject = historyGit(root, ['show', '-s', '--format=%s', commit]).stdout.trim();
-      mergeIssues.set(commit, [{ commit: commit.slice(0, 12), subject, paths, reason: validation.reason }]);
+      mergeIssues.set(commit, [{ commit, subject, paths, reason: validation.reason }]);
       continue;
     }
     const sideIssues = ticketMergeSideOffenders(ws, root, commit, ticketId, validMerges);
@@ -1744,7 +1754,7 @@ function validatePullSideHistory(
     if (parents.length === 2 && ticketId !== null && closeTrailerLines(message).length === 0) {
       const mergeOffenders = mergeIssues.get(commit);
       if (mergeOffenders) offenders.push(...mergeOffenders);
-      else if (!validMerges.has(commit)) offenders.push({ commit: commit.slice(0, 12), subject, paths, reason: `Spec-Ticket ${ticketId} merge has no validated side history` });
+      else if (!validMerges.has(commit)) offenders.push({ commit, subject, paths, reason: `Spec-Ticket ${ticketId} merge has no validated side history` });
       covered.add(commit);
       continue;
     }
@@ -1766,7 +1776,7 @@ function validatePullSideHistory(
       : ticketTrailerValidity(ws, root, commit, paths, ticketId, validMerges);
     const trailer = validTrailer(ws, root, commit, message, ticketValidity.valid, ticketValidity.reason, usedBypass);
     const contentMergeIssues = mergeCommitIssues(ws, root, commit, parents, subject);
-    if (!trailer.valid) offenders.push({ commit: commit.slice(0, 12), subject, paths, reason: trailer.reason });
+    if (!trailer.valid) offenders.push({ commit, subject, paths, reason: trailer.reason });
     if (!(trailer.valid && bypassIds.length === 1)) offenders.push(...contentMergeIssues);
     for (const id of bypassIds) usedBypass.add(id);
   }
@@ -1839,11 +1849,20 @@ function pendingPullMergeIssuesWithHistoryRead(ws: Workspace, allowFetchHeadFall
   return [...side.map((entry) => entry.reason), ...result.map((entry) => entry.reason)];
 }
 
-export function verifyHistory(ws: Workspace, sinceArg: string | null, baseArg: string | null = null): { since: string | null; base: string; scanned: number; offenders: HistoryOffender[]; error?: string } {
-  return withHistoryRead(ws, () => verifyHistoryWithHistoryRead(ws, sinceArg, baseArg));
+export function verifyHistory(ws: Workspace, sinceArg: string | null, baseArg: string | null = null): HistoryVerification {
+  return withHistoryRead(ws, () => {
+    const { since, base, scanned, offenders, error } = verifyHistoryWithHistoryRead(ws, sinceArg, baseArg);
+    return {
+      since,
+      base,
+      scanned,
+      offenders: offenders.map((offender) => ({ ...offender, commit: offender.commit.slice(0, HISTORY_SHA_LENGTH) })),
+      ...(error === undefined ? {} : { error }),
+    };
+  });
 }
 
-function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, baseArg: string | null): { since: string | null; base: string; scanned: number; offenders: HistoryOffender[]; error?: string } {
+function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, baseArg: string | null): HistoryVerification & { baseSha?: string } {
   const root = ws.projectRoot;
   const configuredBase = ws.config?.baseBranch ?? 'main';
   const candidates = baseArg !== null
@@ -1900,7 +1919,7 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
       // A symlink under a governed path that leaves the project is listed whatever the trailer (INS-016/R14, INV-011).
       const links = commitLinkIssues(root, commit, governed);
       if (links.length > 0) {
-        offenders.push({ commit: commit.slice(0, 12), subject, paths: links.map((link) => link.path), reason: links.map(describeLink).join('; ') });
+        offenders.push({ commit, subject, paths: links.map((link) => link.path), reason: links.map(describeLink).join('; ') });
         for (const id of citedBypass) usedBypass.add(id);
         if (parents.length === 2 && ticketId !== null) usedMergeTickets.add(ticketId);
         continue;
@@ -1936,24 +1955,77 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
         continue;
       }
       for (const id of citedBypass) usedBypass.add(id);
-      offenders.push(...contentIssues, { commit: commit.slice(0, 12), subject, paths, reason: trailer.reason });
+      offenders.push(...contentIssues, { commit, subject, paths, reason: trailer.reason });
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return { since, base, scanned: commits.length, offenders, error: `history scan failed: ${detail}` };
   }
-  return { since, base, scanned: commits.length, offenders };
+  return { since, base, baseSha, scanned: commits.length, offenders };
+}
+
+function historyMergeTicket(merge: HistoryCommit): string | undefined {
+  const lines = ticketTrailerLines(merge.message);
+  if (lines.length === 1 && trailerFooter(merge.message) !== merge.message.trimEnd()) {
+    const id = /^Spec-Ticket:[ \t]*(\S+)[ \t]*$/.exec(lines[0] ?? '')?.[1];
+    if (id !== undefined && PATTERNS.ticket.test(id)) return id;
+  }
+  const ids = new Set(merge.subject.split(/[^A-Za-z0-9_-]+/).filter((word) => PATTERNS.ticket.test(word)));
+  return ids.size === 1 ? ids.values().next().value : undefined;
+}
+
+function historyMergeSuffixes(root: string, baseSha: string, offenders: readonly HistoryOffender[]): Map<string, string> {
+  const pending = new Set(offenders.map((offender) => offender.commit));
+  const merges: HistoryCommit[] = [];
+  const reached = new Set<string>();
+  for (let sha: string | undefined = baseSha; sha !== undefined;) {
+    const commit = historyMetadata(root, sha);
+    reached.add(sha);
+    pending.delete(sha);
+    if (commit.parents.length > 1) merges.push(commit);
+    sha = commit.parents[0];
+  }
+
+  // Replay base merges oldest first. Side history already reached by an earlier merge is never relabeled.
+  const suffixes = new Map<string, string>();
+  for (const merge of merges.reverse()) {
+    const side = merge.parents.slice(1);
+    while (side.length > 0 && pending.size > 0) {
+      const sha = side.pop();
+      if (sha === undefined || reached.has(sha)) continue;
+      reached.add(sha);
+      if (pending.delete(sha)) {
+        const label = historyMergeTicket(merge);
+        suffixes.set(sha, ` (merged by ${merge.sha.slice(0, HISTORY_SHA_LENGTH)}${label === undefined ? '' : `, ${label}`})`);
+      }
+      side.push(...historyMetadata(root, sha).parents);
+    }
+    if (pending.size === 0) break;
+  }
+  return suffixes;
 }
 
 export function cmdVerifyHistory(ws: Workspace, args: Args): Out {
   if (args.positionals.length > 0) return usageError('usage: spec verify-history [--since <ref>] [--base <ref>] [--format json]', USAGE);
   if (ws.config?.enforce.history === false) return args.format === 'json' ? json({ enabled: false, offenders: [] }) : ok('history enforcement disabled\n');
-  const result = verifyHistory(ws, args.since, args.base);
-  if (result.error) return args.format === 'json' ? json(result, 1) : { stdout: '', stderr: `spec verify-history: ${result.error}\n`, code: 1 };
-  const code = result.offenders.length > 0 ? 1 : 0;
-  if (args.format === 'json') return json(result, code);
-  if (result.offenders.length === 0) return ok(`history clean (${String(result.scanned)} first-parent commits checked on ${result.base})\n`);
-  return ok(`${result.offenders.length} history violation${result.offenders.length === 1 ? '' : 's'}:\n${result.offenders.map((x) => `- ${x.commit} ${x.subject}: ${x.reason} (${x.paths.join(', ')})`).join('\n')}\n`, 1);
+  if (args.format === 'json') {
+    const result = verifyHistory(ws, args.since, args.base);
+    return json(result, result.error || result.offenders.length > 0 ? 1 : 0);
+  }
+  return withHistoryRead(ws, () => {
+    const { baseSha, base, scanned, offenders, error } = verifyHistoryWithHistoryRead(ws, args.since, args.base);
+    if (error) return { stdout: '', stderr: `spec verify-history: ${error}\n`, code: 1 };
+    if (offenders.length === 0) return ok(`history clean (${String(scanned)} first-parent commits checked on ${base})\n`);
+    let suffixes = new Map<string, string>();
+    try {
+      if (baseSha !== undefined) suffixes = historyMergeSuffixes(ws.projectRoot, baseSha, offenders);
+    } catch {
+      // Attribution may need commits outside the verification range. Preserve the verdict if they cannot be read.
+    }
+    const lines = offenders.map(({ commit, subject, reason, paths }) =>
+      `- ${commit.slice(0, HISTORY_SHA_LENGTH)} ${subject}${suffixes.get(commit) ?? ''}: ${reason} (${paths.join(', ')})`);
+    return ok(`${offenders.length} history violation${offenders.length === 1 ? '' : 's'}:\n${lines.join('\n')}\n`, 1);
+  });
 }
 
 export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string, string | undefined>>, now = new Date().toISOString()): Out {

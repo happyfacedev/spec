@@ -305,13 +305,17 @@ describe('INS-001: a fresh install', () => {
   }, 120_000);
 
   it('INS-001/S15 Text output', async () => {
-    const { out } = await install();
+    const cwd = emptyRepo();
+    mkdirSync(join(cwd, 'repo'));
+    const out = await run({ argv: ['init', 'repo', '--name', 'shop'], env: {}, cwd, scriptPath: BIN });
+    expect(out.code, out.stderr).toBe(0);
     const lines = out.stdout.split('\n').filter((l) => l !== '');
     const writes = lines.filter((line) => line.startsWith('wrote '));
-    expect(writes).toHaveLength(WRITTEN.length);
+    expect([...writes].sort()).toEqual(WRITTEN.map((path) => `wrote ${path}`).sort());
     expect(writes[0]).toBe('wrote spec/config.json');
     expect(writes.at(-1)).toBe('wrote spec/index.md');
-    expect(lines.at(-1)).toBe('note: git hooks not installed: not a git repository');
+    expect(lines).toContain('note: git hooks not installed: not a git repository');
+    expect(out.stdout).toContain('Add every check CI runs on the base branch to checkCommands so the merge gate catches drift before CI.');
   }, 120_000);
 
   it('INS-001/S16 JSON output', async () => {
@@ -397,6 +401,20 @@ describe('INS-001: a fresh install', () => {
     const { out } = await install({ format: 'json' });
     expect((JSON.parse(out.stdout) as Installation).repo).toBe('.');
   }, 120_000);
+});
+
+it('INS-001/S31 The configuration guide explains which CI checks go in the merge gate', () => {
+  const guide = file(REPO, 'docs/FORMAT.md');
+  const entries = guide.split(/(?=^`[a-zA-Z]\w*` |^## )/m);
+  const section = entries.find((entry) => entry.startsWith('`checkCommands` ')) ?? '';
+  const guidance = section.replace(/\s+/g, ' ');
+  const advice = guidance.split(/(?<=[.!?]) /).find((sentence) =>
+    /\b(?:every|all) (?:the )?(?:CI )?checks?\b/i.test(sentence)
+    && /\bCI\b/.test(sentence)
+    && /\bbase branch\b/i.test(sentence),
+  );
+  expect.soft(advice ?? '').toMatch(/\b(?:add|put|include|list|keep|place|run|should|must)\b/i);
+  expect.soft(guidance).toMatch(/\bmerge gate\b[^.!?]*\bdrift\b[^.!?]*\bbefore CI\b/i);
 });
 
 describe('INS-003: project permissions and plugin enablement', () => {

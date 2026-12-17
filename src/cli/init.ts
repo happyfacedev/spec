@@ -834,6 +834,7 @@ export async function cmdInit(args: Args, cwd: string, scriptPath: string | unde
     ...migration.updated.map((path) => `updated ${path}`),
     ...migration.keptEdited.map((path) => `kept (edited): ${path}`),
     ...plan.notes.map((n) => `note: ${n}`),
+    'Add every check CI runs on the base branch to checkCommands so the merge gate catches drift before CI.',
   ];
   return ok(`${lines.join('\n')}\n`);
 }
