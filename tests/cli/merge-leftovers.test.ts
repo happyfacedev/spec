@@ -9,6 +9,8 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { git } from '../../src/io/git';
 import { gitFixture, tempDir, trackChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
+import { g, quote } from './next-waits-fixture';
+import { mergeEntries } from './overlap-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -30,7 +32,7 @@ const MIN = 60_000;
 let counter = 0;
 
 /** A chat-mini copy whose test command writes a passing report. */
-function project(edit?: (cfg: Record<string, unknown>) => void, files?: (dir: string) => void): Fx {
+function project(edit?: (cfg: Record<string, unknown>) => void, files?: (dir: string) => void, gateMarker?: string): Fx {
   const fx = gitFixture('spec-leftovers', {
     setup: (dir) => {
       files?.(dir);
@@ -38,7 +40,8 @@ function project(edit?: (cfg: Record<string, unknown>) => void, files?: (dir: st
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
       edit?.(cfg);
       const script = join(scratch, `tests-${String(++counter)}.sh`);
-      writeFileSync(script, `printf '{"testResults":[{"assertionResults":[{"title":"CNV-003/S1 Copy a message","status":"passed"}]}]}' > "$1"\n`);
+      const mark = gateMarker === undefined ? '' : `touch ${quote(gateMarker)}\n`;
+      writeFileSync(script, mark + `printf '{"testResults":[{"assertionResults":[{"title":"CNV-003/S1 Copy a message","status":"passed"}]}]}' > "$1"\n`);
       cfg.testCommand = `sh '${script}' "{report}"`;
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
     },
@@ -305,6 +308,64 @@ const setStatus = (fx: Fx, id: string, status: string) => {
 };
 
 describe('WSP-007: what merge refuses before it merges', () => {
+  it('WSP-007/S30 Merge resolves the configured ref before checking the checkout', async () => {
+    const remoteRef = 'refs/remotes/origin/main';
+    const refs = (dir: string) => g(dir, 'for-each-ref', '--format=%(refname) %(objectname)');
+    const remoteBase = (base: string) => `base ref ${base} is outside the local branch namespace. Configure a local branch and check it out`;
+    const tagBase = (base: string) => `format.Config.baseBranch names a tag (${base}). Configure a branch instead`;
+    const ambiguousBase = 'base ref origin/main is ambiguous (refs/heads/origin/main, refs/remotes/origin/main); set baseBranch to the full ref';
+    function withBase(baseBranch: string, ambiguous = false) {
+      const gateMarker = join(scratch, `gate-${String(counter + 1)}`);
+      const fx = project((cfg) => { cfg.baseBranch = baseBranch; }, undefined, gateMarker);
+      finish(fx, ID);
+      g(fx.repo, 'update-ref', remoteRef, 'refs/heads/main');
+      g(fx.repo, 'tag', 'release', 'refs/heads/main');
+      if (ambiguous) g(fx.repo, 'branch', 'origin/main', 'refs/heads/main');
+      return { fx, gateMarker };
+    }
+
+    for (const base of ['refs/heads/main', 'main']) {
+      const local = withBase(base);
+      const before = g(local.fx.repo, 'rev-parse', 'refs/heads/main');
+      const ticketTip = g(local.fx.repo, 'rev-parse', 'refs/heads/ticket/' + ID);
+      const allowed = await local.fx.spec('', 'merge', ID, '--format', 'json');
+      expect.soft(allowed.code, allowed.stderr || allowed.stdout).toBe(0);
+      expect.soft(mergeEntries(allowed)).toMatchObject([{ ticket: ID, ok: true }]);
+      expect.soft(existsSync(local.gateMarker)).toBe(true);
+      const mergedTip = g(local.fx.repo, 'rev-parse', 'refs/heads/main');
+      expect.soft(mergedTip).not.toBe(before);
+      expect.soft(g(local.fx.repo, 'show', '-s', '--format=%P', mergedTip).split(' ')[0]).toBe(before);
+      expect.soft(git(local.fx.repo, ['merge-base', '--is-ancestor', ticketTip, mergedTip]).code).toBe(0);
+    }
+
+    const refusedBases = [
+      ['origin/main', remoteBase('origin/main'), false],
+      [remoteRef, remoteBase(remoteRef), false],
+      ['release', tagBase('release'), false],
+      ['refs/tags/release', tagBase('refs/tags/release'), false],
+      ['origin/main', ambiguousBase, true],
+    ] as const;
+    for (const [base, reason, ambiguous] of refusedBases) {
+      for (const format of [[], ['--format', 'json']]) {
+        const { fx, gateMarker } = withBase(base, ambiguous);
+        const tips = refs(fx.repo);
+        const ticketBefore = g(fx.repo, 'show', 'refs/heads/ticket/' + ID + ':tickets/' + ID + '.md');
+        const out = await fx.spec('', 'merge', ID, ...format);
+        expect.soft(out.code, out.stderr || out.stdout).toBe(1);
+        if (format.length === 0) {
+          expect.soft(out.stdout).toBe(`${ID}: not merged, ${reason}\n`);
+        } else {
+          expect.soft(mergeEntries(out)).toMatchObject([{ ticket: ID, ok: false, error: reason }]);
+        }
+        expect.soft(refs(fx.repo)).toBe(tips);
+        expect.soft(g(fx.repo, 'show', 'refs/heads/ticket/' + ID + ':tickets/' + ID + '.md')).toBe(ticketBefore);
+        expect.soft(ticketBefore).toMatch(/^status: done$/m);
+        expect.soft(git(fx.repo, ['merge-base', '--is-ancestor', 'refs/heads/ticket/' + ID, 'refs/heads/main']).code).toBe(1);
+        expect.soft(existsSync(gateMarker)).toBe(false);
+      }
+    }
+  }, 120_000);
+
   it('WSP-007/S1 The base branch is not checked out here', async () => {
     const fx = project();
     finish(fx, ID);
