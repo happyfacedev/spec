@@ -60,7 +60,7 @@ Then the pinned CLI receives the same arguments and any stdin the command reads,
 And the launcher returns the pinned CLI's stdout, stderr and exit code, so `spec verify-history` checks a `Spec-Roles` commit against the pinned CLI's shipped-prompt manifest regardless of the plugin's version (INS-005/R5)
 
 ### S9: A newer plugin warns inside session-start JSON
-Given the plugin version <new> is newer than the pinned CLI version <old> and a main Claude Code session-start in the project produces context without a plugin upgrade hint
+Given the plugin version <new> meets CLI-010/R1 and is newer than the pinned CLI version <old>, and a main Claude Code session-start in the project produces context without a plugin upgrade hint
 When the plugin hook runs `spec hook claude-code session-start` and hands it to `.spec/bin/spec` with cli.Run.SPEC_PLUGIN_VERSION set to <new>
 Then stdout is one valid JSON document whose `hookSpecificOutput.additionalContext` retains the session context and ends with one upgrade hint line "spec plugin <new> is newer than this project's <old>: edit/commit/history enforcement needs upgrade; run .spec/bin/spec upgrade" (CLI-001/R7)
 
