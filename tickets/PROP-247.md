@@ -2,7 +2,8 @@
 id: PROP-247
 type: proposal
 title: Stage checks run the test files the ticket's scenarios select, not the whole suite
-status: open
+status: absorbed
+resolved_by: ecee3582f8dc6f56f83327292016fd5a439463cf
 stage: null
 touches: [PIP-026, PIP-006, FMT-002]
 violates: []

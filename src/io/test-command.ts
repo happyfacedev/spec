@@ -25,7 +25,7 @@ const signalStatuses = new Set(Object.values(constants.signals).map((signal) => 
 export const isSignalExit = (status: number | null): boolean => status !== null && signalStatuses.has(status);
 
 /** Follow symlinks but retain the spelling of ordinary path components, even on a case-insensitive FS. */
-function runnerPaths(projectRoot: string, proof: boolean): (name: string) => Pick<TestIdentity, 'path' | 'outside'> {
+export function runnerPaths(projectRoot: string, proof: boolean): (name: string) => Pick<TestIdentity, 'path' | 'outside'> {
   let root: string;
   try {
     root = realpathSync.native(projectRoot);
@@ -71,7 +71,7 @@ function runnerPaths(projectRoot: string, proof: boolean): (name: string) => Pic
   };
 }
 
-export function testRunFromOutput(projectRoot: string, report: string, result: ShellResult, timeoutMs: number, captureIdentity: boolean | 'proof' = false): TestRun {
+export function testRunFromOutput(projectRoot: string, report: string, result: ShellResult, timeoutMs: number, captureIdentity: boolean | 'proof' | 'selection' = false): TestRun {
   const { status: exitCode, signal, error, timedOut, elapsedSeconds } = result;
   const timing = { elapsedSeconds, limitSeconds: timeoutMs / 1000 };
   const noResults = (reason: string, endedEarly?: true): TestRun =>
@@ -86,12 +86,13 @@ export function testRunFromOutput(projectRoot: string, report: string, result: S
     const tail = output.trim().split('\n').slice(-3).join(' | ');
     return noResults(`the test command wrote no report to {report}${tail ? `: ${tail}` : ''}`);
   }
-  const parsed = parseTestReport(readFileSync(report, 'utf8'), captureIdentity === 'proof');
+  const parsed = parseTestReport(readFileSync(report, 'utf8'), captureIdentity === 'proof', captureIdentity === 'selection');
   if ('error' in parsed) return noResults(parsed.error, parsed.endedEarly);
   const prefix = `${projectRoot.replace(/\/+$/, '')}/`;
   const failedFiles = parsed.failedFiles?.map((f) => ({ name: f.name.startsWith(prefix) ? f.name.slice(prefix.length) : f.name, message: f.message }));
   const path = captureIdentity ? runnerPaths(projectRoot, captureIdentity === 'proof') : null;
-  const resolveIdentity = (identity: TestIdentity) => identity.kind === 'file' && path ? { ...identity, ...path(identity.name) } : identity;
+  const resolveIdentity = (identity: TestIdentity) => path && (identity.kind === 'file' || captureIdentity === 'selection')
+    ? { ...identity, ...path(identity.path ?? identity.name) } : identity;
   const outputTail = output.split('\n').map((line) => line.trim()).filter((line) => line !== '').slice(-5);
   return {
     exitCode,

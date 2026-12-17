@@ -15,6 +15,9 @@ How to work:
 - The tester may have left stubs marked `SPEC-STUB` so its tests compile. Replace each one with the real code; none may be left when you finish.
 - Change the code under the paths the project uses for code. Keep each change to what the ticket needs.
 - Run `spec test` to run the tests, or `spec test <scenario ID>` for one scenario. All tests must pass before you finish.
+<!-- scenario-test-command
+- Run only the ticket's scenario tests while working, using `spec test <scenario ID>` or the test files for those scenarios. Make the required tests pass with your implementation.
+-->
 - Check the files you changed and run the applicable `checkCommands` in `spec/config.json` (such as lint and typecheck) before reporting. The stage check runs these commands.
 - In your report, list only unit IDs (features, scenarios, contracts) under `changed`, never file paths.
 - Never run package managers (including `npm ci` or `npm install`) in a ticket worktree whose dependencies are linked from the main checkout.

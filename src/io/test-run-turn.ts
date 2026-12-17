@@ -72,7 +72,10 @@ export interface TestRunTurnOptions {
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
-  readonly captureIdentity?: 'proof';
+  readonly captureIdentity?: 'proof' | 'selection';
+  /** Full-report retention samples the committed tree on both sides of the original invocation. */
+  readonly beforeOriginal?: () => void;
+  readonly afterOriginal?: (run: TestRun) => void;
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
@@ -771,7 +774,7 @@ export async function runTestCommandWithTurn(
             ? template.replaceAll('{filter}', filter).replaceAll('{report}', report)
             : prepareStageCommand(template, selection, temporary, report);
         }
-        if (command === null) return { run: makeTestRun('invalid stageTestCommand') };
+        if (command === null) return { run: makeTestRun(selection?.scenario ? 'invalid scenarioTestCommand' : 'invalid stageTestCommand') };
         const loadWaitSeconds = heldRecord !== null && options.command !== 'spec merge'
           ? await waitForTestLoad(options.testLoad, env, write, loadWait.signal)
           : preLockLoadWaitSeconds;
@@ -779,6 +782,7 @@ export async function runTestCommandWithTurn(
         if (wasInterrupted()) return { run: makeTestRun('test run interrupted') };
         const childProcess = process.getBuiltinModule('node:child_process');
         const startLoad = sampleTestLoad();
+        if (!retry) options.beforeOriginal?.();
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
         const outcome = selection === undefined && retry?.pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
@@ -788,6 +792,7 @@ export async function runTestCommandWithTurn(
           ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),
           startLoad, endLoad, loadWaitSeconds,
         };
+        if (!retry && !wasInterrupted()) options.afterOriginal?.(run);
         write(testTimingLine(run) + slowFileNotices(run));
         return { run: wasInterrupted() ? makeTestRun('test run interrupted') : run, outcome };
       } finally {
