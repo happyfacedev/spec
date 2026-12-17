@@ -241,6 +241,8 @@ export const HistoryEntry = z.looseObject({
   checklist: z.array(z.looseObject({ item: z.string(), outcome: z.string(), ids: z.array(z.string()).optional(), reason: z.string().optional() })).optional(),
   /** Done tester stages, and done build stages that stay in their lane, only: the wrong implementations its report named, which the reviewer checks tests against. */
   mutations: z.array(z.looseObject({ scenario: z.string(), wrong: z.string() })).optional(),
+  /** Done tester stages only: the new protocol model failures verified by the stage check (PIP-036/R6). */
+  expectedModelFailures: z.array(z.string()).optional(),
   /** Implementer stages that handed their work to the tester only: the report's blockers, kept whole (PIP-008/R13). */
   blockers: z.array(z.looseObject({ text: z.string(), cites: z.array(z.string()).optional(), external: z.boolean().optional(), tests: z.boolean().optional() })).optional(),
   /** Done tester stages that follow a hand-off only: whether the combined tree passes every done-implementer check (PIP-008/R14). */
@@ -329,6 +331,7 @@ export const ReportSchema = z.strictObject({
   checklist: list(ChecklistItemSchema),
   /** Tester only: a wrong implementation each changed scenario's test fails against (PIP-019). */
   mutations: list(MutationSchema),
+  expectedModelFailures: z.array(z.string()).optional(),
   /** Any role: "full" when the stage found the ticket needs a stage its light lane skips; no report can make a lane lighter (PIP-021/R4). */
   lane: z.literal('full').optional(),
 });
@@ -543,14 +546,17 @@ export const ConfigSchema = z.strictObject({
   testLoad: TestLoadConfigSchema.optional(),
   stageTestCommand: z.string().refine((s) => stageCommandSlots(s) !== null, { error: 'must have {report}; use only {report}, {base} and {files} as whole unquoted shell words' }).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
-  /** Strings run for testers and implementers; explicit all-stage checks apply to every role. */
+  /** Strings and selected protocol checks run for testers and implementers; all-stage checks apply to every role. */
   checkCommands: z.array(z.union([
     z.string().min(1),
-    z.strictObject({ command: z.string().min(1), stages: z.literal('all') }),
+    z.discriminatedUnion('stages', [
+      z.strictObject({ command: z.string().min(1), stages: z.literal('all'), protocolGlobs: z.never().optional() }),
+      z.strictObject({ command: z.string().min(1), stages: z.literal('protocol'), protocolGlobs: z.array(ProjectGlob).min(1) }),
+    ]),
   ], {
     // Preserve the string diagnostic for values that cannot be the object form.
     error: (issue) => issue.input === null || typeof issue.input !== 'object' || Array.isArray(issue.input)
-      ? issue.errors[0]?.[0]?.message : undefined,
+      ? issue.errors[0]?.[0]?.message : issue.errors[1]?.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; '),
   })).optional(),
   specGlobs: z.array(ProjectGlob).default([]),
   codeGlobs: z.array(z.string()).default([]),

@@ -3,10 +3,7 @@ import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Example, explore } from './explore';
-import { touchesModelledFeature, writeImpact } from './impact';
 import { quintGates } from './quint';
-import { checkSurface, surfacePath } from './completeness/coverage';
-import gapFile from './known-gaps.json' with { type: 'json' };
 
 interface Row {
   model: string;
@@ -18,9 +15,7 @@ interface Row {
   example: string;
 }
 
-const gaps = new Map(
-  gapFile.map(({ model, invariant, shape, finding }) => [JSON.stringify([model, invariant, shape]), finding]),
-);
+const protocolManifests = ['concurrency', 'merge-order', 'turns'].map((name) => `models/workspace/${name}.gate.json`);
 
 function mutate() {
   let failed = false;
@@ -66,6 +61,8 @@ async function completenessRows(): Promise<Row[]> {
 }
 
 async function runModels(args: ReadonlySet<string>, skipQuint = false) {
+  const { default: gapFile } = await import('./known-gaps.json', { with: { type: 'json' } });
+  const gaps = new Map(gapFile.map(({ model, invariant, shape, finding }) => [JSON.stringify([model, invariant, shape]), finding]));
   const child = args.has('--mutation-child');
   const details = args.has('--details');
   const rows: Row[] = [];
@@ -104,6 +101,8 @@ async function runModels(args: ReadonlySet<string>, skipQuint = false) {
   }
   const gate = child || skipQuint ? null : await quintGates();
   if (!child) {
+    const { writeImpact } = await import('./impact');
+    const { checkSurface, surfacePath } = await import('./completeness/coverage');
     if (gate) rows.push(...gate.rows);
     else console.log('Quint gates: SKIPPED (no modelled unit touched)');
     // The impact index is computed from the models and the spec when a brief or the guard needs it, so it cannot be stale; this row only
@@ -132,31 +131,40 @@ async function runModels(args: ReadonlySet<string>, skipQuint = false) {
     console.log('--- | --- | --- | ---: | ---: | ---: | ---');
     for (const row of rows) console.log(Object.values(row).join(' | '));
   }
-  if (gate) {
-    console.log(gate.accounting.join('\n'));
-    const stale = gate.rows.filter(({ result }) => result === 'KNOWN-NOW-HOLDS');
-    console.log(stale.length
-      ? `WARNING ${stale.length} known invariant${stale.length === 1 ? '' : 's'} no longer violated (${stale.map(({ model, property }) => `${model.replace(/ \(.*$/, '')} ${property}`).join(', ')}): ` +
-        'KNOWN-NOW-HOLDS, move each from "known" into a gated run (not a failure)'
-      : `Known-invariant staleness: ${gate.knownCompleted} completed, none stale`);
-  }
+  if (gate) printQuintAccounting(gate);
   return failed;
+}
+
+function printQuintAccounting(gate: Awaited<ReturnType<typeof quintGates>>): void {
+  console.log(gate.accounting.join('\n'));
+  const stale = gate.rows.filter(({ result }) => result === 'KNOWN-NOW-HOLDS');
+  console.log(stale.length
+    ? `WARNING ${stale.length} known invariant${stale.length === 1 ? '' : 's'} no longer violated (${stale.map(({ model, property }) => `${model.replace(/ \(.*$/, '')} ${property}`).join(', ')}): ` +
+      'KNOWN-NOW-HOLDS, move each from "known" into a gated run (not a failure)'
+    : `Known-invariant staleness: ${gate.knownCompleted} completed, none stale`);
 }
 
 async function main(args: readonly string[]): Promise<boolean> {
   const flags = new Set(args);
+  const protocols = flags.has('--protocols');
+  if (protocols && (!flags.has('--guard') || flags.has('--all') || args.length !== 3)) {
+    throw new Error('usage: npm run models -- --guard <base-ref> --protocols');
+  }
   if (flags.has('--guard') || flags.has('--diff')) {
     const force = flags.has('--all');
-    const [mode, baseRef, headRef, ...extra] = args.filter((arg) => arg !== '--all');
+    const [mode, baseRef, headRef, ...extra] = args.filter((arg) => arg !== '--all' && arg !== '--protocols');
     if ((mode !== '--guard' && mode !== '--diff') || !baseRef || baseRef.startsWith('--') || extra.length > 0
       || (mode === '--guard' ? headRef !== undefined : force || headRef?.startsWith('--'))) {
       throw new Error('usage: npm run models -- --guard <base-ref> [--all] | --diff <base-ref> [<head-ref>]');
     }
-    const { compareIntent, readIntent, revision } = await import('./guard');
+    const { compareIntent, protocolEvidence, readIntent, revision } = await import('./guard');
     const cwd = process.cwd();
     const base = revision(baseRef, cwd);
     const head = mode === '--diff' ? revision(headRef ?? 'HEAD', cwd) : undefined;
-    const intent = compareIntent(readIntent(cwd, base, false), readIntent(cwd, head));
+    const scope = protocols ? protocolManifests.flatMap((file) => [file, file.replace(/\.gate\.json$/, '.qnt')]) : undefined;
+    const before = readIntent(cwd, base, false, scope);
+    const after = readIntent(cwd, head, true, scope);
+    const intent = compareIntent(before, after);
     console.log(`Model intent · ${base.slice(0, 8)} → ${head?.slice(0, 8) ?? 'working tree'}`);
     // Review items come first and never fail; the weakenings follow, each with its digest.
     if (intent.review.length) console.log(['Review (no approval needed):', ...intent.review.map((line) => '  ' + line)].join('\n'));
@@ -164,7 +172,8 @@ async function main(args: readonly string[]): Promise<boolean> {
     if (!intent.review.length && !intent.lines.length) console.log('No model intent changes.');
     if (mode === '--guard') {
       // An unapproved weakening still runs the models and prints the whole table (with its KNOWN-NOW-HOLDS warnings), then fails.
-      const modelsFailed = await runModels(new Set(), !force && !touchesModelledFeature(cwd, base));
+      const modelsFailed = protocols ? await runProtocols(cwd, base, after, intent.failed, protocolEvidence)
+        : await runModels(new Set(), !force && !(await import('./impact')).touchesModelledFeature(cwd, base));
       const unapproved = intent.lines.filter((line) => line.includes('[approval required;')).length;
       if (intent.failed) console.log(`Model intent FAILED: ${unapproved} weakening${unapproved === 1 ? '' : 's'} need${unapproved === 1 ? 's' : ''} approval (see "Weakenings" above; models/APPROVALS.md)`);
       return intent.failed || modelsFailed;
@@ -174,6 +183,22 @@ async function main(args: readonly string[]): Promise<boolean> {
     return false;
   }
   return flags.has('--mutation') ? mutate() : runModels(flags);
+}
+
+async function runProtocols(
+  cwd: string, base: string, files: ReadonlyMap<string, string>, intentFailed: boolean,
+  evidenceFor: typeof import('./guard').protocolEvidence,
+): Promise<boolean> {
+  const gate = await quintGates(protocolManifests);
+  console.log('Model | Property | Result | States | Depth | Time (ms) | Shortest example');
+  console.log('--- | --- | --- | ---: | ---: | ---: | ---');
+  for (const row of gate.rows) console.log(Object.values(row).join(' | '));
+  printQuintAccounting(gate);
+  const unverified = gate.incomplete || gate.rows.some(({ result }) => ['FAIL', 'ERROR', 'TIMEOUT'].includes(result));
+  if (!unverified && !intentFailed && gate.failures.length > 0) {
+    console.log(`SPEC_MODEL_FAILURES ${JSON.stringify(evidenceFor(cwd, base, files, gate.failures))}`);
+  }
+  return unverified || gate.failures.length > 0;
 }
 
 try {

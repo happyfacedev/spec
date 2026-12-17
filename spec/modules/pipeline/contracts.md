@@ -55,6 +55,9 @@ Tester and build stage (PIP-021/R9) only: for each scenario the tests cover, a p
 #### pipeline.Report.lane
 Any role, done or blocked: "full" when the stage found that the ticket needs a stage its light lane skips, so the ticket leaves its lane for good (PIP-021/R4). Only "full" is accepted: no report can make a ticket's lane lighter. Left out, the lane stays as it is. Type: "full"?
 
+#### pipeline.Report.expectedModelFailures
+A done tester's list of verified failures for invariants or witnesses added by the branch before the first implementer stage (PIP-036/R6, PIP-036/R7). Each string is one failure ID from a protocol command. Omit the list when there are no expected failures. Type: string[]?
+
 ### pipeline.Mutation
 Kind: type · Status: active
 A wrong implementation a test is written to catch. Any other key is refused.
@@ -199,6 +202,9 @@ Done tester stages, and done build stages that stay in their lane (PIP-021/R9, R
 
 #### pipeline.StageRecord.blockers
 Implementer stages that handed their work to the tester only (PIP-008/R13): the report's blockers, kept whole, so the stage order and the tester's brief know it. An implementer record that holds it is a hand-off; any other record leaves it out. Type: pipeline.Blocker[]?
+
+#### pipeline.StageRecord.expectedModelFailures
+Verified IDs of expected protocol model failures on an accepted done tester report (PIP-036/R6), in report order. Left out when the report has none. These IDs describe the completed stage. Later checks use their own results. Type: string[]?
 
 #### pipeline.StageRecord.passed
 Done tester stages that follow a hand-off only (PIP-008/R14): true only when the tree, the implementer's committed code with the tester's tests, passes the hand-off checks: the full test command on the stage tree passed after applying PIP-032, every command of format.Config.checkCommands exits 0, and no "SPEC-STUB" line the branch added is left; false otherwise. It decides whether the reviewer or the implementer runs next (PIP-001). Left out on every other record. Type: bool?

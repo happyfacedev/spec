@@ -241,6 +241,10 @@
       "symbol": "Module",
       "file": "src/core/model.ts"
     },
+    "format.ProtocolCheckCommand": {
+      "symbol": "ConfigSchema.checkCommands",
+      "file": "src/core/schemas.ts"
+    },
     "format.Rule": {
       "symbol": "FeatureRule",
       "file": "src/core/model.ts"

@@ -122,6 +122,11 @@ it('PIP-029/S1 Check changed files before reporting', async () => {
     expectRule(prompt, role, /\brun\b/i, /\bcheckCommands\b/, /spec\/config\.json/, /\blint\b/i, /\btype.?check\b/i, /before[^.]*report/i);
     expectRule(prompt, role, /\bcheck\w*\b[^.]*\bfiles? (?:you|it|the stage) (?:changed|edited|touched)|\bcheck\w*\b[^.]*\b(?:changed|edited|touched) files?\b/i);
     expectRule(prompt, role, /\bstage(?:'s)? check\w*\b/i, /\b(?:runs?|will run)\b/i, /\b(?:checkCommands|commands|them|these)\b/);
+    expectRule(prompt, `${role} limits its checks to the applicable commands`, /\b(?:applicable|selected)\b/i, /\b(?:commands?|checks?)\b/i, /\brun\b/i);
+    if (role === 'tester') {
+      expectRule(prompt, 'tester lists verified model failures', /expectedModelFailures/, /\bverified\b/i);
+      expectRule(prompt, 'tester eligibility ends at the first implementer stage', /\b(?:before|until)\b.*\bfirst\b.*\bimplementer\b/i);
+    }
   }
 }, 120_000);
 

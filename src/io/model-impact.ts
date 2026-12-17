@@ -29,6 +29,11 @@ function units(feature: string, list: string | undefined): string[] {
   });
 }
 
+/** Rules and scenarios named in a property annotation, including compact lists and ranges. */
+export function citedRuleIds(text: string): string[] {
+  return [...text.matchAll(citation)].flatMap(([, feature, list]) => feature && isFeatureId(feature) ? units(feature, list) : []);
+}
+
 export function featureIdAtPath(path: string): string | undefined {
   const id = /^spec\/modules\/[^/]+\/features\/([A-Z]{2,4}-\d{3,4})(?:-[^/]+)?\.md$/.exec(path)?.[1];
   return id !== undefined && isFeatureId(id) ? id : undefined;
