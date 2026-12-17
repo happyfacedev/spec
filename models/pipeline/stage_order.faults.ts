@@ -2,6 +2,7 @@
 // report. They are leaf actions (models/explore): every distinct kind of state judges each of them,
 // and none is explored further. The expected outcome of each is asserted, from the rule text, in
 // stage_order.admission.invariants.ts under the case name given here.
+import { gzipSync } from 'node:zlib';
 import type { Finding } from '../../src/core/findings';
 import { isBuildStage } from '../../src/core/pipeline';
 import type { StageContext } from '../../src/core/report';
@@ -138,6 +139,10 @@ const jsx = "const view = <span>Don't</span>; ";
 const regexAndDivision = 'const quote = /"/; const n = (12) / 3 / 2; ';
 const normalBase = { [testPath]: baseDefinition };
 const normalProof = { [testPath]: proofDefinition };
+const fixtures = {
+  'fixtures/pinned.cjs.gz': gzipSync(proofDefinition),
+  'fixtures/copied-test.txt': proofDefinition,
+};
 const unlisted = 'tests/a.test.rb';
 const upperCaseSource = 'tests/a.test.TS';
 const proofPath = (name = testPath, path = name): TestIdentity => ({ kind: 'file', name, path });
@@ -164,6 +169,19 @@ export const proofSourceCases: Readonly<Record<string, ProofSourceFixture>> = {
   },
   'possible-retitled-copy': {
     base: { ...normalBase, [renderPath]: jsx + "test('Old title', () => { expect(6).toBe(6); });" }, tree: normalProof, identity: proofPath(),
+  },
+  'non-source-fixtures': {
+    base: { ...normalBase, ...fixtures }, tree: { ...normalProof, ...fixtures }, identity: proofPath(),
+  },
+  'non-source-fixtures-suite-only': {
+    base: { ...normalBase, ...fixtures }, tree: { ...normalProof, ...fixtures }, identity: { kind: 'suite', name: 'unit' },
+  },
+  'unreadable-source': {
+    base: { ...normalBase, ...fixtures, 'tests/unreadable.test.ts': Buffer.from([0xff]) },
+    tree: { ...normalProof, ...fixtures }, identity: proofPath(),
+  },
+  'unlisted-base-copy': {
+    base: { ...normalBase, [unlisted]: proofDefinition }, tree: { ...normalProof, [unlisted]: proofDefinition }, identity: proofPath(),
   },
   'unlisted-proof-path': {
     base: { ...normalBase, [unlisted]: proofDefinition },
