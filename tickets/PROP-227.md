@@ -2,7 +2,8 @@
 id: PROP-227
 type: proposal
 title: Specify stage-record wording, the transcript file and stash lock, test-report edge cases and brief rendering
-status: open
+status: absorbed
+resolved_by: f67d1ab26616558585a34a4f01f58dcd624adcd2
 stage: null
 touches: [PIP-008, PIP-010, PIP-012, PIP-015, PIP-018]
 violates: []

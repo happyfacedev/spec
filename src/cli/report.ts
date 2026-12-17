@@ -16,7 +16,7 @@ import { type ReportCheck, type StageContext, checkReportEvidence, checkReportSt
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type TestCase, type TestRun, coversScenario, flakyNotices, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { scopeGaps, ticketScope } from '../core/scope';
-import { buildIndex } from '../core/units';
+import { buildIndex, isLive, statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
 import { isSpecPath, matchesAny } from '../core/glob';
 import { filesAddingStubs } from '../core/stubs';
@@ -33,7 +33,7 @@ import { runTestCommandWithTurn, testRunLocation, testRunTicket, withInterruptCl
 import { resolveTestGate, runTestGate } from '../io/test-gate';
 import { collectFullReport } from '../io/full-test-reports';
 import { hasLoadThreshold } from '../io/test-load';
-import { type KeptRun, type StageRunContext, dropTestRun, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, treeKey } from '../io/test-run-store';
+import { type KeptRun, type StageRunContext, dropTestRun, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
 import { selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { resolveProjectRoot } from '../io/root';
 import { ADVANCE_COMMAND, startLockPath, waitForLock, withLockDetails } from '../io/lock';
@@ -362,7 +362,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (use) dropTestRun(ws.projectRoot, ticket.id);
     return checkReportEvidence(pure, { ...facts, selectionProblem: selection.error });
   }
-  const checks = stageCheckCommands(ws, ticket, role, use);
+  const checks = stageCheckCommands(ws, ticket, role, use, parsed, facts.index);
   const checkProblems = checks.problems;
   const testerPolicy = role === 'tester' ? testerRetryPolicy(ws, ticket, parsed) : undefined;
   const claims = build ? writerClaims(ticket) : testerPolicy?.claims ?? new Map();
@@ -568,17 +568,48 @@ function stageContext(ws: Workspace, ticket: Ticket, role: Role, done: boolean, 
   };
 }
 
-function stageCheckCommands(ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined) {
+function protocolPaths(root: string, base: string | null): string[] | null {
+  if (base === null) return null;
+  const tree = snapshotTree(root);
+  if (tree === null) return null;
+  // Disable rename detection so both names of a move are checked against the globs and control paths.
+  const diff = git(root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', base, tree.checkedTree, '--', '.']);
+  return diff.code === 0 ? diff.stdout.split('\0').filter(Boolean) : null;
+}
+
+function stageCheckCommands(ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined, report?: Report, index?: StageContext['index']) {
   const config = ws.config;
-  if (!config?.checkCommands?.length) return { problems: [], passed: true };
-  const commands = config.checkCommands;
-  const base = commands.some((command) => typeof command !== 'string')
-    ? mergeBase(ws.projectRoot, config.baseBranch, 'HEAD') : null;
+  if (config === null) return { problems: [], passed: true };
+  const root = ws.projectRoot;
+  const configPath = toPosix(relative(root, join(ws.specRoot, 'config.json')));
+  const tip = git(root, ['rev-parse', '--verify', '--end-of-options', `${config.baseBranch}^{commit}`]);
+  const baseTip = tip.code === 0 ? tip.stdout.trim() : null;
+  const blob = baseTip === null ? null : git(root, ['show', `${baseTip}:./${configPath}`]);
+  const baseCommands = blob?.code === 0 ? parseConfig('config.json', blob.stdout).config?.checkCommands : undefined;
+  const hasProtocols = (list: Config['checkCommands']) => list?.some((check) => typeof check !== 'string' && check.stages === 'protocol') === true;
+  const protocolConfigured = hasProtocols(baseCommands) || hasProtocols(config.checkCommands);
+  // A ticket cannot remove, reorder or add its own protocol checks. The legacy list keeps its existing
+  // stage behavior when neither configuration defines protocol checks.
+  const base = baseTip !== null && (protocolConfigured || config.checkCommands?.some((command) => typeof command !== 'string'))
+    ? mergeBase(root, baseTip, 'HEAD') : null;
+  const commands = (protocolConfigured && (baseCommands !== undefined || base !== null) ? baseCommands : config.checkCommands) ?? [];
+  const paths = (role === 'tester' || role === 'implementer') && hasProtocols(commands) ? protocolPaths(root, base) : null;
+  let citesInScope: ((id: string) => boolean) | undefined;
+  if (paths !== null && index && role === 'tester' && !implementerRan(ticket.data.type, ticket.data.history)) {
+    const delta = ticket.data.type === 'proposal' ? ticketDelta(ws) : null;
+    const units = delta === null ? [] : [...delta.added, ...delta.changed, ...delta.reworded, ...delta.removed];
+    const features = new Set(ticketScope(units.length ? { ...ticket.data, changed: units } : ticket.data).features);
+    citesInScope = (id) => {
+      const unit = index.byId.get(id);
+      return unit !== undefined && (unit.type === 'rule' || unit.type === 'scenario') && features.has(unit.feature) && isLive(statusOf(unit, index.byId));
+    };
+  }
   const reuse = use?.mode === 'advance' || role === 'reviewer' || role === 'spec-review';
   const ticketsDir = cacheTicketsDir(ws, config);
-  return runCheckCommands(ws.projectRoot, commands, role, config.testGlobs, base,
-    { specRoot: ws.specRoot, ticket: ticket.id, baseBranch: config.baseBranch, config: JSON.stringify(config), reuse,
-      ...(ticketsDir === undefined ? {} : { ticketsDir }) });
+  return runCheckCommands(root, commands, role, config.testGlobs, base,
+    { specRoot: ws.specRoot, ticket: ticket.id, baseBranch: config.baseBranch, config: JSON.stringify([config, commands]), reuse,
+      ...(ticketsDir === undefined ? {} : { ticketsDir }) },
+    { paths, configPath, expected: report?.expectedModelFailures ?? [], ...(citesInScope ? { citesInScope } : {}) });
 }
 
 function findTicket(ws: Workspace, id: string | undefined): Ticket | Out {

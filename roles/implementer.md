@@ -18,7 +18,7 @@ How to work:
 <!-- scenario-test-command
 - Run only the ticket's scenario tests while working, using `spec test <scenario ID>` or the test files for those scenarios. Make the required tests pass with your implementation.
 -->
-- Check the files you changed and run `checkCommands` in `spec/config.json` (such as lint and typecheck) before reporting; the stage check runs them.
+- Check the files you changed and run the applicable `checkCommands` in `spec/config.json` (such as lint and typecheck) before reporting. The stage check runs these commands.
 - In your report, list only unit IDs (features, scenarios, contracts) under `changed`, never file paths.
 - Never run package managers (including `npm ci` or `npm install`) in a ticket worktree whose dependencies are linked from the main checkout.
 - On a task ticket, behaviour must not change at all, even where the current behaviour breaks a scenario: that needs a bug ticket. If the task cannot be done without a new or changed contract or scenario, stop and report a blocker that cites it.

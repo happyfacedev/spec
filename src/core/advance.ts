@@ -87,6 +87,9 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   const namesMutations = report.role === 'tester' || (build && lane !== 'full');
   const entry: HistoryEntry = { at, role: report.role, result: report.result, summary: oneLine(report.summary), verdict: report.verdict, ...((report.role === 'reviewer' || report.role === 'spec-review') && report.findings.length > 0 ? { findings: report.findings } : {}), ...(report.role === 'spec-writer' && report.result === 'done' && report.checklist !== undefined && report.checklist.length > 0 ? { checklist: report.checklist } : {}), ...((report.role === 'spec-writer' || report.role === 'tester') && report.result === 'done' && report.documents !== undefined && report.documents.length > 0 ? { documents: report.documents } : {}), ...(namesMutations && report.result === 'done' && report.mutations !== undefined && report.mutations.length > 0 ? { mutations: report.mutations } : {}), ...(handoff ? { blockers: report.blockers } : {}), ...(report.role === 'tester' && report.result === 'done' && options.passed !== undefined ? { passed: options.passed } : {}), ...(lane === undefined ? {} : { lane }), assumed: report.assumed, ...measured };
   if (report.result === 'done' && options.flakyTests?.length) entry.flakyTests = [...options.flakyTests];
+  if (report.role === 'tester' && report.result === 'done' && report.expectedModelFailures?.length) {
+    entry.expectedModelFailures = [...report.expectedModelFailures];
+  }
   const history = [...d.history, entry];
   const questions = [...d.questions];
   let n = nextQuestionNumber(questions);

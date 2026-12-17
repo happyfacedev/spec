@@ -28,8 +28,8 @@ const LINE = '- models/workspace/lock.qnt (gate models/workspace/lock.gate.json)
 describe('PIP-036 executable models in a brief', () => {
   const ROLE_LINES: Readonly<Record<string, RegExp>> = {
     'spec-writer': /^These models cite features this ticket touches\. Update the invariants and witnesses in their \*\.invariants\.ts files with the spec change, and state in your report the behaviour the models must follow/,
-    tester: /^These models cite features this ticket touches\. Update the model so it matches the intended behaviour: the variant .*known findings and runs.*witnesses.*Run `npm run models`\.$/,
-    implementer: /^These models cite features this ticket touches\. Keep `npm run models` green with your change\. A model that no longer matches the code or the spec is a blocker: name it in your report\.$/,
+    tester: /^These models cite features this ticket touches\.(?=.*variant)(?=.*known findings)(?=.*runs)(?=.*witnesses)(?=.*\brun\b.*(?:applicable|selected).*protocol)(?=.*expectedModelFailures).*$/i,
+    implementer: /^These models cite features this ticket touches\.(?=.*(?:pass|green|succeed))(?=.*(?:applicable|selected).*protocol)(?=.*model.*no longer matches.*blocker).*$/i,
     'spec-review': /^These models cite features this ticket touches\. Check that the model change matches the spec change .*the guard's Review list: `npm run models -- --guard <base>`\.$/,
     reviewer: /^These models cite features this ticket touches\. Check that the model change matches the spec change .*the guard's Review list: `npm run models -- --guard <base>`\.$/,
   };
@@ -59,7 +59,7 @@ describe('PIP-036 executable models in a brief', () => {
       .map((role) => group(brief(role, 'PROP-201', { models: index }), 'Executable models').split('\n')[0]);
     // Each of the five roles reads a different line.
     expect(new Set(lines).size).toBe(5);
-    expect(lines[2]).toContain('npm run models');
+    expect(lines[2]).toContain('expectedModelFailures');
     expect(lines[0]).toContain('*.invariants.ts');
     expect(lines[3]).toContain('blocker');
     expect(lines[1]).toContain("guard's Review list");

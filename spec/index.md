@@ -111,6 +111,8 @@ Putting spec into a repository and keeping the Claude Code plugin in step with i
 - INS-020 Delegate and record a ticket stage through Claude Code hooks
 - INS-021 Verify a ticket close from its committed evidence
 - INS-022 Name the merge that carried a history offender
+- INS-023 Verify Git history
+- INS-024 Inspect or cancel a bypass
 
 ## work
 
@@ -154,6 +156,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-036 Tell a role which executable models its ticket touches
 - PIP-037 Order stage checks and reuse successful commands
 - PIP-038 Refuse a spec-writer report whose changed list or neighbour answer the stage contradicts
+- PIP-042 Refuse when the stash lock is unavailable
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.

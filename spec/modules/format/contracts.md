@@ -72,7 +72,7 @@ Where tickets live. Default: the `files` store in `tickets`. Type: format.Ticket
 The branch finished tickets merge into. Default: "main". Type: string?
 
 #### format.Config.checkCommands
-Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). `spec merge` runs the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand)[]?
+Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand runs at tester and implementer checks when a changed path matches its globs, and on every merge candidate (PIP-036/R4). `spec merge` uses the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?
 
 #### format.Config.checkCache
 Stage cache tree policy. Use "strict" if check or test commands read the ticket directory. See PIP-008/R12 and PIP-037/R2. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
@@ -550,3 +550,16 @@ The shell command to run from the project root. Type: string
 
 #### format.StageCheckCommand.stages
 The roles that run the command. Type: "all"
+
+### format.ProtocolCheckCommand
+Kind: type · Status: active
+A configured shell check for concurrent protocols, selected by changed paths at stages and run at every merge (PIP-036/R4).
+
+#### format.ProtocolCheckCommand.command
+The shell command to run from the project root. Type: string
+
+#### format.ProtocolCheckCommand.stages
+Applies path selection at tester and implementer checks and runs once on every merge candidate (PIP-036/R4). Type: "protocol"
+
+#### format.ProtocolCheckCommand.protocolGlobs
+One or more project-relative Git paths or globs selecting the protocol's inputs at stage checks (PIP-036/R4). Type: string[]
