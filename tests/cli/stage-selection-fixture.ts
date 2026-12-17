@@ -1,7 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import { parseSpec } from '../../src/core/parse/spec';
 import { loadDir } from '../../src/io/fs';
@@ -69,6 +71,22 @@ export function withHistory(text: string, history: readonly object[]) {
 export function cli(cwd: string, root: string, stdin: string, argv: string[], env: NodeJS.ProcessEnv = {}, writeStderr?: (chunk: string) => void, now = NOW) {
   return run({ argv: [...argv, '--root', root], cwd, env, stdin: () => Promise.resolve(stdin), now: () => now,
     scriptPath: undefined, ...(writeStderr ? { stderr: writeStderr } : {}) });
+}
+
+export function testRunClock(options: Parameters<typeof vi.useFakeTimers>[0] = {
+  toFake: ['Date', 'performance', 'hrtime', 'setTimeout', 'clearTimeout'],
+}) {
+  const uptimeAtStart = os.uptime();
+  vi.useFakeTimers(options);
+  const startedAt = Date.now();
+  // Keep the estimated boot time in the real clock domain used by filesystem timestamps.
+  const uptime = vi.spyOn(os, 'uptime').mockImplementation(() => uptimeAtStart + (Date.now() - startedAt) / 1000);
+  syncBuiltinESMExports();
+  return () => {
+    uptime.mockRestore();
+    syncBuiltinESMExports();
+    vi.useRealTimers();
+  };
 }
 
 const RUNNER = `

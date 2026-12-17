@@ -2,7 +2,7 @@
 id: TASK-016
 type: task
 title: Load and timeout test fixtures advance os.uptime() with their fake clock (main's Linux CI)
-status: open
+status: done
 stage: null
 touches: [PIP-009]
 violates: []

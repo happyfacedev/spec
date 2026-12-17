@@ -9,7 +9,7 @@ import { stageRecordPath } from './model-lists-helpers';
 import { commit, config, delegate, g, hook, invoke, next, read, ticket, ticketPath, tree, treeState, wait, write } from './next-waits-fixture';
 import { finishedHistory, head, history, mergeEntries, overlapTicket, setState, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
-import { cli, quote, waitFor } from './stage-selection-fixture';
+import { cli, quote, testRunClock, waitFor } from './stage-selection-fixture';
 import {
   ADVISER, ALP, ALP2, AMBIGUOUS, CONTRACTS, FIRST_TEST, INDEX, INVARIANTS, LEFT, OTHER, RIGHT, SECOND_TEST, TIMEOUT,
   alp, alphaFeature, assertCleanMerge, baseWork, collision, group, mapping, project, renumberTrailers, revise, rule1, scene, subject, titled,
@@ -455,6 +455,7 @@ it('PIP-035/S6 A second merge uses the numbers the first actually landed', async
     const log = join(s.scratch, 'runs');
     const first = runChild(s.f.repo, ['merge', LEFT, '--format', 'json']);
     let second: ReturnType<typeof merge> | undefined;
+    let stopClock: (() => void) | undefined;
     let firstLanded: string;
     let waiting = '';
     try {
@@ -464,7 +465,7 @@ it('PIP-035/S6 A second merge uses the numbers the first actually landed', async
       ]);
       expect(running).toBe('running');
       expect(head(s.f.repo)).toBe(s.base);
-      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      stopClock = testRunClock({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
       second = cli(s.f.repo, join(s.f.repo, 'spec'), '', ['merge', RIGHT, '--format', 'json'], {}, (chunk) => { waiting += chunk; });
       await waitFor(() => vi.getTimerCount() > 0, second, 'second merge queued during the first gate');
       await vi.advanceTimersByTimeAsync(61_000);
@@ -479,7 +480,7 @@ it('PIP-035/S6 A second merge uses the numbers the first actually landed', async
       write(s.scratch, 'release', '');
       await first;
       if (second) await vi.advanceTimersByTimeAsync(1_000);
-      vi.useRealTimers();
+      stopClock?.();
       if (second) await second;
     }
     expect(g(s.f.repo, 'rev-parse', 'ticket/' + LEFT)).toBe(olderTip);
