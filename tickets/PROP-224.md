@@ -2,7 +2,8 @@
 id: PROP-224
 type: proposal
 title: Specify the Git hook entry point, bypass state, history check, Git environment list and repository detection
-status: open
+status: absorbed
+resolved_by: dbf89db6bcaa0a8d2ce8cf51e271a2b08d7c807e
 stage: null
 touches: [INS-001, INS-002, INS-005, INS-007, INS-013, INS-014, INS-015, INS-016]
 violates: []
