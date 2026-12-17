@@ -8,6 +8,19 @@
   "testTimeout": 1200,
   "mergeTestTimeout": 1800,
   "reviewRiskGlobs": [
+    "models/run.ts",
+    "models/guard.ts",
+    "models/quint.ts",
+    "models/impact.ts",
+    "models/behaviour-diff.ts",
+    "models/hand-mutants.ts",
+    "models/mutation-summary.ts",
+    "models/workspace/*.sh",
+    "models/workspace/check.ts",
+    "models/completeness/*.ts",
+    "models/explore/index.ts",
+    "models/stryker.config.mjs",
+    "models/tsconfig.json",
     ".spec/bin/**",
     "src/cli/brief.ts",
     "src/cli/committed-spec.ts",
@@ -168,9 +181,21 @@
     "tests/cli/next-outside-tickets.test.ts",
     "tests/cli/ticket-start.test.ts"
   ],
-  "codeGlobs": ["src/**", "templates/**", "roles/**", "scripts/**", "plugin/**", ".claude-plugin/**", "docs/**", "README.md"],
-  "specGlobs": ["models/**/*.invariants.ts", "models/known-gaps.json", "models/approvals.json", "models/completeness/known-unspecified.json"],
-  "testGlobs": ["tests/**", "fixtures/**", "models/**"],
+  "codeGlobs": [
+    "src/**", "templates/**", "roles/**", "scripts/**", "plugin/**", ".claude-plugin/**", "docs/**", "README.md",
+    "models/run.ts", "models/guard.ts", "models/quint.ts", "models/impact.ts", "models/behaviour-diff.ts",
+    "models/hand-mutants.ts", "models/mutation-summary.ts", "models/workspace/*.sh", "models/workspace/check.ts",
+    "models/completeness/*.ts", "models/explore/index.ts", "models/stryker.config.mjs", "models/tsconfig.json"
+  ],
+  "specGlobs": [
+    "models/**/*.qnt", "models/**/*.invariants.ts", "models/known-gaps.json", "models/approvals.json",
+    "models/completeness/known-unspecified.json"
+  ],
+  "testGlobs": [
+    "tests/**", "fixtures/**", "models/**/*.gate.json", "models/pipeline/*.explore.ts", "models/pipeline/*.faults.ts",
+    "models/pipeline/*.inputs.ts", "models/repro/**", "models/bench/**", "models/rounds/**", "models/workspace/trace.py",
+    "models/_generated/stats-baseline.json", "models/**/fixtures/**", "models/**/replays/**"
+  ],
   "protectedGlobs": [],
   "generated": {
     "globs": [
