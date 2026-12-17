@@ -14,18 +14,26 @@ interface PathDecision {
   readonly pathEvidence: 'readable' | 'no-branch' | 'no-eligible-edits' | 'unavailable' | 'unsupported-git';
   readonly unitOverlapHolds: boolean;
   readonly sharesEligiblePath?: boolean;
-  readonly outcome: 'refused-naming-base' | 'refused-for-tag' | 'refused-for-git-version' | 'unit-wait'
+  readonly checkedPresentTicketRef?: boolean;
+  readonly outcome: 'refused-naming-base' | 'refused-for-tag' | 'refused-for-ambiguity' | 'refused-for-git-version' | 'unit-wait'
     | 'path-wait' | 'refused-for-paths' | 'other';
 }
 
 interface PathAdmission {
   readonly baseMissing: boolean;
   readonly baseIsTag?: boolean;
+  readonly baseAmbiguous?: boolean;
+  readonly reviewStage?: boolean;
   readonly plan: PathDecision;
   readonly admission: PathDecision;
 }
 
-function expectedPathOutcome({ baseMissing, baseIsTag }: PathAdmission, decision: PathDecision): PathDecision['outcome'] {
+function expectedPathOutcome(
+  { baseMissing, baseIsTag, baseAmbiguous, reviewStage }: PathAdmission,
+  decision: PathDecision,
+): PathDecision['outcome'] {
+  if (reviewStage) return 'other';
+  if (baseAmbiguous) return 'refused-for-ambiguity';
   if (baseIsTag) return 'refused-for-tag';
   if (baseMissing) return 'refused-naming-base';
   if (decision.unitOverlapHolds) return 'unit-wait';
@@ -58,6 +66,8 @@ export const invariants = [
     violations: (state: PathAdmission) => [
       ...(state.plan.outcome === expectedPathOutcome(state, state.plan) ? [] : ['incorrect plan overlap decision']),
       ...(state.admission.outcome === expectedPathOutcome(state, state.admission) ? [] : ['incorrect live admission decision']),
+      ...(state.plan.checkedPresentTicketRef || state.admission.checkedPresentTicketRef
+        ? ['a resolved ticket tip must not require the ref existence check'] : []),
     ],
   },
 ];
@@ -104,11 +114,17 @@ export const witnesses = [
   {
     name: 'the configured remote-tracking base gives a path wait even when local main contains the contender',
     rule: 'PIP-045/S4',
-    reached: ({ baseMissing, plan, admission, configuredBaseRef, localMainContainsContender, configuredBaseContainsContender }: PathAdmission
+    reached: ({ baseMissing, baseAmbiguous, plan, admission, configuredBaseRef, localMainContainsContender, configuredBaseContainsContender }: PathAdmission
       & { readonly configuredBaseRef: string; readonly localMainContainsContender: boolean; readonly configuredBaseContainsContender: boolean }) =>
-      !baseMissing && configuredBaseRef === 'refs/remotes/origin/main'
+      !baseMissing && !baseAmbiguous && configuredBaseRef === 'refs/remotes/origin/main'
       && localMainContainsContender && !configuredBaseContainsContender
       && plan.outcome === 'path-wait' && admission.outcome === 'path-wait',
+  },
+  {
+    name: 'overlap refuses a short base name that matches both branch namespaces',
+    rule: 'PIP-045/S4',
+    reached: ({ baseAmbiguous, plan, admission }: PathAdmission) =>
+      baseAmbiguous === true && plan.outcome === 'refused-for-ambiguity' && admission.outcome === 'refused-for-ambiguity',
   },
   {
     name: 'a ref probe on unsupported Git produces a version refusal for an absent ticket branch',
@@ -117,5 +133,13 @@ export const witnesses = [
       !baseMissing && ticketRefAbsent
       && plan.pathEvidence === 'unsupported-git' && admission.pathEvidence === 'unsupported-git'
       && plan.outcome === 'refused-for-git-version' && admission.outcome === 'refused-for-git-version',
+  },
+  {
+    name: 'unsupported Git leaves a decisive unit wait in place',
+    rule: 'PIP-045/S6',
+    reached: ({ plan, admission }: PathAdmission) =>
+      plan.pathEvidence === 'unsupported-git' && admission.pathEvidence === 'unsupported-git'
+      && plan.unitOverlapHolds && admission.unitOverlapHolds
+      && plan.outcome === 'unit-wait' && admission.outcome === 'unit-wait',
   },
 ];

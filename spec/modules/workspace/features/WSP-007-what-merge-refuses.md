@@ -206,6 +206,8 @@ When the session runs `spec merge TASK-101 --format json` through workspace.Merg
 Then workspace.MergeResult.ok is true and "refs/heads/main" advances to the checked merge with the previous base tip as first parent (R6, WSP-011/R1, WSP-011/R3)
 But from the same initial state with format.Config.baseBranch set to "origin/main" or "refs/remotes/origin/main", the merge exits 1 with workspace.MergeResult.ok false and workspace.MergeResult.error "base ref <base> is outside the local branch namespace. Configure a local branch and check it out", using the configured value for <base> (R6)
 And with format.Config.baseBranch set to "release" or "refs/tags/release", it exits 1 with workspace.MergeResult.ok false and workspace.MergeResult.error "format.Config.baseBranch names a tag (<base>). Configure a branch instead" (R6, PIP-045/R2)
+And if a local branch named "origin/main" also exists, configuring "origin/main" exits 1 with workspace.MergeResult.ok false and workspace.MergeResult.error "base ref origin/main is ambiguous (refs/heads/origin/main, refs/remotes/origin/main); set baseBranch to the full ref" (R6, PIP-045/R2)
+And in text mode each of those refusals exits 1 and prints "TASK-101: not merged, <reason>" on stdout, using the same reason as in JSON (R6)
 And in each refusal the refs keep their previous tips, the ticket remains done and unmerged, and no merge gate runs (R6, INV-002)
 
 ## Rules

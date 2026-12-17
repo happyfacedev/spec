@@ -167,6 +167,9 @@ When the developer runs `spec ticket new` there through tickets.TicketNew
 Then the command fails with tickets.NotOnBaseBranch, and cli.CommandResult.stderr is "file tickets from main: run spec ticket new in /work/app; nothing was saved" (R8)
 And no ticket file is written and "ticket/TASK-101" gets no commit
 And cli.CommandResult.exitCode is 1
+But with only a remote-tracking ref "refs/remotes/origin/main" at the checked-out local "main" tip, configuring "origin/main" and running the same valid filing command from local "main" exits 1 with empty stdout and "base ref origin/main is outside the local branch namespace. Configure a local branch and check it out" on stderr. No file, index or ref changes (R8, WSP-004/R2, WSP-007/R6)
+And configuring a missing, tag-only or ambiguous base gives its PIP-045/R2 diagnostic with the same exit and unchanged state (R8, WSP-004/R2)
+But with "origin/main" configured as in the remote-tracking-only case, a valid dry run still reports the proposed ticket without filing it (R5, R8)
 
 ### S22: A commit git refuses saves nothing
 Given the project is a git repository on "main" whose pre-commit hook prints "commits are closed" and exits 1
@@ -228,7 +231,7 @@ And cli.CommandResult.stderr has exactly two lines, in either order: the blocker
 - R5: `--dry-run` picks the ID and gates the ticket, and saves and commits nothing
 - R6: Input that does not make a valid ticket (a missing or unknown key, a malformed ID, an empty title or body, a title over 120 characters) is refused with each problem, and nothing is saved. A bug with an empty or omitted violates list is also refused before any write, even on a dry run, with the gate's own blocker text (TKT-001/S2, TKT-001/R2). In this case stderr prints every problem on its own line, including that blocker text, without a shared prefix
 - R7: A title of 1 to 120 characters is written on one line, never folded onto a second line, so the file is valid and the ticket is created
-- R8: With the files store in a git repository, tickets are filed only on format.Config.baseBranch: on any other branch, a ticket's branch included, nothing is written, and the refusal names the tree to run it in. A dry run is not refused
+- R8: With the files store in a git repository, filing requires the local base branch under WSP-004/R2 to be checked out here. On any other branch, the refusal uses tickets.NotOnBaseBranch. A dry run skips the base write checks (S10, S21, WSP-004/S20).
 - R9: When git refuses to stage or commit the new file, the file is removed and unstaged, and nothing is saved
 - R10: Input that does not parse as JSON names where it was read: "on stdin", or "from <file>" with the path as given on the command line
 
