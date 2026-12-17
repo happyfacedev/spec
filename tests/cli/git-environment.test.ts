@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { REPO, tempDir } from '../helpers';
@@ -82,21 +82,54 @@ describe('Git repository environment', () => {
     expect(result.status, result.stderr).toBe(0);
   });
 
-  it('INS-001/S30 installs into the named repository when Git supplied GIT_DIR', () => {
+  it('INS-001/S30 Init uses the named checkout under Git-driven commands', () => {
     const { dir, outer, worktree, gitDir, before, snapshot } = enclosingCheckout();
     const target = join(dir, 'target');
     const head = initRepo(target, 'target');
+    const externalHooks = join(dir, 'external-hooks');
+    mkdirSync(externalHooks);
+    const stripped = [
+      'GIT_DIR', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CEILING_DIRECTORIES',
+      'GIT_COMMON_DIR', 'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0',
+      'GIT_CONFIG_KEY_17', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_VALUE_0',
+      'GIT_CONFIG_VALUE_17', 'GIT_DISCOVERY_ACROSS_FILESYSTEM', 'GIT_GRAFT_FILE',
+      'GIT_IMPLICIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_NAMESPACE',
+      'GIT_NO_REPLACE_OBJECTS', 'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX',
+      'GIT_QUARANTINE_PATH', 'GIT_REPLACE_REF_BASE', 'GIT_SHALLOW_FILE', 'GIT_WORK_TREE',
+    ];
+    const retained = { GIT_AUTHOR_NAME: 'inherited author', GIT_CONFIG_KEY_0_SUFFIX: 'near match', GIT_CONFIG_VALUE_X: 'non-numeric' };
+    const bin = join(dir, 'bin');
+    const observations = join(dir, 'git-env.jsonl');
+    mkdirSync(bin);
+    const originalPath = process.env.PATH ?? '';
+    writeFileSync(join(bin, 'git'), [
+      '#!/usr/bin/env node',
+      "const { spawnSync } = process.getBuiltinModule('node:child_process');",
+      "const { appendFileSync } = process.getBuiltinModule('node:fs');",
+      `const keys = ${JSON.stringify([...stripped, ...Object.keys(retained)])};`,
+      `appendFileSync(${JSON.stringify(observations)}, JSON.stringify(Object.fromEntries(keys.map(key => [key, process.env[key]]))) + '\\n');`,
+      `process.exitCode = spawnSync('git', process.argv.slice(2), { stdio: 'inherit', env: { ...process.env, PATH: ${JSON.stringify(originalPath)} } }).status ?? 1;`,
+      '',
+    ].join('\n'), { mode: 0o755 });
     const result = spawnSync(cli, ['init', target, '--name', 'target'], {
       cwd: worktree,
-      env: { ...testGitEnv(), GIT_DIR: gitDir },
+      env: {
+        ...testGitEnv(), ...Object.fromEntries(stripped.map((key) => [key, 'invoking checkout'])),
+        ...retained, PATH: `${bin}${delimiter}${originalPath}`,
+        GIT_DIR: gitDir, GIT_WORK_TREE: worktree, GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: externalHooks,
+      },
       encoding: 'utf8',
     });
 
+    const environments = readFileSync(observations, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as unknown);
+    for (const environment of environments) expect(environment).toEqual(retained);
     expect(snapshot()).toEqual(before);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(readFileSync(join(target, 'spec/config.json'), 'utf8'))).toMatchObject({ enforceSince: head });
     expect(existsSync(join(target, '.git/hooks/pre-commit'))).toBe(true);
     expect(existsSync(join(outer, '.git/hooks/pre-commit'))).toBe(false);
+    expect(existsSync(join(externalHooks, 'pre-commit'))).toBe(false);
   });
 
   it('forwards a Git hook environment to a pinned CLI only for its own checkout', () => {
