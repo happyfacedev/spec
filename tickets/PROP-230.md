@@ -14,6 +14,13 @@ questions:
     text: 'The pinned proof checker scans every merge-base test file and rejects the changed passing PIP-009/S19 proof as unverifiable when any file contains a regex literal it cannot compare. The merge base contains such literals. The required spec-writer claim cannot be verified from this tester stage. Its changes are kept in git stash "PROP-230 tester: blocked"; the next tester stage gets them back.'
     default: null
     cites: [PIP-033/R1, PIP-006/R10, PIP-009/S19]
+    answer: "Fixed on main by PROP-241 (merged 05dcdefb): the proof scanner now reads regex literals and only an uncertain file that could hold the proof test blocks a claim. The stage start syncs the branch with main, which brings the fixed bundle; then claim the documented scenario again."
+    raised_by: tester
+  - id: Q2
+    kind: blocker
+    text: 'The PIP-009/S19 test passes. The proof checker scans fixtures/pinned-cli/spec-0ca7c31c.cjs.gz as test source and cannot decode it, so it cannot verify that the passing test changed on the branch. PROP-248 fixes the source-file selection. Its changes are kept in git stash "PROP-230 tester: blocked"; the next tester stage gets them back.'
+    default: null
+    cites: [PIP-033/R1, PIP-009/S19]
     answer: null
     raised_by: tester
 ---
