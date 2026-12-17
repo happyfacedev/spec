@@ -205,9 +205,10 @@ And the note adds no wave or after entry for the done ticket (TKT-011/R9)
 
 ### S25: A three-ticket wait loop does not hold a done ticket's merge
 Given "PROP-201" started before the done "PROP-203", and both have usable first-start evidence and recorded implementer stages that edited "src/app.ts" under format.Config.codeGlobs
-And "PROP-201" has tester next because its reviewer asked for test changes, and that code path is the only shared edit
-And "PROP-201" edits "providers.ProviderId", "PROP-203" edits "FMT-002/S12" and "FMT-002/S13", and their admission scopes are disjoint
-And the external ticket store now records a dependency from "PROP-201" to the idle proposal "PROP-202", which started between the two and has an approved spec review and tester next; "PROP-202" adds "format.Config.testLoad" as in S19, with no shared edits or explicit dependencies on "PROP-203"
+And "PROP-201" has tester next because its reviewer asked for test changes, and that code path is the only shared edit between "PROP-201" and "PROP-203"
+And the recorded spec diff of "PROP-201" edits "providers.ProviderId", and that of "PROP-203" edits "FMT-002/S12" and "FMT-002/S13"
+And the external ticket store now records a dependency from "PROP-201" to the idle proposal "PROP-202", which started between the two, has usable first-start evidence and has an approved spec review and tester next
+And the recorded spec diff of "PROP-202" adds "format.Config.testLoad" and edits the existing "FMT-002/S12", which it shares with "PROP-203"; "PROP-202" has no explicit dependency on "PROP-203"
 When the session runs `spec plan` through tickets.Plan, requests `spec next PROP-203`, or runs `spec merge PROP-203 --format json` through workspace.Merge with the ordinary checks passing
 Then the plan keeps the dependency wait from "PROP-201" to "PROP-202" and the start-admission wait from "PROP-202" to "PROP-203", and shows "PROP-201 waits on PROP-202, which waits on PROP-203; PROP-203 may merge first" (R1, TKT-011/R9)
 And next offers cli.Next.action "merge", or workspace.MergeResult.ok is true for "PROP-203"; after it lands the admission wait clears, while "PROP-201" still depends on "PROP-202" (R1, PIP-002/R2)
