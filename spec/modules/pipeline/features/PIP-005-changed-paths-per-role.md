@@ -129,7 +129,7 @@ Then before the config edit reaches the base branch, the spec-writer's Quint edi
 And after the base branch contains the new policy, the spec-writer's Quint edit and the implementer's runner edit are accepted, even when the ticket checkout still has the old globs (R5, R9)
 And under the new base policy a tester can edit the gate manifest, but changing the Quint file or changing an ordinary line of the runner without a stub is refused and names the edited path (R5, R9, PIP-006/R6)
 And under the new base policy an implementer's edit to the gate manifest on a full-lane proposal is refused and names the manifest (R1, R9)
-And a tester's check-command failure naming only the runner counts as a failure on a test path under the old base policy and as a failure outside test paths under the new base policy (R9, PIP-006/R7)
+And for an otherwise valid tester report with a check-command failure naming only the runner, the old base policy refuses the report and names the failed command and the runner, and the new base policy accepts the report (R9, PIP-006/R7)
 
 ### S22: A stage cannot use its own path policy when the base policy is unavailable
 Given an otherwise valid Git-backed stage with an uncommitted path to classify and a valid config in its checkout

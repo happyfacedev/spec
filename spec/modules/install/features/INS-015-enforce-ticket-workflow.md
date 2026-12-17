@@ -9,13 +9,9 @@ Once spec is set up, editing governed files on the base branch, committing them,
 
 ## Behaviour
 ### S1: A governed edit on the base branch is refused
-Given the checkout is on the configured base branch and enforcement is enabled
-And the target is matched by codeGlobs, testGlobs or protectedGlobs, or is under the spec root, the tickets directory or ".spec/bin/"
+Given enforcement is enabled on the configured base branch and the target matches specGlobs, codeGlobs, testGlobs or protectedGlobs or is a reserved path under R1
 When the before-edit hook receives an Edit, Write, MultiEdit or NotebookEdit payload for that file
-Then it returns permissionDecision "deny"
-And its reason names /spec:feature, /spec:change, /spec:bug and `spec bypass`
-And the guard covers codeGlobs, testGlobs, protectedGlobs, the spec root, the tickets directory and the pinned CLI in ".spec/bin/" (R1)
-And a non-governed file is allowed silently
+Then it returns permissionDecision "deny" for each governed set and names /spec:feature, /spec:change, /spec:bug and `spec bypass` in the reason, while an ungoverned file is allowed silently (R1)
 
 ### S2: A ticket worktree cannot edit another checkout
 Given the session cwd is inside a ticket worktree
@@ -221,8 +217,13 @@ Then it exits 0 and its help states that a bypass reason is at most 72 character
 And in a fresh run with that reason, a bypass opens and stores the trimmed reason (R21)
 But in a fresh run with a third space between the two runs of emoji, it exits 1 and prints "the bypass reason must be at most 72 characters" on stderr without opening a bypass or writing a decision (R21)
 
+### S35: The base edit guard silently allows an unmatched model file
+Given edit enforcement is enabled on the configured base branch and "models/.gitignore" is assigned to the implementer by PIP-005/R7 because it matches no configured glob and lies outside the reserved paths in R1
+When the before-edit hook receives an Edit payload for that file
+Then the edit is allowed with no output (R1)
+
 ## Rules
-- R1: Governed paths are codeGlobs, testGlobs, protectedGlobs, the spec root, the tickets directory and the pinned CLI folder `.spec/bin/` and the audit log ".spec/bypasses.jsonl" under the project.
+- R1: Governed paths match specGlobs, codeGlobs, testGlobs or protectedGlobs, or are in the spec root, the tickets directory or the pinned CLI folder `.spec/bin/`, or are the audit log ".spec/bypasses.jsonl" under the project. An unmatched path outside those reserved paths remains ungoverned under the implementer fallback (PIP-005/R7). The base edit guard allows it silently.
 - R2: Bypass state is the JSON file `.git/spec-bypass.json` in the repository's common Git directory, shared by its worktrees. A newly opened bypass stores "id", "reason", "createdAt", "expiresAt", "who" with "user", "agent" and "approvedByPerson", and "openedByPerson". Historical state can also carry "decisionPath" for its ADR. A bypass becomes inactive as soon as the current HEAD records it or the one-hour expiry is reached. A check that prunes state removes it when it finds it used or expired. For an expired bypass with an audit-log ID, remove the state file only if any pending uncommitted log entry can be cleared. Cancel removes an uncommitted line and its staged entry while preserving committed records. Presence of the state file also counts as Git root ownership evidence for edit enforcement (INS-016/R10).
 - R3: Enforcement is enabled unless its corresponding config.enforce value is false.
 - R4: Git hooks use the Git environment for their own checkout, including the temporary index for `git commit -- <pathspec>`. Before a governed commit it owns, spec writes the JSON token `.git/spec/commit-token` in the common Git directory. It holds a "nonce" of 64 lowercase hexadecimal characters, "createdAt", the commit "purpose" and its expected staged "paths". The purpose names the operation and its ticket or role version where applicable. When bound to a merge worktree or a parent commit it also holds "mergeWorktree" or "parent", which must match the checkout's resolved path or HEAD respectively. The staged-path hooks require a valid timestamp zero to less than 60 seconds old and the exact staged path set regardless of order. A ticket-filing token binds exactly `tickets/<ID>.md`, a combine token the files of the named tickets, a close token only the retired ticket's file, and a role-update token exactly the staged prompts that match the pinned CLI's shipped-prompt manifest (INS-005/R5). Pre-merge-commit can check the token without consuming it. Pre-commit consumes a token for the current checkout when it reads it, even when it fails validation. After the commit attempt spec removes any token of its own that remains. The token's presence also counts as Git root ownership evidence for edit enforcement (INS-016/R10). Anyone with write access to the common Git directory can place the file, so CI history verification plus review are the enforcement for a committed result.
