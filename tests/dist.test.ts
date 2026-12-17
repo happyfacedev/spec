@@ -740,7 +740,11 @@ describe('in-place build of a copy', () => {
   const buildInPlace = (setup: (copy: string) => void): string => {
     const copy = tempDir('spec-inplace-build-');
     copies.push(copy);
-    for (const path of ['package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs']) cpSync(join(REPO, path), join(copy, path), { recursive: true });
+    const sources = [
+      'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs',
+      'models/completeness/protocol-controls.json',
+    ];
+    for (const path of sources) cpSync(join(REPO, path), join(copy, path), { recursive: true });
     symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'));
     setup(copy);
     execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts'], { env: testGitEnv(), cwd: copy });

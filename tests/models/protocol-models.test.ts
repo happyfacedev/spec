@@ -379,6 +379,7 @@ it('PIP-036/S12 This project\'s stage globs cover all five protocols', () => {
     'src/core/protocol-controls.json', 'src/core/schemas.ts', 'src/core/scope.ts', 'src/core/source.ts',
     'src/core/stage-command.ts', 'src/core/stubs.ts', 'src/core/test-report.ts', 'src/core/transcript.ts', 'src/core/types.ts',
     'src/io/fs.ts', 'src/io/model-impact.ts', 'src/io/stage-command.ts', 'src/io/test-gate.ts', 'src/io/test-run-store.ts',
+    'src/io/test-turn-request.ts',
   ];
   const inputs = [
     'models/workspace/concurrency.*', 'models/workspace/merge-order.*', 'models/workspace/turns.*',

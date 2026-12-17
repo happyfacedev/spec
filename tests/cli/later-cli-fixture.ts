@@ -17,7 +17,11 @@ export const laterCli = (): { version: string; bin: string; tester: string } => 
   const [major, minor, patch] = pkg.version.split('.').map(Number);
   const version = `${major ?? 0}.${minor ?? 0}.${(patch ?? 0) + 1}`;
   const copy = tempDir('spec-ins005-later-');
-  for (const entry of ['package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'tsconfig.json', 'src', 'scripts', 'roles', 'templates', 'docs', 'plugin']) cpSync(join(REPO, entry), join(copy, entry), { recursive: true });
+  const sources = [
+    'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'tsconfig.json', 'src', 'scripts', 'roles', 'templates', 'docs', 'plugin',
+    'models/completeness/protocol-controls.json',
+  ];
+  for (const path of sources) cpSync(join(REPO, path), join(copy, path), { recursive: true });
   symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'), 'dir');
   writeFileSync(join(copy, 'package.json'), `${JSON.stringify({ ...pkg, version }, null, 2)}\n`);
   const tester = join(copy, 'roles/tester.md');
