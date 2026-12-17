@@ -2,7 +2,7 @@
 id: TASK-014
 type: task
 title: The test run keeps Node's compile cache inside its own temp folder, so fixture copies of the bundle do not fill the disk
-status: open
+status: done
 stage: null
 touches: [CLI-002]
 violates: []
