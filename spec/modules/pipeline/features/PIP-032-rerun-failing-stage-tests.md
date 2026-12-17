@@ -19,7 +19,7 @@ And the check or recording succeeds, and after its verdict stderr holds "flaky: 
 And advance records the stage in tickets.Ticket.history with pipeline.StageRecord.flakyTests containing both names, without raising the refusal count (R5)
 And the finish hook checks the same way; when advance reuses a matching result, it prints both flaky notices on stderr and records the names only once (R5, PIP-008/R12)
 And a test that fails only in the full run because of test order can still pass the filtered rerun and be recorded as flaky (R3)
-But when the docs approval's coverage check in PIP-044/S4 fails on the first run, it runs once even if the test would pass on a second invocation (R1)
+But for the docs approval in PIP-044/S4, the first test run on the clean base supplies the retained failure. Checking or recording the approval refuses on that evidence and starts zero test commands, even with format.Config.flakyRerun true and a test that would pass on a second invocation (R1)
 
 ### S2: A command without name selection reruns only the failing files
 Given format.Config.stageTestCommand selects files through "{files}", without name selection, and a selected implementer run fails tests in "test/My Drafts.test" and "test/save.test" but passes every test in "test/list.test"
