@@ -18,11 +18,11 @@ function retryFor(command: string, first: TestRun, options: TestRunTurnOptions, 
     return test.identity?.kind === 'file' && !file ? [] : [{ test, i, file }];
   });
   if (rows.length === 0) return undefined;
-  if (options.selection && stageCommandSlots(command)?.some((slot) => slot.name === 'files')) {
+  if (options.selection && stageCommandSlots(command, options.selection.scenario)?.some((slot) => slot.name === 'files' || slot.name === 'testFiles')) {
     const targets = rows.flatMap((row) => row.file ? [{ i: row.i, file: row.file }] : []);
     const files = [...new Set(targets.map((row) => row.file))];
     if (files.length === 0) return undefined;
-    return { selection: { base: options.selection.base, files: files.map((name) => Buffer.from(name.startsWith('-') ? './' + name : name)) },
+    return { selection: { ...options.selection, files: files.map((name) => Buffer.from(name.startsWith('-') ? './' + name : name)) },
       targets: targets.map((row) => row.i) };
   }
   if (!options.selection && command.includes('{filter}')) {
@@ -48,12 +48,14 @@ function retryFor(command: string, first: TestRun, options: TestRunTurnOptions, 
 export async function runTestGate(
   projectRoot: string, command: string, options: TestRunTurnOptions,
   retry: 'enabled' | 'disabled' | 'diagnostic', required: RequiredPass = allTests,
+  canRetry: (first: TestRun) => boolean = () => true,
 ) {
   return runTestCommandWithTurn(projectRoot, command, '', {
     ...options,
-    retry: retry === 'disabled' ? undefined : (first) => retry === 'diagnostic'
-      ? testRunPassed(first) ? undefined : {}
-      : retryFor(command, first, options, required),
+    retry: retry === 'disabled' ? undefined : (first) => {
+      if (!canRetry(first)) return undefined;
+      return retry === 'diagnostic' ? testRunPassed(first) ? undefined : {} : retryFor(command, first, options, required);
+    },
   });
 }
 
@@ -84,8 +86,8 @@ export function resolveTestGate(first: TestRun, required: RequiredPass = allTest
   const flipped: TestCase[] = [];
   if (!rerun || !finished(first) || !finished(rerun)) return { run: first, cleared, flipped };
   const identity = (item: TestIdentity) => {
-    const name = item.kind === 'file' ? item.path : item.name;
-    return name ? [item.kind, name] : null;
+    if (item.kind === 'file') return item.path ? [item.kind, item.path] : null;
+    return item.name ? [item.kind, item.name, item.path ?? null] : null;
   };
   const testKey = (test: TestCase) => {
     if (!test.name.trim()) return null;

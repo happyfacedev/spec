@@ -8,6 +8,7 @@ import { parseConfig } from '../../src/core/parse/tickets';
 import { buildForTests, LINT_BASE, REPO, gitFixture, tempDir } from '../helpers';
 import { configCli, ticketCheckout } from './config-set-helpers';
 import { testGitEnv } from '../git-environment';
+import { config } from './stage-selection-fixture';
 
 const BIN = join(REPO, 'dist/spec');
 const made: string[] = [];
@@ -57,6 +58,7 @@ describe('FMT-002: the config', () => {
           const file = join(dir, 'spec/config.json');
           const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
           cfg.maxParallel = value;
+          if (value === 2) cfg.reviewRiskGlobs = ['src/gate/**'];
           writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
         },
       });
@@ -116,24 +118,25 @@ describe('FMT-002: the config', () => {
     const parsed = parseConfig('config.json', '{ "formatVersion": 2, "testCommand": "npm test" }');
     expect(parsed.findings).toEqual([]);
     expect((parsed.config as Record<string, unknown> | undefined)?.generated).toBeUndefined();
-    const withGenerated = async (value: unknown) => {
+    const withGenerated = async (value: unknown, risk = false) => {
       const fx = gitFixture('spec-fmt2-s17', {
         fixture: LINT_BASE,
         setup: (dir) => {
           const file = join(dir, 'spec/config.json');
           const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
           cfg.generated = value;
+          if (risk) cfg.reviewRiskGlobs = ['src/gate/**'];
           writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
         },
       });
       fixtures.push(fx);
       return fx.spec('', 'lint');
     };
-    expect((await withGenerated({ globs: ['src/generated/**'], command: 'npm run build --silent' })).stdout).toContain('lint clean');
+    expect.soft((await withGenerated({ globs: ['src/generated/**'], command: 'npm run build --silent' }, true)).stdout).toContain('lint clean');
     // R8: the command is optional.
-    const noCommand = await withGenerated({ globs: ['src/generated/**'] });
-    expect(noCommand.stdout).toBe('lint clean\n');
-    expect(noCommand.code).toBe(0);
+    const noCommand = await withGenerated({ globs: ['src/generated/**'] }, true);
+    expect.soft(noCommand.stdout).toBe('lint clean\n');
+    expect.soft(noCommand.code).toBe(0);
     // R8: an empty globs list, an outside glob and an empty command are each an L001 on that member.
     const parse = (generated: unknown) => parseConfig('config.json', JSON.stringify({ formatVersion: 2, testCommand: 'npm test', generated }));
     const noGlobs = parse({ globs: [], command: 'npm run build --silent' });
@@ -158,6 +161,7 @@ describe('FMT-002: the config', () => {
         const file = join(dir, 'spec/config.json');
         const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
         cfg.generatedGlobs = ['plugin/generated/**'];
+        cfg.reviewRiskGlobs = ['src/gate/**'];
         writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
       },
     });
@@ -194,12 +198,25 @@ describe('FMT-002: the config', () => {
     expect(out.code).toBe(1);
   }, 120_000);
 
-  it('FMT-002/S11 Format 2 is read', async () => {
-    // The lint base, with the one unused contract used, is an otherwise clean spec.
-    const fx = gitFixture('spec-fmt2-s11', { fixture: LINT_BASE });
+  it('FMT-002/S11 Format 3 is current and format 2 remains readable', async () => {
+    const fx = gitFixture('spec-fmt2-s11', {
+      fixture: LINT_BASE,
+      setup: (dir) => {
+        const path = join(dir, 'tickets/TASK-001.md');
+        writeFileSync(path, readFileSync(path, 'utf8').replace('history: []\n', ''));
+      },
+    });
     fixtures.push(fx);
-    const out = await fx.spec('', 'lint');
-    expect(out.stdout).toContain('lint clean');
+    for (const version of [3, 2]) {
+      config(fx.repo, (cfg) => {
+        cfg.formatVersion = version;
+        cfg.testCommand = 'npm test';
+        cfg.reviewRiskGlobs = ['src/gate/**'];
+      });
+      const out = await fx.spec('', 'lint');
+      expect.soft(out.stdout, `format ${version}`).toBe('lint clean\n');
+      expect.soft(out.code).toBe(0);
+    }
   }, 60_000);
 
   const removeTitle = (dir: string) => {

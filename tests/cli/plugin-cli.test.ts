@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE_SPEC, REPO, gitFixture, tempDir as makeTempDir, trackChild } from '../helpers';
@@ -265,6 +265,10 @@ describe('CLI-001 plugin handover', () => {
 describe('INS-014 Claude Code plugin CLI', () => {
   it('INS-014/S8 Project commands defer to the pinned CLI', () => {
     const fx = gitFixture('spec-handover-pinned');
+    const launcher = join(tempDir(), 'launcher');
+    symlinkSync(PLUGIN, launcher);
+    expect(existsSync(join(launcher, '../../.claude-plugin/plugin.json'))).toBe(false);
+    expect(existsSync(join(realpathSync(launcher), '../../.claude-plugin/plugin.json'))).toBe(true);
     const later = laterCli();
     expect(later.version).not.toBe(PACKAGE_VERSION);
     writePinnedLauncher(fx.repo, [
@@ -283,7 +287,7 @@ describe('INS-014 Claude Code plugin CLI', () => {
     const caller = { ...cleanEnv(), SPEC_PLUGIN_VERSION: later.version };
     for (const env of [caller, { ...caller, SPEC_CLI_DELEGATED: 'true' }]) {
       for (const { argv, input, status } of calls) {
-        const out = launch(PLUGIN, fx.repo, argv, input ?? undefined, env);
+        const out = launch(launcher, fx.repo, argv, input ?? undefined, env);
         expect(out).toMatchObject({ status, stderr: 'delegated stderr' });
         expect(JSON.parse(out.stdout)).toEqual({ argv, stdin: input, SPEC_CLI_DELEGATED: '1', SPEC_PLUGIN_VERSION: PACKAGE_VERSION });
       }
@@ -315,9 +319,16 @@ describe('INS-014 Claude Code plugin CLI', () => {
     const launcher = join(repo, 'bin/spec');
     mkdirSync(join(repo, 'bin'));
     cpSync(PLUGIN, launcher);
+    // The marker is next to the symlink, while the actual launcher is outside that layout.
+    const marked = tempDir();
+    mkdirSync(join(marked, '.claude-plugin'));
+    writeFileSync(join(marked, '.claude-plugin/plugin.json'), '{}');
+    mkdirSync(join(marked, 'scripts'));
+    const link = join(marked, 'scripts/spec');
+    symlinkSync(launcher, link);
     const delegated = join(tempDir(), 'delegated');
     writePinnedLauncher(repo, [`require('node:fs').writeFileSync(${JSON.stringify(delegated)}, '');`]);
-    const out = await run({ argv: VERIFY_HISTORY, env: cleanEnv(), cwd: repo, scriptPath: launcher });
+    const out = await run({ argv: VERIFY_HISTORY, env: cleanEnv(), cwd: repo, scriptPath: link });
     expect(out.code, out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ base: 'main', scanned: 0, offenders: [] });
     expect(existsSync(delegated)).toBe(false);

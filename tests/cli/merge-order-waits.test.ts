@@ -6,7 +6,7 @@ import {
 } from './overlap-fixture';
 import {
   CONFIG_CONTRACTS, CONFIG_FEATURE, CONFIG_MEMBER, CONFIG_SCENARIOS, SHARED_DONE, admittedAfter, addTestLoad,
-  atHour, changeConfigScenarios, committedFile, externalStore, hashOf, land, merge, offerMerge, orderProject,
+  atHour, changeConfigScenario12, changeConfigScenarios, committedFile, externalStore, hashOf, land, merge, offerMerge, orderProject,
   recordExternally, sharedPair,
 } from './merge-order-fixture';
 import { CONTRACTS as ALPHA_CONTRACTS } from './sync-renumber-fixture';
@@ -97,14 +97,16 @@ it("PIP-027/S25 A three-ticket wait loop does not hold a done ticket's merge", a
       committedFile(middle, 'src/middle.ts', '// Disjoint branch\n');
     } else {
       addTestLoad(middle);
-      commit(middle, 'Add test load to config', CONFIG_CONTRACTS);
+      changeConfigScenario12(middle);
+      commit(middle, 'Add test load to config and update FMT-002/S12', CONFIG_CONTRACTS, CONFIG_FEATURE);
     }
     const priorHistory = atHour(PROP, 8).map((record) => record.role === 'reviewer'
       ? { ...record, verdict: 'changes' as const, findings: [{ spec: false, tests: true, cites: [CONTRACT], text: 'Exercise the provider changes' }] }
       : record);
     recordExternally(r.repo, PROP, { changed: [CONTRACT], dependsOn: [SECOND], history: priorHistory });
     recordExternally(r.repo, SECOND, {
-      touches: circular ? ['ALP-001'] : [CONFIG_MEMBER], changed: circular ? [] : [CONFIG_MEMBER],
+      touches: circular ? ['ALP-001'] : [CONFIG_MEMBER],
+      changed: circular ? [] : [CONFIG_MEMBER, 'FMT-002/S12'],
       dependsOn: circular ? [PROP] : [], history: atHour(SECOND, 10, 'spec-writer', 'spec-review'),
     });
     recordExternally(r.repo, SHARED_DONE, {

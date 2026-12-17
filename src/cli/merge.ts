@@ -3,11 +3,12 @@ import { join, relative, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
 import { mergeHoldText } from '../core/merge-order';
 import { parseConfig } from '../core/parse/tickets';
-import { pipelineOf } from '../core/pipeline';
+import { laneOf, pipelineOf } from '../core/pipeline';
 import { TICKET_EVENTS_FORMAT, type Config, type HistoryEntry } from '../core/schemas';
 import { archiveTickets } from './ticket-storage';
 import { flakyNotices, singleLineDiagnostic, testRunPassed, testStartLoadLine, type TestRun } from '../core/test-report';
 import { realPath, toPosix } from '../io/fs';
+import { collectFullReport } from '../io/full-test-reports';
 import { changedPaths, currentBranch, ignoresCase } from '../io/git';
 import { lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { branchMoved, rebasingWorktree, ticketBranch, ticketGitState, worktreeBranches } from '../io/ticket-git';
@@ -15,6 +16,7 @@ import { clearSetupMarkers } from '../io/ticket-state';
 import { failedEntryDiagnostics, resolveTestGate, runTestGate } from '../io/test-gate';
 import { hasParentTestTurn, testRunLocation, withInterruptCleanup, type PlainShell } from '../io/test-run-turn';
 import { hasLoadThreshold, waitForTestLoad } from '../io/test-load';
+import { keepBaseCoverage } from '../io/test-run-store';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, parseArgs, USAGE } from './args';
 import { cmdLint } from './commands';
@@ -29,8 +31,9 @@ import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
 import { prepareRenumber, type RenumberPlan } from './sync-renumber';
 import { mergeOrderFor, syncWithBase } from './tickets';
+import { projectBaseBranch } from './ticket-comparison';
 
-export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' };
+export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' | 'spec-writer' };
 
 type Write = (text: string) => void;
 
@@ -166,7 +169,8 @@ interface MergeBase {
 
 function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   const root = ws.projectRoot;
-  const base = ws.config?.baseBranch ?? 'main';
+  const base = currentBranch(root)?.startsWith('ticket/') === true
+    ? projectBaseBranch(ws) : ws.config?.baseBranch ?? 'main';
   const baseRef = `refs/heads/${base}`;
   if (!ws.config) return { error: 'config.json has no testCommand to run on the merged result' };
   const preflight = branchIssue(root, base) ?? indexLockIssue(root);
@@ -269,6 +273,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   }
 
   const enabled = config.flakyRerun !== false;
+  const retained = config.scenarioTestCommand === undefined ? undefined : collectFullReport(candidate.root);
   const retryPreparation: { error: string | null } = { error: null };
   const { run: first } = await runTestGate(candidate.root, config.testCommand, {
     command: 'spec merge',
@@ -278,6 +283,8 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     ticket: null,
     location: testRunLocation(checkout.top, null),
     repositoryRoot: root,
+    captureIdentity: true,
+    ...retained?.options,
     stderr: life.write,
     beforeStart: () => { life.progress.step('tests'); },
     beforeRetry: () => {
@@ -303,12 +310,14 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     life.cleanup();
     if (await life.interrupted() || failures.length === 0) return no(error);
     if (gitTip(root, `refs/heads/${branch}`) !== tip) return no(error + '; could not reopen: the ticket branch changed during the merge');
-    const laneSkipsImplementer = !pipelineOf(ticket.data.type, ticket.data.lane, ticket.data.history).includes('implementer');
+    const { type, lane, history } = ticket.data;
+    const next = laneOf(type, lane, history) === 'docs' ? 'spec-writer' : 'implementer';
+    const widens = next === 'implementer' && !pipelineOf(type, lane, history).includes('implementer');
     const reopened: HistoryEntry = {
       at: new Date().toISOString(),
-      role: 'implementer', result: 'reopened', summary: 'reopened after full merge tests failed',
+      role: next, result: 'reopened', summary: 'reopened after full merge tests failed',
       verdict: null, assumed: [], mergeFailures: failures,
-      ...(laneSkipsImplementer ? { lane: 'full' } : {}),
+      ...(widens ? { lane: 'full' } : {}),
     };
     try {
       const updated = await ws.store.update(id, {
@@ -318,7 +327,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     } catch (err) {
       return no(error + '; could not reopen: ' + singleLineDiagnostic(err instanceof Error ? err.message : String(err)));
     }
-    return { ...no(error), next: 'implementer' };
+    return { ...no(error), next };
   }
 
   if (await life.interrupted()) return no('merge interrupted');
@@ -327,6 +336,8 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     const published = publishCandidate(ws, merged, candidate.path, id, base, before, commit, life.write);
     if ('error' in published) return no(published.error);
     if (published.kind === 'moved') return 'moved';
+    if (merged.config) keepBaseCoverage(root, specFolder(ws), commit, merged.config, config, first);
+    retained?.publish(commit);
   } catch (error) {
     return no(publishError(mergeLine(String(error))));
   } finally {

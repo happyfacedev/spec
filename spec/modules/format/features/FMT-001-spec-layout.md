@@ -48,7 +48,7 @@ Then the "spec" value is unchanged (R3)
 And it changes when "modules/alpha/_module.md" changes
 
 ## Rules
-- R1: Each path has one meaning: config.json; SKILL.md (an older install's skill, whose name config.json's name overrides); core/overview.md and core/conventions.md (free text); core/glossary.md or core/glossary/*.md; core/invariants.md or core/invariants/*.md; modules/<module>/_module.md; modules/<module>/contracts.md or modules/<module>/contracts/*.md; modules/<module>/features/*.md; decisions/*.md; ui/*.md; roles/*.md (role prompts); any file not ending in .md (an asset). Any other Markdown file is in no known place.
+- R1: Each path has one meaning: config.json; SKILL.md (an older install's skill, whose name config.json's name overrides); core/overview.md and core/conventions.md (free text); core/glossary.md or `core/glossary/<name>.md`; core/invariants.md or `core/invariants/<name>.md`; modules/<module>/_module.md; modules/<module>/contracts.md or `modules/<module>/contracts/<name>.md`; `modules/<module>/features/<name>.md`; `decisions/<name>.md`; `ui/<name>.md`; `roles/<name>.md` (role prompts); any file not ending in .md (an asset). Any other Markdown file is in no known place.
 - R2: index.md, anything under _generated/ or scripts/, and any path with a segment starting with a dot are never read as spec.
 - R3: The spec version is "spec@" and the first 8 hex digits of a sha256 hash over every read file except roles/, in path order.
 

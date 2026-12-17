@@ -21,8 +21,8 @@ export const failed = (title: string, name = 'AssertionError') => ({
   title, status: 'failed', failureDetails: [{ name }], failureMessages: [`${name}: fixture failure`],
 });
 export type Row = ReturnType<typeof passed> | ReturnType<typeof failed>;
-type FileResult = { name: string; status: string; message: string; assertionResults: Row[] };
-export type Mode = 'selected' | 'full' | 'proof';
+type FileResult = { name: string; status: string; message: string; assertionResults: Row[]; startTime?: number; endTime?: number };
+export type Mode = 'selected' | 'full' | 'proof' | 'scenario' | 'scenario-proof';
 // The full command uses the selected command's base slot to pass its optional name filter.
 export type Invocation = { mode: Mode; cwd: string; report: string; base: string; args: string[]; merge: string; shell: string; turn?: string; timeoutMs?: string };
 type Role = 'implementer' | 'tester' | 'reviewer';
@@ -66,8 +66,8 @@ export function withHistory(text: string, history: readonly object[]) {
   return text.replace(/^history: \[\]$/m, 'history: ' + JSON.stringify(history));
 }
 
-export function cli(cwd: string, root: string, stdin: string, argv: string[], env: NodeJS.ProcessEnv = {}, writeStderr?: (chunk: string) => void) {
-  return run({ argv: [...argv, '--root', root], cwd, env, stdin: () => Promise.resolve(stdin), now: () => NOW,
+export function cli(cwd: string, root: string, stdin: string, argv: string[], env: NodeJS.ProcessEnv = {}, writeStderr?: (chunk: string) => void, now = NOW) {
+  return run({ argv: [...argv, '--root', root], cwd, env, stdin: () => Promise.resolve(stdin), now: () => now,
     scriptPath: undefined, ...(writeStderr ? { stderr: writeStderr } : {}) });
 }
 
@@ -76,13 +76,17 @@ import { appendFileSync, existsSync, readFileSync, copyFileSync, realpathSync, w
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-const [scratch, requestedMode, shell, report, base, ...args] = process.argv.slice(2);
+const [scratch, requestedMode, shell, ...inputs] = process.argv.slice(2);
+const scenario = requestedMode === 'scenario';
+const report = scenario ? inputs.at(-1).slice('--outputFile='.length) : inputs[0];
+const base = scenario ? '' : inputs[1];
+const args = scenario ? inputs.slice(0, -1) : inputs.slice(2);
 const proofMarker = join(scratch, 'use-proof');
 const stageRoot = existsSync(proofMarker) ? readFileSync(proofMarker, 'utf8').trim() : undefined;
-const proof = requestedMode === 'full' && stageRoot !== undefined
+const proof = ['full', 'scenario'].includes(requestedMode) && stageRoot !== undefined
   && (stageRoot ? realpathSync(process.cwd()) !== stageRoot
     : !readFileSync('src/providers/config.ts', 'utf8').includes('gemini'));
-const mode = proof ? 'proof' : requestedMode;
+const mode = proof ? (requestedMode === 'scenario' ? 'scenario-proof' : 'proof') : requestedMode;
 let merge = '';
 if (existsSync(join(scratch, 'record-merge-parents'))) {
   merge = execFileSync('git', ['log', '-1', '--format=%P'], { encoding: 'utf8' }).trim();
@@ -102,9 +106,18 @@ const stall = async () => {
   await setTimeout(20000);
 };
 if (state.timeout && !next) await stall();
+if (state.edit) appendFileSync(state.edit, '\\n// Changed by the runner\\n');
 if (state.body !== undefined) writeFileSync(report, state.body);
 else if (state.report === 'bad') writeFileSync(report, 'not a report');
 else if (state.report !== 'none') copyFileSync(join(scratch, mode + '.json'), report);
+if (existsSync(join(scratch, 'filter-names')) && base && existsSync(report)) {
+  const data = JSON.parse(readFileSync(report, 'utf8'));
+  const filter = new RegExp(base);
+  for (const file of data.testResults) {
+    file.assertionResults = file.assertionResults.filter(({ title }) => filter.test(title));
+  }
+  writeFileSync(report, JSON.stringify(data));
+}
 if (state.timeout && next) await stall();
 if (state.flipTo) {
   copyFileSync(join(scratch, mode + '-rerun.json'), join(scratch, mode + '.json'));
@@ -117,12 +130,14 @@ export function selectionFixture(opts: {
   setup?: (repo: string) => void;
   select?: boolean;
   recordMergeParents?: boolean;
+  filterNames?: boolean;
   configure?: (cfg: Record<string, unknown>, selected: string, full: string, scratch: string) => void;
 } = {}) {
   const scratch = realpathSync(tempDir('spec-stage-selection-'));
   const script = join(scratch, 'runner.mjs');
   writeFileSync(script, RUNNER);
   if (opts.recordMergeParents) writeFileSync(join(scratch, 'record-merge-parents'), '');
+  if (opts.filterNames) writeFileSync(join(scratch, 'filter-names'), '');
   const command = (mode: string) => `${quote(process.execPath)} ${quote(script)} ${quote(scratch)} ${mode} "$0"`;
   const selected = `${command('selected')} {report} {base} {files}`;
   const full = `${command('full')} "{report}" '{filter}'`;
@@ -156,7 +171,7 @@ export function selectionFixture(opts: {
       writeFileSync(join(scratch, mode + '.json'), JSON.stringify(output));
       writeFileSync(join(scratch, mode + '-state'), JSON.stringify({ code: 0, ...state }));
     },
-    sequence(mode: Mode, ...steps: { body: string; code: number; timeout?: boolean; hold?: string }[]) {
+    sequence(mode: Mode, ...steps: { body: string; code: number; timeout?: boolean; hold?: string; edit?: string }[]) {
       writeFileSync(join(scratch, mode + '-steps'), JSON.stringify(steps));
     },
     // The rerun reads a prewritten passing report when the first execution flips its exit status.

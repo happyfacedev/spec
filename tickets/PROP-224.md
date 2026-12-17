@@ -2,12 +2,13 @@
 id: PROP-224
 type: proposal
 title: Specify the Git hook entry point, bypass state, history check, Git environment list and repository detection
-status: open
+status: absorbed
+resolved_by: dbf89db6bcaa0a8d2ce8cf51e271a2b08d7c807e
 stage: null
 touches: [INS-001, INS-002, INS-005, INS-007, INS-013, INS-014, INS-015, INS-016]
 violates: []
 depends_on: []
-changed: []
+changed: [INS-001, INS-001/R1, INS-001/S30, INS-002, INS-002/R2, INS-002/S10, INS-005, INS-005/R6, INS-005/S23, INS-005/S24, INS-007, INS-007/R2, INS-007/S14, INS-007/S15, INS-007/S16, INS-007/S17, INS-013, INS-013/R3, INS-013/R5, INS-013/S36, INS-013/S37, INS-014, INS-014/R2, INS-014/S8, INS-014/S11, INS-015, INS-015/R2, INS-015/R4, INS-015/S6, INS-015/S9, INS-016, INS-016/R10, INS-016/R11, INS-016/S8, INS-016/S11, INS-023, INS-023/R1, INS-023/R2, INS-023/S1, INS-023/S2, INS-023/S3, INS-023/S4, INS-024, INS-024/R1, INS-024/R2, INS-024/S1, INS-024/S2, INS-024/S3]
 questions: []
 ---
 Specify behaviour the code already has and no rule states, so the spec is complete. Change no code. Each item below is current behaviour; write it as rules and scenarios in the owning feature (or a new feature where none fits), and keep each scenario true of today's code.

@@ -105,7 +105,7 @@ Type: "files"
 The folder, relative to the project root. Type: string
 
 #### tickets.FilesStore.archiveOnMerge
-Archive a ticket after its completion merge. Defaults to true in format 3. Type: bool?
+The `archiveOnMerge` key inside the `tickets` object in `config.json` (`tickets.archiveOnMerge`) controls whether to archive a ticket after its completion merge. To set it with `spec config set`, supply the whole `tickets` object (CLI-008/R4). Defaults to true in format 3. Type: bool?
 
 ### tickets.CommandStore
 Kind: type · Status: active
@@ -528,7 +528,7 @@ The question belongs to a spec unit, not to the ticket. Exits 1.
 
 ### tickets.StoreRefused
 Kind: error · Status: active
-The store did not save the ticket: the ID is taken, the tracker refused, or the tickets command failed. Prints why on stderr, exits 1 and changes nothing.
+The store did not save the ticket. Possible causes include a taken ID, a refused file-store update, a tracker refusal, or a failed tickets command. Prints why on stderr, exits 1 and changes nothing.
 
 ### tickets.NotOnBaseBranch
 Kind: error · Status: active

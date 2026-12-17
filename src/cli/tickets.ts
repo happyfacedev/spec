@@ -9,8 +9,8 @@ import { type Dependencies, type GateBlocker, type GateResult, dependencies, gat
 import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
-import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf } from '../core/pipeline';
-import { admissionOverlap, buildPlan, footprint, renderPlan, stageOverlaps } from '../core/plan';
+import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, uncoveredForDocs } from '../core/pipeline';
+import { admissionOverlap, buildPlan, directFootprint, renderPlan, stageOverlaps } from '../core/plan';
 import { buildQueue, renderQueue } from '../core/queue';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
@@ -29,17 +29,18 @@ import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
-import { clearStageStart, saveStageStart } from '../io/ticket-state';
+import { clearStageStart, loadStageStartRecord, saveStageStart } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
 import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated, unmergedPaths } from './generated';
 import { gateReason, syncConflict, type NextReason, type SyncConflict } from './next-reason';
 import type { DelegateEntry } from './next';
-import { memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
+import { branchEditsFor, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, offBase } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
+import { stageBaseBranch } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 
@@ -81,10 +82,12 @@ export function planFor(ws: Workspace, only: readonly string[] | null = null) {
   const state = mergeGitState(ws);
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
   const index = buildIndex(ws.spec);
+  const editsFor = branchEditsFor(ws, state);
   let mergeOrder: ReturnType<typeof mergeOrderFor> | undefined;
   return buildPlan(ws.spec, index, ws.tickets, deps, only,
     (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t), {
-      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state))(t, notes),
+      pathsFor: (t) => editsFor(t)?.paths,
+      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state, editsFor))(t, notes),
       gateIndex: (t, scope) => {
         const added = new Set([...(scope?.added ?? [])].filter((id) => !index.byId.has(id)));
         if (![...t.data.touches, ...t.data.violates].some((id) => added.has(id))) return index;
@@ -177,7 +180,7 @@ export function stagePreflight(ws: Workspace, id: string, ticket: Ticket, option
   let deferScope = exists && options.deferScope === true;
   if (exists && !deferScope) {
     const checkedOut = ws.ticketGit.worktrees.has(id) || currentBranch(root) === branch;
-    const base = ws.config?.baseBranch ?? 'main';
+    const base = stageBaseBranch(ws, ticket);
     const baseTip = resolveCommit(root, `refs/heads/${base}`);
     deferScope = !checkedOut || (baseTip !== null && !holdsBase(root, `refs/heads/${branch}`, base, baseTip));
   }
@@ -239,6 +242,9 @@ function stageOrder(ticket: Ticket, role: Role): StartRefusal | null {
   const { id, data: d } = ticket;
   if (d.status === 'done') return no(`${id} is done`);
   const next = nextStage(d.type, d.history, d.questions, d.lane);
+  if ('stage' in next && next.stage === 'tester' && uncoveredForDocs(d)?.length && role !== next.stage) {
+    return no(`the next stage of ${id} is ${next.stage}, not ${role}`);
+  }
   // A role the lane skips can still be next, e.g. after the reviewer's unmarked changes (PIP-021/R1).
   const lane = laneOf(d.type, d.lane, d.history);
   const pipeline = pipelineOf(d.type, d.lane, d.history);
@@ -277,7 +283,7 @@ export async function startTicket(ws: Workspace, id: string, role: Role, now: ()
       return running(id, `${id} already has its ${live.data.stage} stage running; it started after this command read the ticket`, live);
     }
     if (options === undefined && live.data.status === 'in_progress' && live.data.stage === role && currentBranch(root) === ticketBranch(id)) {
-      return { ok: true, branch: ticketBranch(id), created: false, base: current.config?.baseBranch ?? 'main', synced: false };
+      return { ok: true, branch: ticketBranch(id), created: false, base: stageBaseBranch(current, live, role), synced: false };
     }
     // An advance may have recorded a stage after the initial read.
     const { gate, deferScope } = stagePreflight(current, id, live, options);
@@ -310,7 +316,7 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
     const { data } = live;
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if ('blocked' in next) return question(`${id} is blocked: ${next.blocked}`);
-    const stopped = manualSync(current, id);
+    const stopped = manualSync(current, id, stageBaseBranch(current, live, role));
     if (stopped) return stopped;
     const name = blockedStashName(id, role, data);
     const stashed = stashStage(root, current.ticketsRel, id, name, projectGlobs(current));
@@ -324,25 +330,10 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
   }
 }
 
-/**
- * The spec a ticket's overlap with running work is read from before its stage starts (TKT-011/R9). A branch that holds the tip of the base
- * branch (a missing one is made from it) reads its own. One behind it carries a stale spec that the start syncs away (PIP-002/R6), so it reads
- * the spec committed on the base branch, as `spec plan` does from the base checkout.
- */
-export function overlapSpec(ws: Workspace, branch: string, base: string): Workspace['spec'] {
-  const root = ws.projectRoot;
-  const tip = branchExists(root, base) ? resolveCommit(root, `refs/heads/${base}`) : null;
-  if (tip === null || !branchExists(root, branch)) return ws.spec;
-  if (git(root, ['merge-base', '--is-ancestor', tip, `refs/heads/${branch}`]).code === 0) return ws.spec;
-  const files = filesAt(root, `refs/heads/${base}`, toPosix(relative(root, ws.specRoot)));
-  return files?.length ? parseSpec(files) : ws.spec;
-}
-
-function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws)) {
-  let index: ReturnType<typeof buildIndex> | undefined;
+function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws), editsFor?: ReturnType<typeof branchEditsFor>) {
   const overlaps = stageOverlaps(
     [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])], (t) => startOf(ws.projectRoot, t),
-    (t) => footprint(ws.spec, index ??= buildIndex(ws.spec), t, recordedScope(ws, t)),
+    (t) => directFootprint(t, recordedScope(ws, t), (editsFor ??= branchEditsFor(ws, state))(t)?.paths),
     dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
   );
   return overlaps(ticket, role);
@@ -362,13 +353,13 @@ export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role): StartRe
   });
 }
 
-export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws)) {
+export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), editsFor = branchEditsFor(ws, state)) {
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
-  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps), state);
+  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps, editsFor), state, editsFor);
 }
 
 /** Snapshot the checks for an idle predecessor without taking a start lock or changing a checkout. */
-function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies): Admission {
+function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies, editsFor: ReturnType<typeof branchEditsFor>): Admission {
   const { id, data } = ticket;
   try {
     const spec = committedGateSpec(ws, id);
@@ -383,8 +374,8 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
     const branch = ticketBranch(id);
-    const base = ws.config?.baseBranch ?? 'main';
-    const overlaps = liveStageOverlaps({ ...ws, spec: overlapSpec({ ...ws, spec }, branch, base) }, ticket, next.stage, state);
+    const base = stageBaseBranch(ws, ticket, next.stage);
+    const overlaps = liveStageOverlaps(ws, ticket, next.stage, state, editsFor);
     for (const [other, wait] of overlaps) if (wait.kind !== 'evidence') waits.push(other);
     const evidence = admissionOverlap(overlaps)?.[1];
     if (evidence?.kind === 'evidence') return { waits, error: evidence.reason };
@@ -395,7 +386,7 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     const checkout = state.worktrees.get(id) ?? rebasingWorktree(ws.projectRoot, branch);
     if (checkout !== undefined) {
       const target = { ...ws, projectRoot: join(checkout, state.prefix), specRoot: join(checkout, state.prefix, specFolder(ws)), spec };
-      const stopped = manualSync(target, id);
+      const stopped = manualSync(target, id, base);
       if (stopped?.sync !== undefined) return { waits, reason: stopped.error };
       if (stopped !== null) throw new Error(stopped.error);
       const dirty = stageChanges(target.projectRoot, ws.ticketsRel, id, true, { GIT_OPTIONAL_LOCKS: '0' });
@@ -448,7 +439,7 @@ function prospectiveSyncWait(ws: Workspace, id: string, branch: string, base: st
 }
 
 /** Detect an in-progress Git operation before any stage changes are set aside. */
-export function manualSync(ws: Workspace, id: string): StartRefusal | null {
+export function manualSync(ws: Workspace, id: string, base: string): StartRefusal | null {
   const top = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
   if (top.code !== 0) return no(`cannot find the checkout for ${id}: ${top.stderr.trim()}`);
   const worktree = realPath(top.stdout.slice(0, -1));
@@ -467,7 +458,7 @@ export function manualSync(ws: Workspace, id: string): StartRefusal | null {
     : [];
   const incoming = incomingDeletions(worktree, generated);
   if ('error' in incoming) return no(incoming.error);
-  const sync = syncConflict(ws, worktree, ws.config?.baseBranch ?? 'main', paths, generated, incoming.deleted, merging);
+  const sync = syncConflict(ws, worktree, base, paths, generated, incoming.deleted, merging);
   return no(`finish the manual sync in ${worktree} before starting ${id}`, { sync });
 }
 
@@ -487,11 +478,11 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
     ? [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])].find((t) => t.id === here && t.data.status === 'in_progress')
     : undefined;
   if (busy) return question(`${busy.id} has its ${busy.data.stage ?? 'current'} stage running in this tree; wait for it to finish and run spec ticket advance ${busy.id} first, or give ${id} its own worktree (spec worktree add ${id})`);
+  const base = stageBaseBranch(ws, ticket, role);
   if (options !== undefined && !restart) {
-    const stopped = manualSync(ws, id);
+    const stopped = manualSync(ws, id, base);
     if (stopped) return stopped;
   }
-  const base = ws.config?.baseBranch ?? 'main';
   const previousBranch = currentBranch(root);
   const switching = previousBranch !== branch;
   const switchBack = (refusal: StartRefusal): StartRefusal => {
@@ -509,7 +500,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
     if (dirty) return dirty;
   }
 
-  const overlap = stageOverlap({ ...ws, spec: overlapSpec(ws, branch, base) }, ticket, role);
+  const overlap = stageOverlap(ws, ticket, role);
   if (overlap) return overlap;
 
   if (options === undefined) {
@@ -636,7 +627,7 @@ async function markRunning(ws: Workspace, id: string, branch: string, base: stri
     if (baseTip !== null && !holdsBase(root, branch, base, baseTip)) {
       return no(`${base} moved before admission; run it again`, { restoreCheckout: true });
     }
-    const ticketGit = ticketGitState(root, null, ws.config?.baseBranch ?? 'main');
+    const ticketGit = ticketGitState(root, null, base);
     const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role);
     if (refusal) return refusal;
     const entries = live.data.history.length;
@@ -648,7 +639,10 @@ async function markRunning(ws: Workspace, id: string, branch: string, base: stri
     const updated = await ws.store.update(id, { status: 'in_progress', stage: role }, `${id} ${role}: started`);
     if (!updated.ok) return no(updated.error);
     marked = true;
-    saveStageStart(root, id, role, now(), model, entries);
+    const route = entries > 0 ? undefined : live.data.status === 'in_progress'
+      ? loadStageStartRecord(root, id, role)?.routingBase
+      : base;
+    saveStageStart(root, id, role, now(), model, entries, route);
     return { ...updated, previous: { status: live.data.status, stage: live.data.stage } };
   } catch (error) {
     // Admission has already published the running ticket. A start record error cannot undo its sync.

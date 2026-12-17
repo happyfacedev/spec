@@ -379,12 +379,11 @@ describe('PIP-024/S14 Other implementer stages have no proof run', () => {
   };
 
   it('PIP-024/S14 Other implementer stages have no proof run', async () => {
-    // TASK-101 is in the fixture; BUG-301 has its tester done; PROP-210 is in the docs lane after a reviewer's changes.
+    // TASK-101 is in the fixture and BUG-301 has its tester done.
     const mutation = ', mutations: [{ scenario: PRV-002/S3, wrong: "returns the first fallback" }]';
     const bug = `---\nid: BUG-301\ntype: bug\ntitle: A bug\nstatus: open\nstage: null\ntouches: []\nviolates: [PRV-002/S3]\nchanged: []\nquestions: []\nhistory:\n${rec('tester', { extra: mutation })}\n---\nFix it.\n`;
-    const docs = ticketText('PROP-210', 'docs', [rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review'), rec('reviewer', { verdict: 'changes', extra: ', findings: [{ cites: [PRV-001/S1], text: "a finding", class: C9 }]' })]);
-    for (const id of ['TASK-101', 'BUG-301', 'PROP-210']) {
-      const fx = plainFixture(`proof-other-${id.toLowerCase()}`, { 'BUG-301': bug, 'PROP-210': docs });
+    for (const id of ['TASK-101', 'BUG-301']) {
+      const fx = plainFixture(`proof-other-${id.toLowerCase()}`, { 'BUG-301': bug });
       const { out, parsed } = await checkImplementer(fx, id);
       expect(parsed?.problems, `${id}: ${out.stderr}`).toEqual([]);
       expect(parsed?.ok, id).toBe(true);
