@@ -2,7 +2,7 @@
 id: PROP-181
 type: proposal
 title: Merge order holds a done ticket only behind an earlier ticket that edits the same unit and can progress now
-status: open
+status: done
 stage: null
 touches: [PIP-027, TKT-011, WSP-007]
 violates: []
