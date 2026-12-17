@@ -307,6 +307,20 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
     'two-spec': [specPath, 'spec/modules/example/y.md'], 'two-test': [testPath, 'tests/b.test.ts'], 'two-doc': [docPath, 'docs/b.md'],
     'two-protected': [protectedPath, 'protected/j.ts'], 'spec-root': ['spec'], 'tickets-root': ['tickets'], 'spec-lookalike': ['specs/x.md'], 'tickets-lookalike': ['tickets-x/y.md'],
   })) add('paths.' + name, {}, { ctx: { changedPaths: paths } });
+  const intent = 'models/workspace/turns.qnt';
+  const manifest = 'models/workspace/turns.gate.json';
+  const runner = 'models/run.ts';
+  const modelPathPolicy = {
+    specGlobs: ['models/**/*.qnt', 'models/**/*.invariants.ts'],
+    testGlobs: ['tests/**', 'models/**/*.gate.json'],
+    codeGlobs: ['src/**', runner],
+  };
+  add('model-paths.intent', {}, { ctx: { ...modelPathPolicy, changedPaths: [intent] } });
+  add('model-paths.manifest', {}, { ctx: { ...modelPathPolicy, changedPaths: [manifest] } });
+  add('model-paths.runner', {}, { ctx: {
+    ...modelPathPolicy, changedPaths: [runner], codeChanges: [hunks(runner, 'return 1;')],
+  } });
+
   add('paths.spec-writer-bad-type', {}, { ctx: { changedPaths: [specPath] } });
   add('paths.stub-left', {}, { ctx: { stubsLeft: [stubPath] } });
   add('paths.stub-left-two', {}, { ctx: { stubsLeft: [stubPath, 'src/other.ts'] } });

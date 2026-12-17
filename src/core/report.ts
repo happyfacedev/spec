@@ -107,6 +107,8 @@ export interface StageContext {
   readonly codeGlobs: readonly string[];
   readonly testGlobs: readonly string[];
   readonly protectedGlobs: readonly string[];
+  /** The caller could not establish the committed role globs. */
+  readonly pathPolicyUnavailable?: boolean;
   /** Lint findings on the working tree (spec and tickets). */
   readonly lint: readonly Finding[];
   /** The test command's results; required for implementer and tester stages that finish. */
@@ -338,17 +340,17 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
     // A spec review that left files changed is refused for them alone (PIP-007/S21); on a clean tree lint must be clean (PIP-004/R4).
     const errors = role === 'spec-review' && paths.length > 0 ? [] : ctx.lint.filter((f) => f.severity === 'error');
     if (countErrors(errors) > 0) add('lint', `lint is not clean: ${errors.slice(0, 5).map((f) => `${f.file}:${f.line} ${f.rule} ${f.message}`).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
-    const spec = paths.filter((x) => isSpecPath(x, ctx.specPrefix, ctx.specGlobs));
+    const spec = paths.filter((path) => isStageSpecPath(ctx, path));
     if (role === 'implementer') add('paths', ...implementerPathProblems(ctx, paths));
-    if (role === 'spec-writer') {
+    if (role === 'spec-writer' && !ctx.pathPolicyUnavailable) {
       const other = paths.filter((x) => !spec.includes(x));
       if (other.length > 0) add('paths', `the spec-writer changes spec files only; revert ${other.join(', ')}`);
     }
-    if (role === 'tester') {
+    if (role === 'tester' && !ctx.pathPolicyUnavailable) {
       // On a proposal, code may change only by stubs, so tests against new code can compile.
       const stubbable = ticket.data.type === 'proposal';
-      const tests = paths.filter((x) => !spec.includes(x) && matchesAny(x, ctx.testGlobs));
-      const code = stubbable ? paths.filter((x) => !spec.includes(x) && !tests.includes(x) && matchesAny(x, ctx.codeGlobs)) : [];
+      const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
+      const code = stubbable ? paths.filter((x) => !spec.includes(x) && !tests.includes(x) && matchesStageGlobs(x, ctx.codeGlobs)) : [];
       const other = paths.filter((x) => !tests.includes(x) && !code.includes(x));
       if (other.length > 0) add('paths', `the tester changes test files only${stubbable ? `, and code only to add stubs marked ${STUB_MARKER}` : ''}; revert ${other.join(', ')}`);
       for (const u of unmarkedChanges(ctx.codeChanges.filter((f) => code.includes(f.path)))) {
@@ -405,8 +407,8 @@ export function checkReportEvidence(check: ReportCheck, ctx: StageContext): Repo
 /** The paths of a done implementer stage that break PIP-005's rules: spec files, tests on a ticket with a tester, and a SPEC-STUB left in code. */
 function implementerPathProblems(ctx: StageContext, paths: readonly string[]): string[] {
   const out: string[] = [];
-  const spec = paths.filter((x) => isSpecPath(x, ctx.specPrefix, ctx.specGlobs));
-  const tests = paths.filter((x) => !spec.includes(x) && matchesAny(x, ctx.testGlobs));
+  const spec = paths.filter((path) => isStageSpecPath(ctx, path));
+  const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
   if (spec.length > 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
   if (testerOwnsTests(ctx.ticket.data.type) && !isBuildStage(ctx.ticket.data, 'implementer') && tests.length > 0) {
     out.push(`on a ${ctx.ticket.data.type} the tests are the tester's and the implementer changes code only; revert ${tests.join(', ')}, or report a blocker that cites the scenario whose test is wrong`);
@@ -416,8 +418,16 @@ function implementerPathProblems(ctx: StageContext, paths: readonly string[]): s
 }
 
 function protectedProblems(ctx: StageContext, paths: readonly string[]): string[] {
-  const guarded = paths.filter((x) => matchesAny(x, ctx.protectedGlobs));
+  const guarded = paths.filter((x) => matchesStageGlobs(x, ctx.protectedGlobs));
   return guarded.length > 0 ? [`protected files may not change: revert ${guarded.join(', ')}`] : [];
+}
+
+function matchesStageGlobs(path: string, globs: readonly string[]): boolean {
+  return path !== '..' && !path.startsWith('../') && matchesAny(path, globs);
+}
+
+function isStageSpecPath(ctx: StageContext, path: string): boolean {
+  return isSpecPath(path, ctx.specPrefix) || matchesStageGlobs(path, ctx.specGlobs ?? []);
 }
 
 /** Ticket files are written by the CLI, so path checks ignore them. */

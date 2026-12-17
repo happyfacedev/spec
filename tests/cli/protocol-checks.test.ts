@@ -287,7 +287,7 @@ it.each([
   ['tester', 'advance'],
   ['implementer', 'check'],
   ['implementer', 'advance'],
-] as const)('PIP-036/S19 The base fixes the stage check commands and their order (%s %s)', async (role, operation) => {
+] as const)('PIP-036/S20 The base fixes the stage check commands and their order (%s %s)', async (role, operation) => {
   for (const baseHasProtocol of [true, false]) {
     for (const edit of ['remove protocol', 'reorder protocol', 'replace string', 'remove string',
       'replace all-stage', 'remove all-stage', 'add protocol'] as const) {

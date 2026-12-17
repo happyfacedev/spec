@@ -158,6 +158,15 @@ Given an otherwise clean spec with shared "spec/config.json"
 When the developer runs `spec lint` with format.Config.reviewRiskGlobs omitted, set to [], or set to ["src/gate/**", "src/cli/next.ts"]
 Then lint accepts the config in each case and warns under LNT-004/S33 when the list is omitted or empty (R19)
 But when the key is a string or the list contains an empty string, an absolute path, a backslash or a "." or ".." path segment, lint reports an error "L001" on that key and exits 1 (R19)
+
+### S32: This project assigns model files by their purpose
+Given this project's shared "spec/config.json"
+When the paths under "models/" are matched against format.Config.codeGlobs, format.Config.specGlobs and format.Config.testGlobs
+Then the model runners, guards, impact, behaviour-diff and mutation tools, shared explorer, runner settings, workspace shell tools and checker, and completeness TypeScript code match code globs alone
+And Quint files, TypeScript invariant files, "models/known-gaps.json", "models/approvals.json" and "models/completeness/known-unspecified.json" match spec globs alone
+And gate manifests, stage-order exploration and fault inputs, replay tools and fixtures, the corpus under "models/bench/", the tracked stats replay baseline and "models/completeness/protocol-controls.json" match test globs alone
+And "models/.gitignore", "models/APPROVALS.md" and the standalone reports and documentation outside benchmark and replay directories match none and use the implementer fallback (PIP-005/R7), so the base edit guard allows them silently (INS-015/R1)
+And every model path matched by format.Config.codeGlobs also matches format.Config.reviewRiskGlobs (PIP-043/R2)
 ## Rules
 - R19: format.Config.reviewRiskGlobs is an optional array of project-relative POSIX globs of the form in R8. An empty array is allowed and is the default. Lint warns under LNT-004/R4 when the effective list is empty. The shared key governs PIP-043/R2, which reads it from the base branch's tip; R18's keys are read from the merge-base commit instead (PIP-041/R1), and both bases ignore the ticket's own config edits. Set it after each checkout's pinned CLI recognises it.
 - R18: format.Config.scenarioTestCommand is optional. When present it is a non-blank shell command with one unquoted whole-word {testFiles} placeholder and a {report} placeholder. Substitute {testFiles} as separate literal arguments and {report} as in PIP-009/R2, including quoted or embedded uses of {report}. No other placeholder is allowed; shell parameter expansion is distinct (R13). format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs are optional arrays of project-relative POSIX globs of the R8 form; either array may be empty. Setting either list alone does not enable selection. Stage checks use these keys from the merge-base config under PIP-041/R1 and apply the full fallback of PIP-041/R5. Lint warns under LNT-003/R14 when the config it checks sets the scenario command and has no full-suite globs. Invalid values fail config validation. Older pinned CLIs refuse unknown keys as in R13.

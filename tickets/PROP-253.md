@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-036]
 violates: []
 depends_on: []
-changed: [PIP-029/S13, PIP-032/S3, PIP-036/R3, PIP-036/R4, PIP-036/R5, PIP-036/R6, PIP-036/R7, PIP-036/R8, PIP-036/S4, PIP-036/S5, PIP-036/S6, PIP-036/S12, PIP-036/S13, PIP-036/S15, PIP-036/S16, PIP-036/S17, PIP-036/S18, PIP-036/S19, PIP-037/S3]
+changed: [PIP-029/S13, PIP-032/S3, PIP-036/R3, PIP-036/R4, PIP-036/R5, PIP-036/R6, PIP-036/R7, PIP-036/R8, PIP-036/S4, PIP-036/S5, PIP-036/S6, PIP-036/S12, PIP-036/S13, PIP-036/S16, PIP-036/S17, PIP-036/S18, PIP-036/S19, PIP-036/S20, PIP-037/S3]
 questions:
   - id: Q1
     kind: blocker
@@ -27,21 +27,21 @@ questions:
     kind: blocker
     text: tests/models/quint.test.ts still expects 4/5 checks and MISSING inv_holds after a violation. R3 requires the follow-up check, which completes the fifth result.
     default: null
-    cites: [PIP-036/S4, PIP-036/S16, PIP-036/R3]
+    cites: [PIP-036/S4, PIP-036/S17, PIP-036/R3]
     answer: "Tester: update tests/models/quint.test.ts to the R3 follow-up check (fifth result completes)."
     raised_by: implementer
   - id: Q4
     kind: blocker
-    text: 'tests/cli/check-commands.test.ts changes the command on the ticket and expects that command on advance. Change the command at the base tip to test cache invalidation under S19. Its changes are kept in git stash "PROP-253 implementer: blocked"; the next implementer stage gets them back.'
+    text: 'tests/cli/check-commands.test.ts changes the command on the ticket and expects that command on advance. Change the command at the base tip to test cache invalidation under S20. Its changes are kept in git stash "PROP-253 implementer: blocked"; the next implementer stage gets them back.'
     default: null
-    cites: [PIP-037/S3, PIP-036/S19]
-    answer: "Tester: in tests/cli/check-commands.test.ts change the command at the base tip, not on the ticket, to test cache invalidation under S19."
+    cites: [PIP-037/S3, PIP-036/S20]
+    answer: "Tester: in tests/cli/check-commands.test.ts change the command at the base tip, not on the ticket, to test cache invalidation under S20."
     raised_by: implementer
   - id: Q5
     kind: blocker
     text: 'The runner and stage checks require src/core/protocol-controls.json and the CLI changes in the PROP-253 implementer stash. The controls import prevents direct runner tests, repository lint, and typecheck from completing in the tester checkout. Its changes are kept in git stash "PROP-253 tester: blocked"; the next tester stage gets them back.'
     default: null
-    cites: [PIP-036/R8, PIP-036/S12, PIP-036/S13, PIP-036/S19]
+    cites: [PIP-036/R8, PIP-036/S12, PIP-036/S13, PIP-036/S20]
     answer: "Owner decision: move the control list out of code into models/completeness/protocol-controls.json, which this project's testGlobs give to the tester and the existing protocolGlobs entry models/completeness/** already covers (no config change). Tester: create it there with the content of /Users/alexpavelm/dev/happyface/spec.worktrees/_stage-tasks/PROP-253-protocol-controls.json (drop the src/core/protocol-controls.json entry from the list itself), and point models/run.ts at './completeness/protocol-controls.json'. Lint and typecheck then pass on your tree. The implementer will point src/io/check-commands.ts at the same file and drop src/core/protocol-controls.json from its stash work. The stale src/core/protocol-controls.json glob in spec/config.json is harmless; keep the S12 pin as is."
     raised_by: tester
   - id: Q6

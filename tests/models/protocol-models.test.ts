@@ -265,7 +265,7 @@ const displaysEvidenceText = (line: string) => [evidenceInDiagnostic, JSON.strin
   .some((text) => line.indexOf(text) > 0);
 const lineBreaks = ['\n', '\r', '\r\n', '\u2028', '\u2029', '\v', '\f'];
 
-it('PIP-036/S15 Manifest explanations stay within diagnostics', async () => {
+it('PIP-036/S16 Manifest explanations stay within diagnostics', async () => {
   const explanations = ['', ...lineBreaks.flatMap((lineBreak) => [lineBreak, `known issue${lineBreak}`])];
   const known = Object.fromEntries(explanations.map((start, index) => [`inv_known_${index}`, start + evidenceInDiagnostic]));
   const stage = protocolModelStage((dir) => {
@@ -291,7 +291,7 @@ it('PIP-036/S15 Manifest explanations stay within diagnostics', async () => {
   await refusesModelReport(stage, [invariantId]);
 }, TIMEOUT);
 
-it.each([false, true])('PIP-036/S16 A new invariant can fail in an existing run (existing invariant fails: %s)', async (existingFails) => {
+it.each([false, true])('PIP-036/S17 A new invariant can fail in an existing run (existing invariant fails: %s)', async (existingFails) => {
   const modelText = (added = '') => quint('turns', added)
     .replace('n >= 0', existingFails ? 'n < 2' : 'n >= 0');
   const stage = protocolModelStage((dir) => {
@@ -322,7 +322,7 @@ it.each([false, true])('PIP-036/S16 A new invariant can fail in an existing run 
   }
 }, TIMEOUT);
 
-it.each(['stdout', 'stderr'] as const)('PIP-036/S17 Tool errors cannot produce evidence (Quint %s)', async (stream) => {
+it.each(['stdout', 'stderr'] as const)('PIP-036/S18 Tool errors cannot produce evidence (Quint %s)', async (stream) => {
   const stage = protocolModelStage((dir) => { installQuintDouble(dir, stream); });
   put(stage.fx.repo, turns, quint('turns', invariant));
   put(stage.fx.repo, gate('turns'), manifest('turns', { runs: [
@@ -339,7 +339,7 @@ it.each(['stdout', 'stderr'] as const)('PIP-036/S17 Tool errors cannot produce e
   await refusesModelReport(stage, [invariantId]);
 }, TIMEOUT);
 
-it('PIP-036/S18 Known explanations leave genuine evidence intact', async () => {
+it('PIP-036/S19 Known explanations leave genuine evidence intact', async () => {
   const known = { inv_known: `known issue\n${evidenceInDiagnostic}` };
   const command = protocolCommand + '; status=$?; '
     + 'if test -f .git/after-evidence; then printf "diagnostic after the model check\\n"; fi; exit "$status"';
