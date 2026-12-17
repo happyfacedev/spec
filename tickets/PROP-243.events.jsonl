@@ -1,0 +1,1 @@
+{"at":"2026-12-17T06:16:11.679Z","role":"spec-writer","result":"blocked","summary":"PROP-243 needs PROP-224's Git-hook baseline before the commit-msg scenarios can be specified.","verdict":null,"assumed":[],"duration_s":118,"model":"gpt-6.2-sol","kind":"stage"}
