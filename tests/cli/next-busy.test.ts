@@ -9,7 +9,7 @@ import * as locks from '../../src/io/lock';
 import { fileBarrier } from '../file-barrier';
 import { REPO, tempDir, trackChild } from '../helpers';
 import { ID as CLOSED, fixture as closeFixture, hook as closeHook, ticketPath as closeTicketPath } from './ticket-close-fixture';
-import { JSON_ARGS, TASK, entries, entry, fixture, hook, invoke, next, ticket, tree, treeState, ticketPath, replace } from './next-waits-fixture';
+import { JSON_ARGS, TASK, entries, entry, fixture, g, hook, invoke, next, ticket, tree, treeState, ticketPath, replace, write } from './next-waits-fixture';
 import { stageRecordPath } from './model-lists-helpers';
 import { testGitEnv } from '../git-environment';
 
@@ -54,7 +54,7 @@ async function removeInProgress(repo: string, id: string) {
 const busyText = (id: string, command: string, pid: number, repo: string) =>
   `${id} is busy: ${command} (pid ${String(pid)}) holds ${startLock(repo, id)}; try again once it ends`;
 
-it('CLI-009/S22 A remove or a close holding the ticket\'s lock is busy, not running', async () => {
+it('CLI-009/S22 A remove holding the ticket\'s lock is busy, not running', async () => {
   const fx = fixture('next-busy-remove', [TASK]);
   const wt = tree(fx, TASK);
   const before = treeState(wt, [ticketPath(TASK)]);
@@ -88,10 +88,10 @@ it('CLI-009/S22 A remove or a close holding the ticket\'s lock is busy, not runn
   }
 }, TIMEOUT);
 
-it('CLI-009/S22 A lock whose holder names no command, or a start, is still running', async () => {
+it.each([undefined, 'spec ticket start', 'spec next --restart'])('CLI-009/S22 A lock holder still gives running (%s)', async (command) => {
   const fx = fixture('next-busy-anonymous', [TASK]);
   tree(fx, TASK);
-  const lock = locks.tryLock(startLock(fx.repo, TASK));
+  const lock = locks.tryLock(startLock(fx.repo, TASK), command ? { details: command } : undefined);
   expect(lock.ok).toBe(true);
   if (!lock.ok) return;
   const waitLock = locks.waitForLock;
@@ -106,26 +106,58 @@ it('CLI-009/S22 A lock whose holder names no command, or a start, is still runni
   }
 }, TIMEOUT);
 
-it('CLI-009/S22 A restart is busy while a remove holds the lock', async () => {
+it('CLI-009/S22 A close holding the ticket\'s lock gives the close diagnostic', async () => {
+  const fx = fixture('next-busy-close', [TASK]);
+  const wt = tree(fx, TASK);
+  const before = treeState(wt, [ticketPath(TASK)]);
+  const path = startLock(fx.repo, TASK);
+  const held = locks.tryLock(path, { details: 'spec ticket close' });
+  if (!held.ok) throw new Error('test could not take the ticket start lock');
+  const acquire = locks.waitForLock;
+  const wait = vi.spyOn(locks, 'waitForLock').mockImplementation((file, ms) => acquire(file, file === path ? 0 : ms));
+  try {
+    const out = await next(fx.repo, TASK);
+    expect(out.code, out.stderr).toBe(1);
+    const answer = entry(out);
+    expect(answer).toMatchObject({ action: 'waiting', reason: { kind: 'busy', tickets: [TASK] } });
+    expect(answer.blockers).toContainEqual(expect.objectContaining({ text: busyText(TASK, 'spec ticket close', process.pid, fx.repo) }));
+    expect(wait.mock.calls.some(([file]) => file === path)).toBe(false);
+    expect(treeState(wt, [ticketPath(TASK)])).toEqual(before);
+    expect(existsSync(stageRecordPath(fx, TASK))).toBe(false);
+  } finally {
+    wait.mockRestore();
+    held.release();
+  }
+}, TIMEOUT);
+
+it.each(['spec worktree remove', 'spec ticket close'] as const)('CLI-009/S22 A restart is busy while %s holds the lock', async (command) => {
   const fx = fixture('next-busy-restart', [TASK]);
   const wt = tree(fx, TASK);
-  // A restart needs a running stage; the remove holds the lock only while it waits, before it refuses.
   const started = await invoke(wt, ['ticket', 'start', TASK, 'implementer']);
   expect(started.code, started.stderr).toBe(0);
   const record = stageRecordPath(fx, TASK);
   const recordBefore = readFileSync(record, 'utf8');
-  const stateBefore = treeState(wt, [ticketPath(TASK)]);
-  const held = await removeInProgress(fx.repo, TASK);
+  const dirtyFile = 'src/restart-work.ts';
+  write(wt, dirtyFile, '// work the restart would otherwise stash\n');
+  const stateBefore = treeState(wt, [ticketPath(TASK), dirtyFile]);
+  const stashes = g(wt, 'stash', 'list', '--format=%H %gs');
+  const held = command === 'spec worktree remove' ? await removeInProgress(fx.repo, TASK) : null;
+  const close = command === 'spec ticket close' ? locks.tryLock(startLock(fx.repo, TASK), { details: command }) : null;
+  if (close && !close.ok) throw new Error('test could not take the ticket start lock');
   try {
-    const restart = entry(await next(fx.repo, TASK, '--restart'));
+    const out = await next(fx.repo, TASK, '--restart');
+    expect(out.code, out.stderr).toBe(1);
+    const restart = entry(out);
     expect(restart.action).toBe('waiting');
     expect(restart.reason).toEqual({ kind: 'busy', tickets: [TASK] });
-    expect(restart.blockers).toContainEqual(expect.objectContaining({ text: busyText(TASK, 'spec worktree remove', held.child.pid, fx.repo) }));
-    expect(treeState(wt, [ticketPath(TASK)])).toEqual(stateBefore);
+    expect(restart.blockers).toContainEqual(expect.objectContaining({ text: busyText(TASK, command, held?.child.pid ?? process.pid, fx.repo) }));
+    expect(treeState(wt, [ticketPath(TASK), dirtyFile])).toEqual(stateBefore);
+    expect(g(wt, 'stash', 'list', '--format=%H %gs')).toBe(stashes);
     expect(readFileSync(record, 'utf8')).toBe(recordBefore);
     expect(ticket(wt, TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
   } finally {
-    await held.finish();
+    close?.release();
+    await held?.finish();
   }
 }, TIMEOUT);
 
@@ -151,13 +183,17 @@ it('CLI-009/S22 A lock a remove took after it was read is busy, not running', as
 
 it('CLI-009/S22 A wave start reports a ticket busy with a remove as busy', async () => {
   const fx = fixture('next-busy-wave', [TASK]);
-  tree(fx, TASK);
+  const wt = tree(fx, TASK);
+  const before = treeState(wt, [ticketPath(TASK)]);
   const held = await removeInProgress(fx.repo, TASK);
   try {
     const out = await invoke(fx.repo, ['next', '--start', ...JSON_ARGS]);
     const mine = entries(out).find((item) => item.ticket === TASK);
     expect(mine?.action).toBe('waiting');
     expect(mine?.reason).toEqual({ kind: 'busy', tickets: [TASK] });
+    expect(mine?.blockers).toContainEqual(expect.objectContaining({ text: busyText(TASK, 'spec worktree remove', held.child.pid, fx.repo) }));
+    expect(treeState(wt, [ticketPath(TASK)])).toEqual(before);
+    expect(existsSync(stageRecordPath(fx, TASK))).toBe(false);
   } finally {
     await held.finish();
   }
@@ -171,8 +207,7 @@ it('CLI-009/S22 A done ticket keeps its terminal answer while a remove holds the
   const held = await removeInProgress(fx.repo, TASK);
   try {
     const answer = entry(await next(fx.repo, TASK));
-    expect(answer.reason?.kind).not.toBe('busy');
-    expect(['done', 'merge']).toContain(answer.action);
+    expect(answer.action).toBe('done');
   } finally {
     await held.finish();
   }
@@ -205,6 +240,7 @@ it('CLI-009/S22 An advance that has recorded its stage and holds the lock is bus
       expect(answer.blockers).toContainEqual(expect.objectContaining({ text: busyText(TASK, ADVANCE, process.pid, fx.repo) }));
 
       const wave = entries(await invoke(fx.repo, ['next', '--start', ...JSON_ARGS])).find((item) => item.ticket === TASK);
+      expect(wave?.action).toBe('waiting');
       expect(wave?.reason).toEqual({ kind: 'busy', tickets: [TASK] });
       expect(wave?.blockers).toContainEqual(expect.objectContaining({ text: busyText(TASK, ADVANCE, process.pid, fx.repo) }));
 
@@ -251,8 +287,7 @@ it('CLI-009/S22 A done ticket keeps its terminal answer while an advance holds t
   const lock = advanceHolds(fx.repo, TASK);
   try {
     const answer = entry(await next(fx.repo, TASK));
-    expect(answer.reason?.kind).not.toBe('busy');
-    expect(['done', 'merge']).toContain(answer.action);
+    expect(answer.action).toBe('done');
   } finally {
     lock.release();
   }

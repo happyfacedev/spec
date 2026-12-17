@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/core/schemas';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
 import { REPO, gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { cli } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -174,29 +175,38 @@ describe('PIP-037 stage check command reuse', () => {
 });
 
 describe('PIP-006: check commands', () => {
-  it('PIP-037/S1 A report with a problem known before commands runs none', async () => {
+  const review = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Review');
+  it.each([
+    ['result', 'implementer', implementer.replace('summary: Extracted provider selection', 'summary: Extracted provider selection\nblockers: [{ text: conflict, cites: [TASK-101] }]'),
+      'result done cannot list blockers; report blocked, or move them to assumed if they have a safe default'],
+    ['unreadable', 'implementer', 'No report here.', 'has no ```report block'],
+    ['identity', 'implementer', implementer.replace('ticket: TASK-101', 'ticket: TASK-102'), 'the report is for TASK-102, but this stage is for TASK-101'],
+    ['cites', 'implementer', implementer.replace('summary:', 'changed: [NOPE-001/S1]\nsummary:'), 'changed lists NOPE-001/S1, which does not exist'],
+    ['verdictOwner', 'implementer', implementer.replace('summary:', 'verdict: approve\nsummary:'), 'only the reviewer and the spec review set verdict and findings'],
+    ['fieldOwner', 'implementer', implementer.replace('summary:', validTesterMutations('PRV-001/S1') + '\nsummary:'), 'only the tester lists mutations'],
+    ['findingClass', 'reviewer', review.replace('summary:', 'verdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Spelling }]\nsummary:'),
+      'finding "Spelling" has no class; add class: one of C1 to C9, or other'],
+    ['findingShape', 'reviewer', review.replace('summary:', 'verdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Add a scenario, class: C1, spec: true }]\nsummary:'),
+      'a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal'],
+    ['verdict', 'reviewer', review, 'the reviewer sets verdict: approve or changes'],
+  ])('PIP-037/S1 A report with a structural problem runs no command (%s)', async (kind, role, invalid, diagnostic) => {
     const checks: Config['checkCommands'] = ['touch .git/string-check-ran', { command: 'touch .git/all-stage-check-ran', stages: 'all' }];
-    const fx = await stage('TASK-101', 'implementer', checks, IMPLEMENTER_RESULTS);
-    const invalid = implementer.replace('summary: Extracted provider selection', 'summary: Extracted provider selection\nblockers: [{ text: conflict, cites: [TASK-101] }]');
-    expect((await check(fx, 'implementer', 'TASK-101', invalid)).problems).toEqual([
-      'result done cannot list blockers; report blocked, or move them to assumed if they have a safe default',
-    ]);
+    const fx = await stage('TASK-101', role, checks, IMPLEMENTER_RESULTS);
+    const checked = await fx.spec(invalid, 'check-report', role, 'TASK-101', '--format', 'json');
+    expect(checked.code, checked.stderr).toBe(1);
+    const result = JSON.parse(checked.stdout) as { ok: boolean; problems: string[] };
+    expect(result.ok).toBe(false);
+    expect(result.problems.join('\n')).toContain(diagnostic);
+    if (kind === 'findingClass' || kind === 'result') expect(result.problems).toEqual([diagnostic]);
     const advance = await fx.spec(invalid, 'ticket', 'advance', 'TASK-101', '--report', '-');
     expect(advance.code, advance.stderr).toBe(1);
-    expect(advance.stderr).toContain('result done cannot list blockers');
+    expect(advance.stderr).toContain(kind === 'identity' ? 'this run is TASK-101, the report names TASK-102' : diagnostic);
     for (const marker of ['test-command-ran', 'string-check-ran', 'all-stage-check-ran']) {
       expect(existsSync(join(fx.repo, '.git', marker)), marker).toBe(false);
     }
-
-    const reviewer = await stage('TASK-101', 'reviewer', checks, IMPLEMENTER_RESULTS);
-    const missingClass = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Review\nverdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Spelling }]');
-    expect((await check(reviewer, 'reviewer', 'TASK-101', missingClass)).problems).toEqual([
-      'finding "Spelling" has no class; add class: one of C1 to C9, or other',
-    ]);
-    expect(existsSync(join(reviewer.repo, '.git', 'all-stage-check-ran'))).toBe(false);
   }, 120_000);
 
-  it("PIP-037/S4 A problem of the stage's work is reported with the commands' results", async () => {
+  it.each(['check-report', 'advance'] as const)("PIP-037/S4 A problem of the stage's work is reported with the commands' results (%s)", async (command) => {
     const fx = gitFixture('spec-fail-fast-work', {
       setup: (dir) => {
         const config = join(dir, 'spec/config.json');
@@ -213,20 +223,27 @@ describe('PIP-006: check commands', () => {
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
     const done = report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action');
     const path = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
-    const checked = await fx.spec(done, 'check-report', 'implementer', 'PROP-205', '--format', 'json');
-    expect(checked.code).toBe(1);
-    expect(JSON.parse(checked.stdout)).toMatchObject({ ok: false, problems: [
-      path, expect.stringContaining('fails (exit 1): model guard refused'), expect.stringMatching(/^tests fail \(exit /),
-    ] });
-    expect(checked.stderr).toMatch(/^checks: .*fails \(exit 1\): model guard refused\ntests: running the test command\n/);
+    const argv = command === 'check-report'
+      ? ['check-report', 'implementer', 'PROP-205', '--format', 'json']
+      : ['ticket', 'advance', 'PROP-205', '--report', '-'];
+    const streamed: { text: string; testStarted: boolean }[] = [];
+    const out = await cli(fx.repo, join(fx.repo, 'spec'), done, argv, {}, (text) => {
+      streamed.push({ text, testStarted: existsSync(join(fx.repo, '.git/test-command-ran')) });
+    });
+    expect(out.code, out.stderr).toBe(1);
+    expect(streamed.find(({ text }) => /^checks: .*fails \(exit 1\): model guard refused\n/.test(text))).toMatchObject({ testStarted: false });
     for (const marker of ['test-command-ran', 'string-check-ran']) expect(existsSync(join(fx.repo, '.git', marker)), marker).toBe(true);
-
-    const advance = await fx.spec(done, 'ticket', 'advance', 'PROP-205', '--report', '-');
-    expect(advance.code, advance.stderr).toBe(1);
-    expect(advance.stderr).toContain('report refused (attempt 1 of 3):');
-    expect(advance.stderr).toContain(path);
-    expect(advance.stderr).toContain('fails (exit 1): model guard refused');
-    expect(advance.stderr).toContain('tests fail (exit ');
+    if (command === 'check-report') {
+      expect(JSON.parse(out.stdout)).toMatchObject({ ok: false, problems: [
+        path, expect.stringContaining('fails (exit 1): model guard refused'), expect.stringMatching(/^tests fail \(exit /),
+      ] });
+    } else {
+      const refusal = out.stderr.split('report refused (attempt 1 of 3):')[1];
+      expect(refusal).toBeDefined();
+      expect(refusal).toContain(path);
+      expect(refusal).toContain('fails (exit 1): model guard refused');
+      expect(refusal).toContain('tests fail (exit ');
+    }
   }, 120_000);
 
   it('PIP-037/S6 A reviewer refusal needs only the applicable check commands', async () => {
