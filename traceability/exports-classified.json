@@ -608,10 +608,6 @@
       "class": "internal-helper",
       "reason": "reached from startTicket (pipeline.StageRefused)"
     },
-    "src/cli/tickets.ts#overlapSpec": {
-      "class": "internal-helper",
-      "reason": "reached from startTicket (pipeline.StageRefused)"
-    },
     "src/cli/tickets.ts#planFor": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
@@ -1661,10 +1657,6 @@
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
     "src/core/report.ts#PROBLEM_CLASSES": {
-      "class": "internal-helper",
-      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
-    },
-    "src/core/report.ts#Problem": {
       "class": "internal-helper",
       "reason": "reached from ReportCheck (pipeline.ReportCheck)"
     },

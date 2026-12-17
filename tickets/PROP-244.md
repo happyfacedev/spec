@@ -2,7 +2,8 @@
 id: PROP-244
 type: proposal
 title: A reach overlap holds a ticket only when the change can alter what the other ticket's feature relies on
-status: open
+status: absorbed
+resolved_by: 2edb5f706ebbab25c1a34d31b2c72167113e381e
 stage: null
 touches: [TKT-011, PIP-002]
 violates: []

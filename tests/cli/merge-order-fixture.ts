@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 import type { Role } from '../../src/core/schemas';
 import { tempDir } from '../helpers';
 import { feature, featurePath, scenario } from './member-overlap-fixture';
-import { commit, config, entry, g, invoke, models, next, quote, ticketPath, tree, write } from './next-waits-fixture';
+import { commit, config, entry, g, invoke, models, next, quote, replace, ticketPath, tree, write } from './next-waits-fixture';
 import { CONTRACT, PROP, PROVIDER_CONTRACTS, changeProviderId, finishedHistory, history, mergeEntries, overlapTicket, setState } from './overlap-fixture';
 import { project } from './sync-renumber-fixture';
 
@@ -60,11 +60,15 @@ export function changeConfigScenarios(dir: string): void {
   write(dir, CONFIG_FEATURE, configFeature('resolves the parent directory', 'resolves a configured directory'));
 }
 
+export function changeConfigScenario12(dir: string): void {
+  replace(dir, CONFIG_FEATURE, 'uses the parent folder', 'finds the configuration in the parent folder');
+}
+
 export function changeRunScenario(dir: string): void {
   write(dir, RUN_FEATURE, feature('PIP-009', [scenario(1, 'runs the configured tests')], { module: 'pipeline' }));
 }
 
-export function reachPair(prefix: string, extraIds: string[] = []) {
+export function configPair(prefix: string, extraIds: string[] = [], wholeContract = true) {
   const r = orderProject(prefix, [EARLIER, DONE, ...extraIds], (dir) => {
     config(dir, { delegation: { ...models, 'claude-code': { ...models['claude-code'], tester: 'sonnet' } } });
   });
@@ -72,7 +76,8 @@ export function reachPair(prefix: string, extraIds: string[] = []) {
   const done = r.checkout(DONE);
   const earlierState = { touches: [CONFIG_MEMBER], changed: [CONFIG_MEMBER], history: atHour(EARLIER, 10, 'spec-writer', 'spec-review') };
   const doneState = {
-    status: 'done' as const, touches: ['FMT-002'], changed: CONFIG_SCENARIOS, history: atHour(DONE, 12),
+    status: 'done' as const, touches: wholeContract ? ['FMT-002', 'format.Config'] : ['FMT-002'],
+    changed: CONFIG_SCENARIOS, history: atHour(DONE, 12),
   };
   addTestLoad(earlier);
   changeConfigScenarios(done);

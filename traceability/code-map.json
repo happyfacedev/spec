@@ -693,6 +693,10 @@
       "symbol": "cmdTest",
       "file": "src/cli/report.ts"
     },
+    "pipeline.Problem": {
+      "symbol": "Problem",
+      "file": "src/core/report.ts"
+    },
     "pipeline.RecordFailed": {
       "symbol": "recordStage",
       "file": "src/cli/report.ts"

@@ -677,6 +677,35 @@ describe('spec next', () => {
     worktrees.push({ fx, path: entry.worktree });
     return { entry, prompt: entry.task.split('\n## Working folder\n')[0] ?? '' };
   };
+
+  it('INS-005/S23 Delegated tasks expand shared role text', async () => {
+    const shared = 'Follow this project-specific shared instruction.';
+    for (const text of [shared, null]) {
+      const { entry, prompt } = await promptOf(gitFixture('spec-next-shared-text', {
+        setup: (dir) => {
+          writeFileSync(join(dir, 'spec/roles/spec-writer.md'), [
+            '---', 'role: spec-writer', 'description: Writes the spec', 'capabilities: [read, edit, spec]', '---',
+            'Before shared instructions.', '{shared}', 'After shared instructions.', '',
+          ].join('\n'));
+          const file = join(dir, 'spec/roles/_shared.md');
+          if (text === null) rmSync(file, { force: true });
+          else writeFileSync(file, text);
+        },
+      }));
+      expect(entry).toMatchObject({ action: 'delegate', role: 'spec-writer' });
+      expect(prompt).toContain(`Before shared instructions.\n${text ?? ''}\nAfter shared instructions.`);
+    }
+
+    const { entry, prompt } = await promptOf(specReviewReady('spec-next-shared-fallback', (dir) => {
+      rmSync(join(dir, 'spec/roles/spec-review.md'), { force: true });
+      writeFileSync(join(dir, 'spec/roles/_shared.md'), shared);
+    }));
+    expect(entry).toMatchObject({ action: 'delegate', role: 'spec-review' });
+    const sharedOpening = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8').split('\n').slice(0, 3).join('\n');
+    expect(prompt).toContain(sharedOpening);
+    expect(prompt).not.toContain(shared);
+    expect(prompt).not.toContain('{shared}');
+  });
   const doneStage = (role: string, verdict = 'null') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: x, verdict: ${verdict}, assumed: [] }`;
   const installShippedRole = (dir: string, role: string) => {
     writeFileSync(join(dir, `spec/roles/${role}.md`), readFileSync(join(REPO, `roles/${role}.md`), 'utf8'));

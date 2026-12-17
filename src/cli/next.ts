@@ -24,7 +24,7 @@ import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, overlapSpec, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -514,7 +514,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
             : { entry: { ...syncWait(target, models, id, stopped.sync, stopped.error, false), role }, code: 1 };
         }
       }
-      const overlap = stageOverlap({ ...target, spec: overlapSpec(target, ticketBranch(id), ws.config?.baseBranch ?? 'main') }, ticket, role);
+      const overlap = stageOverlap(target, ticket, role);
       if (overlap !== null) {
         return overlap.reason === undefined ? { failure: overlap.error, code: 1 }
           : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };
