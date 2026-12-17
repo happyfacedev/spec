@@ -377,7 +377,7 @@ Caller-supplied interval in milliseconds between notices while waiting for load.
 
 ### pipeline.TestRunTurn
 Kind: type · Status: active
-A test turn's JSON record in the repository's common Git directory after resolving symlinks. A waiting request is "<git folder>/spec-test-requests/<pid>". It becomes visible whole and stays there while it waits (PIP-039/R1). A held turn is "<git folder>/spec-test-runs/<pid>". Holders are ordered by those files' modification times. A held-turn file that is unreadable, invalid or names a pid other than its file name leaves that turn free (PIP-009/R3).
+A test turn's state in the repository's common Git directory after resolving symlinks. A waiting request is "<git folder>/spec-test-requests/<pid>". It becomes visible whole and stays there while it waits (PIP-039/R1). A held turn's JSON record is "<git folder>/spec-test-runs/<pid>". An ordering-aware CLI writes exactly `pid`, `command`, `ticket`, `startedAt` and `location` in this record, the shape accepted by the pinned CLI at `c91e3647`. Holders are ordered by those records' modification times. A held-turn file that is unreadable, invalid or names a pid other than its file name leaves that turn free (PIP-009/R3).
 
 #### pipeline.TestRunTurn.pid
 The requesting or holding process number, equal to the decimal file name. A held turn's file is under `spec-test-runs` in the repository's Git directory; when that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
@@ -404,7 +404,7 @@ The requesting run's effective limit from format.Config.maxTestRuns, including i
 A fresh identifier for each request, including when the same process asks again. Required for requests and omitted for held turns. Type: string?
 
 #### pipeline.TestRunTurn.acquisitionId
-A fresh identifier assigned each time a run takes a turn. An ordering-aware run recognizes its own held turn by its pid and the acquisition ID it assigned, on a record that still counts as held under PIP-009/R3. Changing only the file's modification time within the current boot does not replace the record. Waiting requests omit the ID. A held turn from a CLI that predates PIP-039 may omit it and still count toward capacity. Type: string?
+A fresh identifier assigned each time an ordering-aware run takes a turn. It is stored as text in the sibling file "<git folder>/spec-test-runs/<pid>.acquisition", which the run publishes with the held record (PIP-039/R2). The held record and waiting request both omit this member. A valid held record without the acquisition file counts toward capacity as a pre-PIP-039 holder (PIP-039/R1). An ordering-aware run recognizes its own held turn by its pid and matching acquisition ID, and still requires a valid held record under PIP-009/R3. Changing only the held record's modification time within the current boot preserves ownership. Type: string?
 
 ### pipeline.TestStatus
 Kind: type · Status: active
