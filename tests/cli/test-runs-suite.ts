@@ -7,6 +7,7 @@ import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
+import { childLoad, loadLines, loadNotice, loadPoll } from './test-load-fixture';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
 
 const describe = partitionedDescribe(3, 'PIP-009: test-command turns');
@@ -110,9 +111,9 @@ function interruptibleCommand(repo: string): string {
   return `${checkStoppedHolder}; mkdir -p ${markers}; pid=$$; touch ${markers}/started-$pid; mkdir ${markers}/active-$pid; printf '%s\\n' "$pid" >> ${markers}/starts; node -e ${quote(child)} "$pid" ${markers}; rmdir ${markers}/active-$pid; cp passing.json "{report}"`;
 }
 
-function nestedRepositoryCommand(repo: string, otherRepo: string): string {
+function nestedRepositoryCommand(repo: string, otherRepo: string, loadFile: string): string {
   const root = quote(repo);
-  const sameCli = quote(join(repo, '.spec/bin/spec'));
+  const sameCli = [process.execPath, '--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), MAIN].map(quote).join(' ');
   const sameSpec = quote(join(repo, 'spec'));
   const sameOut = quote(join(repo, 'same-stdout'));
   const sameErr = quote(join(repo, 'same-stderr'));
@@ -120,7 +121,7 @@ function nestedRepositoryCommand(repo: string, otherRepo: string): string {
   const otherSpec = quote(join(otherRepo, 'spec'));
   const otherOut = quote(join(otherRepo, 'nested-stdout'));
   const otherErr = quote(join(otherRepo, 'nested-stderr'));
-  return `if [ "$SPEC_NESTED_DEPTH" = 1 ]; then printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/same-env; node -e 'require("node:fs").writeFileSync("same-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; touch ${root}/same-ran; cp ${root}/passing.json "{report}"; else touch ${root}/parent-started; printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/parent-env; node -e 'require("node:fs").writeFileSync("parent-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; SPEC_NESTED_DEPTH=1 ${sameCli} test PRV-002/S1 --root ${sameSpec} >${sameOut} 2>${sameErr}; sameStatus=$?; printf '%s' "$sameStatus" > ${root}/same-status; if [ "$sameStatus" -ne 0 ]; then exit "$sameStatus"; fi; touch ${root}/same-done; while [ ! -f ${root}/allow-other ]; do sleep 0.01; done; (cd ${other} && ./.spec/bin/spec test --root ${otherSpec}) >${otherOut} 2>${otherErr}; otherStatus=$?; printf '%s' "$otherStatus" > ${quote(join(otherRepo, 'nested-status'))}; if [ "$otherStatus" -ne 0 ]; then exit "$otherStatus"; fi; cp ${root}/passing.json "{report}"; fi`;
+  return `if [ "$SPEC_NESTED_DEPTH" = 1 ]; then printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/same-env; node -e 'require("node:fs").writeFileSync("same-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; touch ${root}/same-ran; cp ${root}/passing.json "{report}"; else touch ${root}/parent-started; printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/parent-env; node -e 'require("node:fs").writeFileSync("parent-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; printf '[5,4,0]' > ${quote(loadFile)}; SPEC_NESTED_DEPTH=1 ${sameCli} test PRV-002/S1 --root ${sameSpec} >${sameOut} 2>${sameErr}; sameStatus=$?; printf '%s' "$sameStatus" > ${root}/same-status; if [ "$sameStatus" -ne 0 ]; then exit "$sameStatus"; fi; touch ${root}/same-done; while [ ! -f ${root}/allow-other ]; do sleep 0.01; done; (cd ${other} && ./.spec/bin/spec test --root ${otherSpec}) >${otherOut} 2>${otherErr}; otherStatus=$?; printf '%s' "$otherStatus" > ${quote(join(otherRepo, 'nested-status'))}; if [ "$otherStatus" -ne 0 ]; then exit "$otherStatus"; fi; cp ${root}/passing.json "{report}"; fi`;
 }
 
 function startedPids(fx: ReturnType<typeof gitFixture>): string[] {
@@ -315,12 +316,17 @@ function createUnmergedTicketBranch(fx: ReturnType<typeof gitFixture>, id: strin
 
 
 describe('PIP-009: test-command turns', () => {
-  it('PIP-009/S13 A run that finds no other starts at once', async () => {
-    const fx = fixture(`touch started; cp passing.json "{report}"`);
-    const out = await startSpec(fx, fx.repo, 'test').done;
-    expect(out.code).toBe(0);
-    expect(existsSync(join(fx.repo, 'started'))).toBe(true);
-    expect(out.stderr).not.toContain('waiting for a test run to finish');
+  it('PIP-009/S13 A run takes a free turn without waiting', async () => {
+    const host = childLoad([8, 9, 10]);
+    const fx = fixture(`printf '%s' "$SPEC_TEST_RUN_PARENT" > started; cp passing.json "{report}"`);
+    const running = startSpecWithEnv(fx, fx.repo, host.env, 'test');
+    const out = await running.done;
+    expect(out.code, out.stderr).toBe(0);
+    expect(readFileSync(join(fx.repo, 'started'), 'utf8')).toBe(JSON.stringify({
+      pid: running.child.pid, repository: realpathSync(join(fx.repo, '.git')),
+    }));
+    expect(waitingLines(out.stderr)).toEqual([]);
+    expect(loadLines(out.stderr)).toEqual([]);
   });
 
   it('PIP-009/S14 A second run waits its turn and says so', async () => {
@@ -574,7 +580,8 @@ describe('PIP-009: test-command turns', () => {
     mkdirSync(dir, { recursive: true });
     const liveButUnreadable = join(dir, String(process.pid));
     writeFileSync(liveButUnreadable, 'not a record');
-    const unreadableRun = startSpec(fx, fx.repo, 'test');
+    const host = childLoad([8, 9, 10]);
+    const unreadableRun = startSpecWithEnv(fx, fx.repo, host.env, 'test');
     try {
       await waitForRunCondition(unreadableRun, () => existsSync(join(fx.repo, 'ran')), 'unreadable live record was not taken over');
       expect(existsSync(join(fx.repo, 'ran'))).toBe(true);
@@ -582,6 +589,7 @@ describe('PIP-009: test-command turns', () => {
       const out = await unreadableRun.done;
       expect(out.code).toBe(0);
       expect(out.stderr).not.toContain('waiting for a test run to finish');
+      expect(loadLines(out.stderr)).toEqual([]);
     } finally {
       rmSync(liveButUnreadable, { force: true });
       if (unreadableRun.child.exitCode === null) unreadableRun.child.kill('SIGTERM');
@@ -593,9 +601,33 @@ describe('PIP-009: test-command turns', () => {
     const killedRecord = join(killedFx.repo, '.git', 'spec-test-runs', String(killed.child.pid));
     await waitForRunCondition(killed, () => existsSync(killedRecord), 'holder record was not written before the holder was killed');
     await killed.done;
-    const takeover = await startSpec(killedFx, killedFx.repo, 'test').done;
+    const takeover = await startSpecWithEnv(killedFx, killedFx.repo, host.env, 'test').done;
     expect(takeover.code).toBe(0);
     expect(takeover.stderr).not.toContain('waiting for a test run to finish');
+    expect(loadLines(takeover.stderr)).toEqual([]);
+
+    const race = fixture((root) => gatedCommand(root));
+    const markers = markerDirectory(race.repo);
+    const go = join(markers, 'go');
+    const runs = [0, 1].map(() => startSpecAfterGo(race, race.repo, go, { ...quickWaitEnv, ...host.env }, 'test'));
+    try {
+      await waitFor(() => existsSync(markers) && readdirSync(markers).filter((name) => name.startsWith('armed-')).length === 2,
+        'both runs are ready to take the free turn');
+      writeFileSync(go, '');
+      await waitFor(() => {
+        const starts = startedPids(race).length;
+        const waiting = runs.some((running) => waitingLines(running.stderr).length > 0);
+        return starts > 1 || (starts === 1 && waiting);
+      }, 'one of the simultaneous runs starts while the other waits');
+      expect(startedPids(race)).toHaveLength(1);
+      expect(turnRecordPids(race.repo)).toHaveLength(1);
+      releaseAllRuns(race);
+      for (const running of runs) expect((await running.done).code).toBe(0);
+    } finally {
+      releaseAllRuns(race);
+      writeFileSync(go, '');
+      await Promise.allSettled(runs.map((running) => running.done));
+    }
   }, TEST_TIMEOUT_MS);
 
   it('PIP-009/S19 Stopping a run that waits', async () => {
@@ -621,28 +653,62 @@ describe('PIP-009: test-command turns', () => {
   }, TEST_TIMEOUT_MS);
 
   it('PIP-009/S20 More than one run at a time', async () => {
-    const fx = fixture((dir) => gatedCommand(dir), { maxTestRuns: 2 });
+    const fx = fixture((dir) => gatedCommand(dir), { maxTestRuns: 2 }, (dir) => { setTicketDone(dir, 'TASK-103'); });
     const file = join(fx.repo, 'spec/config.json');
-    const one = startSpec(fx, fx.repo, 'test');
-    await waitForStarted(fx, 1, one, 'the first configured turn was not in use');
-    const two = startSpec(fx, fx.repo, 'test');
-    await waitForStarted(fx, 2, two, 'two configured turns were not in use');
-    const three = startSpec(fx, fx.repo, 'test');
-    await waitForOutput(three, 'waiting for a test run to finish', 'third run did not wait for the two occupied turns');
-    expect(three.stderr).toContain('spec test: waiting for a test run to finish:');
-    expect(three.stderr).toContain(`''spec test'' in the main checkout (pid ${one.child.pid}), ''spec test'' in the main checkout (pid ${two.child.pid})`);
-    expect(startedPids(fx)).toHaveLength(2);
-    expect(active(fx.repo)).toBe(2);
-    const pids = startedPids(fx);
-    releaseRun(fx, pids[0] ?? '');
-    await waitForStarted(fx, 3, three, 'third test command did not start when one turn was freed');
-    expect(active(fx.repo)).toBe(2);
-    releaseRun(fx, pids[1] ?? '');
-    releaseRun(fx, startedPids(fx)[2] ?? '');
-    expect((await one.done).code).toBe(0);
-    expect((await two.done).code).toBe(0);
-    expect((await three.done).code).toBe(0);
-    resetRuns(fx);
+    const host = childLoad([8, 9, 10]);
+    createUnmergedTicketBranch(fx, 'TASK-103');
+    const checkTree = addWorktree(fx, 'TASK-101', 'TASK-101');
+    const testTree = addWorktree(fx, 'TASK-102', 'TASK-102');
+    await startImplementer(fx, checkTree);
+    const one = startSpecWithEnv(fx, checkTree, host.env, 'check-report', 'implementer', 'TASK-101',
+      '--report-file', passingImplementerReport());
+    let two: Running | undefined;
+    let three: Running | undefined;
+    try {
+      await waitForStarted(fx, 1, one, 'the first configured turn was not in use');
+      two = startSpecWithEnv(fx, fx.repo, host.env, 'merge', 'TASK-103');
+      await waitForStarted(fx, 2, two, 'the merge takes the second free turn');
+      expect(waitingLines(two.stderr)).toEqual([]);
+      three = startSpecWithEnv(fx, testTree, host.env, 'test');
+      await waitForOutput(three, 'waiting for a test run to finish', 'third run did not wait for the two occupied turns');
+      expect(waitingLines(three.stderr)[0]).toBe(
+        `spec test: waiting for a test run to finish: ''spec check-report'' on TASK-101 (pid ${one.child.pid}), ''spec merge'' in the main checkout (pid ${two.child.pid})`);
+      expect(startedPids(fx)).toHaveLength(2);
+      expect(active(fx.repo)).toBe(2);
+      releaseRun(fx, startedPids(fx)[0] ?? '');
+      await waitForStarted(fx, 3, three, 'third test command did not start when one turn was freed');
+      expect(active(fx.repo)).toBe(2);
+      releaseAllRuns(fx);
+      for (const started of [one, two, three]) {
+        const out = await started.done;
+        expect(out.code, out.stdout + out.stderr).toBe(0);
+        expect(loadLines(out.stderr)).toEqual([]);
+      }
+    } finally {
+      releaseAllRuns(fx);
+      await Promise.allSettled([one.done, two?.done, three?.done]);
+      resetRuns(fx);
+    }
+
+    const defaults = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    delete defaults.maxTestRuns;
+    writeFileSync(file, JSON.stringify(defaults));
+    const holder = startSpecWithEnv(fx, fx.repo, host.env, 'test');
+    let waiting: Running | undefined;
+    try {
+      await waitForStarted(fx, 1, holder, 'the default turn is in use');
+      waiting = startSpecWithEnv(fx, fx.repo, host.env, 'test');
+      await waitForOutput(waiting, 'waiting for a test run to finish', 'the default permits only one holder');
+      expect(startedPids(fx)).toHaveLength(1);
+      expect(turnRecordPids(fx.repo)).toEqual([String(holder.child.pid)]);
+      releaseAllRuns(fx);
+      expect((await holder.done).code).toBe(0);
+      expect((await waiting.done).code).toBe(0);
+    } finally {
+      releaseAllRuns(fx);
+      await Promise.allSettled([holder.done, waiting?.done]);
+      resetRuns(fx);
+    }
 
     for (const value of [0, 1.5, '2']) {
       const cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -1046,23 +1112,29 @@ describe('PIP-009: test-command turns', () => {
   it('PIP-009/S27 A run inside a holder\'s test command does not wait for its own parent', async () => {
     const timeLeft = testTimeLeft(LONG_TEST_TIMEOUT_MS);
     const otherFx = fixture((dir) => gatedCommand(dir));
-    const fx = fixture((dir) => nestedRepositoryCommand(dir, otherFx.repo));
+    const host = childLoad([3, 4, 0]);
+    const fx = fixture((dir) => nestedRepositoryCommand(dir, otherFx.repo, host.file), { testLoad: { max1m: 3.5, maxWaitSeconds: 1 } });
     await startImplementer(fx, fx.repo);
     const holderReport = passingImplementerReport();
-    const holder = startSpec(fx, fx.repo, 'check-report', 'implementer', 'TASK-101', '--report-file', holderReport);
+    const holder = startSpecWithEnv(fx, fx.repo, { ...host.env, [loadPoll]: '50', [loadNotice]: '50' },
+      'check-report', 'implementer', 'TASK-101', '--report-file', holderReport);
     let otherHolder: Running | null = null;
     try {
       const parentStarted = join(fx.repo, 'parent-started');
-      await waitForRunCondition(holder, () => existsSync(parentStarted), 'holder test command did not start', timeLeft());
       const sameDone = join(fx.repo, 'same-done');
-      await waitForRunCondition(holder, () => existsSync(sameDone), 'same-repository nested test did not finish', timeLeft());
+      for (const marker of [parentStarted, sameDone]) {
+        await waitFor(() => holder.closed || existsSync(marker), 'waiting for the parent or nested command', Math.min(20_000, timeLeft()));
+        expect(existsSync(marker), holder.stdout + holder.stderr).toBe(true);
+      }
       const parentValue = JSON.stringify({ pid: holder.child.pid, repository: realpathSync(join(fx.repo, '.git')) });
       expect(readFileSync(join(fx.repo, 'parent-env'), 'utf8')).toBe(parentValue);
       expect(readFileSync(join(fx.repo, 'parent-child-env'), 'utf8')).toBe(parentValue);
       expect(readFileSync(join(fx.repo, 'same-env'), 'utf8')).toBe(parentValue);
       expect(readFileSync(join(fx.repo, 'same-child-env'), 'utf8')).toBe(parentValue);
       expect(readFileSync(join(fx.repo, 'same-status'), 'utf8')).toBe('0');
-      expect(readFileSync(join(fx.repo, 'same-stderr'), 'utf8')).not.toContain('waiting for a test run to finish');
+      const nestedStderr = readFileSync(join(fx.repo, 'same-stderr'), 'utf8');
+      expect(waitingLines(nestedStderr)).toEqual([]);
+      expect(loadLines(nestedStderr)).toEqual([]);
       expect(turnRecordPids(fx.repo)).toEqual([String(holder.child.pid)]);
 
       const secondRepositoryHolder = startSpec(otherFx, otherFx.repo, 'test');
@@ -1153,19 +1225,58 @@ describe('PIP-009: test-command turns', () => {
     }
   }, LONG_TEST_TIMEOUT_MS);
 
-  it('PIP-009/S28 A turn folder that is a regular file runs without a turn', async () => {
+  it('PIP-034/S17 High load inside the parent command does not delay a nested test', async () => {
+    const host = childLoad([3, 4, 0]);
+    const nestedCli = [process.execPath, '--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), MAIN].map(quote).join(' ');
+    const fx = fixture((dir) =>
+      `if [ "{filter}" = PRV-002/S1 ]; then touch nested-ran; else `
+      + `printf '[5,4,0]' > ${quote(host.file)}; ${nestedCli} test PRV-002/S1 --format json --root ${quote(join(dir, 'spec'))} `
+      + '> nested.json 2> nested.stderr || exit $?; fi; cp passing.json "{report}"',
+    { testLoad: { max1m: 3.5 } });
+    const holder = startSpecWithEnv(fx, fx.repo, {
+      ...host.env, [RUN_TIMEOUT_ENV]: '15000', [loadPoll]: '50', [loadNotice]: '50',
+    }, 'test', '--format', 'json');
+    const out = await holder.done;
+    expect(out.code, out.stdout + out.stderr).toBe(0);
+    expect(existsSync(join(fx.repo, 'nested-ran'))).toBe(true);
+    const nested = JSON.parse(readFileSync(join(fx.repo, 'nested.json'), 'utf8')) as {
+      loadWaitSeconds?: number; startLoad?: number[]; exitCode: number;
+    };
+    expect(nested.exitCode).toBe(0);
+    expect(nested.loadWaitSeconds).toBe(0);
+    expect(nested.startLoad).toEqual([5, 4]);
+    const nestedErr = readFileSync(join(fx.repo, 'nested.stderr'), 'utf8');
+    expect(loadLines(nestedErr)).toEqual([]);
+    expect(waitingLines(nestedErr)).toEqual([]);
+    expect(loadLines(out.stderr)).toEqual([]);
+    expect(out.stderr.includes('retrying once')).toBe(false);
+    const parent = JSON.parse(out.stdout) as { elapsedSeconds: number; limitSeconds: number; tests: unknown };
+    expect(parent.limitSeconds).toBe(15);
+    expect(parent.elapsedSeconds < 15).toBe(true);
+    expect(parent.tests).toEqual([{ name: 'PRV-001/S1 Streams tokens', status: 'passed' }]);
+    expect(turnRecordPids(fx.repo)).toEqual([]);
+  }, TEST_TIMEOUT_MS);
+
+  it('PIP-009/S28 A git folder where no turn can be kept', async () => {
+    const low = childLoad([3, 4, 0]);
+    const high = childLoad([5, 4, 0]);
     const fx = fixture((dir) => `touch ${quote(join(dir, 'ran'))}; cp passing.json "{report}"`);
-    const control = await startSpec(fx, fx.repo, 'test').done;
+    const control = await startSpecWithEnv(fx, fx.repo, low.env, 'test').done;
     expect(control.code).toBe(0);
+    const cfgPath = join(fx.repo, 'spec/config.json');
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as Record<string, unknown>;
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, testLoad: { max1m: 3.5, maxWaitSeconds: 1 } }));
     const ran = join(fx.repo, 'ran');
     const folder = turnDirectory(fx.repo);
     rmSync(folder, { recursive: true, force: true });
     writeFileSync(folder, 'not a directory');
     rmSync(ran, { force: true });
 
-    const out = await startSpec(fx, fx.repo, 'test').done;
+    const out = await startSpecWithEnv(fx, fx.repo, { ...high.env, [loadNotice]: '50', [loadPoll]: '50' }, 'test').done;
     const lines = out.stderr.split('\n').filter(Boolean);
-    expect(lines).toHaveLength(2);
+    expect(out.code, out.stdout + out.stderr).toBe(control.code);
+    expect(loadLines(out.stderr)).toEqual([]);
+    expect(lines.length).toBe(2);
     const notice = lines.find((line) => line.startsWith(`spec test: no turn can be kept in ${folder}: `));
     expect(notice).toMatch(/; running without one$/);
     expect(lines.filter((line) => /^ran \d+(?:\.\d{0,2}[1-9])?s of a 600s limit$/.test(line))).toHaveLength(1);
@@ -1178,7 +1289,9 @@ describe('PIP-009: test-command turns', () => {
   });
 
   it.skipIf(runningAsRoot)('PIP-009/S28 A readable unwritable turn folder waits for live records', async () => {
-    const fx = fixture((dir) => `touch ${quote(join(dir, 'ran'))}; cp passing.json "{report}"`);
+    const host = childLoad([5, 4, 0]);
+    const fx = fixture((dir) => `touch ${quote(join(dir, 'ran'))}; cp passing.json "{report}"`,
+      { testLoad: { max1m: 3.5, maxWaitSeconds: 1 } });
     const folder = turnDirectory(fx.repo);
     mkdirSync(folder, { recursive: true });
     const ready = join(fx.repo, 'dummy-holder-ready');
@@ -1199,9 +1312,11 @@ describe('PIP-009: test-command turns', () => {
         location: 'ticket',
       }));
       chmodSync(folder, 0o555);
-      waiter = startSpecWithEnv(fx, fx.repo, { [POLL_INTERVAL_ENV]: '10' }, 'test');
+      waiter = startSpecWithEnv(fx, fx.repo, { ...host.env, [POLL_INTERVAL_ENV]: '10', [loadPoll]: '50', [loadNotice]: '50' }, 'test');
       const noTurnPrefix = `spec test: no turn can be kept in ${folder}: `;
-      await waitForOutput(waiter, noTurnPrefix, 'read-only turn folder did not announce its missing write turn');
+      const running = waiter;
+      await waitFor(() => running.closed || running.stderr.includes(noTurnPrefix), 'waiting for read-only turn notice');
+      expect(waiter.stderr.includes(noTurnPrefix), waiter.stderr).toBe(true);
       const lines = waiter.stderr.split('\n').filter(Boolean);
       expect(lines[0]).toContain(noTurnPrefix);
       expect(lines[0]?.endsWith('; running without one')).toBe(true);
@@ -1220,6 +1335,7 @@ describe('PIP-009: test-command turns', () => {
       const out = await waiter.done;
       expect(out.code).toBe(0);
       expect(out.stdout).toContain('PASS PRV-001/S1 Streams tokens');
+      expect(loadLines(out.stderr)).toEqual([]);
     } finally {
       try { chmodSync(folder, 0o700); } catch { /* the folder may not have been created */ }
       if (dummy.exitCode === null) dummy.kill('SIGTERM');

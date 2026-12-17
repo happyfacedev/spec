@@ -3,6 +3,7 @@
 // at the level promised by the prose. Starting the test command is a separate action.
 module turnProtocol {
   const EXPLICIT_GATE: bool
+  const WAIT_FOR_LOAD: bool // PIP-009/R6: a load wait belongs to the turn holder, before each invocation
   pure val PIDS = Set(1, 2, 3)
   pure val EMPTY: Record = { incarnation: 0, form: "absent", duringRemoval: false }
   pure val IDLE: Proc = { incarnation: 0, phase: "idle", parent: 0, turn: 0, waited: false, degraded: false, removesGate: false, orphan: false }
@@ -28,6 +29,7 @@ module turnProtocol {
     rmRemovedWaiters: Set[int],
     freed: Set[int],
     progress: Set[(int, str)],
+    highLoad: bool,
     seen: Set[str]
   }
   var st: State
@@ -37,6 +39,8 @@ module turnProtocol {
   pure def record(s: State, p: int, r: Record): State = s.with("records", s.records.set(p, r))
   pure def alive(x: Proc): bool = x.phase != "idle" and x.phase != "dead"
   pure def active(x: Proc): bool = x.phase == "running" or x.phase == "rerunning"
+  pure def waitingForLoad(x: Proc): bool = Set("load", "rerun-load", "retry-load").contains(x.phase)
+  pure def needsLoadWait(s: State, p: int): bool = WAIT_FOR_LOAD and s.highLoad and s.procs.get(p).turn == p
   pure def present(s: State, p: int): bool = s.records.get(p).form != "absent"
   pure def live(s: State, p: int): bool =
     if (PIDS.contains(p)) s.records.get(p).form == "valid" and alive(s.procs.get(p)) else false
@@ -66,7 +70,8 @@ module turnProtocol {
         form: if (seed == "preboot") "old" else if (seed == "malformed") "bad" else "valid",
         duringRemoval: false }
     {
-      limit: limit, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(), seen: Set(),
+      limit: limit, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
+      highLoad: false, seen: Set(),
       gate: oldGate, gateOwner: if (oldGate) 1 else 0, gateBeforeBoot: oldGate, emptyGateAged: false,
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
       records: PIDS.mapBy(p => if (p == 1) r else EMPTY),
@@ -212,26 +217,34 @@ module turnProtocol {
     }
   }
 
-  action start(p: int): bool = {
-    val x = st.procs.get(p)
-    val updated = proc(st, p, x.with("phase", "running"))
+  pure def launch(s: State, p: int): State = {
+    val x = s.procs.get(p)
+    val updated = proc(s, p, x.with("phase", "running"))
     val missing =
       if (x.turn == 0) false
-      else if (x.turn == p) not(ours(st, p))
-      else not(live(st, x.turn))
+      else if (x.turn == p) not(ours(s, p))
+      else not(live(s, x.turn))
     val withStart =
       if (missing) say(updated, "started-without-record")
       else if (x.turn == 0) say(updated, "fallback-started")
       else if (x.turn != p) say(updated, "nested-started")
       else updated
+    if (x.turn == p and x.waited)
+      Set("waiter-after-release", "waiter-after-reap", "waiter-after-restore").filter(cause => s.progress.contains((p, cause)))
+        .fold(withStart, (acc, cause) => say(acc, cause))
+    else withStart
+  }
+
+  action start(p: int): bool = {
+    val x = st.procs.get(p)
     all {
       x.phase == "admitted",
-      st' = if (x.turn == p and x.waited)
-        Set("waiter-after-release", "waiter-after-reap", "waiter-after-restore").filter(cause => st.progress.contains((p, cause)))
-          .fold(withStart, (s, cause) => say(s, cause))
-        else withStart
+      st' = if (needsLoadWait(st, p)) proc(st, p, x.with("phase", "load")) else launch(st, p)
     }
   }
+
+  pure def launchAgain(s: State, p: int, event: str): State =
+    say(proc(s, p, s.procs.get(p).with("phase", "rerunning")), event)
 
   // PIP-032/R6, WSP-006/R5, PIP-034/R2: retries/reruns keep the first admission; the model
   // chooses one eligible continuation, including a timeout retry after child shutdown.
@@ -239,7 +252,7 @@ module turnProtocol {
     val x = st.procs.get(p)
     all {
       x.phase == "running", x.turn != 0,
-      st' = say(proc(st, p, x.with("phase", "rerunning")), "reran")
+      st' = if (needsLoadWait(st, p)) proc(st, p, x.with("phase", "rerun-load")) else launchAgain(st, p, "reran")
     }
   }
 
@@ -248,7 +261,28 @@ module turnProtocol {
     val x = st.procs.get(p)
     all {
       x.phase == "running",
-      st' = say(proc(st, p, x.with("phase", "rerunning")), "timeout-retry")
+      st' = if (needsLoadWait(st, p)) proc(st, p, x.with("phase", "retry-load")) else launchAgain(st, p, "timeout-retry")
+    }
+  }
+
+  // PIP-009/S31, PIP-009/S32: highLoad abstracts a configured, available sample above threshold.
+  // The deadline is independent of test execution; only a start or retry action runs the command.
+  action setLoad(high: bool): bool = all {
+    WAIT_FOR_LOAD, st.highLoad != high, st' = st.with("highLoad", high)
+  }
+  action finishLoadWait(p: int, capped: bool): bool = {
+    val x = st.procs.get(p)
+    all {
+      waitingForLoad(x), capped or not(st.highLoad),
+      st' = if (x.phase == "load") launch(st, p)
+        else launchAgain(st, p, if (x.phase == "retry-load") "timeout-retry" else "reran")
+    }
+  }
+  action stopLoadWait(p: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      waitingForLoad(x),
+      st' = proc(say(st, "interrupted-load-wait"), p, x.with("phase", "finished"))
     }
   }
 
@@ -317,7 +351,7 @@ module turnProtocol {
   action unlinkRecord(p: int): bool = {
     val r = st.records.get(p)
     val x = st.procs.get(p)
-    val held = x.turn == p and (ownActive(st, p) or Set("admitted", "published", "unlock-own").contains(x.phase))
+    val held = x.turn == p and (ownActive(st, p) or waitingForLoad(x) or Set("admitted", "published", "unlock-own").contains(x.phase))
     val updated = record(st, p, EMPTY)
     val freed = if (held) updated.with("freed", st.freed.union(Set(p))) else updated
     all {
@@ -518,6 +552,7 @@ module turnProtocol {
       nest(p), ignoreParent(p), take(p), withoutTurn(p),
       all { EXPLICIT_GATE, concrete(p) },
       start(p), rerun(p), timeoutRetry(p), finish(p), release(p), stopWaiter(p),
+      setLoad(true), setLoad(false), finishLoadWait(p, true), finishLoadWait(p, false), stopLoadWait(p),
       detach(p), orphanEnds(p), interrupt(p), crash(p), beginRemoval, unlinkRecord(p), removeFolder, st' = st
     }
   }
@@ -541,6 +576,7 @@ module turnProtocol {
     val x = st.procs.get(p)
     (active(x) and x.turn != 0 and x.turn != p) implies not(ours(st, p))
   })
+  val inv_loadWaitUsesOwnTurn = PIDS.forall(p => waitingForLoad(st.procs.get(p)) implies st.procs.get(p).turn == p)
   val inv_interruptStopsDescendants = not(st.seen.contains("interrupted-leaving-descendant"))
   val inv_restoreBeforeFallback = not(st.seen.contains("fallback-after-removal"))
   val inv_prebootGateCanBeReaped = not(st.gateBeforeBoot) or gateStale(st)
@@ -568,9 +604,19 @@ module turnProtocol {
     }
   }
 
+  action stepLoad = {
+    nondet p = PIDS.oneOf()
+    any {
+      setLoad(true), setLoad(false), start(p), timeoutRetry(p), finishLoadWait(p, true), stopLoadWait(p), release(p),
+      st' = st
+    }
+  }
+
   val w_waiterAfterRelease = not(st.seen.contains("waiter-after-release"))
   val w_waiterAfterReap = not(st.seen.contains("waiter-after-reap"))
   val w_waiterAfterRestore = not(st.seen.contains("waiter-after-restore"))
+  val w_loadWaitHoldsTurn = not(PIDS.exists(p => waitingForLoad(st.procs.get(p)) and ours(st, p)))
+  val w_interruptedLoadWait = not(st.seen.contains("interrupted-load-wait"))
   val w_reapPreboot = not(st.seen.contains("reaped-preboot"))
   val w_reapMalformed = not(st.seen.contains("reaped-malformed"))
   val w_reusedPidWaits = not(PIDS.exists(p => live(st, p) and not(ours(st, p))) and
@@ -581,11 +627,12 @@ module turnProtocol {
   val w_rmDeletesNewWaiter = not(st.rmRemovedWaiters.exists(p => ownActive(st, p)) and activeTurnRuns > st.limit)
 }
 
-module blind { import turnProtocol(EXPLICIT_GATE = false).* }
-module code_now { import turnProtocol(EXPLICIT_GATE = true).* }
+module blind { import turnProtocol(EXPLICIT_GATE = false, WAIT_FOR_LOAD = true).* }
+module code_now { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true).* }
+module prefix_prop148 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = false).* }
 
 module turns {
-  import turnProtocol(EXPLICIT_GATE = true).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true).*
 
   action setup(limit: int, seed: str): bool = st' = initial(limit, seed, "normal", false)
   action arrive(p: int): bool = request(p, 0).then(ignoreParent(p))
@@ -624,8 +671,23 @@ module turns {
 
   run nestedRerunTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
+    .then(setLoad(true))
     .then(request(2, 1)).then(nest(2)).then(start(2)).then(rerun(2)).then(finish(2)).then(release(2))
     .then(all { not(w_nestedStarts), not(w_rerun), ours(st, 1), not(present(st, 2)), st' = st })
+
+  run loadWaitInterruptTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(setLoad(true)).then(start(1)).then(waitBehindHolder(2))
+    .then(all { not(w_loadWaitHoldsTurn), not(active(st.procs.get(1))), st' = st })
+    .then(stopLoadWait(1)).then(release(1))
+    .then(poll(2)).then(admit(2)).then(setLoad(false)).then(start(2))
+    .then(all { not(w_interruptedLoadWait), not(w_waiterAfterRelease), inv_noLeakedRecord, st' = st })
+
+  run retryWaitsForLoadAgainTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(setLoad(true)).then(start(1))
+    .then(setLoad(false)).then(finishLoadWait(1, false)).then(setLoad(true)).then(timeoutRetry(1))
+    .then(all { st.procs.get(1).phase == "retry-load", not(w_loadWaitHoldsTurn), st' = st })
+    .then(finishLoadWait(1, true))
+    .then(all { st.procs.get(1).phase == "rerunning", st.seen.contains("timeout-retry"), ours(st, 1), st' = st })
 
   run limitTwoAndStopWaiterTest = setup(2, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
