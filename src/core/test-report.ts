@@ -44,6 +44,8 @@ const failureFields = (kind: TestFailureKind | undefined, message: string | unde
   return { ...(kind === undefined ? {} : { failureKind: kind }), ...(line === undefined ? {} : { firstErrorLine: line }) };
 };
 
+export type TestLoadSample = readonly [number, number];
+
 export interface TestRun {
   /** Exit code of the test command; null when it could not run or was killed without one. */
   readonly exitCode: number | null;
@@ -53,6 +55,9 @@ export interface TestRun {
   /** Recorded for actual invocations; older kept runs and checks that never started have no timing. */
   readonly elapsedSeconds?: number;
   readonly limitSeconds?: number;
+  readonly startLoad?: TestLoadSample | null;
+  readonly endLoad?: TestLoadSample | null;
+  readonly loadWaitSeconds?: number;
   readonly fileDurations?: Readonly<Record<string, number>>;
   /** No usable result because the command or report ended early. */
   readonly endedEarly?: true;
@@ -89,6 +94,17 @@ export function testTimingLine({ elapsedSeconds, limitSeconds }: TestRun): strin
   return validSeconds(elapsedSeconds) && validSeconds(limitSeconds)
     ? `ran ${displaySeconds.format(elapsedSeconds)}s of a ${displaySeconds.format(limitSeconds)}s limit\n`
     : '';
+}
+
+export const displayTestLoad = (load: TestLoadSample): string => load.map((average) => average.toFixed(2)).join('/');
+
+function validTestLoad(load: unknown): load is TestLoadSample {
+  return Array.isArray(load) && load.length === 2 && load.every(validSeconds);
+}
+
+export function testStartLoadLine(run: TestRun): string {
+  const load = run.startLoad;
+  return validTestLoad(load) ? `test start load ${displayTestLoad(load)}\n` : '';
 }
 
 export function slowFileNotices({ fileDurations, limitSeconds }: TestRun): string {

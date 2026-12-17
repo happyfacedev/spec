@@ -46,6 +46,7 @@ export async function cmdGaps(ws: Workspace, args: Args, write?: (text: string) 
   const execution = args.noTests || !ws.config ? null : await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, '', {
     command: 'spec gaps',
     testTimeoutSeconds: ws.config.testTimeout,
+    testLoad: ws.config.testLoad,
     maxTestRuns: ws.config.maxTestRuns ?? 1,
     ticket: testRunTicket(ws.ticketGit.current),
     location: testRunLocation(ws.projectRoot, ws.ticketGit.current),

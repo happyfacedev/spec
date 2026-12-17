@@ -289,6 +289,10 @@
       "symbol": "Term",
       "file": "src/core/model.ts"
     },
+    "format.TestLoadConfig": {
+      "symbol": "TestLoadConfigSchema",
+      "file": "src/core/schemas.ts"
+    },
     "format.TicketsConfig": {
       "symbol": "ConfigSchema.tickets",
       "file": "src/core/schemas.ts"

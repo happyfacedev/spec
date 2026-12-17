@@ -128,7 +128,16 @@ Then stage checks use the "tickets-excluded" policy (R16, PIP-008/R12)
 And the CLI accepts either "tickets-excluded" or "strict" as an explicit value (R16)
 But any other value produces an L001 error naming "checkCache" (R16)
 
+### S28: Load wait settings are optional and nonnegative
+Given an otherwise clean format 2 config
+When `spec lint` reads it
+Then it accepts format.Config.testLoad omitted, set to an empty object, or set to any subset of format.TestLoadConfig.max1m, format.TestLoadConfig.max5m and format.TestLoadConfig.maxWaitSeconds with nonnegative numeric values, including zero and fractions (R17)
+But for a non-object, an unknown member, or a negative, nonfinite or nonnumeric value in any member, lint reports an L001 error identifying the invalid key and exits 1 (R17)
+And `spec test` through pipeline.RunTests refuses that invalid config before taking a turn, waiting for load or starting the test command, as for any invalid config (R17, PIP-009/R5)
+And a pinned CLI that predates format.Config.testLoad rejects it as an unknown key; older configs without the key need no change (R17)
+
 ## Rules
+- R17: format.Config.testLoad is an optional object. Its only allowed members are the three optional finite, nonnegative numbers in format.TestLoadConfig; invalid values are config schema errors, not defaults (PIP-009/R5). Set the key only once each checkout's pinned CLI recognises it.
 - R16: checkCache is optional and accepts only "tickets-excluded" and "strict". Omission uses "tickets-excluded" as in PIP-008/R12. Set the key only after each pinned CLI recognises it.
 - R15: `testTimeout` and `mergeTestTimeout` are optional whole numbers of seconds from 60 through 7200 inclusive, with the defaults in format.Config. Both are shared config keys and can be set through CLI-008/R4. An invalid value fails schema validation, not a fallback to the default. Set either key only once each checkout's pinned CLI recognises it.
 - R14: flakyRerun, when present, is a boolean. Any other value makes the config fail schema validation, so test runs are refused under PIP-009/R5. Set it only after every checkout's pinned CLI recognises it.
