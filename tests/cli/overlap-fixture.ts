@@ -116,14 +116,17 @@ export function finishedHistory(id: string): HistoryEntry[] {
 }
 
 export function finishedRepo(prefix: string, firstStatus: 'in_progress' | 'done' | 'open' | 'blocked' = 'in_progress') {
-  return overlapRepo(prefix, {
+  const result = overlapRepo(prefix, {
     first: {
       status: firstStatus, ...(firstStatus === 'in_progress' ? { stage: 'spec-writer' } : {}),
       history: firstStatus === 'done' ? finishedHistory(PROP) : history(PROP, 'spec-writer'),
       changed: [CONTRACT], blocked: firstStatus === 'blocked',
     },
-    second: { status: 'done', history: finishedHistory(SECOND) },
+    second: { status: 'done', changed: [CONTRACT], history: finishedHistory(SECOND) },
   });
+  changeProviderId(result.younger);
+  commit(result.younger, SECOND + ': edit the provider ID', PROVIDER_CONTRACTS);
+  return result;
 }
 
 export const head = (dir: string) => g(dir, 'rev-parse', 'HEAD');
@@ -137,7 +140,8 @@ export const stateOf = ({ fx, older, younger }: OverlapRepo) => ({
 export const mergeEntries = (out: Out) => JSON.parse(out.stdout) as { ticket: string; ok: boolean; error?: string }[];
 
 type PlanEntry = { id: string; stage: string | null; wave: number | null; after: { id: string; reason: string }[] };
-type Plan = { running: PlanEntry[]; now: PlanEntry[]; later: PlanEntry[]; blocked: { id: string; reason: string }[] };
+type PlanReason = { id: string; reason: string };
+type Plan = { running: PlanEntry[]; now: PlanEntry[]; later: PlanEntry[]; blocked: PlanReason[]; mergeNotes?: PlanReason[] };
 export const plan = async (dir: string, ...ids: string[]) => {
   const out = await invoke(dir, ['plan', ...ids, ...JSON_ARGS]);
   return { out, result: JSON.parse(out.stdout) as Plan };

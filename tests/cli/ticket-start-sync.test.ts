@@ -9,6 +9,8 @@ import { ALP, RIGHT, LEFT, collision, mapping, renumberTrailers, subject } from 
 import { head, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
 import { g, read as readTree, ticketPath } from './next-waits-fixture';
+import { atRepoLock, deferredGate, stillPending } from './deferred-gate-fixture';
+import { worktreeOf } from './model-lists-helpers';
 import { installGitHooks } from '../../src/cli/enforcement';
 import { FileTicketStore } from '../../src/io/ticket-store';
 import { parseTicket } from '../../src/core/parse/tickets';
@@ -131,6 +133,26 @@ describe('ticket start syncs the branch with the base', () => {
       resume.resolve();
       await running;
       probe.mockRestore();
+    }
+
+    const timed = deferredGate('next-created-checkout-timeout', { id: TASK, touchesFeature: true, unchecked: true });
+    const checkout = worktreeOf(timed.fx, TASK);
+    const lock = locks.tryLock(join(timed.fx.repo, '.git/spec/start.lock'));
+    if (!lock.ok) throw new Error('test could not acquire the repository start lock');
+    let sawSync = false;
+    const spyTimeout = atRepoLock(timed, () => {
+      expect(g(checkout, 'merge-base', 'HEAD', timed.base)).toBe(timed.base);
+      sawSync = true;
+    });
+    try {
+      const stalled = await next(timed.fx.repo, TASK);
+      expect.soft(sawSync).toBe(true);
+      expect(wait(stalled, TASK, 'running').blockers?.map(({ text }) => text).join('\n')).toContain('another stage start');
+      expect(g(checkout, 'branch', '--show-current')).toBe(timed.branch);
+      stillPending(timed, checkout);
+    } finally {
+      spyTimeout.mockRestore();
+      lock.release();
     }
   }, 120_000);
 

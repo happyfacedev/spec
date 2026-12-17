@@ -530,6 +530,28 @@ const reviewGroup: Group = { prefix: 'review.', expect: review };
 const gapGroup: Group = { prefix: 'gap.', expect: gap };
 const offstageGroup: Group = { prefix: 'offstage.', expect: offstage, absolute: true, exact: true };
 const proofGroup: Group = { prefix: 'proof.', expect: proof, absolute: true };
+// Source variants use a single passing result for a changed scenario. The source verdict must come
+// from fixture contents, including whether an uncertain base file can contain a retitled copy.
+const proofSource: Expect = (f, name) => {
+  const scenario = f.input.ctx?.changedScenarios?.find((id) => f.input.report.documents?.includes(id));
+  if (scenario === undefined || f.input.proof === undefined) return null;
+  const needsChange = `the documentation claim for ${scenario} needs a passing test on the code before the build that the branch added or changed`;
+  switch (name) {
+    case 'proof-source.regex-or-division':
+    case 'proof-source.unrelated-base':
+      return [];
+    case 'proof-source.regex-title':
+    case 'proof-source.unchanged-moved-test':
+      return [needsChange];
+    case 'proof-source.same-path':
+    case 'proof-source.possible-title':
+    case 'proof-source.possible-retitled-copy':
+      return [`${needsChange}; the source comparison is unverifiable`];
+    default:
+      return null;
+  }
+};
+const proofSourceGroup: Group = { prefix: 'proof-source.', expect: proofSource, absolute: true };
 const writerGroup: Group = { prefix: 'writer', expect: writer };
 const testsGroup: Group = { prefix: 'tests.', expect: tests, absolute: true };
 
@@ -939,6 +961,32 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     name: 'a check says ok exactly when it gives no problem', rule: 'PIP-004/S1–S3',
     violations: ({ output }) => output.kind === 'checked' && output.ok !== (output.issues.length === 0) ? ['ok disagrees with the problems'] : [],
   },
+  { name: 'proof source decides whether a passing test establishes a change', rule: 'PIP-033/R1, S19, S21, S22', violations: groupViolations(proofSourceGroup) },
+  {
+    name: 'the same case-insensitive extension rule governs proof search and base comparison', rule: 'PIP-033/R1, S23–S25',
+    violations: ({ action: { input }, output }) => {
+      if (input.kind !== 'check' || output.kind !== 'checked') return [];
+      switch (input.case) {
+        case 'proof-source.non-source-fixtures':
+        case 'proof-source.non-source-fixtures-suite-only':
+          return output.ok ? [] : ['non-source fixtures blocked the claim'];
+        case 'proof-source.unreadable-source':
+          return !output.ok && output.issues.some((issue) => issue.includes('the source comparison is unverifiable'))
+            ? [] : ['an unreadable source file did not make the comparison unverifiable'];
+        case 'proof-source.unlisted-base-copy':
+          return output.ok ? [] : ['a test call in a file with an unlisted extension blocked the change'];
+        case 'proof-source.unlisted-proof-path':
+          return !output.ok ? [] : ['a proof path with an unlisted extension proved the claim'];
+        case 'proof-source.listed-extension-changed':
+          return output.ok ? [] : ['a listed extension did not supply proof of change'];
+        case 'proof-source.listed-extension-unchanged':
+          return !output.ok && output.issues.some((issue) => issue.includes('a passing test on the code before the build that the branch added or changed'))
+            ? [] : ['an unchanged test in a file with a listed extension proved the claim'];
+        default:
+          return [];
+      }
+    },
+  },
 ];
 
 export const witnesses: readonly Witness<State, Input, Output>[] = [{
@@ -965,6 +1013,13 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
   { name: 'refusal reached: ' + 'a proof run shows what the build must change and what documents claim', rule: 'PIP-024/R3, PIP-033/R1, PIP-006/R10, R11', reached: groupReached(proofGroup) },
   { name: 'refusal reached: ' + 'a done spec-writer reports its checklist, removals and changed rules', rule: 'PIP-007/R1–R8, S1–S17', reached: groupReached(writerGroup) },
   { name: 'refusal reached: ' + 'a done stage has the test results it is owed', rule: 'PIP-006/R1, R4, R5, PIP-022/R1, PIP-023/R1', reached: groupReached(testsGroup) },
+  {
+    name: 'a passing proof test with qualifying changed evidence admits a claim', rule: 'PIP-033/R1',
+    reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof.claim-changed-ok'
+      && output.kind === 'checked' && output.ok,
+  },
+  // PIP-033/S23 witnesses require tester inputs: non-source-fixtures admits the claim,
+  // and unreadable-source refuses it because the source comparison is unverifiable.
 ];
 
 // Longer specified traces: a merge reopening and what ends its excuse (WSP-010/R4, R5).

@@ -1,19 +1,24 @@
 // PIP-033: read definitions from the two Git trees, not from mutable runner output.
-import { extname } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { matchesAny } from '../core/glob';
 import type { ProofTests } from '../core/report';
 import { coversScenario, type TestIdentity } from '../core/test-report';
 import { toPosix } from './fs';
 import { catFiles, git } from './git';
+import { identifier, punctuator, quotedSpans, sourceTokens, testSourceExtension } from './proof-source-tokens';
 
-function testBlobs(root: string, tree: string, globs: readonly string[]): Map<string, string> | null {
+type TestBlob = { hash: string; ext: string };
+
+function testBlobs(root: string, tree: string, globs: readonly string[]): Map<string, TestBlob> | null {
   const result = git(root, ['ls-tree', '-r', '-z', tree, '--', '.']);
   if (result.code !== 0) return null;
-  const blobs = new Map<string, string>();
+  const blobs = new Map<string, TestBlob>();
   for (const entry of result.stdout.split('\0')) {
     const row = /^100[0-7]{3} blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
-    if (row?.[1] && row[2] && matchesAny(row[2], globs)) blobs.set(row[2], row[1]);
+    if (!row?.[1] || !row[2]) continue;
+    const [, hash, path] = row;
+    const ext = testSourceExtension(path);
+    if (ext && matchesAny(path, globs)) blobs.set(path, { hash, ext });
   }
   return blobs;
 }
@@ -46,59 +51,17 @@ function stringValue(token: string, dart: boolean): string | undefined {
     });
 }
 
-type Definition = { title: string | undefined; fingerprint: string | null; expectedFailure: boolean };
+type Definition = {
+  title: string | undefined;
+  fingerprint: string | null;
+  spellings: readonly string[];
+  expectedFailure: boolean;
+};
 interface SourceTests {
   readonly definitions: Definition[];
   readonly identifiers: Set<string>;
   readonly groupedTitles: string[];
-  readonly unverifiable: boolean;
-}
-
-const expressionKeywords = new Set(['await', 'break', 'case', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'in', 'instanceof', 'new', 'of', 'return', 'throw', 'typeof', 'void', 'yield']);
-
-/** This scanner can see these constructs but cannot safely compare a file containing them. */
-function sourceTokens(source: string, ext: string): { code: string[]; unverifiable: boolean } {
-  const js = /^\.(?:[cm]?[jt]s|[jt]sx)$/.test(ext);
-  const jsx = /^\.(?:[cm]?js|[jt]sx)$/.test(ext);
-  const tokenAt = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|^#![^\r\n]*|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60|[\p{L}\p{N}_$]+|===|!==|=>|\+\+|--|&&|\|\||\?\?|[\s\S]/uy;
-  const regexAt = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^[/\\\r\n])+\/[a-z]*/iy;
-  const jsxAt = /<(?:>|\/|[A-Za-z_$][\w$.:-]*(?=[\s/>]))/y;
-  const code: string[] = [];
-  let unverifiable = false;
-  let previousEnd = 0;
-  while (tokenAt.lastIndex < source.length) {
-    const at = tokenAt.lastIndex;
-    const token = tokenAt.exec(source)?.[0];
-    if (token === undefined) break;
-    if (/^\s/.test(token) || token.startsWith('//') || token.startsWith('/*') || token.startsWith('#!')) continue;
-    if (token === '#' && (ext === '.py' || ext === '.rb')) {
-      const end = source.indexOf('\n', tokenAt.lastIndex);
-      tokenAt.lastIndex = end === -1 ? source.length : end;
-      continue;
-    }
-    if ((js && token === '/') || (jsx && token === '<')) {
-      const previous = code.at(-1) ?? '';
-      const afterValue = (/^[\p{L}\p{N}_$]+$/u.test(previous) || /^['"\x60]/.test(previous) || [']', '++', '--'].includes(previous)) &&
-        !expressionKeywords.has(previous) && !/[\r\n]/.test(source.slice(previousEnd, at));
-      if (token === '/' && !afterValue) {
-        regexAt.lastIndex = at;
-        const literal = regexAt.exec(source)?.[0];
-        if (literal !== undefined) {
-          unverifiable = true;
-          code.push(literal);
-          tokenAt.lastIndex = regexAt.lastIndex;
-          previousEnd = tokenAt.lastIndex;
-          continue;
-        }
-      } else if (token === '<' && (!afterValue || source[at + 1] === '/')) {
-        jsxAt.lastIndex = at;
-        if (jsxAt.test(source)) unverifiable = true;
-      }
-    }
-    code.push(token);
-    previousEnd = tokenAt.lastIndex;
-  }
-  return { code, unverifiable };
+  readonly uncertain?: { text: string; titles: readonly string[] };
 }
 
 function definitions(source: string, ext: string): SourceTests {
@@ -148,7 +111,7 @@ function definitions(source: string, ext: string): SourceTests {
     }
     if (title !== undefined && scopes.length) groupedTitles.push([...scopes.map((scope) => scope.title), title].join(' '));
     if (end === undefined) {
-      if (title !== undefined) found.push({ title, fingerprint: null, expectedFailure });
+      if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure });
       continue;
     }
     // A computed title cannot match a proof result, but removing it still lets its base body
@@ -156,17 +119,28 @@ function definitions(source: string, ext: string): SourceTests {
     let separator = call + 1;
     while (separator < end && code[separator] !== ',') separator = (ends.get(separator) ?? separator) + 1;
     const body = code.slice(separator + 1, end);
+    const callee = code.slice(start, call + 1);
+    const spellings = new Set([...callee, ')']);
     const normal = body.flatMap((part, j) => {
       const after = body[j + 1] ?? ')';
       const before = body[j - 1] ?? '(';
       if (part === ',' && closing.has(after) && !closes.has(before) && before !== ',') return [];
       if (dart && part === 'r' && value(part + after) !== undefined) return [];
       const literal = value(dart && before === 'r' ? before + part : part);
-      return [literal === undefined ? part : JSON.stringify(literal)];
+      if (literal !== undefined) return [JSON.stringify(literal)];
+      if (identifier.test(part) || punctuator.test(part)) spellings.add(part);
+      return [part];
     });
-    found.push({ title, fingerprint: JSON.stringify([...code.slice(start, call + 1), ...normal, ')']), expectedFailure });
+    found.push({ title, fingerprint: JSON.stringify([...callee, ...normal, ')']), spellings: [...spellings], expectedFailure });
   }
-  return { definitions: found, identifiers, groupedTitles, unverifiable };
+  const uncertain = unverifiable ? {
+    text: source,
+    titles: quotedSpans(source).flatMap((span) => {
+      const title = value(span);
+      return title === undefined ? [] : [title];
+    }),
+  } : undefined;
+  return { definitions: found, identifiers, groupedTitles, ...(uncertain ? { uncertain } : {}) };
 }
 
 const titleMatches = (name: string, title: string | undefined) => title !== undefined && (name === title || name.endsWith(' ' + title));
@@ -174,18 +148,16 @@ const titleMatches = (name: string, title: string | undefined) => title !== unde
 export function proofTests(root: string, base: string, tree: string, globs: readonly string[]): ProofTests {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const parsed = new Map<string, SourceTests | null>();
-  let proof: Map<string, string> | null | undefined;
-  let previous: Map<string, string> | null | undefined;
+  let proof: Map<string, TestBlob> | null | undefined;
+  let previous: Map<string, TestBlob> | null | undefined;
   const stage = () => {
     if (proof === undefined) proof = testBlobs(root, tree, globs);
     return proof;
   };
-  const read = (files: Map<string, string>, paths: readonly string[]): (SourceTests | null)[] => {
+  const read = (files: Map<string, TestBlob>, paths: readonly string[]): (SourceTests | null)[] => {
     const rows = paths.flatMap((path) => {
-      const hash = files.get(path);
-      if (hash === undefined) return [];
-      const ext = extname(path);
-      return [{ hash, ext, key: ext + ':' + hash }];
+      const blob = files.get(path);
+      return blob === undefined ? [] : [{ ...blob, key: blob.ext + ':' + blob.hash }];
     });
     const wanted = [...new Set(rows.filter(({ key }) => !parsed.has(key)).map(({ hash }) => hash))];
     const blobs = new Map(wanted.map((hash, i) => [hash, i]));
@@ -208,6 +180,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
     });
   };
   const sources = (identity: TestIdentity | undefined) => {
+    if (identity?.kind === 'file' && !testSourceExtension(identity.name)) return [];
     const files = stage();
     if (!files) return [{ path: '', source: null }];
     const path = identity?.path ? toPosix(identity.path) : '';
@@ -215,7 +188,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
     return read(files, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
   };
 
-  let baseTests: (SourceTests | null)[] | undefined;
+  let baseTests: { path: string; source: SourceTests | null }[] | undefined;
   return {
     match(test, changed, unloaded) {
       const matches: (Definition & { path: string })[] = [];
@@ -223,7 +196,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
       let unverifiable = false;
       for (const { path, source } of sources(test.identity)) {
         if (!source) return 'unmatched';
-        unverifiable ||= source.unverifiable;
+        unverifiable ||= source.uncertain !== undefined;
         for (const definition of source.definitions) {
           if (titleMatches(test.name, definition.title)) matches.push({ ...definition, path });
         }
@@ -238,25 +211,34 @@ export function proofTests(root: string, base: string, tree: string, globs: read
       if (!changed) return 'qualified';
 
       if (previous === undefined) previous = testBlobs(root, base, globs);
-      if (!previous) return 'unmatched';
-      baseTests ??= read(previous, [...previous.keys()]);
+      if (!previous) return 'unverifiable';
+      if (baseTests === undefined) {
+        const paths = [...previous.keys()];
+        baseTests = read(previous, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
+      }
       let sameTitle = 0;
-      for (const file of baseTests) {
-        if (!file) return 'unmatched';
-        if (file.unverifiable) {
+      let incomplete = false;
+      for (const { path, source: file } of baseTests) {
+        if (!file) {
           unverifiable = true;
+          continue;
+        }
+        if (file.uncertain) {
+          const { text, titles } = file.uncertain;
+          unverifiable ||= path === match.path || titles.some((title) => titleMatches(test.name, title)) ||
+            match.spellings.every((spelling) => text.includes(spelling));
           continue;
         }
         for (const { title, fingerprint } of file.definitions) {
           if (fingerprint === match.fingerprint) return 'unchanged';
           if (titleMatches(test.name, title)) {
-            if (fingerprint === null) return 'unmatched';
+            incomplete ||= fingerprint === null;
             sameTitle++;
           }
         }
       }
       if (unverifiable) return 'unverifiable';
-      return sameTitle > 1 ? 'unmatched' : 'qualified';
+      return incomplete || sameTitle > 1 ? 'unmatched' : 'qualified';
     },
     isExpectedFailure(test) {
       return sources(test.identity).some(({ source }) => source?.definitions.some((definition) =>

@@ -357,8 +357,8 @@ export function dirtyPaths(cwd: string, strict = false, env?: Readonly<Record<st
 }
 
 /** Paths with uncommitted changes against HEAD, untracked files included. */
-export function changedPaths(cwd: string, strict = false): string[] {
-  const { tracked, untracked } = dirtyPaths(cwd, strict);
+export function changedPaths(cwd: string, strict = false, env?: Readonly<Record<string, string>>): string[] {
+  const { tracked, untracked } = dirtyPaths(cwd, strict, env);
   return [...tracked, ...untracked].sort();
 }
 

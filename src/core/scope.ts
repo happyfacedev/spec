@@ -45,13 +45,15 @@ export function ticketScope(t: Pick<TicketFrontmatter, 'touches' | 'violates' | 
  * Every active feature that writes or emits a contract in touches or changed must itself be in
  * scope. A whole-entity ref and its field refs match each other.
  */
-export function scopeGaps(spec: Spec, scope: TicketScope): ScopeGap[] {
+export function scopeGaps(spec: Spec, scope: TicketScope, ticketFile?: string): ScopeGap[] {
   const inScope = new Set(scope.features);
   const gaps: ScopeGap[] = [];
   for (const f of spec.features) {
     if (f.status === 'removed' || inScope.has(f.id)) continue;
     const hits = producerLinksMatching(f, scope.contracts);
-    if (hits.length > 0) gaps.push({ id: f.id, text: `${f.id} ${hits.join(', ')}: add it to touches` });
+    if (hits.length === 0) continue;
+    const fix = ticketFile === undefined ? 'add it to touches' : `add ${f.id} to touches in ${ticketFile}`;
+    gaps.push({ id: f.id, text: `${f.id} ${hits.join(', ')}: ${fix}` });
   }
   return gaps;
 }

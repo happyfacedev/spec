@@ -1,10 +1,12 @@
 import { eventPath } from '../core/ticket-events';
 // gate, queue, plan and ticket start/answer: the commands that decide whether work may begin.
-import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withBlocker } from '../core/advance';
 import { type Dependencies, type GateBlocker, type GateResult, dependencies, gateTicket, renderGate } from '../core/gate';
+import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
 import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf } from '../core/pipeline';
@@ -23,18 +25,18 @@ import { closeResolution } from '../io/close-resolution';
 import { realPath, relativeInside, replaceFileSync, toPosix } from '../io/fs';
 import { branchExists, commonDir, currentBranch, filesAt, git, gitWithInput, isRepo, resolveCommit } from '../io/git';
 import { inProgressOperation } from '../io/git-operation';
-import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
+import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
-import { branchMoved, ticketAt, ticketBranch, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
+import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
 import { clearStageStart, saveStageStart } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
-import { specFolder } from './committed-spec';
+import { committedSpec, specFolder } from './committed-spec';
 import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated, unmergedPaths } from './generated';
 import { gateReason, syncConflict, type NextReason, type SyncConflict } from './next-reason';
 import type { DelegateEntry } from './next';
-import { memberOnlyFor, mergeGitState, recordedScope, startOf } from './overlap';
+import { memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, offBase } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
@@ -50,11 +52,13 @@ export function unknownTicket(ws: Workspace, id: string): Out {
 export const depsOf = (ws: Workspace): Dependencies => dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], ws.ticketGit.branches, ws.ticketGit.mergedIntoBase);
 
 /** The gate for one ticket ID, or null when the store has no such ticket file. */
-export function gateFor(ws: Workspace, id: string, spec: Workspace['spec'] = ws.spec, ticket = ws.tickets.tickets.find((t) => t.id === id) ?? null): { gate: GateResult; file: string } | null {
+export function gateFor(ws: Workspace, id: string, spec: Workspace['spec'] = ws.spec, ticket = ws.tickets.tickets.find((t) => t.id === id) ?? null, deferScope = false): { gate: GateResult; file: string } | null {
   const file = ticket?.file ?? `${ws.ticketsRel}/${id}.md`;
   const fileFindings = ws.tickets.findings.filter((f) => f.file === file || f.file === eventPath(file));
   if (!ticket && fileFindings.length === 0) return null;
-  return { gate: gateTicket(spec, buildIndex(spec), id, ticket, fileFindings, depsOf(ws), memberOnlyFor(ws)), file };
+  const tree = ws.store.dirRel === null || deferScope ? undefined : ws.ticketGit.worktrees.get(id);
+  const ticketFile = tree === undefined ? undefined : resolve(realPath(tree), ws.ticketGit.prefix, file);
+  return { gate: gateTicket(spec, buildIndex(spec), id, ticket, fileFindings, depsOf(ws), memberOnlyFor(ws), { deferScope, ticketFile }), file };
 }
 
 export function cmdGate(ws: Workspace, args: Args): Out {
@@ -76,7 +80,28 @@ export function cmdQueue(ws: Workspace, args: Args): Out {
 export function planFor(ws: Workspace, only: readonly string[] | null = null) {
   const state = mergeGitState(ws);
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
-  return buildPlan(ws.spec, buildIndex(ws.spec), ws.tickets, deps, only, (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t));
+  const index = buildIndex(ws.spec);
+  let mergeOrder: ReturnType<typeof mergeOrderFor> | undefined;
+  return buildPlan(ws.spec, index, ws.tickets, deps, only,
+    (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t), {
+      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state))(t, notes),
+      gateIndex: (t, scope) => {
+        const added = new Set([...(scope?.added ?? [])].filter((id) => !index.byId.has(id)));
+        if (![...t.data.touches, ...t.data.violates].some((id) => added.has(id))) return index;
+        const tip = resolveCommit(ws.projectRoot, `refs/heads/${ticketBranch(t.id)}`);
+        const branch = tip === null ? null : committedSpec(ws.projectRoot, specFolder(ws), tip);
+        if (branch === null) return index;
+        // The selected spec supplies the gate. A recorded stage can also establish units
+        // this ticket already added on its branch, even before those units land.
+        return {
+          ...index,
+          byId: new Map([...index.byId, ...[...branch.index.byId].filter(([id]) => added.has(id))]),
+          definitions: [...index.definitions, ...branch.index.definitions.filter((unit) => added.has(unit.id))],
+          links: [...index.links, ...branch.index.links.filter((link) => added.has(link.from))],
+          questions: [...index.questions, ...branch.index.questions.filter((q) => added.has(q.owner))],
+        };
+      },
+    });
 }
 
 /** spec plan [<TICKET>...]: which tickets can run in parallel now, and what waits for what. */
@@ -119,7 +144,7 @@ export async function cmdTicket(ws: Workspace, args: Args, stdin = '', cwd = ws.
   return ticketStart(ws, id, role as Role, args, now, startLockTimeout(startTimeout));
 }
 
-/** Named next gates on the committed ticket branch, whether or not it has a checkout. */
+/** The selected spec supplies the gate until the ticket has a branch of its own. */
 export function committedGateSpec(ws: Workspace, id: string): Workspace['spec'] {
   if (!PATTERNS.ticket.test(id)) return ws.spec;
   const branch = ticketBranch(id);
@@ -127,10 +152,43 @@ export function committedGateSpec(ws: Workspace, id: string): Workspace['spec'] 
     if (ws.unreadable.length > 0) throw new Error(`cannot read spec at ${ws.specRoot}: ${ws.unreadable[0]?.path ?? ''}`);
     return ws.spec;
   }
-  const folder = toPosix(relative(ws.projectRoot, ws.specRoot));
+  return readBranchSpec(ws, branch);
+}
+
+function readBranchSpec(ws: Workspace, branch: string): Workspace['spec'] {
+  const folder = specFolder(ws);
   const files = filesAt(ws.projectRoot, `refs/heads/${branch}`, folder);
   if (!files?.length) throw new Error(`cannot read spec ${folder || '.'} on ${branch}`);
   return parseSpec(files);
+}
+
+interface PreflightOptions {
+  /** Keep deferred checks after checkout even when this invocation has since created the worktree. */
+  readonly deferScope?: boolean;
+  readonly selectedSpec?: boolean;
+}
+
+/** An existing branch gets a full gate only once it is checked out and holds the base tip. */
+export function stagePreflight(ws: Workspace, id: string, ticket: Ticket, options: PreflightOptions = {}) {
+  const root = ws.projectRoot;
+  const branch = ticketBranch(id);
+  const exists = ws.ticketGit.branches.has(id) || branchExists(root, branch);
+  const spec = options.selectedSpec ? ws.spec : committedGateSpec(ws, id);
+  let deferScope = exists && options.deferScope === true;
+  if (exists && !deferScope) {
+    const checkedOut = ws.ticketGit.worktrees.has(id) || currentBranch(root) === branch;
+    const base = ws.config?.baseBranch ?? 'main';
+    const baseTip = resolveCommit(root, `refs/heads/${base}`);
+    deferScope = !checkedOut || (baseTip !== null && !holdsBase(root, `refs/heads/${branch}`, base, baseTip));
+  }
+  return { gate: gateFor(ws, id, spec, ticket, deferScope)?.gate, spec, deferScope };
+}
+
+function holdsBase(root: string, ref: string, base: string, baseTip: string): boolean {
+  const ancestry = git(root, ['merge-base', '--is-ancestor', baseTip, ref]);
+  if (ancestry.code === 0) return true;
+  if (ancestry.code === 1) return false;
+  throw new Error(`git could not check whether ${ref} holds ${base}: ${ancestry.stderr.trim()}`);
 }
 
 type StartRefusal = {
@@ -141,24 +199,26 @@ type StartRefusal = {
   readonly runningTicket?: Ticket;
   readonly ticketLockBusy?: true;
   readonly sync?: SyncConflict;
-  readonly stashListFailure?: true;
-  readonly syncConflict?: true;
+  readonly undoWarning?: string;
+  readonly restoreCheckout?: true;
 };
 
 /** `synced`: the start merged the base first (PIP-002/R6). `warning`: a successful start's stderr (WSP-009/R6). */
 export type StartResult = { ok: true; branch: string; created: boolean; base: string; synced: boolean; warning?: string; entry?: DelegateEntry } | StartRefusal;
 
-interface StartOptions {
+interface StartOptions extends PreflightOptions {
   readonly model: string | null;
-  readonly committedGate: boolean;
   readonly prepare: (workspace: Workspace, branch: string) => { entry: DelegateEntry } | { error: string };
 }
 
 const no = (error: string, details: Omit<StartRefusal, 'ok' | 'error'> = {}): StartRefusal => ({ ok: false, error, ...details });
 const question = (error: string, paths?: readonly string[]): StartRefusal =>
   no(error, { reason: { kind: 'question', ...(paths === undefined ? {} : { paths }) } });
-const gated = (id: string, blockers: GateResult['blockers'], restart = false): StartRefusal =>
-  no(`${id} is not ready; spec gate ${id} lists the blockers. Nothing ${restart ? 'restarts' : 'starts'} while a blocker is open.`, { gate: blockers, reason: gateReason(blockers) });
+function gated(id: string, blockers: GateResult['blockers'], restart = false): StartRefusal {
+  const scope = blockers.filter((b) => b.kind === 'scope_gap').map((b) => b.text);
+  const message = `${id} is not ready; spec gate ${id} lists the blockers. Nothing ${restart ? 'restarts' : 'starts'} while a blocker is open.`;
+  return no([message, ...scope].join('\n'), { gate: blockers, reason: gateReason(blockers) });
+}
 const running = (id: string, error: string, ticket?: Ticket): StartRefusal =>
   no(error, { reason: { kind: 'running', tickets: [id] }, ...(ticket === undefined ? {} : { runningTicket: ticket }) });
 
@@ -175,10 +235,8 @@ export const busyTicketStart = (id: string, path: string, pid: number | null): s
 const ticketLockRefusal = (id: string, path: string, pid: number | null): StartRefusal =>
   ({ ...running(id, busyTicketStart(id, path, pid)), ticketLockBusy: true });
 
-function startChecks(ws: Workspace, ticket: Ticket, role: Role, selectSpec = false): StartRefusal | null {
+function stageOrder(ticket: Ticket, role: Role): StartRefusal | null {
   const { id, data: d } = ticket;
-  const r = gateFor(ws, id, selectSpec ? committedGateSpec(ws, id) : ws.spec, ticket);
-  if (!r?.gate.ready) return gated(id, r?.gate.blockers ?? []);
   if (d.status === 'done') return no(`${id} is done`);
   const next = nextStage(d.type, d.history, d.questions, d.lane);
   // A role the lane skips can still be next, e.g. after the reviewer's unmarked changes (PIP-021/R1).
@@ -195,12 +253,8 @@ function startChecks(ws: Workspace, ticket: Ticket, role: Role, selectSpec = fal
 
 /** Gate, stage order, and the start checks; one start per ticket at a time (PIP-002/R7). */
 export async function startTicket(ws: Workspace, id: string, role: Role, now: () => string, timeout: number, options?: StartOptions): Promise<StartResult> {
-  const ticket = ws.tickets.tickets.find((t) => t.id === id);
-  if (!ticket) return no(`unknown ticket ${id}`);
-  if (options === undefined) {
-    const refusal = startChecks(ws, ticket, role);
-    if (refusal) return refusal;
-  }
+  const before = ws.tickets.tickets.find((t) => t.id === id)?.data;
+  if (before === undefined && gateFor(ws, id, ws.spec, null) === null) return no(`unknown ticket ${id}`);
   const root = ws.projectRoot;
   const path = startLockPath(root, id);
   if (path === null) return no(`${root} is not a git repository`);
@@ -209,21 +263,30 @@ export async function startTicket(ws: Workspace, id: string, role: Role, now: ()
   try {
     const current = await reloadWorkspace(ws);
     const live = current.tickets.tickets.find((t) => t.id === id);
-    if (!live) return no(`unknown ticket ${id}`);
+    if (!live) {
+      const invalid = gateFor(current, id, current.spec, null);
+      return invalid === null ? no(`unknown ticket ${id}`) : gated(id, invalid.gate.blockers);
+    }
     // A close that committed after the initial read (TKT-012/R13).
     if (options === undefined && live.data.status === 'absorbed') {
       const why = live.data.resolved_by === undefined ? `it is absorbed into ${live.data.absorbed_into ?? 'another ticket'}` : `it was resolved by ${live.data.resolved_by}`;
       return no(`${id} is not ready; spec gate ${id} lists the blockers: ${why}. Nothing starts while a blocker is open.`);
     }
-    const before = ticket.data;
     if (live.data.status === 'in_progress' && live.data.stage !== null
-      && (options !== undefined || before.status !== 'in_progress' || before.stage !== live.data.stage || before.history.length !== live.data.history.length)) {
+      && (options !== undefined || before?.status !== 'in_progress' || before.stage !== live.data.stage || before.history.length !== live.data.history.length)) {
       return running(id, `${id} already has its ${live.data.stage} stage running; it started after this command read the ticket`, live);
     }
+    if (options === undefined && live.data.status === 'in_progress' && live.data.stage === role && currentBranch(root) === ticketBranch(id)) {
+      return { ok: true, branch: ticketBranch(id), created: false, base: current.config?.baseBranch ?? 'main', synced: false };
+    }
     // An advance may have recorded a stage after the initial read.
-    const refusal = startChecks(current, live, role, options?.committedGate);
+    const { gate, deferScope } = stagePreflight(current, id, live, options);
+    if (!gate?.ready) return gated(id, gate?.blockers ?? []);
+    const refusal = stageOrder(live, role);
     if (refusal) return refusal;
-    return await startLocked(current, live, role, now, timeout, options);
+    return await startLocked(current, live, role, now, timeout, deferScope, options);
+  } catch (error) {
+    return no(error instanceof Error ? error.message : String(error));
   } finally {
     lock.release();
   }
@@ -242,21 +305,18 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
     if (live?.data.status !== 'in_progress' || live.data.stage !== role || !PIPELINES[live.data.type].includes(role)) {
       return no(`${id} no longer has its ${role} stage running; refresh and try again`);
     }
-    const spec = committedGateSpec(current, id);
-    const r = gateFor(current, id, spec, live);
-    if (!r || !r.gate.ready) return gated(id, r?.gate.blockers ?? [], true);
+    const { gate, spec, deferScope } = stagePreflight(current, id, live, options);
+    if (!gate?.ready) return gated(id, gate?.blockers ?? [], true);
     const { data } = live;
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if ('blocked' in next) return question(`${id} is blocked: ${next.blocked}`);
     const stopped = manualSync(current, id);
     if (stopped) return stopped;
-    const prepared = options.prepare({ ...current, spec }, ticketBranch(id));
-    if ('error' in prepared) return no(prepared.error);
     const name = blockedStashName(id, role, data);
     const stashed = stashStage(root, current.ticketsRel, id, name, projectGlobs(current));
     if ('error' in stashed) return no(stashed.error);
-    const clean = stashed.stashed ? await reloadWorkspace(current) : { ...current, spec };
-    const started = await startLocked(clean, live, role, now, timeout, options, prepared.entry);
+    const clean = await reloadWorkspace(current);
+    const started = await startLocked(clean, live, role, now, timeout, deferScope, options, spec);
     if (started.ok) clearSavedReport(root, id);
     return started;
   } finally {
@@ -278,21 +338,113 @@ export function overlapSpec(ws: Workspace, branch: string, base: string): Worksp
   return files?.length ? parseSpec(files) : ws.spec;
 }
 
-export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role): StartRefusal | null {
-  if (!changesFiles(role)) return null;
-  const { id } = ticket;
+function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws)) {
   let index: ReturnType<typeof buildIndex> | undefined;
   const overlaps = stageOverlaps(
     [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])], (t) => startOf(ws.projectRoot, t),
     (t) => footprint(ws.spec, index ??= buildIndex(ws.spec), t, recordedScope(ws, t)),
+    dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
   );
-  const hold = admissionOverlap(overlaps(ticket, role));
+  return overlaps(ticket, role);
+}
+
+export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role): StartRefusal | null {
+  if (!changesFiles(role)) return null;
+  const { id } = ticket;
+  const hold = admissionOverlap(liveStageOverlaps(ws, ticket, role));
   if (hold === undefined) return null;
   const [other, wait] = hold;
   if (wait.kind === 'evidence') return no(wait.reason);
-  return no(`${id} must wait for ${other}, which is running: ${wait.reason}. Start ${id} once ${other} is done and merged.`, {
+  const reason = wait.kind === 'done' ? wait.reason
+    : `${id} must wait for ${other}, which is running: ${wait.reason}. Start ${id} once ${other} is done and merged.`;
+  return no(reason, {
     reason: { kind: 'overlap', tickets: [other] },
   });
+}
+
+export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws)) {
+  const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
+  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps), state);
+}
+
+/** Snapshot the checks for an idle predecessor without taking a start lock or changing a checkout. */
+function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies): Admission {
+  const { id, data } = ticket;
+  try {
+    const spec = committedGateSpec(ws, id);
+    const findings = ws.tickets.findings.filter((f) => f.file === ticket.file || f.file === eventPath(ticket.file));
+    const gate = gateTicket(spec, buildIndex(spec), id, ticket, findings, deps, memberOnlyFor(ws));
+    const blocker = gate.blockers.find((b) => b.kind !== 'dependency');
+    const waits = gate.blockers.filter((b) => b.kind === 'dependency').map((b) => b.id);
+    const blockerText = blocker === undefined ? undefined : blocker.kind === 'question' ? `${blocker.id}: ${blocker.text}` : blocker.text;
+    // Admission overlaps become live once the gate passes. The plan can still show the
+    // waits of the pending stage alongside its gate dependencies when assigning a wave.
+    if (!gate.ready) return { waits, ...(blockerText === undefined ? {} : { reason: blockerText }) };
+    const next = nextStage(data.type, data.history, data.questions, data.lane);
+    if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
+    const branch = ticketBranch(id);
+    const base = ws.config?.baseBranch ?? 'main';
+    const overlaps = liveStageOverlaps({ ...ws, spec: overlapSpec({ ...ws, spec }, branch, base) }, ticket, next.stage, state);
+    for (const [other, wait] of overlaps) if (wait.kind !== 'evidence') waits.push(other);
+    const evidence = admissionOverlap(overlaps)?.[1];
+    if (evidence?.kind === 'evidence') return { waits, error: evidence.reason };
+    const lock = startLockPath(ws.projectRoot, id);
+    if (lock === null) throw new Error('start lock path is unavailable');
+    const owner = lockOwner(lock);
+    if (owner !== null) return { waits, reason: busyTicketStart(id, lock, owner.pid) };
+    const checkout = state.worktrees.get(id) ?? rebasingWorktree(ws.projectRoot, branch);
+    if (checkout !== undefined) {
+      const target = { ...ws, projectRoot: join(checkout, state.prefix), specRoot: join(checkout, state.prefix, specFolder(ws)), spec };
+      const stopped = manualSync(target, id);
+      if (stopped?.sync !== undefined) return { waits, reason: stopped.error };
+      if (stopped !== null) throw new Error(stopped.error);
+      const dirty = stageChanges(target.projectRoot, ws.ticketsRel, id, true, { GIT_OPTIONAL_LOCKS: '0' });
+      if (dirty.length > 0) return { waits, reason: `uncommitted changes in ${dirty.join(', ')}` };
+    }
+    if (waits.length > 0) return { waits };
+    const reason = prospectiveSyncWait(ws, id, branch, base, state.prefix, checkout);
+    return reason === null ? { waits } : { waits, reason };
+  } catch {
+    return { waits: [], error: `${id}: stage admission could not be determined` };
+  }
+}
+
+function prospectiveSyncWait(ws: Workspace, id: string, branch: string, base: string, prefix: string, checkout: string | undefined): string | null {
+  const root = ws.projectRoot;
+  const tip = resolveCommit(root, `refs/heads/${branch}`);
+  const baseTip = resolveCommit(root, base);
+  if (tip === null || baseTip === null) throw new Error('branch tips are unavailable');
+  const ancestry = git(root, ['merge-base', '--is-ancestor', baseTip, tip]);
+  if (ancestry.code === 0) return null;
+  if (ancestry.code !== 1) throw new Error(ancestry.stderr);
+  if (checkout !== undefined) {
+    const staged = git(checkout, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
+    if (staged.code !== 0) throw new Error(staged.stderr);
+    if (staged.stdout !== '') return `cannot sync ${branch} with ${base}: staged changes`;
+  }
+  const plan = prepareRenumber(ws, id, tip, baseTip);
+  if (plan && 'error' in plan) return plan.error;
+  const objectDir = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']);
+  if (objectDir.code !== 0) throw new Error(objectDir.stderr);
+  // merge-tree needs object writes for its candidate; keep them private to this read-only check.
+  const scratch = mkdtempSync(join(tmpdir(), 'spec-admission-'));
+  try {
+    const result = git(root, ['merge-tree', '--write-tree', '--name-only', '-z', tip, baseTip], {
+      GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objectDir.stdout.replace(/\n$/, '')),
+    });
+    if (result.code === 0) return null;
+    if (result.code !== 1 || result.stderr !== '') throw new Error(result.stderr);
+    const paths = result.stdout.split('\0').slice(1);
+    const end = paths.indexOf('');
+    if (end < 1) throw new Error('merge-tree did not report conflict paths');
+    const source = paths.slice(0, end).filter((path) => {
+      const local = path.slice(prefix.length);
+      return !path.startsWith(prefix) || (!isGenerated(ws, local) && !plan?.conflicts.has(local));
+    });
+    return source.length === 0 ? null : `syncing ${branch} with ${base} conflicts in ${source.join(', ')}; a person must merge`;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 /** Detect an in-progress Git operation before any stage changes are set aside. */
@@ -319,8 +471,8 @@ export function manualSync(ws: Workspace, id: string): StartRefusal | null {
   return no(`finish the manual sync in ${worktree} before starting ${id}`, { sync });
 }
 
-async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () => string, timeout: number, options?: StartOptions, restartEntry?: DelegateEntry): Promise<StartResult> {
-  const restart = restartEntry !== undefined;
+async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () => string, timeout: number, deferScope: boolean, options?: StartOptions, restartSpec?: Workspace['spec']): Promise<StartResult> {
+  const restart = restartSpec !== undefined;
   const { id, data: d } = ticket;
   const root = ws.projectRoot;
   const branch = ticketBranch(id);
@@ -342,11 +494,8 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
   const base = ws.config?.baseBranch ?? 'main';
   const previousBranch = currentBranch(root);
   const switching = previousBranch !== branch;
-  if (!switching && !restart && d.status === 'in_progress' && d.stage === role) {
-    return { ok: true, branch, created: false, base, synced: false };
-  }
   const switchBack = (refusal: StartRefusal): StartRefusal => {
-    if (!switching || previousBranch === null || currentBranch(root) !== branch) return refusal;
+    if (options !== undefined || !switching || previousBranch === null || currentBranch(root) !== branch) return refusal;
     const checkout = git(root, ['checkout', '-q', previousBranch]);
     return checkout.code === 0 ? refusal : { ...refusal, error: `${refusal.error}\nCould not switch back; checkout stayed on ${branch}.` };
   };
@@ -370,37 +519,60 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
   let created = false;
   if (switching) {
     created = !branchExists(root, branch);
+    // A staged change that would prevent a sync also prevents switching to the ticket.
+    const baseTip = created ? null : resolveCommit(root, `refs/heads/${base}`);
+    if (baseTip !== null && !holdsBase(root, branch, base, baseTip)) {
+      const staged = stagedSyncRefusal(root, id, branch, base);
+      if (staged !== null) return staged;
+    }
     const sw = created ? git(root, ['checkout', '-q', '-b', branch, base]) : git(root, ['checkout', '-q', branch]);
     if (sw.code !== 0) return no(`git could not switch to ${branch}: ${sw.stderr.trim()}`);
   }
   // Every stage runs on the current base: its roles, agents, bundle and config (PIP-002/R6).
   const sync = await syncWithBase(ws, id, branch, base, options === undefined ? { role, data: d } : 'next');
-  if (!sync.ok) return switching && !sync.syncConflict ? switchBack(sync) : sync;
-  const refuseAfterSync = (refusal: StartRefusal) => switchBack(sync.synced ? sync.undo(refusal) : refusal);
+  if (!sync.ok) return sync;
+  const refuseAfterSync = (refusal: StartRefusal) => {
+    const undone = sync.synced ? sync.undo(refusal) : refusal;
+    return refusal.restoreCheckout ? switchBack(undone) : undone;
+  };
   const already = !restart && d.status === 'in_progress' && d.stage === role;
-  const patch = { status: 'in_progress', stage: role } as const;
-  let entry = restartEntry;
-  // A successful base sync can bring in new prompts or change the brief.
-  const prepareEntry = options !== undefined && (entry === undefined || sync.synced);
-  const fresh = switching || sync.synced || prepareEntry ? await reloadWorkspace(ws) : ws;
-  if (prepareEntry) {
+  const deferred = deferScope || sync.synced;
+  let fresh = ws;
+  let entry: DelegateEntry | undefined;
+  try {
+    // Reload the live ticket after checkout and sync. The committed spec supplies the units.
+    if (switching || deferred || options !== undefined) fresh = await reloadWorkspace(ws);
     const live = fresh.tickets.tickets.find((t) => t.id === id);
-    const text = live === undefined ? null : patchTicketText(live.text, patch);
-    const pending = live === undefined || text === null ? null : parseTicket(live.file, text, live.events).ticket;
-    if (pending === null) return refuseAfterSync(no(`cannot prepare the ${role} task for ${id}: its ticket cannot be read`));
-    const spec = restart ? committedGateSpec(fresh, id) : fresh.spec;
-    const prepared = options.prepare({ ...fresh, spec, tickets: { ...fresh.tickets, tickets: fresh.tickets.tickets.map((t) => t.id === id ? pending : t) } }, branch);
-    if ('error' in prepared) return refuseAfterSync(no(prepared.error));
-    entry = prepared.entry;
+    const committed = deferred ? readBranchSpec(fresh, branch) : restartSpec;
+    if (deferred) {
+      const gate = gateFor(fresh, id, committed, live ?? null)?.gate;
+      if (!gate?.ready) return refuseAfterSync(gate === undefined
+        ? no(`cannot read ${id} after checking out ${branch}`)
+        : gated(id, gate.blockers, restart));
+      if (live !== undefined && !restart) {
+        const order = stageOrder(live, role);
+        if (order !== null) return refuseAfterSync(order);
+      }
+    }
+    if (options !== undefined) {
+      const text = live === undefined ? null : patchTicketText(live.text, { status: 'in_progress', stage: role });
+      const pending = live === undefined || text === null ? null : parseTicket(live.file, text, live.events).ticket;
+      if (pending === null) return refuseAfterSync(no(`cannot prepare the ${role} task for ${id}: its ticket cannot be read`));
+      const spec = committed ?? fresh.spec;
+      const prepared = options.prepare({ ...fresh, spec, tickets: { ...fresh.tickets, tickets: fresh.tickets.tickets.map((t) => t.id === id ? pending : t) } }, branch);
+      if ('error' in prepared) return refuseAfterSync(no(prepared.error));
+      entry = prepared.entry;
+    }
+    if (committed !== undefined) fresh = { ...fresh, spec: committed };
+  } catch (error) {
+    return refuseAfterSync(no(error instanceof Error ? error.message : String(error)));
   }
   let warning: string | null = null;
   if (!already) {
-    const admission = await markRunning(fresh, id, branch, role, now, timeout, options?.model);
+    const admission = await markRunning(fresh, id, branch, base, role, now, timeout, options?.model);
     if (!admission.ok) return refuseAfterSync(admission);
     const restored = await restoreAdmittedStage(fresh.config === null ? { ...fresh, config: ws.config } : fresh, admission.ticket, role, branch, admission.previous);
-    if (!restored.ok) {
-      return restored.stashListFailure ? switchBack(restored) : restored;
-    }
+    if (!restored.ok) return restored;
     warning = restored.warning;
   }
   return { ok: true, branch, created, base, synced: sync.synced, ...(warning === null ? {} : { warning }), ...(entry === undefined ? {} : { entry }) };
@@ -429,7 +601,7 @@ async function restoreAdmittedStage(ws: Workspace, { id, data }: Ticket, role: R
         ? { ...withdrawal, error: `${restored.error}\n${withdrawal.error}` }
         : withdrawal;
     }
-    return no(restored.error, restored.kind === 'stash_list' ? { stashListFailure: true } : {});
+    return no(restored.error);
   }
 
   const paths = restored.files;
@@ -447,19 +619,25 @@ async function restoreAdmittedStage(ws: Workspace, { id, data }: Ticket, role: R
 }
 
 /** The caller already holds the ticket's start lock. */
-async function markRunning(ws: Workspace, id: string, branch: string, role: Role, now: () => string, timeout: number, model?: string | null): Promise<{ ok: true; ticket: Ticket; previous: StageMark } | StartRefusal> {
+async function markRunning(ws: Workspace, id: string, branch: string, base: string, role: Role, now: () => string, timeout: number, model?: string | null): Promise<{ ok: true; ticket: Ticket; previous: StageMark } | StartRefusal> {
   const root = ws.projectRoot;
-  const path = lockPath(root, 'start.lock');
+  const path = lockPath(realPath(root), 'start.lock');
   if (path === null) return no(`${root} is not a git repository`);
   const lock = await waitForLock(path, timeout);
-  if (!lock.ok) return running(id, `another stage start (pid ${lock.holder ?? '?'}) holds ${path}; try again once it ends`);
+  if (!lock.ok) return { ...running(id, `another stage start (pid ${lock.holder ?? '?'}) holds ${path}; try again once it ends`), restoreCheckout: true };
+  let marked = false;
   try {
     // Re-read the live tickets under the repository lock, not the snapshot used during preparation.
     const tickets = await ws.store.list();
     if (currentBranch(root) !== branch) return no(`${branch} is no longer checked out in this tree; try again`);
     const live = tickets.tickets.find((t) => t.id === id);
     if (!live) return no(`cannot read ${id} before marking its stage running`);
-    const refusal = stageOverlap({ ...ws, tickets }, live, role);
+    const baseTip = resolveCommit(root, `refs/heads/${base}`);
+    if (baseTip !== null && !holdsBase(root, branch, base, baseTip)) {
+      return no(`${base} moved before admission; run it again`, { restoreCheckout: true });
+    }
+    const ticketGit = ticketGitState(root, null, ws.config?.baseBranch ?? 'main');
+    const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role);
     if (refusal) return refusal;
     const entries = live.data.history.length;
     try {
@@ -469,8 +647,13 @@ async function markRunning(ws: Workspace, id: string, branch: string, role: Role
     }
     const updated = await ws.store.update(id, { status: 'in_progress', stage: role }, `${id} ${role}: started`);
     if (!updated.ok) return no(updated.error);
+    marked = true;
     saveStageStart(root, id, role, now(), model, entries);
     return { ...updated, previous: { status: live.data.status, stage: live.data.stage } };
+  } catch (error) {
+    // Admission has already published the running ticket. A start record error cannot undo its sync.
+    if (marked) throw error;
+    return no(error instanceof Error ? error.message : String(error));
   } finally {
     lock.release();
   }
@@ -491,6 +674,14 @@ async function pauseBeforeRenumber(): Promise<void> {
   while (performance.now() < until && existsSync(marker)) await delay(25);
 }
 
+function stagedSyncRefusal(root: string, id: string, branch: string, base: string): StartRefusal | null {
+  const staged = git(root, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
+  if (staged.code !== 0) return no(`git could not read staged changes for ${id}: ${staged.stderr.trim()}`);
+  const paths = staged.stdout.split('\0').filter(Boolean);
+  return paths.length === 0 ? null
+    : question(`cannot sync ${branch} with ${base}: staged changes in ${paths.join(', ')}; commit or unstage them first`, paths);
+}
+
 /** Sync the base tip, blocking direct starts and returning recovery data to next. */
 export async function syncWithBase(ws: Workspace, id: string, branch: string, base: string, mode: SyncMode, pinned?: { baseTip: string; before: string; plan: RenumberPlan }): Promise<Synced | StartRefusal> {
   const root = ws.projectRoot;
@@ -506,26 +697,25 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
   const worktree = realPath(top.stdout.slice(0, -1));
   const prefix = toPosix(relative(worktree, realPath(root)));
   const inProject = (path: string): string => prefix === '' ? path : path.slice(prefix.length + 1);
-  const staged = git(worktree, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
-  if (staged.code !== 0) return no(`git could not read staged changes for ${id}: ${staged.stderr.trim()}`);
-  const stagedPaths = staged.stdout.split('\0').filter(Boolean);
-  if (stagedPaths.length > 0) return question(`cannot sync ${branch} with ${base}: staged changes in ${stagedPaths.join(', ')}; commit or unstage them first`, stagedPaths);
+  const staged = stagedSyncRefusal(worktree, id, branch, base);
+  if (staged !== null) return staged;
   const before = resolveCommit(root, 'HEAD');
   if (before === null) return no(`cannot read the tip of ${branch} before syncing with ${base}`);
   if (pinned !== undefined && pinned.before !== before) return no(branchMoved(branch));
   const checkedOut = currentBranch(root);
   const undo = (tip: string, refusal: StartRefusal, restore = before): StartRefusal => {
     if (currentBranch(root) === checkedOut && resolveCommit(root, 'HEAD') === tip && git(root, ['reset', '--keep', restore]).code === 0) return refusal;
-    return { ...refusal, error: `${refusal.error} Could not undo the sync of ${branch}; its work was kept.` };
+    const undoWarning = `Could not undo the sync of ${branch}; its work was kept.`;
+    return { ...refusal, error: `${refusal.error} ${undoWarning}`, undoWarning };
   };
   const blockSync = async (message: string): Promise<StartRefusal> => {
-    if (typeof mode === 'string') return no(message, { syncConflict: true });
+    if (typeof mode === 'string') return no(message);
     const updated = await ws.store.update(id, { status: 'blocked', stage: null, questions: withBlocker(mode.data.questions, message, mode.role) },
       `${id} ${mode.role}: sync with ${base} conflicts`);
-    return updated.ok ? no(`${message}. ${id} is blocked; ${branch} is as it was.`, { syncConflict: true }) : no(updated.error);
+    return updated.ok ? no(`${message}. ${id} is blocked; ${branch} is as it was.`) : no(updated.error);
   };
   const renumberRefusal = (issue: RenumberIssue) => mode === 'next'
-    ? no(issue.error, { sync: { worktree, paths: issue.paths, renumber: true }, syncConflict: true })
+    ? no(issue.error, { sync: { worktree, paths: issue.paths, renumber: true } })
     : blockSync(issue.error);
   const plan = pinned?.plan ?? prepareRenumber(ws, id, before, baseTip);
   if (plan && 'error' in plan) return renumberRefusal(plan);
@@ -569,7 +759,7 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
         : `syncing ${branch} with ${base} conflicts in ${other.join(', ')}; a person must merge`;
       if (incoming !== null) {
         if ('error' in incoming) return no(incoming.error);
-        return no(message, { sync: syncConflict(eff, worktree, base, conflicted, generated, incoming.deleted, null), syncConflict: true });
+        return no(message, { sync: syncConflict(eff, worktree, base, conflicted, generated, incoming.deleted, null) });
       }
       return blockSync(message);
     }
@@ -596,7 +786,7 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
 
   const unsafe = async (issue: RenumberIssue): Promise<StartRefusal> => {
     const stopped = undo(tip, no(issue.error));
-    return stopped.error === issue.error ? renumberRefusal(issue) : { ...stopped, syncConflict: true };
+    return stopped.undoWarning === undefined ? renumberRefusal(issue) : stopped;
   };
   if (mode !== 'merge') await pauseBeforeRenumber();
   const moved = () => resolveCommit(root, baseRef) !== baseTip;
