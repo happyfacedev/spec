@@ -2,7 +2,7 @@
 id: PROP-223
 type: proposal
 title: Specify the environment variables the plugin launcher and the pinned CLI use to hand over a command
-status: open
+status: done
 stage: null
 touches: [CLI-001, INS-014]
 violates: []
