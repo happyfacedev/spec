@@ -962,6 +962,21 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     violations: ({ output }) => output.kind === 'checked' && output.ok !== (output.issues.length === 0) ? ['ok disagrees with the problems'] : [],
   },
   { name: 'proof source decides whether a passing test establishes a change', rule: 'PIP-033/R1, S19, S21, S22', violations: groupViolations(proofSourceGroup) },
+  {
+    name: 'only merge-base test sources can block proof of change', rule: 'PIP-033/R1, S23',
+    violations: ({ action: { input }, output }) => {
+      if (input.kind !== 'check' || output.kind !== 'checked') return [];
+      switch (input.case) {
+        case 'proof-source.non-source-fixtures':
+          return output.ok ? [] : ['non-source fixtures blocked the claim'];
+        case 'proof-source.unreadable-source':
+          return !output.ok && output.issues.some((issue) => issue.includes('the source comparison is unverifiable'))
+            ? [] : ['an unreadable source file did not make the comparison unverifiable'];
+        default:
+          return [];
+      }
+    },
+  },
 ];
 
 export const witnesses: readonly Witness<State, Input, Output>[] = [{
@@ -993,6 +1008,8 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
     reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof.claim-changed-ok'
       && output.kind === 'checked' && output.ok,
   },
+  // PIP-033/S23 witnesses require tester inputs: non-source-fixtures admits the claim,
+  // and unreadable-source refuses it because the source comparison is unverifiable.
 ];
 
 // Longer specified traces: a merge reopening and what ends its excuse (WSP-010/R4, R5).
