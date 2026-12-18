@@ -5,3 +5,4 @@
 {"at":"2026-12-18T12:39:17.650Z","role":"tester","result":"reopened","summary":"reopened by PROP-274#Q1","verdict":null,"assumed":[],"kind":"stage"}
 {"at":"2026-12-18T12:39:22.664Z","role":"tester","result":"reopened","summary":"reopened by PROP-274#Q2","verdict":null,"assumed":[],"kind":"stage"}
 {"at":"2026-12-18T13:03:29.130Z","role":"tester","result":"done","summary":"Give the PIP-041/S8 documents fixture a literal SET-001/S4 test so the claim reaches the proof run.","verdict":null,"assumed":[],"duration_s":1444,"model":"gpt-6.2-sol","brief":{"tokens":3947,"budget":4000},"refusals":1,"kind":"stage"}
+{"at":"2026-12-18T13:18:16.685Z","role":"implementer","result":"done","summary":"Check documentation claims before tests and preserve compatibility with bare proof match kinds.","verdict":null,"assumed":[],"duration_s":881,"model":"gpt-6.2-sol","brief":{"tokens":5982,"budget":6000},"reviewRequired":true,"kind":"stage"}
