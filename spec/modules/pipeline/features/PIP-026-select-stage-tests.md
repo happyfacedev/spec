@@ -4,6 +4,7 @@ title: Run the project's selected tests for a stage check
 module: pipeline
 status: active
 invariants: [INV-004, INV-015, INV-016, INV-023]
+writes: [pipeline.TestRun.fullRunReason]
 ---
 ## Intent
 A project can configure spec to select test files by scenario (PIP-041). With only the older changed-path command configured, the runner receives the branch's changed paths and the additional inventory checks of R4 still apply. Merge independently runs the full suite on the merged result.
@@ -111,6 +112,53 @@ Then with "--format json" pipeline.ReportCheck.problems and pipeline.Advanced.pr
 And in text check-report lists those problems in that order as in PIP-004/S2; advance prints "the check could not run: the test command gave no results: the report is cut off or is not valid JSON" and then "the check could not run: the test command gave no results: the test command timed out after 2s" on separate stderr lines with no heading, fails with pipeline.CheckCouldNotRun and exit code 3, keeps the stage running and counts no attempt (R5, INV-015)
 And if both commands and their timeout retries run past the same time limit, that reason appears twice, once per required result (PIP-022/R2, PIP-034/R2)
 
+### S15: A full stage run shows and keeps its reason
+Given an otherwise valid done report needs a scenario-based stage-tree check, and the full command gives a finished result eligible to be kept
+When pipeline.CheckReport or pipeline.AdvanceTicket checks the report in each of the following cases
+Then only the unfiltered command starts, stderr shows the stage-tree notice of R8 with the corresponding reason before it starts, and the kept full result's pipeline.TestRun.fullRunReason equals that reason (R7, R8):
+| Case | Reason |
+| The project config changed, a different changed path matches a full-suite glob, and no eligible report exists | "config edit" |
+| The project config is unchanged, a changed path matches a full-suite glob, and no eligible report exists | "fullSuiteGlobs match" |
+| The project config is unchanged, no changed path matches a full-suite glob, and only a clean sibling commit has a retained full report | "no retained report" |
+| An eligible report has usable evidence and the selection is strictly above half the full file seconds, with no config edit or glob match | "selection above half the file time" |
+| An eligible report identifies the project and tested commit but lacks usable timing for a file with an executed test, with no config edit or glob match | "unavailable evidence" |
+And with "--format json" the notice is on stderr and stdout still parses as the command's usual JSON response (R8)
+And a different reason supplied by the runner or claimed in the role's report does not replace the required reason in the notice or kept result (R9, INV-023)
+But at exactly half the full file seconds with otherwise usable evidence, only the selected run starts, stderr has no full-run reason notice and the kept selected result omits pipeline.TestRun.fullRunReason (R7, R8, PIP-041/R4, PIP-041/R5)
+
+### S16: A full fallback can follow a finished selected run
+Given a usable scenario selection starts, and its finished result lacks required scope coverage, or the finished result for a changed task lists no executed test
+And the full command gives a finished result on its first attempt if it runs
+When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage
+Then the full command follows the selected run, stderr shows exactly one full-run notice for the stage tree with "unavailable evidence" before the full command starts, and the kept full result alone has pipeline.TestRun.fullRunReason with that value when both results are eligible to be kept (R7, R8, PIP-041/R5)
+But when the selected run ends early, no full fallback starts or is announced, and its missing results have the outcome in PIP-022/R1 (R5, R8, INV-015)
+
+### S17: A stage distinguishes its full proof from its stage-tree run
+Given a build stage passes its stage-tree checks and needs a separate proof
+When pipeline.CheckReport checks the build
+Then if a glob match forced the full run on the stage tree, stderr gives a stage-tree notice and a proof-tree notice, both with "fullSuiteGlobs match", each before its own command starts, and each eligible kept full result has that pipeline.TestRun.fullRunReason (R7, R8, PIP-041/R7, PIP-024/R6)
+And if scenario selection supplied the stage-tree evidence but all selected paths are absent on the proof tree, stderr gives only the proof-tree notice with "unavailable evidence", and the eligible kept proof has that pipeline.TestRun.fullRunReason (R7, R8, PIP-041/R7, PIP-024/R6)
+And a tester using changed-path selection who also needs a full stage inventory and a full documentation proof sees both notices with "unavailable evidence", and the eligible kept full results have that pipeline.TestRun.fullRunReason (R4, R7, R8, PIP-033/R1)
+
+### S18: Reuse shows the reason recorded with that run
+Given pipeline.CheckReport kept an eligible full stage-tree run with "fullSuiteGlobs match" as its pipeline.TestRun.fullRunReason
+When pipeline.AdvanceTicket checks the same stage and all reuse conditions hold
+Then it starts no test command and shows the reason from that result in the stage-tree notice after the reuse notice (R8, R9, PIP-008/R12)
+And an eligible kept full proof gives its own reason after its proof reuse notice (R8, R9, PIP-024/R6)
+But when a full kept result lacks a recognized pipeline.TestRun.fullRunReason, advance runs the required checks again and gives the reasons for any new full runs it makes (R7, R9)
+And a prior-format kept result for a selected-only check is still eligible under the ordinary reuse conditions (R9)
+
+### S19: The reason survives an early end in the stage output
+Given a config edit forces a full stage-tree run and its command gives no results, including on any timeout retry
+When pipeline.AdvanceTicket checks an otherwise valid stage report
+Then stderr shows "config edit" in the stage-tree notice before the full run starts, and if a timeout retry starts it has a separate notice with the same reason before it starts (R7, R8, PIP-034/R2)
+And no unusable result is kept and advance gives pipeline.CheckCouldNotRun without recording the stage or counting a refusal (R5, R8, INV-015)
+
+### S20: Simultaneous checks report the reasons for their own runs
+Given a full stage-tree run for one ticket is in progress because its branch changed the project config
+When a check for another ticket in a linked worktree starts with no eligible retained full report, no config edit and no glob match
+Then the second check reports "no retained report" for its full run and keeps that pipeline.TestRun.fullRunReason on its own result when eligible, while the first check reports and keeps "config edit" for its run (R7, R8)
+
 ## Rules
 - R1: Whenever a stage needs a run on its own tree (PIP-006/R5), check-report and ticket advance read the four scenario-selection keys from the merge-base config under PIP-041/R1. If the project's config.json changed or that base config is missing, unreadable or invalid, use only the unfiltered format.Config.testCommand under PIP-041/R5. Otherwise apply scenario selection if the merge-base config sets format.Config.scenarioTestCommand. With that key absent, use format.Config.stageTestCommand only when set, at least one path changed, and every changed path is inside the project root (R2). In other cases use only the unfiltered full command. The full and changed-path commands and format.Config.flakyRerun come from the ticket's checked project, including when the finish hook calls check-report or the driver submits a report from another checkout (PIP-018, INS-020). Commands not checking a stage, including spec test, spec gaps and spec merge, never use stageTestCommand. All modes use the same project root, shell, test-run turn, time limit and report formats (PIP-009, PIP-010); each run gets its own report path. A blocked report starts no selected run. The docs lane starts no run at the spec-writer or at spec-review approval, whose coverage comes from the retained base report (PIP-021/R5, PIP-044/R2); its tester runs only the tests of its recorded uncovered scenarios under the base test policy, by name selection, and neither scenarioTestCommand nor stageTestCommand applies to that run (PIP-044/R4).
 - R2: `git merge-base --all` lists the best common ancestors of the ticket branch's tip and the configured base branch, which a ticket's own config edit cannot change (PIP-043/R2); {base} is the full commit ID only when that list has exactly one entry. {files} is the net difference from that commit to the working tree tested: additions, modifications and deletions, including committed, staged, unstaged and non-ignored untracked changes as seen by that run. It includes both paths of a rename; it excludes paths only the base branch changed after the merge base. Git paths are read NUL-separated (`-z`), retaining their original bytes rather than Git's display quoting. Non-ignored untracked files are listed individually, including inside a new folder, as `git ls-files --others --exclude-standard -z` lists them; no folder entry stands in for its files. If any changed path is outside the project root, use the full command as in R1 rather than omitting that path and running selection on an incomplete list. Without scenario selection, the full command also runs when there are no changed paths. When selection runs, paths are passed relative to the project root with their recorded case and without following symlinks; a path beginning with a dash has "./" prepended. Arguments are literal, one per path. {report} is the temporary report path as one literal argument. If the base or the path list cannot be established, the command is not run with substitute values, even if its template leaves those inputs out.
@@ -118,6 +166,15 @@ And if both commands and their timeout retries run past the same time limit, tha
 - R4: When PIP-041 supplies the stage-tree result, including a full fallback, use that result for the tester, tests lane, hand-off and build stage, with a separate proof where required. No extra full inventory run is required. A tester using changed-path selection must also run the full test command with no filter. The full results decide PIP-006/R1 to R4, R8 and R10: scope coverage, tests claiming absent scenarios, required failing or passing tests and errors instead of assertions. Results are checked per test, not collapsed by title. The original full stage-tree result supplies the tester's required failing evidence; required stage-tree passes can clear failures under PIP-032. Documentation claims still need the separate full proof run (PIP-033/R1). Without scenario selection the full result after applying PIP-032 also decides any tests-lane or hand-off shortcut (PIP-021/R7, PIP-008/R14). Without scenario selection a build stage also needs a passing full run on its stage tree to decide scope coverage and tests claiming absent scenarios (PIP-024/R1). Its proof run remains full under PIP-024/R2; it is not evidence that a test ran on the stage tree. Check commands and stub checks are unchanged.
 - R5: The missing, unreadable or invalid merge-base config follows the full fallback in PIP-041/R5. An invalid checked-project config or command, or another unavailable required selection input, gives a configuration or selection problem, not a successful run. A required run that gives no interpretable results, including a selected or full run that ended early (PIP-022/R2), makes the check one that could not run under PIP-022; a passing run of the other command cannot replace it. A change to selection inputs during checking has the same outcome. An independent problem with the report, including one established by another finished required run, still refuses it.
 - R6: In addition to PIP-008/R12, advance reuses stage test results only as a complete set of finished runs in an entry with "finished" true, for the same test modes, configured commands, merge base, config revision under PIP-041/R1 and exact path arguments, comparing these and the tree before and after checking. When these inputs differ during checking, the results are not kept. The kept run is a local cache under the same local-process trust assumptions as INV-016, not independent evidence and never a substitute for the merge run.
+- R7: For each required unfiltered stage-tree run, record one pipeline.TestRun.fullRunReason. When more than one condition applies, use the first applicable reason in this order:
+  Use "config edit" for the config-change guard in PIP-041/R5.
+  Use "fullSuiteGlobs match" for the changed-path glob guard in PIP-041/R5, using the policy from PIP-041/R1.
+  Use "no retained report" when scenario selection is configured and no readable retained record can be identified as a report for the project and an eligible commit under PIP-041/R9.
+  Use "selection above half the file time" when usable timing and a file selection establish a share strictly above half under PIP-041/R4.
+  Use "unavailable evidence" for all other cases that require a full run. These include an eligible report with unusable file evidence, the remaining pre-run guards in PIP-041/R5, missing scope coverage or no executed test in a finished selected result, and a required full run without scenario selection under R1, R3 or R4.
+  A full proof required because the full stage-tree result supplied the evidence under PIP-041/R7 uses that result's reason. A full proof needed because no selected path remains on its tree, or required without scenario selection under R4, uses "unavailable evidence". These labels describe the decision already made. R5 and the rules that require the runs still decide whether a command starts.
+- R8: Both stage check entry points print an additional stderr line "tests: full run on <tree>: <reason>" before starting each unfiltered stage-tree or proof invocation, using "stage tree" or "proof tree" for <tree> and the reason from R7. This includes a run that gives no results and a timeout retry of the full invocation under PIP-034/R2, which uses the original reason. On reuse, print the same line after the corresponding reuse notice. Preserve the existing running, waiting and reuse notices, the stdout response and the check outcome. In the kept results governed by PIP-008/R12 and PIP-024/R6, put the reason on each full result as pipeline.TestRun.fullRunReason, including the full companion to a selected result. Selected runs, targeted reruns, standalone tests and merge runs receive no such reason or line.
+- R9: For a full result to be reused, require a recognized pipeline.TestRun.fullRunReason in addition to the applicable reuse checks in R6, PIP-008/R12 and PIP-024/R6. Run the required checks again if that reason is missing or unrecognized. An older entry for a selected run still qualifies under the usual conditions. The CLI derives the reason from its own decision under R7 and never from the role's report or runner output. A local process with access to the kept run can alter the reason shown on reuse or invalidate the entry. A reason is diagnostic data only and cannot authorize a different command, qualify test evidence or bypass any reuse condition (INV-016, INV-023).
 
 ## Out of scope
 - Merging and recovering from a failed full test run (WSP-010)

@@ -464,6 +464,9 @@ The same pair sampled when the test command ends or fails to start. Null if unav
 #### pipeline.TestRun.loadWaitSeconds
 Nonnegative seconds spent waiting for load for this invocation, excluding waits for a turn or merge lock. At merge, attribute any pre-lock load wait only to the first test invocation for that ticket (WSP-011/R8). Zero if there was no load wait; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: number?
 
+#### pipeline.TestRun.fullRunReason
+The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Present on each such result in a new kept stage check. May be absent from older kept runs. Omitted on selected runs, standalone test results and merge runs. Type: ("config edit" | "fullSuiteGlobs match" | "no retained report" | "selection above half the file time" | "unavailable evidence")?
+
 ### pipeline.Brief
 Kind: operation · Status: active
 `spec brief <role> [<ID>] [--base <ref>] [--query <text>]`, or `spec brief --stdin [--base <ref>]` with the arguments on standard input: the part of the spec, the ticket and the diff one role needs for one stage, as Markdown on stdout. It always exits 0.

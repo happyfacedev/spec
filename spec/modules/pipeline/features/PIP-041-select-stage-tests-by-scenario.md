@@ -165,6 +165,12 @@ When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage
 Then only the unfiltered format.Config.testCommand runs on the stage tree and its result supplies the stage-tree evidence (R5, R6, PIP-026/R1)
 And for an implementer's done report the same unreadable base policy also leaves the final review undecided, so the check reports the problem of PIP-043/S8 after that one run (PIP-043/R2)
 
+### S22: This project's full-suite globs cover test infrastructure
+Given the spec project's own format.Config.fullSuiteGlobs
+When the globs are matched against this project's paths
+Then they cover the shared test setup and helpers, the fixture inputs, the build scripts and the test and build configuration (R10)
+And no product source path under "src/" matches, including generated product source (R10)
+
 ## Rules
 - R1: For stage checks, the config revision is the unique merge-base commit from PIP-026/R2. Read the project's config.json at that commit, using its repository-relative path, for format.Config.scenarioTestCommand, format.Config.fullSuiteGlobs, format.Config.alwaysRunTestGlobs and the format.Config.testGlobs used by R3. Apply the full-run guards in R5 before choosing a selection mode. Otherwise a scenario command in that config takes precedence over changed-path selection, including in the tests lane, hand-off, build and merge recovery. Only an otherwise required run is selected. When the valid merge-base config omits the scenario command, PIP-026 supplies the previous modes. Standalone spec test and spec gaps keep their own commands. The first merge test run is always full (WSP-010/R1).
 - R2: Retain the original finished report from unfiltered `spec test`, the unfiltered stage fallback in `spec check-report` or `spec ticket advance`, or the first unfiltered run on a merge candidate that is published (WSP-010/R1), only if the applicable valid config sets format.Config.scenarioTestCommand. For standalone tests use the tested project's config; for a stage fallback use the merge-base config from R1; for merge use the attempt's base revision.
@@ -183,6 +189,7 @@ And for an implementer's done report the same unreadable base policy also leaves
 - R7: When a separate proof is required and the stage-tree check used scenario selection as evidence, use the same selection on the proof tree, omitting paths absent there. If the stage used the full command as evidence or no selected path remains on the proof tree, run the full command on the proof tree. Test results are read only as PIP-024 and PIP-033 specify. A stage-tree result cannot replace a proof or vice versa.
 - R8: At advance, recompute the mode and any selection. Reuse requires the same config revision, including for a full fallback, and the same selected file arguments under PIP-026/R6 and PIP-008/R12.
 - R9: Use the retained usable report for the same repository and project root with the latest completion time among reports for commits the ticket tip contains, including the tip itself. A usable report has interpretable file identities for all reported tests and failed files or suites (PIP-010) and usable timing under R4. Skip malformed records and reports with a path escaping the project root. If completion times tie, use the lexicographically first tested commit ID, then the lexicographically first file paths, titles and durations in path order.
+- R10: The spec project's own format.Config.fullSuiteGlobs covers its test infrastructure: shared test setup and helpers, fixtures, build scripts and configuration. It excludes product source under "src/". Projects configure their own list under FMT-002/R18. Stage fallbacks identify their reason under PIP-026/R7. The merge gate still runs the full suite under WSP-010/R1.
 
 ## Out of scope
 - Test report formats (PIP-010), test name matching (PIP-011) and the merge gate (WSP-010)
