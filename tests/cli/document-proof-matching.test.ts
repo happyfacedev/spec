@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { parseTestReport } from '../../src/core/test-report';
+import { loadReportRefusals } from '../../src/io/report-store';
 import { gitFixture, report, tempDir, validTesterMutations } from '../helpers';
 import { buildStage, S4_PRV, S4_SET } from './build-lane-fixture';
-import { insertScenario, PRV, PRV_FILE, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest, readCheck, SET, TICKET } from './documents-fixture';
-import { approved, commit, config, entry, failed, gitOk, names, passed, put, quote, setTicket, withHistory } from './stage-selection-fixture';
+import { insertScenario, noLiteralTitle, PRV, PRV_FILE, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest, readCheck, SET, TICKET } from './documents-fixture';
+import { append, approved, commit, config, entry, failed, gitOk, names, passed, put, quote, setTicket, waitFor, withHistory } from './stage-selection-fixture';
 
 const TIMEOUT = 120_000;
 const FILE = 'tests/prv_001.test.ts';
@@ -33,10 +34,13 @@ const jest = (...files: { name: string; status: string; assertionResults: Return
 // With no file attribute, even a suite name that looks like an existing path is not a file identity.
 const junit = (title = PRV_TITLE) =>
   `<testsuites><testsuite name="tests/PRV-002.test.ts"><testcase name="${title}"/></testsuite></testsuites>`;
-const dartReport = (name: string) => [
+const dartReport = (name: string, file?: string, skipped = false, otherNames: string[] = []) => [
   { type: 'start', protocolVersion: '0.1.1' },
-  { type: 'testStart', test: { id: 1, name } },
-  { type: 'testDone', testID: 1, result: 'success', hidden: false, skipped: false },
+  ...(file ? [{ type: 'suite', suite: { id: 0, path: file } }] : []),
+  ...[name, ...otherNames].flatMap((testName, i) => [
+    { type: 'testStart', test: { id: i + 1, name: testName, ...(file ? { suiteID: 0 } : {}) } },
+    { type: 'testDone', testID: i + 1, result: 'success', hidden: false, skipped: i === 0 && skipped },
+  ]),
   { type: 'done', success: true },
 ].map((item) => JSON.stringify(item)).join('\n');
 
@@ -49,17 +53,20 @@ function source(root: string, file: string, body: string) {
 const RUNNER = `
 import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 const [scratch, stage, report] = process.argv.slice(2);
 const cwd = realpathSync(process.cwd());
 const tree = cwd === stage ? 'stage' : 'proof';
 const { body, code, observe } = JSON.parse(readFileSync(join(scratch, tree + '.json'), 'utf8'));
 const files = Object.fromEntries(observe.map((file) => [file, existsSync(file) ? readFileSync(file, 'utf8') : null]));
 appendFileSync(join(scratch, 'calls'), JSON.stringify({ tree, cwd, files }) + '\\n');
+for (let n = 0; existsSync(join(scratch, tree + '-gate')) && n < 1000; n++) await setTimeout(20);
 writeFileSync(report, body.replaceAll('__PROOF_ROOT__', cwd));
 process.exitCode = code;
 `;
 
 type Call = { tree: 'stage' | 'proof'; cwd: string; files: Record<string, string | null> };
+type RunOptions = { code?: number; observe?: string[]; stageBody?: string; surface?: 'check' | 'advance' };
 
 function claim(options: {
   base?: Record<string, string | Buffer>;
@@ -67,6 +74,7 @@ function claim(options: {
   alias?: boolean;
   onlyTestFiles?: boolean;
   extraTestGlobs?: string[];
+  branchTestGlobs?: string[];
 } = {}) {
   const id = options.fallbackName === undefined ? PRV : FALLBACK;
   const feature = id.split('/')[0] ?? '';
@@ -101,32 +109,37 @@ function claim(options: {
   const spec = readFileSync(join(root, featureFile), 'utf8');
   expect(spec).toContain(before);
   source(root, featureFile, spec.replace(before, after));
+  if (options.branchTestGlobs) config(root, (cfg) => { cfg.testGlobs = options.branchTestGlobs; });
   setTicket(root, TICKET, (text) => text.replace('status: open\nstage: null', 'status: in_progress\nstage: tester'));
   commit(fx, 'Record the approved scenario change');
   const stageNames = names(root, [feature]).map((title) => title.startsWith(FALLBACK + ' ') ? options.fallbackName ?? title : title);
   const message = report(`role: tester\nticket: ${TICKET}\nresult: done\nsummary: Check the claim\n${validTesterMutations(id)}\ndocuments: [${id}]`);
 
+  const log = join(scratch, 'calls');
+  const calls = (): Call[] => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Call);
+  const run = (body: string, options: RunOptions = {}) => {
+    const observe = options.observe ?? [];
+    writeFileSync(log, '');
+    source(scratch, 'stage.json', JSON.stringify({ body: options.stageBody ?? jest(fileResult(FILE, ...stageNames)), code: 0, observe }));
+    source(scratch, 'proof.json', JSON.stringify({ body, code: options.code ?? 0, observe }));
+    const argv = options.surface === 'advance' ? ['ticket', 'advance', TICKET, '--report', '-'] : ['check-report', 'tester', TICKET];
+    return fx.spec(message, ...argv, '--format', 'json');
+  };
   return {
-    root,
+    root, fx, scratch, run, calls,
     put(file: string, body: string) { source(root, file, body); },
-    async check(body: string, options: { code?: number; observe?: string[] } = {}) {
-      const observe = options.observe ?? [];
-      const log = join(scratch, 'calls');
-      writeFileSync(log, '');
-      source(scratch, 'stage.json', JSON.stringify({ body: jest(fileResult(FILE, ...stageNames)), code: 0, observe }));
-      source(scratch, 'proof.json', JSON.stringify({ body, code: options.code ?? 0, observe }));
-      const out = await fx.spec(message, 'check-report', 'tester', TICKET, '--format', 'json');
-      expect(out.stderr).toContain(PROOF_NOTICE);
-      const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Call);
-      expect(calls.map(({ tree }) => tree)).toEqual(['stage', 'proof']);
-      return { code: out.code, ...readCheck(out), calls };
+    async check(body: string, options?: RunOptions) {
+      const out = await run(body, options);
+      return { code: out.code, stderr: out.stderr, ...readCheck(out), calls: calls() };
     },
   };
 }
 
 type Checked = Awaited<ReturnType<ReturnType<typeof claim>['check']>>;
 const accepted = (out: Checked, label?: string) => {
-  expect.soft(out, label).toMatchObject({ code: 0, ok: true, problems: [] });
+  expect.soft(out, [label, ...out.problems].filter(Boolean).join(': ')).toMatchObject({ code: 0, ok: true, problems: [] });
+  expect.soft(out.stderr, label).toContain(PROOF_NOTICE);
+  expect.soft(out.calls.map(({ tree }) => tree), label).toEqual(['stage', 'proof']);
 };
 const refused = (out: Checked, label?: string) => {
   expect.soft(out, label).toMatchObject({ code: 1, ok: false });
@@ -152,8 +165,7 @@ it('PIP-033/S4 Moving or reformatting a test does not make it new evidence', asy
   rmSync(join(stage.root, FILE));
   for (const [label, body] of [['move', original], ['move and reformat', variants[0][1]]] as const) {
     stage.put(OTHER, body);
-    const out = await stage.check(jest(fileResult(OTHER, PRV_TITLE)), { observe: [FILE, OTHER] });
-    expect(out.calls[1]?.files).toEqual({ [FILE]: null, [OTHER]: body });
+    const out = await stage.check(jest(fileResult(OTHER, PRV_TITLE)));
     unchanged(out, label);
   }
   stage.put(OTHER, ts(definition(PRV_TITLE, 'Hello')));
@@ -192,6 +204,7 @@ it('PIP-033/S6 A load failure names the file and the runner\'s error', async () 
     }
     const out = await stage.check(jest({ name: FILE, status: 'failed', message, assertionResults: [] }), { code: 1, observe: [STUB] });
     refused(out, message);
+    expect.soft(out.calls.map(({ tree }) => tree), message).toEqual(['stage', 'proof']);
     const problem = out.problems.find((line) => line.includes(FILE) && line.includes(message)) ?? '';
     expect.soft(problem, message).not.toBe('');
     if (message === stubError) {
@@ -209,8 +222,11 @@ it('PIP-033/S6 A load failure names the file and the runner\'s error', async () 
     ['declared identifier', "function test_PRV_001_S4_streams() { expect('Hello').toContain('Hel'); }\n"],
   ] as const) {
     stage.put(FILE, ts(declaration));
+    // The identifier can link a load error, while a separate literal supplies possible source evidence.
+    if (label === 'declared identifier') stage.put(OTHER, ts(definition(PRV_TITLE, 'Hello')));
     const out = await stage.check(loadFailure, { code: 1 });
     refused(out, label);
+    expect.soft(out.calls.map(({ tree }) => tree), label).toEqual(['stage', 'proof']);
     expect.soft(out.problems.some((line) => line.includes(PRV) && line.includes(FILE) && line.includes(missing)), label).toBe(true);
     expect.soft(out.problems.join('\n'), label).not.toContain('SPEC-STUB');
   }
@@ -218,9 +234,16 @@ it('PIP-033/S6 A load failure names the file and the runner\'s error', async () 
   stage.put(FILE, ts(definition('PRV-001/S3 The key never reaches the log')));
   const unrelated = await stage.check(loadFailure, { code: 1 });
   refused(unrelated, 'failed file does not cover the claim');
-  expect.soft(unrelated.problems.some((line) => line.includes(PRV) && /no test.*pass/i.test(line))).toBe(true);
+  expect.soft(unrelated.calls.map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+  expect.soft(unrelated.problems.some((line) => line.includes(PRV) && /no test.*pass|needs a passing (?:proof )?test/i.test(line))).toBe(true);
   expect.soft(unrelated.problems.join('\n')).not.toContain(FILE);
   expect.soft(unrelated.problems.join('\n')).not.toContain(missing);
+
+  rmSync(join(stage.root, OTHER));
+  const noSource = await stage.check(loadFailure, { code: 1 });
+  refused(noSource, 'no test file covers the claim');
+  expect.soft(noSource.problems.find((line) => line.includes(PRV)) ?? '').toMatch(noLiteralTitle);
+  expect.soft(noSource.calls).toEqual([]);
 
   const build = await buildStage('proof-claim-load-failure', { documents: [PRV] });
   renameSync(join(build.fx.repo, PRV_FILE), join(build.fx.repo, FILE));
@@ -382,14 +405,14 @@ it('PIP-033/S18 JUnit file attributes do not decide proof identity', async () =>
 const fallbackDefinition = (assertion: string) => "test('PRV-002/S1', () => { expect(6)." + assertion + '; });';
 const originalFallback = fallbackDefinition('toBeGreaterThan(0)');
 const changedFallback = fallbackDefinition('toBe(6)');
-const needsChangedFallback = 'the documentation claim for PRV-002/S1 needs a passing test on the code before the build that the branch added or changed';
 
 const fallbackClaim = (base: Record<string, string | Buffer>, extraTestGlobs?: string[]) =>
   claim({ base, fallbackName: FALLBACK, onlyTestFiles: true, extraTestGlobs });
 
-function fallbackRefused(out: Checked, label: string, unverifiable = false) {
+function fallbackRefused(out: Checked, label: string, reason = proofNeedsChangedTest) {
   expect.soft(out, label).toMatchObject({ code: 1, ok: false });
-  expect.soft(out.problems, label).toContain(needsChangedFallback + (unverifiable ? '; the source comparison is unverifiable' : ''));
+  const problem = out.problems.find((line) => line.includes(FALLBACK)) ?? '';
+  expect.soft(problem, label).toMatch(reason);
 }
 
 it('PIP-033/S19 Uncertain JSX and a moved unchanged test supply no proof of change', async () => {
@@ -402,16 +425,15 @@ it('PIP-033/S19 Uncertain JSX and a moved unchanged test supply no proof of chan
   const jsx = fallbackClaim({ [JSX_FILE]: render('  ', 'Don') });
   const renderResult = jest(fileResult(JSX_FILE, FALLBACK));
   jsx.put(JSX_FILE, render('    ', 'Don'));
-  fallbackRefused(await jsx.check(renderResult), 'indentation only around JSX', true);
+  fallbackRefused(await jsx.check(renderResult), 'indentation only around JSX', /unverifiable/i);
 
   jsx.put(JSX_FILE, render('    ', 'on'));
-  fallbackRefused(await jsx.check(renderResult), 'changed assertion around JSX', true);
+  fallbackRefused(await jsx.check(renderResult), 'changed assertion around JSX', /unverifiable/i);
 
   const stage = fallbackClaim({ [FALLBACK_FILE]: 'const quote = /"/; ' + changedFallback });
   rmSync(join(stage.root, FALLBACK_FILE));
   stage.put(OTHER, changedFallback);
-  const moved = await stage.check(jest(fileResult(OTHER, FALLBACK)), { observe: [FALLBACK_FILE, OTHER] });
-  expect(moved.calls[1]?.files).toEqual({ [FALLBACK_FILE]: null, [OTHER]: changedFallback });
+  const moved = await stage.check(jest(fileResult(OTHER, FALLBACK)));
   fallbackRefused(moved, 'moved unchanged definition after a regex in the base file');
 }, TIMEOUT);
 
@@ -456,7 +478,7 @@ it('PIP-033/S21 Regex literals and division can appear in verifiable test files'
 
   const noTitle = fallbackClaim({ [FALLBACK_FILE]: originalFallback });
   noTitle.put(FALLBACK_FILE, 'export default ' + regex + ';');
-  fallbackRefused(await noTitle.check(result), 'the only literal-looking title is inside a regex');
+  fallbackRefused(await noTitle.check(result), 'the only literal-looking title is inside a regex', noLiteralTitle);
 }, TIMEOUT);
 
 it('PIP-033/S22 An uncertain base file blocks only when it could hold the test', async () => {
@@ -482,7 +504,7 @@ it('PIP-033/S22 An uncertain base file blocks only when it could hold the test',
     stage.put(FALLBACK_FILE, changedFallback);
     const out = await stage.check(result);
     if (ok) expect.soft(out, label).toMatchObject({ code: 0, ok: true });
-    else fallbackRefused(out, label, true);
+    else fallbackRefused(out, label, /unverifiable/i);
   }
 }, TIMEOUT);
 
@@ -502,7 +524,7 @@ it('PIP-033/S23 Proof checks ignore fixtures with unlisted extensions', async ()
   const stageWithUnreadableBase = fallbackClaim({ ...base, [unreadable]: Buffer.from([0xff]) }, ['fixtures/**']);
   rmSync(join(stageWithUnreadableBase.root, unreadable));
   stageWithUnreadableBase.put(FALLBACK_FILE, changedFallback);
-  fallbackRefused(await stageWithUnreadableBase.check(result), 'unreadable source at the merge base', true);
+  fallbackRefused(await stageWithUnreadableBase.check(result), 'unreadable source at the merge base', /unverifiable/i);
 }, TIMEOUT);
 
 it('PIP-033/S24 A test call in a file with an unlisted extension supplies no evidence', async () => {
@@ -569,5 +591,148 @@ it('PIP-033/S20 An expected failure cannot document existing behaviour', async (
     expect(out.stderr).toContain(PROOF_NOTICE);
     expect.soft(out, callee).toMatchObject({ code: 1, ok: false });
     expect.soft(out.problems?.some((problem) => problem.includes(PRV) && /(?:no test.*fail|(?:no|need|lack|cannot).*red evidence)/i.test(problem)), callee).toBe(true);
+  }
+}, TIMEOUT);
+
+it('PIP-048/S2 A refusal distinguishes a missing match from duplicate base titles', async () => {
+  const result = jest(fileResult(FALLBACK_FILE, FALLBACK));
+  const duplicate = fallbackClaim({
+    [FALLBACK_FILE]: originalFallback,
+    [OTHER]: fallbackDefinition('toBeLessThan(12)'),
+  });
+  rmSync(join(duplicate.root, OTHER));
+  duplicate.put(FALLBACK_FILE, changedFallback);
+  const ambiguous = await duplicate.check(result);
+  refused(ambiguous, 'duplicate title at the base');
+  expect.soft(ambiguous.problems.find((line) => line.includes(FALLBACK)) ?? '').toMatch(/ambiguous.*base|base.*ambiguous/i);
+  expect.soft(ambiguous.calls).toEqual([]);
+
+  const stage = fallbackClaim({ [FALLBACK_FILE]: originalFallback });
+  const identifier = 'test_PRV_002_S1_fallback';
+  const title = `${FALLBACK} Fallback enabled`;
+  const variants = [
+    { source: "test('Other', () => { expect(6).toBe(6); });", name: FALLBACK, problem: noLiteralTitle },
+    { source: `function ${identifier}() { expect(6).toBe(6); }`, name: identifier, problem: /needs a literal title/i },
+    { source: `test.fails('${title}', () => { expect(6).toBe(7); });`, name: title, problem: /declared to fail/i },
+  ];
+  for (const { source, name, problem } of variants) {
+    stage.put(FALLBACK_FILE, source);
+    const out = await stage.check(jest(fileResult(FALLBACK_FILE, name)));
+    refused(out, source);
+    expect.soft(out.problems.find((line) => line.includes(name)) ?? '', source).toMatch(problem);
+    expect.soft(out.calls, source).toEqual([]);
+  }
+}, TIMEOUT);
+
+it('PIP-048/S3 An uncertain comparison names the files that could block proof', async () => {
+  const prefix = String.raw`const pattern = /[\/"')},]\/x/gi; const n = (12) / 3 / 2;` + '\n';
+  const jsx = "const view = <span>Don't</span>; ";
+  const unrelated = 'tests/unrelated.test.tsx';
+  const unreadable = 'tests/unreadable.test.ts';
+  const certain = prefix + originalFallback;
+  const possibleCopy = jsx + "test('Old title', () => { expect(6).toBe(6); });";
+  const cases: { files: Record<string, string | Buffer>; blocked: string[] }[] = [
+    { files: { [FALLBACK_FILE]: certain, [JSX_FILE]: possibleCopy, [unrelated]: jsx + "test('Other', () => {});" }, blocked: [JSX_FILE] },
+    { files: { [FALLBACK_FILE]: ') /x/;', [JSX_FILE]: possibleCopy, [unrelated]: jsx + "test('Other', () => {});" }, blocked: [FALLBACK_FILE, JSX_FILE] },
+    { files: { [FALLBACK_FILE]: certain, [unreadable]: Buffer.from([0xff]) }, blocked: [unreadable] },
+    { files: { [FALLBACK_FILE]: certain, [unrelated]: jsx + "test('Other', () => {});" }, blocked: [] },
+  ];
+  for (const { files, blocked } of cases) {
+    const stage = fallbackClaim(files);
+    for (const file of Object.keys(files)) if (file !== FALLBACK_FILE) rmSync(join(stage.root, file));
+    stage.put(FALLBACK_FILE, prefix + changedFallback);
+    const out = await stage.check(jest(fileResult(FALLBACK_FILE, FALLBACK)));
+    if (blocked.length === 0) {
+      accepted(out, 'an unrelated uncertain base file');
+    } else {
+      const label = blocked.join(', ');
+      refused(out, label);
+      const problem = out.problems.filter((line) => line.includes(FALLBACK)).join('\n');
+      expect.soft(problem, label).toMatch(/unverifiable/i);
+      expect.soft(problem, label).toMatch(/base/i);
+      for (const file of blocked) expect.soft(problem, label).toContain(file);
+      expect.soft(out.problems.join('\n'), label).not.toContain(unrelated);
+      expect.soft(out.calls, label).toEqual([]);
+    }
+  }
+}, TIMEOUT);
+
+it('PIP-048/S4 Possible source evidence still needs a finished proof result', async () => {
+  const vitestStage = fallbackClaim({});
+  const inner = "() => { it('emits tokens', () => { expect('Hello').toContain('Hello'); }); }";
+  for (const { label, setup, group, title, prefix } of [
+    { label: 'describe.each', setup: "const table = [['claude']];", group: 'describe.each(table)',
+      title: `${FALLBACK} streams from %s`, prefix: 'streams from claude' },
+    { label: 'describe.skipIf', setup: 'const cond = false;', group: 'describe.skipIf(cond)',
+      title: `${FALLBACK} streams`, prefix: 'streams' },
+    { label: 'describe.for', setup: "const table = ['claude'];", group: 'describe.for(table)',
+      title: `${FALLBACK} streams from %s`, prefix: 'streams from claude' },
+    { label: 'user-defined group', setup: `function group(title: string, fn: () => void) { describe('${FALLBACK} ' + title, fn); }`,
+      group: 'group', title: 'streams', prefix: 'streams' },
+  ]) {
+    vitestStage.put(FALLBACK_FILE, `import { describe, expect, it } from 'vitest';\n${setup}\n${group}('${title}', ${inner});\n`);
+    const name = `${FALLBACK} ${prefix} emits tokens`;
+    const otherNames = names(vitestStage.root, ['PRV-002']).filter((testName) => !testName.startsWith(FALLBACK + ' '));
+    const proof = jest(fileResult(FALLBACK_FILE, name));
+    accepted(await vitestStage.check(proof, { stageBody: jest(fileResult(FALLBACK_FILE, name, ...otherNames)) }), label);
+  }
+
+  const file = 'test/fallback_test.Dart';
+  const fullName = 'PRV-002 S1 retries Fallback enabled';
+  const declaration = (group: string, assertion: string) =>
+    `group(${group}, () { group('S1 retries', () { ${dartTest('Fallback enabled', assertion)} }); });`;
+  const literal = dart(declaration("'PRV-002'", 'Hello'));
+  const computed = dart(declaration("const String.fromEnvironment('FEATURE', defaultValue: 'PRV-002')", 'Hello'));
+  const computedTitle = dart("const title = 'Fallback enabled';\n" + declaration("'PRV-002'", 'Hello').replace("test('Fallback enabled'", 'test(title'));
+  const fixture = () => claim({
+    fallbackName: fullName, onlyTestFiles: true, branchTestGlobs: ['tests/**'],
+    base: { [file]: dart(declaration("'PRV-002'", 'Hel')) },
+  });
+  const stage = fixture();
+  const stageBody = dartReport(fullName, file, false, names(stage.root, ['PRV-002']).filter((title) => !title.startsWith(FALLBACK + ' ')));
+  const proofPass = dartReport(fullName, file);
+  for (const variant of [
+    { label: 'skipped proof', source: literal, proof: dartReport(fullName, file, true), passes: false },
+    { label: 'passing proof', source: literal, proof: proofPass, passes: true },
+    { label: 'covering runtime group', source: computed, proof: proofPass, passes: true },
+    { label: 'non-covering runtime group', source: computed, proof: dartReport('Other S1 retries Fallback enabled', file), passes: false },
+    { label: 'computed test title', source: computedTitle, proof: proofPass, passes: false },
+  ]) {
+    stage.put(file, variant.source);
+    const out = await stage.check(variant.proof, { stageBody });
+    if (variant.passes) accepted(out, variant.label);
+    else {
+      refused(out, variant.label);
+      expect.soft(out.calls.map(({ tree }) => tree), variant.label).toEqual(['stage', 'proof']);
+      const problem = out.problems.find((line) => line.includes(FALLBACK)) ?? '';
+      expect.soft(problem, variant.label).toMatch(variant.label === 'computed test title'
+        ? /literal|passing test/i : /needs.*pass.*(?:proof|before the build)|no test.*pass.*(?:proof|before the build)/i);
+    }
+  }
+
+  for (const surface of ['check', 'advance'] as const) {
+    const race = fixture();
+    race.put(file, literal);
+    const before = race.fx.ticket(TICKET)?.history.length ?? 0;
+    const gate = join(race.scratch, 'proof-gate');
+    writeFileSync(gate, '');
+    const running = race.run(proofPass, { stageBody, surface });
+    try {
+      await waitFor(() => race.calls().some(({ tree }) => tree === 'proof'), running, 'the proof command starts before the stage tree changes');
+      append(race.root, file, '// The tester edited the source during proof.\n');
+    } finally {
+      rmSync(gate, { force: true });
+      await running;
+    }
+    const out = await running;
+    expect.soft(race.calls().map(({ tree }) => tree), surface).toEqual(['stage', 'proof']);
+    expect.soft(out.code, out.stdout + out.stderr).toBe(surface === 'check' ? 1 : 3);
+    if (surface === 'check') expect.soft(readCheck(out).ok).toBe(false);
+    else {
+      expect.soft(readCheck(out)).toMatchObject({ status: 'in_progress' });
+      expect.soft(loadReportRefusals(race.root, TICKET, 'tester')).toBe(0);
+    }
+    expect.soft(readCheck(out).problems.join('\n'), surface).toMatch(/changed.*(?:check|run)|(?:tree|input|selection).*changed/i);
+    expect.soft(race.fx.ticket(TICKET)?.history).toHaveLength(before);
   }
 }, TIMEOUT);

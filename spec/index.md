@@ -165,6 +165,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-045 Require committed path evidence for overlap decisions
 - PIP-046 Check stages with the base revision's config
 - PIP-047 Measure the brief each recorded stage started with
+- PIP-048 Check documentation claims before running tests
 - PIP-052 Reserve new spec IDs before authoring
 
 ### tickets · TKT
