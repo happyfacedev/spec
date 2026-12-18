@@ -946,6 +946,16 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     violations: recordProblems,
   },
   {
+    name: 'a recorded stage keeps the brief measurement attributed to its start', rule: 'PIP-047/R2–R3',
+    violations: ({ after, action: { input }, output }) => {
+      if (input.kind !== 'report' || output.kind !== 'admitted') return [];
+      const entry = last(after);
+      const startedBrief = input.record && 'brief' in input.record ? input.record.brief : undefined;
+      const recordedBrief = entry && 'brief' in entry ? entry.brief : undefined;
+      return equal(recordedBrief, startedBrief) ? [] : ['the start brief measurement is not kept'];
+    },
+  },
+  {
     name: 'intake binds a report to its run, counts refusals and keeps the third', rule: 'PIP-018/R2, R3, PIP-022/R1, S2–S4',
     violations: intakeProblems,
   },
@@ -1044,6 +1054,15 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
   { name: 'refusal reached: ' + 'a proof run shows what the build must change and what documents claim', rule: 'PIP-024/R3, PIP-033/R1, PIP-006/R10, R11', reached: groupReached(proofGroup) },
   { name: 'refusal reached: ' + 'a done spec-writer reports its checklist, removals and changed rules', rule: 'PIP-007/R1–R8, S1–S17', reached: groupReached(writerGroup) },
   { name: 'refusal reached: ' + 'a done stage has the test results it is owed', rule: 'PIP-006/R1, R4, R5, PIP-022/R1, PIP-023/R1', reached: groupReached(testsGroup) },
+  {
+    name: 'a blocked stage records its measured brief', rule: 'PIP-047/S6',
+    reached: ({ after, action: { input }, output }) => {
+      if (input.kind !== 'report' || output.kind !== 'admitted' || input.report.result !== 'blocked') return false;
+      const entry = last(after);
+      const measure = input.record && 'brief' in input.record ? input.record.brief : undefined;
+      return measure !== undefined && entry !== undefined && 'brief' in entry && equal(entry.brief, measure);
+    },
+  },
   {
     name: 'a passing proof test with qualifying changed evidence admits a claim', rule: 'PIP-033/R1',
     reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof.claim-changed-ok'

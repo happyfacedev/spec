@@ -230,6 +230,9 @@ The model that ran the stage: the one the role's transcript reports, else the on
 #### pipeline.StageRecord.cost_usd
 What the stage cost in US dollars, as the role's transcript reports it: a finite number, 0 or more and below 1000000; left out otherwise, never estimated (PIP-025/R1, R3). Data only (INV-017). Type: number?
 
+#### pipeline.StageRecord.brief
+The brief measurement captured for this run when it started, left out when unavailable (PIP-047/R2, R3). Data only (INV-017). Type: pipeline.BriefMeasure?
+
 #### pipeline.StageRecord.refusals
 How many of this stage's reports were refused at intake (PIP-018/R3), including a third refusal that blocked it; left out when none was. Type: int?
 

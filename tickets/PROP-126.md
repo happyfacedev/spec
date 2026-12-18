@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-020, PIP-025, PIP-013]
 violates: []
 depends_on: []
-changed: []
+changed: [INV-017, PIP-020, PIP-025, PIP-047, PIP-047/R1, PIP-047/R2, PIP-047/R3, PIP-047/R4, PIP-047/R5, PIP-047/S1, PIP-047/S2, PIP-047/S3, PIP-047/S4, PIP-047/S5, PIP-047/S6, pipeline.BriefMeasure, pipeline.BriefMeasure.budget, pipeline.BriefMeasure.tokens, pipeline.BriefStats, pipeline.BriefStats.overByRole, pipeline.BriefStats.overByTicket, pipeline.BriefStats.stages, pipeline.BriefStatsRow, pipeline.BriefStatsRow.budget, pipeline.BriefStatsRow.entry, pipeline.BriefStatsRow.role, pipeline.BriefStatsRow.ticket, pipeline.BriefStatsRow.tokens, pipeline.StageRecord, pipeline.StageRecord.brief, pipeline.StatsResult, pipeline.StatsResult.briefs]
 questions:
   - id: Q1
     kind: preference
