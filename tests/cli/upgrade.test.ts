@@ -263,20 +263,35 @@ describe('INS-013 upgrade the project CLI', () => {
     expect(lint.stdout).toContain('models is ignored since X139; the session drives stages with spec next');
   });
 
-  it('The running plugin launcher wins over the installed plugin registry', () => {
-    const repo = tempDir();
-    installOld(repo);
+  it('INS-013/S38 A marked launcher takes precedence over the installed registry', async () => {
     const home = tempDir();
-    const installed = join(home, 'cache/older');
-    installVersion(join(installed, 'scripts'), '0.0.2', 'installed bundle');
+    const plugin = tempDir();
+    const invoked = join(plugin, 'scripts');
+    cpSync(SOURCE, invoked, { recursive: true });
+
+    const registered = join(home, 'cache/registered/scripts');
+    const registeredVersion = `${Number(VERSION.split('.')[0]) + 1}.0.0`;
+    mkdirSync(registered, { recursive: true });
+    writeFileSync(join(registered, 'spec'), readFileSync(join(invoked, 'spec'), 'utf8') + '\n// Registry launcher\n', { mode: 0o755 });
+    writeFileSync(join(registered, 'spec.cjs'), `process.stdout.write('spec ${registeredVersion}\\n');\n`);
     mkdirSync(join(home, '.claude/plugins'), { recursive: true });
-    writeFileSync(join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'spec@spec': [{ installPath: installed, version: '0.0.2', scope: 'user' }] } }));
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
-    delete env.SPEC_PLUGIN_ROOT;
-    const out = runWithEnv(repo, env);
-    expect(out.status, out.stdout + out.stderr).toBe(0);
-    expect(out.stdout).toBe(`upgraded .spec/bin/spec 0.0.1 → ${VERSION}\nupdated .gitattributes\nupdated .claude/settings.json (permissions and plugin merged)\nupdated CLAUDE.md (spec guidance)\nupdated AGENTS.md (spec guidance)\nnote: git hooks not installed: not a git repository\n`);
-    expect(readFileSync(join(repo, '.spec/bin/spec.cjs'))).toEqual(readFileSync(join(REPO, 'plugin/scripts/spec.cjs')));
+    writeFileSync(join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: {
+      'spec@happyface': [{ installPath: registered, version: registeredVersion, scope: 'user' }],
+    } }));
+
+    const marker = join(plugin, '.claude-plugin/plugin.json');
+    mkdirSync(join(plugin, '.claude-plugin'));
+    writeFileSync(marker, '{}');
+    const markedTarget = tempDir();
+    const marked = await runCli(markedTarget, join(invoked, 'spec'), ['upgrade', markedTarget], { HOME: home });
+    expect(marked.status, marked.stdout + marked.stderr).toBe(0);
+    expectCopiesOf(join(markedTarget, '.spec/bin'), invoked);
+
+    rmSync(marker);
+    const unmarkedTarget = tempDir();
+    const unmarked = await runCli(unmarkedTarget, join(invoked, 'spec'), ['upgrade', unmarkedTarget], { HOME: home });
+    expect(unmarked.status, unmarked.stdout + unmarked.stderr).toBe(0);
+    expectCopiesOf(join(unmarkedTarget, '.spec/bin'), registered);
   });
 
   it('INS-013/S36 The plugin launcher can supply the upgrade', async () => {
