@@ -18,7 +18,7 @@ import { type CloseReason, type CloseResult, type KeptStash, checkClose, closeCl
 import { combineProblems, planCombine, renderCombine } from '../core/ticket-combine';
 import { nextTicketId, prepareNewTicket } from '../core/ticket-new';
 import type { Ticket } from '../core/model';
-import { type HistoryEntry, ROLES, type Role } from '../core/schemas';
+import { type BriefMeasure, type HistoryEntry, ROLES, type Role } from '../core/schemas';
 import { type TicketPatch, patchTicketText } from '../core/ticket-edit';
 import { buildIndex } from '../core/units';
 import { closeResolution } from '../io/close-resolution';
@@ -29,7 +29,7 @@ import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
-import { clearStageStart, loadStageStartRecord, saveStageStart } from '../io/ticket-state';
+import { clearStageStart, loadStageStartRecord, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
@@ -210,9 +210,13 @@ type StartRefusal = {
 /** `synced`: the start merged the base first (PIP-002/R6). `warning`: a successful start's stderr (WSP-009/R6). */
 export type StartResult = { ok: true; branch: string; created: boolean; base: string; synced: boolean; warning?: string; entry?: DelegateEntry } | StartRefusal;
 
+interface PreparedStage {
+  readonly entry: DelegateEntry;
+  readonly brief: BriefMeasure | undefined;
+}
+
 interface StartOptions extends PreflightOptions {
-  readonly model: string | null;
-  readonly prepare: (workspace: Workspace, branch: string) => { entry: DelegateEntry } | { error: string };
+  readonly prepare: (workspace: Workspace, branch: string) => PreparedStage | { error: string };
 }
 
 const no = (error: string, details: Omit<StartRefusal, 'ok' | 'error'> = {}): StartRefusal => ({ ok: false, error, ...details });
@@ -533,7 +537,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
   const already = !restart && d.status === 'in_progress' && d.stage === role;
   const deferred = deferScope || sync.synced;
   let fresh = ws;
-  let entry: DelegateEntry | undefined;
+  let task: PreparedStage | undefined;
   try {
     // Reload the live ticket after checkout and sync. The committed spec supplies the units.
     if (switching || deferred || options !== undefined) fresh = await reloadWorkspace(ws);
@@ -556,7 +560,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
       const spec = committed ?? fresh.spec;
       const prepared = options.prepare({ ...fresh, spec, tickets: { ...fresh.tickets, tickets: fresh.tickets.tickets.map((t) => t.id === id ? pending : t) } }, branch);
       if ('error' in prepared) return refuseAfterSync(no(prepared.error));
-      entry = prepared.entry;
+      task = prepared;
     }
     if (committed !== undefined) fresh = { ...fresh, spec: committed };
   } catch (error) {
@@ -564,19 +568,19 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
   }
   let warning: string | null = null;
   if (!already) {
-    const admission = await markRunning(fresh, id, branch, base, role, now, timeout, options?.model);
+    const admission = await markRunning(fresh, id, branch, base, role, now, timeout, task);
     if (!admission.ok) return refuseAfterSync(admission);
-    const restored = await restoreAdmittedStage(fresh.config === null ? { ...fresh, config: ws.config } : fresh, admission.ticket, role, branch, admission.previous);
+    const restored = await restoreAdmittedStage(fresh.config === null ? { ...fresh, config: ws.config } : fresh, admission.ticket, role, branch, admission.previous, admission.previousStart);
     if (!restored.ok) return restored;
     warning = restored.warning;
   }
-  return { ok: true, branch, created, base, synced: sync.synced, ...(warning === null ? {} : { warning }), ...(entry === undefined ? {} : { entry }) };
+  return { ok: true, branch, created, base, synced: sync.synced, ...(warning === null ? {} : { warning }), ...(task === undefined ? {} : { entry: task.entry }) };
 }
 
 type StageMark = Pick<Ticket['data'], 'status' | 'stage'>;
 
 /** A failed restore withdraws admission without undoing a successful sync (PIP-002/R5). */
-async function restoreAdmittedStage(ws: Workspace, { id, data }: Ticket, role: Role, branch: string, previous: StageMark): Promise<{ ok: true; warning: string | null } | StartRefusal> {
+async function restoreAdmittedStage(ws: Workspace, { id, data }: Ticket, role: Role, branch: string, previous: StageMark, previousStart: StageStartRecord | null): Promise<{ ok: true; warning: string | null } | StartRefusal> {
   const root = ws.projectRoot;
   const stash = blockedStashName(id, role, data);
   const restored = restoreStash(root, stash, {}, projectGlobs(ws));
@@ -585,7 +589,8 @@ async function restoreAdmittedStage(ws: Workspace, { id, data }: Ticket, role: R
   const withdraw = async (patch: TicketPatch, note: string): Promise<StartRefusal | null> => {
     const updated = await ws.store.update(id, patch, `${id} ${role}: ${note}`);
     if (!updated.ok) return no(updated.error);
-    clearStageStart(root, id);
+    if (previousStart === null) clearStageStart(root, id);
+    else writeStageStartRecord(root, id, previousStart);
     clearReportRefusals(root, id, role);
     return null;
   };
@@ -614,7 +619,7 @@ async function restoreAdmittedStage(ws: Workspace, { id, data }: Ticket, role: R
 }
 
 /** The caller already holds the ticket's start lock. */
-async function markRunning(ws: Workspace, id: string, branch: string, base: string, role: Role, now: () => string, timeout: number, model?: string | null): Promise<{ ok: true; ticket: Ticket; previous: StageMark } | StartRefusal> {
+async function markRunning(ws: Workspace, id: string, branch: string, base: string, role: Role, now: () => string, timeout: number, task: PreparedStage | undefined): Promise<{ ok: true; ticket: Ticket; previous: StageMark; previousStart: StageStartRecord | null } | StartRefusal> {
   const root = ws.projectRoot;
   const path = lockPath(realPath(root), 'start.lock');
   if (path === null) return no(`${root} is not a git repository`);
@@ -643,11 +648,10 @@ async function markRunning(ws: Workspace, id: string, branch: string, base: stri
     const updated = await ws.store.update(id, { status: 'in_progress', stage: role }, `${id} ${role}: started`);
     if (!updated.ok) return no(updated.error);
     marked = true;
-    const route = entries > 0 ? undefined : live.data.status === 'in_progress'
-      ? loadStageStartRecord(root, id, role)?.routingBase
-      : base;
-    saveStageStart(root, id, role, now(), model, entries, route);
-    return { ...updated, previous: { status: live.data.status, stage: live.data.stage } };
+    const previousStart = live.data.status === 'in_progress' ? loadStageStartRecord(root, id, role) : null;
+    const route = entries > 0 ? undefined : live.data.status === 'in_progress' ? previousStart?.routingBase : base;
+    saveStageStart(root, id, role, now(), task?.entry.model, entries, route, task?.brief);
+    return { ...updated, previous: { status: live.data.status, stage: live.data.stage }, previousStart };
   } catch (error) {
     // Admission has already published the running ticket. A start record error cannot undo its sync.
     if (marked) throw error;

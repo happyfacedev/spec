@@ -36,7 +36,7 @@ module concurrency {
     next: int,        // next stage, or the running stage while in_progress
     rec: int,         // stages recorded on the branch (TKT-011/R8: "in flight" while unmerged)
     ord: int,         // order of the first stage start, 0 = none (PIP-002/R2)
-    startRec: bool,   // spec/stages/<ID>.json exists (PIP-025/R2)
+    startRec: bool,   // spec/stages/<ID>.json exists (PIP-025/R2); PIP-047/R2 adds only display data
     merged: bool,
     mseq: int,        // order in which merges landed
     reopened: bool,   // WSP-010 reopened it at least once
@@ -130,6 +130,7 @@ module concurrency {
   pure def running(s: S, t: int): bool = s.tk.get(t).status == "in_progress"
   pure def writes(s: S, t: int): bool = s.tk.get(t).next < K and WRITES[s.tk.get(t).next]
   // Evidence of a running first stage's start is the start record (PIP-025/R2) or its recorded time (PIP-002/R2).
+  // Its brief size and budget are projected out: altering or omitting them cannot affect ordering (INV-017).
   pure def unavailable(s: S, u: int): bool = running(s, u) and s.tk.get(u).rec == 0 and not(s.tk.get(u).startRec)
   // PIP-002/R2: order by first stage start; a ticket starting its first stage comes after every started ticket.
   pure def older(s: S, u: int, t: int): bool = s.tk.get(u).ord > 0 and (s.tk.get(t).ord == 0 or s.tk.get(u).ord < s.tk.get(t).ord)

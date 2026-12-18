@@ -220,7 +220,12 @@ function finish(state: State, input: Extract<Input, { kind: 'report' }>): { afte
       output: { kind: intake.unchecked ? 'unchecked' : 'refused', problems: check.problems, attempt },
     };
   }
-  const measured = { duration_s: 7, ...(input.record?.model === undefined ? {} : { model: input.record.model }), ...(state.refusals || attempt ? { refusals: attempt ?? state.refusals } : {}) };
+  const measured = {
+    duration_s: 7,
+    ...(input.record?.model === undefined ? {} : { model: input.record.model }),
+    ...(input.record?.brief === undefined ? {} : { brief: input.record.brief }),
+    ...(state.refusals || attempt ? { refusals: attempt ?? state.refusals } : {}),
+  };
   const report = check.ok ? check.report : null;
   let plan: AdvancePlan;
   if (!report) plan = planInvalid(ticket, role, check.problems, at, measured);

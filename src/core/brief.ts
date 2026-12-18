@@ -10,7 +10,7 @@ import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, t
 import { singleLineDiagnostic } from './test-report';
 import { CONTRACT_LINKS, type Feature, type Spec, type Ticket, type TicketSet } from './model';
 import { buildQueue, renderQueue } from './queue';
-import { CASE_ITEMS, CHECKLIST_LABELS, type Lane, ROLES, type Role } from './schemas';
+import { CASE_ITEMS, CHECKLIST_LABELS, type BriefMeasure, type Lane, ROLES, type Role } from './schemas';
 import { owningFeature, ticketScope } from './scope';
 import { findUnits } from './find';
 import { renderShown, showUnit } from './show';
@@ -971,7 +971,12 @@ function budgetFor(role: Role, budgets: Readonly<Record<string, number>>): numbe
   return budgets[`brief.${role}`] ?? (role === 'spec-review' ? SPEC_REVIEW_BUDGET : BUDGETS[role]);
 }
 
-function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, preferences: readonly GatePreference[]): string {
+interface RenderedBrief {
+  readonly text: string;
+  readonly measure?: BriefMeasure;
+}
+
+function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, preferences: readonly GatePreference[]): RenderedBrief {
   const { spec, index, id } = input;
   const scope = scopeFor(spec, index, id, ticket, preferences, input.delta ?? null, input.deltaMemberOnly);
   const budget = budgetFor(role, input.budgets ?? {});
@@ -987,9 +992,9 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     return assemble(header(role, id, spec), groups, warning);
   };
   const finish = (text: string) => {
-    const size = estimateTokens(text + omissionListing(diff));
-    const warning = size <= budget ? null : `Warning: this brief is about ${size} tokens, over the ${role} budget of ${budget}. Nothing required was dropped.`;
-    return comparison || warning ? render(true, warning) : text;
+    const tokens = estimateTokens(text + omissionListing(diff));
+    const warning = tokens <= budget ? null : `Warning: this brief is about ${tokens} tokens, over the ${role} budget of ${budget}. Nothing required was dropped.`;
+    return { text: comparison || warning ? render(true, warning) : text, measure: { tokens, budget } };
   };
   let text = render();
   // PIP-013/R2: drop allocation advice before cutting any spec.
@@ -1079,6 +1084,15 @@ function homeBrief(input: BriefInput, message: string | null): string {
 const badInput = (message: string): string => `${message}\n${USAGE_LINE}\n`;
 
 export function buildBrief(input: BriefInput): string {
+  return buildBriefWithMeasure(input).text;
+}
+
+export function buildBriefWithMeasure(input: BriefInput): RenderedBrief {
+  const brief = renderBrief(input);
+  return typeof brief === 'string' ? { text: brief } : brief;
+}
+
+function renderBrief(input: BriefInput): string | RenderedBrief {
   const role = input.role.trim();
   const id = input.id.trim();
   const query = (input.query ?? '').trim();
@@ -1092,7 +1106,7 @@ export function buildBrief(input: BriefInput): string {
   // Free text, as a model passes when it loads the skill for a question: with a query, a first argument that is not exactly a role is searched, whether a unit, a module, a term or other text.
   // The skill sends a lone argument as the query too: one that brief shows on its own is shown as it is, not searched.
   if (!isRole && query !== '') {
-    if (shown && query.split(/\s+/).every((w) => w === role)) return buildBrief({ ...input, query: '' });
+    if (shown && query.split(/\s+/).every((w) => w === role)) return renderBrief({ ...input, query: '' });
     return searchBrief(input, query);
   }
   if (id === '' && shown) return `# ${role} · ${input.spec.version}\n\n${shown}\nFor a role's brief: ${USAGE_LINE.replace('Usage: ', '')}\n`;

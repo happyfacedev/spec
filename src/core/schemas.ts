@@ -221,6 +221,16 @@ const TicketAssumption = z.union([
 
 const HistoryFindings = z.array(z.looseObject({ cites: z.array(z.string()), text: z.string().min(1), spec: z.boolean().optional(), tests: z.boolean().optional() }));
 
+const positiveWholeNumber = z.number().positive().refine(Number.isInteger);
+const BriefMeasure = z.object({ tokens: positiveWholeNumber, budget: positiveWholeNumber });
+export type BriefMeasure = z.infer<typeof BriefMeasure>;
+
+/** Brief measurements are optional data. A bad pair does not invalidate its enclosing record. */
+export function readBriefMeasure(value: unknown): BriefMeasure | undefined {
+  const parsed = BriefMeasure.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const HistoryEntry = z.looseObject({
   at: scalarText,
   role: z.enum(ROLES),
@@ -259,6 +269,8 @@ export const HistoryEntry = z.looseObject({
   model: z.string().refine(isRecordedModel, { error: 'must be 1 to 100 printable ASCII characters' }).optional(),
   /** What the stage cost in US dollars, when the harness reported it. */
   cost_usd: z.number().refine(isRecordedCost, { error: 'must be finite, nonnegative and below 1000000' }).optional(),
+  /** Stats ignores malformed measurements and keeps the rest of the history usable. */
+  brief: z.unknown().optional(),
   /** How many of the stage's reports were refused at intake, the refusal that blocked it included; left out when none was. */
   refusals: z.number().int().nonnegative().optional(),
 });

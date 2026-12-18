@@ -72,6 +72,7 @@ And "spec ticket start PROP-201 tester" through pipeline.StartStage is accepted,
 - R3: A model is recorded, or remembered by `spec next`, only when it is 1 to 100 characters, each a printable ASCII character from U+0020 (space) to U+007E, so it is at most 100 bytes on one line and holds no control, separator or bidirectional character; every model name a harness reports today is such a text. A configured model is bounded as the config yields it, trimmed as before this ticket (" opus " is "opus"). A cost is recorded only when it is a finite number, 0 or more and below 1000000. Any other value counts as not reported. The same bounds hold for a model or cost already in a ticket file (PIP-020/R9).
 
 ## Out of scope
+- How a stage's brief measurement is captured and recorded: PIP-047
 - How the stage is checked, recorded and committed, and its duration: PIP-008
 - Which model `spec next` selects: CLI-007
 - What `spec stats` shows from the records: PIP-020

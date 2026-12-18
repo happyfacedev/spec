@@ -649,6 +649,58 @@
       "symbol": "cmdBrief",
       "file": "src/cli/brief.ts"
     },
+    "pipeline.BriefMeasure": {
+      "symbol": "BriefMeasure",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.BriefMeasure.budget": {
+      "symbol": "BriefMeasure.budget",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.BriefMeasure.tokens": {
+      "symbol": "BriefMeasure.tokens",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.BriefStats": {
+      "symbol": "BriefStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStats.overByRole": {
+      "symbol": "BriefStats.overByRole",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStats.overByTicket": {
+      "symbol": "BriefStats.overByTicket",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStats.stages": {
+      "symbol": "BriefStats.stages",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStatsRow": {
+      "symbol": "BriefStatsRow",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStatsRow.budget": {
+      "symbol": "BriefStatsRow.budget",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStatsRow.entry": {
+      "symbol": "BriefStatsRow.entry",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStatsRow.role": {
+      "symbol": "BriefStatsRow.role",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStatsRow.ticket": {
+      "symbol": "BriefStatsRow.ticket",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.BriefStatsRow.tokens": {
+      "symbol": "BriefStatsRow.tokens",
+      "file": "src/core/stats.ts"
+    },
     "pipeline.CaseItem": {
       "symbol": "CASE_ITEMS",
       "file": "src/core/schemas.ts"
@@ -749,6 +801,10 @@
       "symbol": "HistoryEntry",
       "file": "src/core/schemas.ts"
     },
+    "pipeline.StageRecord.brief": {
+      "symbol": "HistoryEntry.brief",
+      "file": "src/core/schemas.ts"
+    },
     "pipeline.StageRecord.reviewRequired": {
       "symbol": "HistoryEntry.reviewRequired",
       "file": "src/core/schemas.ts"
@@ -775,6 +831,10 @@
     },
     "pipeline.StatsResult": {
       "symbol": "StatsResult",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.StatsResult.briefs": {
+      "symbol": "StatsResult.briefs",
       "file": "src/core/stats.ts"
     },
     "pipeline.StatsTotals": {

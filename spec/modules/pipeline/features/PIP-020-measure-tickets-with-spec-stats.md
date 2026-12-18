@@ -180,6 +180,7 @@ Then the stages cells are "2/2", "2/2" and "1/1", respectively, and their pipeli
 - R10: The last column, "running", shows "<role> <n>/3" when tickets.Ticket.status is "in_progress" and tickets.Ticket.stage names the role. It uses the count for that ticket, role and run from the checkout that runs the stage (PIP-018/R8). If the count is missing, unreadable, malformed or cannot be attributed to that run, text shows "<role> ?/3", pipeline.RunningStageStats.attempts is null, and nothing is added under R3. A known zero shows "<role> 0/3" and attempts 0. With no running stage text shows "-" and pipeline.TicketStats.running is null, even if a count remains. Reading changes neither the stage nor its budget (INV-021).
 
 ## Out of scope
+- Which brief sizes and budgets the command shows: PIP-047
 - How a stage is recorded, its duration (PIP-008), its model and cost (PIP-025)
 - How a refused report is counted: PIP-018
 - Which class a finding has: the review that gives it (PIP-004, PIP-017)
