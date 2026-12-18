@@ -2,7 +2,7 @@
 id: PROP-258
 type: proposal
 title: New feature, scenario, invariant and ADR IDs are reserved so parallel writers never pick the same number
-status: open
+status: done
 stage: null
 touches: [PIP-035, FMT-001, TKT-001]
 violates: []
