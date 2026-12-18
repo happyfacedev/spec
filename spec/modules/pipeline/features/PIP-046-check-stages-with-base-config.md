@@ -3,7 +3,7 @@ id: PIP-046
 title: Check stages with the base revision's config
 module: pipeline
 status: active
-retired: [S2, S4, R4]
+retired: [S2, S4, S9, R4]
 invariants: [INV-002, INV-003, INV-015, INV-016, INV-023, INV-028, INV-031]
 writes: [pipeline.StageRecord.routingBase, pipeline.StageStartRecord.routingBase]
 ---
@@ -15,14 +15,18 @@ The base branch decides what a ticket has to pass. The stage still checks the ti
 ## Behaviour
 
 ### S1: A ticket cannot redirect its stage comparison
-Given the project's configured base is "release" when the CLI starts the first stage
-And the ticket inherits or commits a config before or after that start that sets format.Config.baseBranch to "side", a branch pointed at the ticket's HEAD
-And relative to "release" the ticket added a scenario and an unremoved "SPEC-STUB" in a code path, and the runner's passing report omits the added scenario
+Given the primary checkout is on a non-ticket branch whose committed config sets format.Config.baseBranch to "release"
+And an uncommitted edit in the primary checkout and the ticket checkout's config both set format.Config.baseBranch to "side", a branch pointed at the ticket's HEAD
+When either `spec ticket start` or `spec next --start` starts the ticket's first stage from the ticket worktree
+Then the stage-start record's pipeline.StageStartRecord.routingBase is "release" (R1, PIP-045/R2)
+When that stage is recorded, the primary checkout commits a config naming "side", and the CLI starts a later implementer stage
+Then the stage-start record's pipeline.StageStartRecord.routingBase and the first history entry's pipeline.StageRecord.routingBase are both "release" (R1, PIP-025/R2)
+And restarting the later stage preserves both values (R1, PIP-025/R2)
+Given relative to "release" the ticket added a scenario and an unremoved "SPEC-STUB" in a code path, and the runner's passing report omits the added scenario
 When a done implementer report is checked through pipeline.CheckReport or pipeline.AdvanceTicket from the ticket worktree or the primary checkout
 Then the added stub is reported and the stage is refused (R1, PIP-006/R6)
-And the stage-start record's pipeline.StageStartRecord.routingBase and the first history entry's pipeline.StageRecord.routingBase are both still "release" (R1)
 And with the stub removed the stage still refuses for missing coverage of the added scenario (R1, PIP-023/R1)
-And both outcomes also hold for a legacy stage with no authoritative record, when the primary checkout's committed config sets "release" and the ticket's history names "side" (R1)
+And both refusal outcomes also hold for a legacy ticket whose authoritative value was never written, when the primary checkout's committed config sets "release" and the ticket's history names "side" (R1)
 
 ### S3: Stage policy is fixed for one invocation
 Given a valid done implementer report needs a full run, and the base has a passing full test command and no risk match for the ticket's sole code change
@@ -39,10 +43,11 @@ Then the stage waits for the turn and, on a direct check, applies the base load 
 And when only a ticket file changes after the stage keeps a finished run, the next advance runs the required test command again under the strict policy (R2, PIP-008/R12, PIP-037/R2)
 
 ### S6: A base that cannot be resolved gives no stage evidence
-Given a running ticket has a recorded base branch that is now missing, and its own valid config points at another branch with a working test command
+Given a running ticket's recorded base branch "release" is now missing, and its own valid config points at another branch with a working test command
 When a done report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
-Then the configuration problem names the missing base, no project command starts and advance leaves the stage running without counting a refusal (R3, PIP-005/S22, INV-015)
-And a legacy stage with no authoritative record also has that outcome if the primary checkout is detached, is on a ticket branch, or lacks readable valid committed config, even when both the ticket's history copy and an origin default name a usable branch (R1, R3)
+Then the check includes the PIP-045/R2 problem "base ref release does not exist", no project command starts and advance leaves the stage running without counting a refusal (R3, PIP-005/S22, INV-015)
+And a legacy stage whose authoritative value was never written also gets the uncounted outcome if the primary checkout is detached, is on a ticket branch, or lacks readable valid committed config, with the respective R3 problem even when both the ticket's history copy and an origin default name a usable branch (R1, R3)
+And an attempt to start a ticket's first stage in any of those primary checkout conditions is refused with the corresponding R3 problem and writes no routingBase (R1)
 
 ### S7: A nested project reads its own committed base policy
 Given the spec root is "apps/example/spec", its project root is "apps/example", and the same repository has a different config at "spec/config.json"
@@ -55,13 +60,6 @@ Given the base revision configures a generated-files command, its declared outpu
 And the ticket's committed config removes that command and the generated glob
 When a structurally valid done implementer report is checked and the base command rewrites the stale generated output
 Then the check restores the working and staged copies of the output, refuses with the base command named in the problem, and starts no check or test command (R2, PIP-005/R8, INV-028)
-
-### S9: A tester's stub must be in code classified by the base
-Given the base classifies "governed/contract.txt" under format.Config.specGlobs, "app/handler.ts" under format.Config.codeGlobs and "governed/**" under format.Config.testGlobs
-And the ticket's committed config removes both the spec and code globs
-When either report entry point checks a proposal's done tester report with an otherwise valid added "SPEC-STUB" hunk in "app/handler.ts" and a change to "governed/contract.txt"
-Then the path problems name "governed/contract.txt" as a spec file and contain no problem for "app/handler.ts" (R2, PIP-005/R5, PIP-005/R9, PIP-006/R6, INV-003)
-And if the hunk instead adds an ordinary nonblank line, the check also names "app/handler.ts" for its missing stub (R2, PIP-006/R6)
 
 ### S10: A branch cannot raise the stage's lint budget
 Given an otherwise clean spec has a 110-line feature, the committed base sets format.Config.budgets "size.feature" to 100 and the ticket's valid config raises it to 200
@@ -90,14 +88,33 @@ And a later stage governed by that published base which requires a full run uses
 Given a ticket's first stage started with "release" as its base and its first recorded stage copied that value into history
 And the branch commits an edit to the history copy naming "side", a usable branch with a different test command
 When either report entry point checks an otherwise valid later stage
-Then the problem identifies the authoritative value "release" and the history value "side", no project command starts and advance leaves the stage running without counting an attempt (R1, R3, PIP-005/S22, INV-015)
-And removing the history value gives the same outcome, identifying the history value as missing (R1, R3)
+Then the check includes "stage-start routingBase release disagrees with first history routingBase side", no project command starts and advance leaves the stage running without counting an attempt (R1, R3, PIP-005/S22, INV-015)
+And removing the history value gives the same outcome with "first history entry is missing routingBase release recorded at stage start" (R1, R3)
+
+### S14: An older pin cannot turn a recorded base into a legacy ticket
+Given "PROP-201" started its first stage with pipeline.StageStartRecord.routingBase "release" and recorded that stage with the same pipeline.StageRecord.routingBase
+And the primary checkout's committed config now names another usable base
+When an older pinned CLI starts a later stage by replacing the stage-start record without routingBase, and the current CLI checks an otherwise valid report through pipeline.CheckReport or pipeline.AdvanceTicket
+Then the check includes "the stage-start record for PROP-201 is missing routingBase (sync the ticket worktree with main to update its pinned CLI)", no project command starts, and advance gives the PIP-005/S22 could-not-run outcome with the stage still running and no refusal counted (R1, R3, PIP-025/R2, INV-015)
+And the same outcome and problem apply if the older pin replaces the record when restarting the first stage before any stage has been recorded (R1, R3)
+
+### S15: Invalid checked-tree config is a lint refusal after base validation
+Given an otherwise valid running implementer stage with "release" recorded as its base and "spec/config.json" present in both trees
+And the base config is valid, while the checked tree sets format.Config.scenarioTestCommand to an empty string
+When the CLI checks a done report through pipeline.CheckReport or pipeline.AdvanceTicket
+Then the check reports an L001 lint error for "scenarioTestCommand" in the checked tree's "spec/config.json", no project command starts, and advance exits 1 and counts one report attempt (R3, FMT-002/S30, PIP-022/S4)
+But when the base's committed config also becomes invalid, the check includes "cannot read stage policy from committed config spec/config.json on release" ahead of any applicable consumer problems, no checked-tree lint refusal is reported, no project command starts, and advance exits 3 with the stage still running and no refusal counted (R3, PIP-005/S22, INV-015)
 
 ## Rules
 
-- R1: At first stage admission the CLI writes the project's configured base ref used for admission to pipeline.StageStartRecord.routingBase and preserves it across recording and later starts. When it records that stage it copies the value to pipeline.StageRecord.routingBase. Checks use the stage-start record as authority. After the CLI has recorded the first stage, a missing or different history copy makes the policy unavailable and the problem gives both values, marking an absent value as missing. For a legacy ticket without an authoritative value, ignore the history copy and use format.Config.baseBranch from the primary checkout's committed config on a non-ticket branch. A detached primary checkout, a branch under "ticket/", or an unreadable or invalid committed config there makes that legacy policy unavailable. The configured base must be outside "ticket/". Ticket-branch config and the origin default cannot choose the ref, including at first admission. An unreadable or malformed authoritative record makes the policy unavailable. Resolve the ref under PIP-045/R2 once per invocation. Use the resulting commit for policy and its merge base with the ticket for changes, scenario deltas, added stubs and proof code.
+- R1: At first stage admission, take format.Config.baseBranch from the project's committed config on the primary checkout's non-ticket branch and resolve it under PIP-045/R2. Refuse the start if the primary checkout is detached, is on a ticket branch, has unreadable or invalid committed config, or the configured ref is unusable or names a ticket branch. Give the applicable R3 or PIP-045/R2 problem and write no routingBase. On successful first admission, write the configured ref spelling once to pipeline.StageStartRecord.routingBase. Across stage recordings, later starts and restarts, preserve that value when updating the record under PIP-025/R2. When recording the first stage, copy the value to pipeline.StageRecord.routingBase. Checks use the stage-start record as authority. After recording the first stage, a missing or different history copy makes policy unavailable. An unreadable or malformed start record also makes policy unavailable. The CLI retains evidence of the first write in the common Git directory independently of the replaceable start record and the ticket's history. If a replacement no longer has the recorded routingBase member, the policy is unavailable under R3. A legacy ticket whose authoritative value was never written takes its ref from the same primary checkout source as first admission, ignoring the history copy. If that source or its ref is unusable, its policy is unavailable. Resolve the ref under PIP-045/R2 once per invocation. Use the resulting commit for policy and its merge base with the ticket for changes, scenario deltas, added stubs and proof code. For stage checks, the "configured base branch" in PIP-036/R4 means this recorded routingBase ref, with the primary checkout source for legacy tickets.
 - R2: Read policy from the project's repository-relative config path at that commit. Role path policy follows PIP-005/R9, check commands and protocol selection follow PIP-036/R4, and risk follows PIP-043/R2. The same config supplies generated-file settings, built-in stage lint budgets, test selection (PIP-026 and PIP-041), proof setup (PIP-024), test limits (PIP-009 and PIP-034), reruns (PIP-032) and cache policy (PIP-008/R12). Run the checks on the applicable stage or proof tree. Use the same policy for check-report, finish hooks, advance and eligible hand-offs, including when invoked from the primary checkout. Keep the resolved revision through the invocation even if the ref moves.
-- R3: An unavailable authoritative base or missing, unreadable or invalid committed base config gives the PIP-005/S22 could-not-run outcome under PIP-022/R1. Name the unusable source and, when known, the base ref. Start no project command and use no cached result. A hand-off cannot proceed without its required checks (PIP-008/R13). If the pin cannot read the base config's version or keys, tell the driver to sync the ticket to update its pin. Omitted optional keys take defaults only from a valid config. With a valid base config, a missing or invalid config on the checked tree still gives a counted lint refusal for that tree (PIP-022/S4). Stop before starting project commands in that case.
+- R3: Establish base policy before linting the checked-tree config. Unavailable base policy gives the PIP-005/S22 could-not-run outcome under PIP-022/R1, including when both configs are invalid. Start no project command and use no cached result. A hand-off cannot proceed without its required checks (PIP-008/R13). Omitted optional keys take defaults only from a valid config. With valid base policy, a missing or invalid checked-tree config gives a counted lint refusal (PIP-022/S4) before any project command.
+  Use the following problem text. Substitute the ref spelling from R1 for <base> and the repository-relative config path for <path>.
+  For a detached primary checkout use "the primary checkout is detached". For a primary checkout on a ticket branch use "the primary checkout is on ticket branch <branch>". For a missing, unreadable or invalid config on the primary checkout's committed branch use "cannot read committed config <path> on primary checkout branch <branch>". For a configured ref that names a ticket branch use "routing base ref <base> names a ticket branch". For other ref resolution failures use the reason from PIP-045/R2.
+  For an unreadable or malformed start record use "cannot read the stage-start record for <ticket>". If the start record has lost the routingBase member use "the stage-start record for <ticket> is missing routingBase (sync the ticket worktree with main to update its pinned CLI)". For a mismatched first history value use "stage-start routingBase <base> disagrees with first history routingBase <history>". For an absent first history value use "first history entry is missing routingBase <base> recorded at stage start".
+  For a missing, unreadable or invalid config at the resolved base revision use "cannot read stage policy from committed config <path> on <base>". If the pin cannot read the config's version or keys, append " (sync the ticket worktree with main to update its pinned CLI)" to the problem naming the unreadable config.
+  When more than one problem applies to the same check, give the R3 problem first, followed by the applicable problems from PIP-036/S21, PIP-005/S22 and PIP-043/S8 in that order.
 
 ## Out of scope
 
