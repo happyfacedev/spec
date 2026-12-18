@@ -25,7 +25,8 @@ const testerInputs = [
 ];
 const unmatched = [
   'models/.gitignore', 'models/APPROVALS.md', 'models/DIFF-EXAMPLE.md', 'models/FINDINGS.md', 'models/MUTATION.md',
-  'models/ORACLE-AUDIT.md', 'models/ROUNDS.md', 'models/completeness/REPORT.md', 'models/workspace/README.md',
+  'models/ORACLE-AUDIT.md', 'models/ROUNDS.md', 'models/completeness/REPORT.md',
+  'models/completeness/protocol-controls.json', 'models/workspace/README.md',
 ];
 
 function projectPolicy() {

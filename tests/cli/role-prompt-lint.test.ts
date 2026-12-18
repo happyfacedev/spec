@@ -3,12 +3,12 @@ import { cpSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { expandRole } from '../../src/core/roles';
-import { REPO, tempDir } from '../helpers';
+import { CLI_SOURCE_PATHS, REPO, tempDir } from '../helpers';
 import { put } from './stage-selection-fixture';
 
 it('PIP-029/S13 Repository lint catches a stale spec-writer prompt', () => {
   const repo = tempDir('spec-role-lint-');
-  for (const path of ['package.json', 'eslint.config.js', 'tsconfig.json', 'roles', 'scripts', 'src', 'spec']) {
+  for (const path of ['package.json', 'eslint.config.js', 'tsconfig.json', 'roles', 'scripts', ...CLI_SOURCE_PATHS, 'spec']) {
     cpSync(join(REPO, path), join(repo, path), { recursive: true });
   }
   symlinkSync(join(REPO, 'node_modules'), join(repo, 'node_modules'), 'dir');

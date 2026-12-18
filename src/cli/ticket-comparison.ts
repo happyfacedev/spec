@@ -31,13 +31,13 @@ export function configAt(ws: Workspace, commit: string): Config | null {
 }
 
 /** Legacy stages can still sync and run their existing checks using the project base. */
-export function projectBaseBranch(ws: Workspace): string {
+export function projectBaseBranch(ws: Workspace, readConfig = (branch: string) => configAt(ws, `refs/heads/${branch}`)): string {
   const root = ws.projectRoot;
   const primary = ws.ticketGit.primaryWorktree
     ?? git(root, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0', 1)[0]?.match(/^worktree (.+)$/s)?.[1];
   const branch = currentBranch(primary ?? root);
   if (branch !== null && !branch.startsWith('ticket/')) {
-    const config = configAt(ws, `refs/heads/${branch}`);
+    const config = readConfig(branch);
     if (config && !config.baseBranch.startsWith('ticket/')) return config.baseBranch;
   }
   const remote = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).stdout.trim();
@@ -52,15 +52,23 @@ export function stageBaseBranch(ws: Workspace, ticket: Ticket, role?: Role): str
 }
 
 /** Older stages can check path ownership using the project base. Routing decisions require a recorded base. */
-export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role, requireRecordedBase: boolean): TicketPolicy | { error: string } {
+export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role, requireRecordedBase: boolean): TicketPolicy | TicketPolicyFailure {
   const root = ws.projectRoot;
   const recordedBase = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
-  if (recordedBase === undefined && requireRecordedBase) return { error: 'no recorded base for this ticket' };
-  const baseBranch = recordedBase ?? projectBaseBranch(ws);
-  const base = resolveCommit(root, `refs/heads/${baseBranch}`);
-  if (!base) return { error: `could not resolve ${baseBranch}` } as const;
-  const config = configAt(ws, base);
-  if (!config) return { error: 'the committed config.json is missing or invalid' } as const;
+  if (recordedBase === undefined && requireRecordedBase) return { error: 'no recorded base for this ticket', baseBranch: null, base: null };
+  const revisions = new Map<string, { base: string | null; config: Config | null }>();
+  const readBranch = (branch: string) => {
+    const known = revisions.get(branch);
+    if (known) return known;
+    const base = resolveCommit(root, `refs/heads/${branch}`);
+    const revision = { base, config: base === null ? null : configAt(ws, base) };
+    revisions.set(branch, revision);
+    return revision;
+  };
+  const baseBranch = recordedBase ?? projectBaseBranch(ws, (branch) => readBranch(branch).config);
+  const { base, config } = readBranch(baseBranch);
+  if (!base) return { error: `could not resolve ${baseBranch}`, baseBranch, base };
+  if (!config) return { error: 'the committed config.json is missing or invalid', baseBranch, base };
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
   const specPrefix = specFolder({ ...ws, projectRoot: project });
   const ticketsPrefix = config.tickets.adapter === 'files' ? toPosix(relative(project, resolve(project, config.tickets.dir))) || '.' : '';
@@ -110,6 +118,12 @@ export interface TicketPolicy {
   readonly config: Config;
   readonly specPrefix: string;
   readonly ticketsPrefix: string;
+}
+
+export interface TicketPolicyFailure {
+  readonly baseBranch: string | null;
+  readonly base: string | null;
+  readonly error: string;
 }
 
 export interface TicketComparison extends TicketPolicy {
