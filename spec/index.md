@@ -163,6 +163,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-043 Run the final reviewer for risky code changes
 - PIP-044 Finish a spec-only proposal in the docs lane
 - PIP-045 Require committed path evidence for overlap decisions
+- PIP-046 Check stages with the base revision's config
 - PIP-047 Measure the brief each recorded stage started with
 
 ### tickets · TKT

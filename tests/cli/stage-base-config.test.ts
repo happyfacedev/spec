@@ -7,11 +7,14 @@ import { safeJson } from './build-lane-fixture';
 import { protocolStage } from './protocol-check-fixture';
 import { TIMEOUT, commit, config, gitOk, put } from './stage-selection-fixture';
 
-const unreadable = 'cannot read stage check commands from the committed config on main';
+const unreadable = [
+  'cannot read stage policy from committed config spec/config.json on main',
+  'cannot read stage check commands from the committed config on main',
+];
 const output = (out: { stdout: string; stderr: string }) => out.stdout + out.stderr;
 
 async function expectUnavailableBase(
-  f: ReturnType<typeof protocolStage>, role: 'tester' | 'implementer' | 'reviewer', problem: string,
+  f: ReturnType<typeof protocolStage>, role: 'tester' | 'implementer' | 'reviewer', problems: readonly string[],
   advanceReport = f.message(),
 ) {
   const state = () => {
@@ -29,14 +32,14 @@ async function expectUnavailableBase(
   const checkResult = safeJson<{ problems: string[] }>(checked.stdout);
   expect.soft(checked.code, output(checked)).toBe(1);
   expect.soft(checkResult, output(checked)).toMatchObject({ ok: false });
-  expect.soft(checkResult?.problems, output(checked)).toContain(problem);
+  expect.soft(checkResult?.problems.slice(0, problems.length), output(checked)).toEqual(problems);
   expect.soft(f.events()).toEqual([]);
 
   const advanced = await f.fx.spec(advanceReport, 'ticket', 'advance', f.ticket, '--report', '-', '--format', 'json');
   const advanceResult = safeJson<{ problems: string[] }>(advanced.stdout);
   expect.soft(advanced.code, output(advanced)).toBe(3);
   expect.soft(advanceResult, output(advanced)).toMatchObject({ ticket: f.ticket, status: 'in_progress', next: null });
-  expect.soft(advanceResult?.problems, output(advanced)).toContain(problem);
+  expect.soft(advanceResult?.problems.slice(0, problems.length), output(advanced)).toEqual(problems);
   expect.soft(f.events()).toEqual([]);
   expect(state()).toEqual(before);
 }
@@ -45,7 +48,7 @@ it.each([
   ['missing from the base tip', 'reviewer'],
   ['invalid at the base tip', 'tester'],
 ] as const)('PIP-036/S21 A stage check cannot run without readable base config (%s)', async (variant, role) => {
-  const f = protocolStage({ role, checks: (marker) => role === 'reviewer'
+  const f = protocolStage({ role, recordedBase: 'main', checks: (marker) => role === 'reviewer'
     ? [marker('string'), { command: marker('all'), stages: 'all' }]
     : [marker('string')] });
   gitOk(f.fx, 'switch', 'main');
@@ -60,15 +63,15 @@ it.each([
 
 it('PIP-036/S21 A stage check cannot run without readable base config (unresolved base ref)', async () => {
   const f = protocolStage({
-    role: 'reviewer', checks: (marker) => [marker('string'), { command: marker('all'), stages: 'all' }],
+    role: 'reviewer', recordedBase: 'main', checks: (marker) => [marker('string'), { command: marker('all'), stages: 'all' }],
   });
   gitOk(f.fx, 'branch', '-D', 'main');
 
-  await expectUnavailableBase(f, 'reviewer', 'could not resolve main');
+  await expectUnavailableBase(f, 'reviewer', ['base ref main does not exist', 'could not resolve main']);
 }, TIMEOUT);
 
 it('PIP-036/S21 A stage check cannot run without readable base config (implementer hand-off)', async () => {
-  const f = protocolStage({ role: 'implementer', lane: 'full', checks: (marker) => [marker('string')] });
+  const f = protocolStage({ role: 'implementer', lane: 'full', recordedBase: 'main', checks: (marker) => [marker('string')] });
   gitOk(f.fx, 'switch', 'main');
   rmSync(join(f.fx.repo, 'spec/config.json'));
   commit(f.fx, 'Remove the config from the base tip');

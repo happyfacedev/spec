@@ -809,6 +809,10 @@
       "symbol": "HistoryEntry.reviewRequired",
       "file": "src/core/schemas.ts"
     },
+    "pipeline.StageRecord.routingBase": {
+      "symbol": "routingBase",
+      "file": "src/core/pipeline.ts"
+    },
     "pipeline.StageRecord.uncoveredScenarios": {
       "symbol": "HistoryEntry.uncoveredScenarios",
       "file": "src/core/schemas.ts"
@@ -816,6 +820,18 @@
     "pipeline.StageRefused": {
       "symbol": "startTicket",
       "file": "src/cli/tickets.ts"
+    },
+    "pipeline.StageStartRecord": {
+      "symbol": "StageStartRecord",
+      "file": "src/io/ticket-state.ts"
+    },
+    "pipeline.StageStartRecord.routingBase": {
+      "symbol": "StageStartRecord.routingBase",
+      "file": "src/io/ticket-state.ts"
+    },
+    "pipeline.StageStartRecord.routingEvidence": {
+      "symbol": "rememberRecordedRouting",
+      "file": "src/io/ticket-state.ts"
     },
     "pipeline.StageStarted": {
       "symbol": "ticketStart",

@@ -1,14 +1,13 @@
-import { cpSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { safeJson } from './build-lane-fixture';
 import { rawResult } from './early-run-fixture';
 import {
   advance, append, check, checkJson, cli, commit, config, failed, gitOk, implemented, message, passed,
   put, reopened, reviewed, setTicket, start, testsDone, withHistory, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import {
-  body, BRANCH, callsSince, file, FIRST, inventory, OTHER, records, runningBaseline, scenarioCommand, scenarioFixture, seed,
+  body, BRANCH, callsSince, file, FIRST, inventory, omitKeptPolicy, OTHER, records, runningBaseline, scenarioCommand, scenarioFixture, seed,
 } from './scenario-selection-fixture';
 
 const CODE = 'src/app.ts';
@@ -18,8 +17,8 @@ const DRAFT_B = 'tests/draft-b.test.ts';
 const DRAFT = 'restores a draft';
 const changed = (repo: string) => { append(repo, CODE, '\n// Work in progress.\n'); };
 
-it.each(['identical', 'arguments differ', 'base moves', 'revision missing', 'revision differs'] as const)(
-  'PIP-041/S11 Advance compares the selected arguments and config revision (%s)', async (variant) => {
+it.each(['identical', 'arguments differ', 'merge base moves', 'policy missing', 'policy bytes differ'] as const)(
+  'PIP-041/S11 Advance compares the selected arguments and kept policy (%s)', async (variant) => {
     const f = scenarioFixture({ setup(dir) { put(dir, SECOND, '// Already present on both trees.\n'); } });
     await seed(f);
     const baseRoot = join(f.scratch, 'base');
@@ -38,18 +37,16 @@ it.each(['identical', 'arguments differ', 'base moves', 'revision missing', 'rev
       f.results('full', [], { files: [...inventory(f.rows), file(SECOND, [f.rows[0] ?? passed('PRV-002/S1')], 1000)] });
       await seed(f, baseRoot, '2026-10-27T12:00:00.002Z');
     }
-    if (variant === 'base moves') gitOk(f.fx, 'update-ref', 'refs/heads/main', secondCommit);
-    if (variant === 'revision missing' || variant === 'revision differs') {
-      const path = f.kept(TASK);
-      expect.soft(existsSync(path), 'a finished stage check writes a cache entry').toBe(true);
-      if (existsSync(path)) {
-        const kept = safeJson<Record<string, unknown>>(readFileSync(path, 'utf8')) ?? {};
-        const context = kept['context'];
-        const container = typeof context === 'object' && context !== null && Object.hasOwn(context, 'configRevision') ? context : kept;
-        if (variant === 'revision missing') Reflect.deleteProperty(container, 'configRevision');
-        else Object.assign(container, { configRevision: secondCommit });
-        put(f.fx.repo, '.git/spec/test-runs/' + TASK + '.json', JSON.stringify(kept));
-      }
+    if (variant === 'merge base moves') gitOk(f.fx, 'update-ref', 'refs/heads/main', secondCommit);
+    if (variant === 'policy missing') {
+      expect(existsSync(f.kept(TASK))).toBe(true);
+      omitKeptPolicy(f.kept(TASK));
+    }
+    if (variant === 'policy bytes differ') {
+      const base = join(f.scratch, 'base-tip');
+      gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+      config(base, (cfg) => { cfg.budgets = { 'size.feature': 240 }; });
+      commit(f.fx, 'Only the base config bytes change', base);
     }
     const before = f.calls().length;
     const out = await advance(f);
@@ -140,6 +137,7 @@ function expectRecord(f: ReturnType<typeof scenarioFixture>, commitId: string, t
 async function checkFromLaterWorktree(f: ReturnType<typeof scenarioFixture>, branch = 'ticket/TASK-102') {
   const worktree = join(f.scratch, 'later-ticket');
   gitOk(f.fx, 'worktree', 'add', '-qb', branch, worktree, 'HEAD');
+  gitOk(f.fx, 'switch', '-q', 'main');
   const later = 'TASK-102';
   setTicket(worktree, later, (text) => text.replace(/touches: \[.*\]/, 'touches: [PRV-002]'));
   const started = await cli(worktree, 'spec', '', ['ticket', 'start', later, 'implementer']);
@@ -187,21 +185,23 @@ async function checkRetentionAfterConfigEdit(variant: 'removes' | 'adds') {
     else cfg.scenarioTestCommand = scenarioCommand(f.selected);
   });
   commit(f.fx, 'Ticket changes the opt-in');
+  gitOk(f.fx, 'switch', '-q', 'main');
   await start(f, 'implementer');
   commit(f.fx, 'Record the running ticket on its branch');
   const out = await check(f);
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);
   callsSince(f, 0, ['full'], []);
-  if (variant === 'removes') expectRecord(f, gitOk(f.fx, 'rev-parse', 'HEAD'), f.rows[0]?.title ?? 'PRV-002/S1');
-  else expect.soft(records(f)).toEqual([]);
+  return f;
 }
 
 it('PIP-041/S15 Full runs on committed trees seed the shared store (branch removes opt-in)', async () => {
-  await checkRetentionAfterConfigEdit('removes');
+  const f = await checkRetentionAfterConfigEdit('removes');
+  expectRecord(f, gitOk(f.fx, 'rev-parse', 'HEAD'), f.rows[0]?.title ?? 'PRV-002/S1');
 }, TIMEOUT);
 
 it('PIP-041/S16 Ineligible runs leave the store empty (branch adds opt-in)', async () => {
-  await checkRetentionAfterConfigEdit('adds');
+  const f = await checkRetentionAfterConfigEdit('adds');
+  expect(records(f)).toEqual([]);
 }, TIMEOUT);
 
 it('PIP-041/S15 Full runs on committed trees seed the shared store (another project root cannot read the map)', async () => {

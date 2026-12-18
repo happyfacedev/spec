@@ -5,9 +5,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/core/schemas';
+import { loadReportRefusals } from '../../src/io/report-store';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
 import { REPO, gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
-import { cli } from './stage-selection-fixture';
+import { cli, commit, config, gitOk, put } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -39,7 +40,7 @@ async function stage(ticket: string, role: string, checkCommands: Config['checkC
       writeFileSync(join(dir, 'test-report.json'), runnerReport);
       if ((role === 'tester' && ticket.startsWith('PROP-')) || role === 'reviewer') {
         const file = join(dir, 'tickets', `${ticket}.md`);
-        const entry = '  - { at: "2026-10-28T10:00:00.000Z", role: spec-writer, result: done, summary: spec, verdict: null, assumed: [] }';
+        const entry = '  - { at: "2026-10-28T10:00:00.000Z", role: spec-writer, result: done, summary: spec, verdict: null, assumed: [], routingBase: main }';
         const review = '  - { at: "2026-10-28T10:05:00.000Z", role: spec-review, result: done, summary: ok, verdict: approve, assumed: [] }';
         const history = role === 'reviewer' ? entry.replace('spec-writer', 'implementer') : `${entry}\n${review}`;
         writeFileSync(file, readFileSync(file, 'utf8').replace(/^history: \[\]$/m, `history:\n${history}`));
@@ -57,6 +58,11 @@ async function stage(ticket: string, role: string, checkCommands: Config['checkC
     },
   });
   made.push(fx);
+  if ((role === 'tester' && ticket.startsWith('PROP-')) || role === 'reviewer') {
+    put(fx.repo, `.git/spec/stages/${ticket}.json`, JSON.stringify({
+      stage: role === 'reviewer' ? 'implementer' : 'spec-review', started: '2026-10-28T09:00:00.000Z', routingBase: 'main',
+    }));
+  }
   expect((await fx.spec('', 'ticket', 'start', ticket, role)).code).toBe(0);
   return fx;
 }
@@ -87,6 +93,19 @@ describe('PIP-037 stage check command reuse', () => {
     const reviewed = await fx.spec(reviewerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
     expect(reviewed.code, reviewed.stderr).toBe(0);
     expect(counted(fx)).toHaveLength(1);
+
+    const moved = await stage('TASK-101', 'implementer', [{ command: countCheck, stages: 'all' }], IMPLEMENTER_RESULTS);
+    writeFileSync(join(moved.repo, REVIEWED_PATH), 'export const select = 1;\n');
+    const baseRoot = join(tempDir('check-command-base-'), 'base');
+    gitOk(moved, 'worktree', 'add', '-q', baseRoot, 'main');
+    expect(await check(moved, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
+    const beforeMove = gitOk(moved, 'merge-base', 'HEAD', 'main');
+    put(baseRoot, 'base-note.txt', 'Unrelated base change\n');
+    commit(moved, 'Move the base tip only', baseRoot);
+    expect(gitOk(moved, 'merge-base', 'HEAD', 'main')).toBe(beforeMove);
+    const onMovedBase = await moved.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    expect(onMovedBase.code, onMovedBase.stderr).toBe(0);
+    expect(counted(moved)).toEqual([beforeMove]);
   }, 120_000);
 
   it.each([undefined, 'strict'] as const)('PIP-037/S5 Stage checks with tracked ticket records (%s)', async (checkCache) => {
@@ -146,7 +165,10 @@ describe('PIP-037 stage check command reuse', () => {
       if (change === 'tree') writeFileSync(join(fx.repo, 'untracked.txt'), 'new\n');
       if (change === 'config') {
         const before = treeKey(fx.repo);
-        writeFileSync(join(fx.repo, 'spec/config.local.json'), '{"delegation":{"claude-code":{"implementer":"opus"}}}');
+        const baseRoot = join(tempDir('check-command-config-base-'), 'base');
+        gitOk(fx, 'worktree', 'add', '-q', baseRoot, 'main');
+        config(baseRoot, (cfg) => { cfg.budgets = { 'size.feature': 240 }; });
+        commit(fx, 'Change only the committed base config', baseRoot);
         expect(treeKey(fx.repo)).toBe(before);
       }
       if (change === 'command') {
@@ -262,11 +284,24 @@ describe('PIP-006: check commands', () => {
   }, 120_000);
 
   it('PIP-037/S6 A reviewer refusal needs only the applicable check commands', async () => {
-    const command = 'echo model guard refused && exit 1';
+    const command = 'touch .git/model-guard-ran && echo model guard refused && exit 1';
     const fx = await stage('TASK-101', 'reviewer', [{ command, stages: 'all' }], IMPLEMENTER_RESULTS);
     expect(await check(fx, 'reviewer', 'TASK-101', reviewerDone)).toMatchObject({
       ok: false, problems: [`${command} fails (exit 1): model guard refused`],
     });
+    expect(existsSync(join(fx.repo, '.git/test-command-ran'))).toBe(false);
+    rmSync(join(fx.repo, '.git/model-guard-ran'));
+    const baseRoot = join(tempDir('check-command-invalid-base-'), 'base');
+    gitOk(fx, 'worktree', 'add', '-q', baseRoot, 'main');
+    rmSync(join(baseRoot, 'spec/config.json'));
+    commit(fx, 'Remove committed stage policy on main', baseRoot);
+    const attempts = loadReportRefusals(fx.repo, 'TASK-101', 'reviewer');
+    const out = await fx.spec(reviewerDone, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
+    expect.soft(out.code, out.stdout + out.stderr).toBe(3);
+    expect.soft(out.stdout).toContain('cannot read stage policy from committed config spec/config.json on main');
+    expect.soft(fx.ticket('TASK-101')).toMatchObject({ status: 'in_progress', stage: 'reviewer' });
+    expect.soft(loadReportRefusals(fx.repo, 'TASK-101', 'reviewer')).toBe(attempts);
+    expect.soft(existsSync(join(fx.repo, '.git/model-guard-ran'))).toBe(false);
     expect(existsSync(join(fx.repo, '.git/test-command-ran'))).toBe(false);
   }, 120_000);
 
@@ -310,12 +345,15 @@ describe('PIP-006: check commands', () => {
   it('PIP-006/S22 An all-stage command refuses a writer or tester and receives the merge base', async () => {
     const legacy = 'touch string-check.marker';
     const command = 'echo "base $SPEC_CHECK_BASE"; exit 1';
-    const checks: Config['checkCommands'] = [legacy, { command, stages: 'all' }];
     const writer = report('role: spec-writer\nticket: PROP-205\nresult: done\nsummary: Spec\n' + validSpecWriterChecklist());
     for (const [role, message] of [['spec-writer', writer], ['tester', tester]] as const) {
-      const fx = await stage('PROP-205', role, checks, TESTER_RESULTS);
+      const fx = await stage('PROP-205', role, [legacy], TESTER_RESULTS);
       const base = fx.git('rev-parse', 'main').stdout.trim();
       expect(fx.git('commit', '--allow-empty', '-m', 'ticket tip distinct from base').code).toBe(0);
+      const baseRoot = join(tempDir('all-stage-command-base-'), 'base');
+      gitOk(fx, 'worktree', 'add', '-q', baseRoot, 'main');
+      config(baseRoot, (cfg) => { cfg.checkCommands = [legacy, { command, stages: 'all' }]; });
+      commit(fx, 'Require the all-stage check on the resolved base only', baseRoot);
       expect((await check(fx, role, 'PROP-205', message)).problems).toContain(`${command} fails (exit 1): base ${base}`);
       expect(existsSync(join(fx.repo, 'string-check.marker'))).toBe(role === 'tester');
     }

@@ -50,6 +50,7 @@ async function testerStage(f: RouteFixture, id: string, tests: string[]) {
 
 async function implementation(f = routeFixture(FULL), id = FULL, edit?: (dir: string) => void, tests: string[] = []) {
   branch(f, id);
+  gitOk(f.fx, 'switch', '-q', 'main');
   if (id.startsWith('PROP-')) await specStages(f, id, edit);
   if (!id.startsWith('TASK-')) await testerStage(f, id, tests);
   await begin(f, id, 'implementer');
@@ -284,11 +285,12 @@ it.each(['missing config', 'malformed globs', 'missing base', 'missing compariso
     append(f.fx.repo, GATE, '// Change the gate\n');
     const before = f.fx.ticket(TASK);
     const attempts = loadReportRefusals(f.fx.repo, TASK, 'implementer');
+    const calls = f.calls().length;
     const checked = await inspect(f, TASK, 'implementer');
     const finalReviewProblem = /^final review: cannot determine ticket changes: .+/;
     const stageBaseProblem = variant === 'missing base'
-      ? 'could not resolve main'
-      : 'cannot read stage check commands from the committed config on main';
+      ? 'base ref main does not exist'
+      : 'cannot read stage policy from committed config spec/config.json on main';
     const problems: unknown = expect.arrayContaining([
       expect.stringMatching(finalReviewProblem),
       ...(variant === 'missing comparison' ? [] : [stageBaseProblem]),
@@ -300,6 +302,7 @@ it.each(['missing config', 'malformed globs', 'missing base', 'missing compariso
     expect.soft(safeJson(out.stdout)).toMatchObject({ problems });
     expect.soft(f.fx.ticket(TASK)).toEqual(before);
     expect.soft(loadReportRefusals(f.fx.repo, TASK, 'implementer')).toBe(attempts);
+    if (variant !== 'missing comparison') expect(f.calls()).toHaveLength(calls);
   }, TIMEOUT);
 
 it.each(['specGlobs', 'testGlobs'])('PIP-043/S10 A ticket cannot hide a gate path using its own %s', async (key) => {

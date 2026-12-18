@@ -21,7 +21,10 @@ export interface RunContext {
   readonly role: string;
   readonly testCommand: string;
   readonly flakyRerun: boolean;
+  /** Digest of the committed base config's bytes. */
   readonly configRevision?: string;
+  /** Common ancestor used to compare stage-tree selections. */
+  readonly mergeBase?: string;
   readonly tree: string;
   readonly excludedTickets?: string;
   readonly selection?: StageSelection;
@@ -229,13 +232,13 @@ export function sameRunContext(a: RunContext, b: RunContext): boolean {
   const x = a.selection;
   const y = b.selection;
   return a.specRoot === b.specRoot && a.ticket === b.ticket && a.role === b.role && a.testCommand === b.testCommand && a.tree === b.tree
-    && a.configRevision !== undefined && a.configRevision === b.configRevision
+    && a.configRevision !== undefined && a.configRevision === b.configRevision && a.mergeBase === b.mergeBase
     && a.excludedTickets === b.excludedTickets && a.flakyRerun === b.flakyRerun
     && a.namePattern === b.namePattern
     && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.scopedProof === b.scopedProof && a.fullRun === b.fullRun
     && a.retainFull === b.retainFull
     && (x === undefined ? y === undefined : y !== undefined && x.command === y.command && x.base === y.base
-      && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode && x.configUnavailable === y.configUnavailable
+      && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode
       && JSON.stringify(x.scenario?.files) === JSON.stringify(y.scenario?.files));
 }
 

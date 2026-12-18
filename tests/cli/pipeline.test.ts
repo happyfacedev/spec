@@ -102,7 +102,10 @@ describe('spec test', () => {
 
 describe('ticket advance finds the report without a copy, and never loses a stage to a missing one', () => {
   it('no report anywhere: refused, nothing recorded, the stage keeps running', async () => {
-    expect((await spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
+    const checkout = git(repo, ['checkout', '-q', 'main']);
+    expect(checkout.code, checkout.stderr).toBe(0);
+    const started = await spec('', 'ticket', 'start', 'TASK-103', 'implementer');
+    expect(started.code, started.stderr).toBe(0);
     const before = git(repo, ['rev-parse', 'HEAD']).stdout;
     const adv = await spec('', 'ticket', 'advance', 'TASK-103');
     expect(adv.code).toBe(2);

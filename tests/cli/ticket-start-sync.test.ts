@@ -154,6 +154,21 @@ describe('ticket start syncs the branch with the base', () => {
       spyTimeout.mockRestore();
       lock.release();
     }
+
+    const unavailable = diverged('spec-sync-s23-unavailable-policy',
+      (f) => { write(f, 'src/branch-note.ts', 'export const branch = 1;\n'); },
+      (f) => { write(f, 'src/main-note.ts', 'export const main = 1;\n'); });
+    const beforeSync = g(unavailable.repo, 'rev-parse', 'ticket/TASK-101');
+    g(unavailable.repo, 'switch', '-qc', 'ticket/TASK-102');
+    const priorBranchTip = g(unavailable.repo, 'rev-parse', 'HEAD');
+    const couldNotRun = await unavailable.spec('', 'ticket', 'start', TASK, 'implementer');
+    expect.soft(couldNotRun.code, couldNotRun.stderr + couldNotRun.stdout).toBe(3);
+    expect.soft(couldNotRun.stderr + couldNotRun.stdout).toContain('the primary checkout is on ticket branch ticket/TASK-102');
+    expect.soft(g(unavailable.repo, 'reflog', 'show', '--format=%gs', 'ticket/TASK-101')).toContain('TASK-101: sync with main');
+    expect.soft(g(unavailable.repo, 'rev-parse', 'ticket/TASK-101')).toBe(beforeSync);
+    expect.soft(g(unavailable.repo, 'branch', '--show-current')).toBe('ticket/TASK-102');
+    expect.soft(g(unavailable.repo, 'rev-parse', 'HEAD')).toBe(priorBranchTip);
+    expect.soft(g(unavailable.repo, 'status', '--porcelain')).toBe('');
   }, 120_000);
 
   /** Diverged as in S23, with ticket/TASK-101 checked out and another ticket's file edited, staged or not. */
