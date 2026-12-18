@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { gitFixture } from '../helpers';
+import { gitFixture, report } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -20,7 +20,7 @@ const WRITER = [
   '    verdict: null',
   '    assumed: []',
   '    checklist:',
-  '      - { item: C1, outcome: scenarios, ids: [PRV-001/S4] }',
+  '      - { item: C1, outcome: scenarios, ids: [PRV-001/S4], reason: "PRV-001/S4: The proposal removes the second retry." }',
   '      - { item: C2, outcome: na, ids: [], reason: "no path is read" }',
   '      - { item: C3, outcome: na, ids: [], reason: "no shared state" }',
   '      - { item: C4, outcome: na, ids: [], reason: "no trust boundary" }',
@@ -79,9 +79,12 @@ describe('PIP-012 the spec review gets the spec delta and the checklist', () => 
     expect(out.code).toBe(0);
     expect(out.stdout.split('\n')[0]).toMatch(/^# Brief · spec-review · PROP-201 · spec@[0-9a-f]{8}$/);
     const checklist = group(out.stdout, "Spec-writer's checklist").trim().split('\n');
-    expect(checklist).toContain('- C1 neighbours: scenarios PRV-001/S4');
-    expect(checklist).toContain('- C2 environment axes: na: no path is read');
-    expect(checklist).toHaveLength(7);
+    expect(checklist.slice(0, 3)).toEqual([
+      '- C1 neighbours: scenarios PRV-001/S4',
+      '  - PRV-001/S4: The proposal removes the second retry.',
+      '- C2 environment axes: na: no path is read',
+    ]);
+    expect(checklist).toHaveLength(8);
     const delta = group(out.stdout, 'Spec delta');
     expect(delta.startsWith("What the spec-writer changed, against the merge base with main. Judge this change; the rest of the brief is context.\n")).toBe(true);
     // The diff of the spec folder, in a "diff" fence one backtick longer than the longest run inside.
@@ -179,12 +182,254 @@ const commit = (fx: Fx, subject: string, ...paths: string[]) => {
   must(fx.git('add', ...paths));
   must(fx.git('commit', '-q', '-m', subject, '-m', 'Spec-Ticket: PROP-201'));
 };
-function setHistory(fx: Fx, history: Entry[]): void {
-  const path = join(fx.repo, 'tickets/PROP-201.md');
+function setHistory(fx: Fx, history: Entry[], id = 'PROP-201'): void {
+  const path = join(fx.repo, `tickets/${id}.md`);
   const lines = history.map((e) => `  - ${JSON.stringify(e)}\n`).join('');
   writeFileSync(path, readFileSync(path, 'utf8').replace(/^history:(?: \[\])?\n(?: {2}- .*\n)*/m, () => (history.length ? `history:\n${lines}` : 'history: []\n')));
 }
 const head = (fx: Fx) => fx.git('rev-parse', 'HEAD').stdout.trim();
+
+const CNV = 'spec/modules/conversation/features/CNV-001-send-a-message.md';
+const CONFIRM = 'And the user must confirm "Send" a second time before sending';
+const REQUEST = 'Remove the second-confirmation requirement before sending.';
+const KEEP = 'Keep the confirmation and change the help text.';
+const C1_REASON = `CNV-001/S1: ${REQUEST}`;
+const CHANGES = 'Give a changes finding for each flagged scenario change omitted from C1, missing its one-line reason, or unsupported by the proposal body at the merge base.';
+const WITHHOLD = 'Re-verify evidence is unavailable. Withhold approval for the affected scenario changes.';
+const PRECEDENCE = "Follow the brief's C1 re-verify instructions if the installed role prompt forbids any change to a flagged scenario.";
+const OLD_PROMPT = 'Changing any flagged re-verify scenario is a blocker.';
+const ticketFile = (id: string) => `tickets/${id}.md`;
+const fencedTicketBodies = (text: string) =>
+  [...text.matchAll(/^(`{3,})ticket\r?\n([\s\S]*?)^\1$/gm)].map((match) => match[2]?.trim());
+
+function reverifyFixture(options: { budget?: number; missing?: 'scope' | 'flags' | 'body' } = {}): Fx {
+  let ticketAtHead = '';
+  let conversationAtHead = '';
+  const fx = gitFixture('prop186-reverify', {
+    setup: (dir) => {
+      const configPath = join(dir, 'spec/config.json');
+      const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      const budgets = options.budget ? { 'brief.spec-review': options.budget } : {};
+      writeFileSync(configPath, JSON.stringify({ ...config, baseBranch: 'trunk', budgets }));
+      const role = join(dir, 'spec/roles/spec-writer.md');
+      writeFileSync(role, `${readFileSync(role, 'utf8')}\n${OLD_PROMPT}\n`);
+
+      for (const [id, body] of [['PROP-201', REQUEST], ['PROP-202', KEEP]] as const) {
+        const path = join(dir, ticketFile(id));
+        const [frontmatter = ''] = readFileSync(path, 'utf8').split('\n---\n');
+        const ticket = frontmatter.replace(/^touches: .*$/m, 'touches: [settings.ApiKey, SET-002]');
+        const history = /^history:/m.test(ticket) ? '' : '\nhistory: []';
+        writeFileSync(path, `${ticket}${history}\n---\n${body}\n`);
+      }
+
+      const path = join(dir, CNV);
+      conversationAtHead = readFileSync(path, 'utf8')
+        .replace('When the user sends "Hello"', 'And settings.ApiKey is stored\nWhen the user sends "Hello"')
+        .replace('And the user\'s conversation.Message.content is "Hello"', `And the user's conversation.Message.content is "Hello"\n${CONFIRM}`)
+        .replace('## Rules', [
+          '### S3: Cancel from the draft',
+          'Given the draft has "Hello"',
+          'When the user cancels sending',
+          'Then the draft remains open',
+          '',
+          '## Rules',
+        ].join('\n'));
+      writeFileSync(path, conversationAtHead);
+
+      const proposal = join(dir, ticketFile('PROP-202'));
+      ticketAtHead = readFileSync(proposal, 'utf8');
+      if (options.missing === 'scope') writeFileSync(proposal, ticketAtHead.replace('settings.ApiKey', 'settings.UnknownContract'));
+      if (options.missing === 'flags') writeFileSync(path, '---\nid: [\n---\n');
+      if (options.missing === 'body') rmSync(proposal);
+    },
+  });
+  made.push(fx);
+  must(fx.git('branch', 'trunk'));
+  if (options.missing) {
+    must(fx.git('checkout', '-q', '-b', 'ticket/PROP-202'));
+    writeFileSync(join(fx.repo, ticketFile('PROP-202')), ticketAtHead);
+    writeFileSync(join(fx.repo, CNV), conversationAtHead);
+  }
+  return fx;
+}
+
+function removeConfirmation(fx: Fx, retire = false): void {
+  if (retire) {
+    edit(fx, CNV, 'status: active\n', 'status: active\nretired: [S1]\n');
+    const path = join(fx.repo, CNV);
+    const text = readFileSync(path, 'utf8');
+    expect(text).toContain(CONFIRM);
+    writeFileSync(path, text.replace(/### S1: [\s\S]*?(?=### S2: )/, ''));
+  } else {
+    edit(fx, CNV, `\n${CONFIRM}`, '');
+  }
+}
+
+function exceptionChecklist(reason: string | null = C1_REASON) {
+  return CHECKLIST.map((item) => item.item === 'C1'
+    ? { ...item, ids: [reason === null ? 'CNV-001/S2' : 'CNV-001/S1'], ...(reason === null ? {} : { reason }) }
+    : item);
+}
+
+function recordWriter(fx: Fx, id: string, reason: string | null, previous: Entry[] = []) {
+  const changed = reason === null ? [] : ['CNV-001/S1'];
+  setHistory(fx, [...previous, writerEntry({ changed, checklist: exceptionChecklist(reason) })], id);
+  edit(fx, ticketFile(id), 'changed: []', `changed: [${changed.join(', ')}]`);
+  must(fx.git('add', '--', CNV, ticketFile(id)));
+  must(fx.git('commit', '-q', '-m', `${id} spec-writer: change confirmation behaviour`, '-m', `Spec-Ticket: ${id}`));
+}
+
+async function reviewException(fx: Fx, id: string) {
+  const out = await fx.spec('', 'brief', 'spec-review', id);
+  expect(out.code).toBe(0);
+  const checklist = out.stdout.split("\n## Spec-writer's checklist\n")[1]?.split('\n## Spec delta\n')[0] ?? '';
+  expect(checklist, out.stdout.slice(0, 1300)).toContain('- C1 neighbours:');
+  // The C1 citation and reason come from the writer. Exclude both when checking what the review independently flags.
+  const evidence = checklist.replace(/\n## Token check: candidates for documents\n[\s\S]*?(?=\n## |$)/, '')
+    .split('\n').filter((line) => !line.startsWith('- C1 ') && line !== `  - ${C1_REASON}`).join('\n');
+  return { checklist, evidence, brief: out.stdout };
+}
+
+describe('PIP-007 re-verify exceptions', () => {
+  it('PIP-007/S29 Only an explicit proposal change may change a flagged scenario', async () => {
+    for (const id of ['PROP-201', 'PROP-202']) {
+      const fx = reverifyFixture();
+      const c1 = `- C1 neighbours: run spec impact ${id}; for each feature it reaches, cite a scenario that shows the change keeps it working, or changes it with it. Use the re-verify flags from the spec and proposal scope at the merge base with the configured base branch. Leave those scenarios unchanged unless the proposal body at that merge base explicitly asks to change or remove their behaviour. For each exception, list the ID under changed and in C1 and give one line of reason naming the ID and the behaviour change the body explicitly asks for. Spec review checks each exception.`;
+      const writer = await fx.spec('', 'brief', 'spec-writer', id);
+      expect(writer.code).toBe(0);
+      expect(group(writer.stdout, 'Neighbours'), writer.stdout.slice(0, 1300)).toContain('##### S1: Send to active provider');
+      expect(group(writer.stdout, 'Neighbours')).toContain('##### S2: Active provider disabled');
+      expect.soft(group(writer.stdout, 'Case checklist').split('\n'), id).toContain(c1);
+
+      // Exercise task assembly in-process on this disposable repository, which has its own stage state.
+      const out = await fx.spec('', 'next', id, '--format', 'json');
+      expect(out.code, out.stderr || out.stdout).toBe(0);
+      const task = JSON.parse(out.stdout) as { task: string; worktree: string };
+      made.push({ ...fx, cleanup: () => { rmSync(task.worktree, { recursive: true, force: true }); } });
+      const prompt = task.task.split('\n## Working folder\n')[0];
+      expect.soft(prompt?.includes(PRECEDENCE), id + ' task precedence').toBe(true);
+      expect.soft(group(task.task, 'Case checklist').split('\n'), id).toContain(c1);
+    }
+
+    for (const retire of [false, true]) {
+      const id = 'PROP-201';
+      const fx = reverifyFixture({ budget: 300 });
+      must(fx.git('checkout', '-q', '-b', `ticket/${id}`));
+      const ticket = ticketFile(id);
+      edit(fx, ticket, 'status: open\nstage: null', 'status: in_progress\nstage: spec-writer');
+      removeConfirmation(fx, retire);
+      const message = report([
+        'role: spec-writer', `ticket: ${id}`, 'result: done', 'summary: Remove the second confirmation',
+        'changed: [CNV-001/S1]', 'checklist: ' + JSON.stringify(exceptionChecklist()),
+      ].join('\n'));
+      const check = await fx.spec(message, 'check-report', 'spec-writer', id, '--format', 'json');
+      expect.soft(JSON.parse(check.stdout), retire ? 'retirement' : 'edit').toMatchObject({ ok: true, problems: [] });
+      edit(fx, ticket, 'status: in_progress\nstage: spec-writer', 'status: open\nstage: null');
+      recordWriter(fx, id, C1_REASON);
+      const review = await reviewException(fx, id);
+      expect(review.brief).toContain('over the spec-review budget of 300.');
+      expect.soft(review.checklist).toContain(`- C1 neighbours: scenarios CNV-001/S1\n  - ${C1_REASON}`);
+      expect.soft(review.evidence).toContain('CNV-001/S1');
+      expect.soft(review.evidence).not.toContain('CNV-001/S2');
+      expect.soft(fencedTicketBodies(review.evidence)).toContain(REQUEST);
+      expect.soft(review.evidence).toContain(CHANGES);
+    }
+
+    for (const id of ['PROP-201', 'PROP-202']) {
+      for (const retire of [false, true]) {
+        const fx = reverifyFixture();
+        must(fx.git('checkout', '-q', '-b', `ticket/${id}`));
+        removeConfirmation(fx, retire);
+        if (!retire) edit(fx, CNV, '### S2: Active provider disabled', '### S2: The active provider is disabled');
+        recordWriter(fx, id, null);
+        const { evidence } = await reviewException(fx, id);
+        expect.soft(evidence).toContain('CNV-001/S1');
+        expect.soft(evidence).not.toContain('CNV-001/S2');
+        expect.soft(evidence).toContain(CHANGES);
+      }
+    }
+
+    const secondRound = reverifyFixture();
+    must(secondRound.git('checkout', '-q', '-b', 'ticket/PROP-201'));
+    removeConfirmation(secondRound);
+    recordWriter(secondRound, 'PROP-201', C1_REASON);
+    const history = [
+      writerEntry({ changed: ['CNV-001/S1'], checklist: exceptionChecklist() }),
+      entry('spec-review', 'changes', { findings: [{ cites: ['CNV-001/S1'], text: 'Clarify the confirmation change.' }] }),
+    ];
+    setHistory(secondRound, history);
+    const writer = await secondRound.spec('', 'brief', 'spec-writer', 'PROP-201');
+    expect(writer.code).toBe(0);
+    expect(group(writer.stdout, 'Neighbours')).not.toContain('##### S2: Active provider disabled');
+    edit(secondRound, CNV, 'Then the send fails with conversation.ProviderDisabled', 'Then the send opens the provider settings');
+    setHistory(secondRound, [...history, writerEntry()]);
+    commit(secondRound, 'PROP-201 spec-writer: change the disabled-provider behaviour', CNV, ticketFile('PROP-201'));
+    expect.soft((await reviewException(secondRound, 'PROP-201')).evidence).toContain('CNV-001/S2');
+
+    for (const synced of [false, true]) {
+      const fx = reverifyFixture();
+      must(fx.git('checkout', '-q', '-b', 'ticket/PROP-201'));
+      removeConfirmation(fx);
+      recordWriter(fx, 'PROP-201', C1_REASON);
+      must(fx.git('checkout', '-q', 'trunk'));
+      edit(fx, CNV, 'Given the draft has "Hello"', 'Given the draft has "Hello"\nAnd settings.ApiKey is stored');
+      must(fx.git('add', '--', CNV));
+      must(fx.git('commit', '-q', '-m', 'trunk: cite the key from the draft scenario'));
+      must(fx.git('checkout', '-q', 'ticket/PROP-201'));
+      if (synced) must(fx.git('merge', '--no-ff', '-q', '-m', 'PROP-201: sync with trunk', 'trunk'));
+      edit(fx, CNV, 'Then the draft remains open', 'Then the draft is discarded');
+      setHistory(fx, [...history, writerEntry()]);
+      commit(fx, 'PROP-201 spec-writer: change draft cancellation', CNV, ticketFile('PROP-201'));
+      const { evidence } = await reviewException(fx, 'PROP-201');
+      if (synced) expect.soft(evidence, 'synced with trunk').toContain('CNV-001/S3');
+      else expect.soft(evidence, 'fork still predates the trunk cite').not.toContain('CNV-001/S3');
+    }
+  }, 60_000);
+
+  it('PIP-007/S30 Only the merge-base proposal body can authorize a flagged change', async () => {
+    const id = 'PROP-202';
+    const fx = reverifyFixture();
+    must(fx.git('checkout', '-q', '-b', `ticket/${id}`));
+    append(fx, ticketFile(id), `\n${REQUEST}\n`);
+    removeConfirmation(fx);
+    recordWriter(fx, id, C1_REASON);
+    const { checklist, evidence } = await reviewException(fx, id);
+    expect.soft(checklist).toContain(`- C1 neighbours: scenarios CNV-001/S1\n  - ${C1_REASON}`);
+    expect.soft(evidence).toContain('CNV-001/S1');
+    const fencedBodies = fencedTicketBodies(evidence);
+    expect.soft(fencedBodies).toContain(KEEP);
+    expect.soft(fencedBodies.join('\n')).not.toContain(REQUEST);
+    expect.soft(evidence).toContain('The proposal body changed on the ticket branch. Treat that change as unsupported evidence for the exception.');
+    expect.soft(evidence).toContain(CHANGES);
+
+    for (const missing of ['scope', 'flags', 'body'] as const) {
+      const unavailable = reverifyFixture({ missing });
+      removeConfirmation(unavailable);
+      recordWriter(unavailable, id, C1_REASON);
+      const review = await reviewException(unavailable, id);
+      expect.soft(review.evidence, missing).toMatch(new RegExp(`\\b${missing}\\b`, 'i'));
+      expect.soft(review.evidence, missing).toContain(WITHHOLD);
+    }
+  }, 60_000);
+
+  it('PIP-007/S30 A body edit with no flagged scenario change leaves the review checklist unchanged', async () => {
+    const id = 'PROP-202';
+    const plain = reverifyFixture();
+    must(plain.git('checkout', '-q', '-b', `ticket/${id}`));
+    recordWriter(plain, id, null);
+    const before = await reviewException(plain, id);
+
+    const edited = reverifyFixture();
+    must(edited.git('checkout', '-q', '-b', `ticket/${id}`));
+    append(edited, ticketFile(id), `\n${REQUEST}\n`);
+    recordWriter(edited, id, null);
+    const after = await reviewException(edited, id);
+
+    expect.soft(after.evidence).not.toContain('The proposal body changed on the ticket branch.');
+    expect.soft(fencedTicketBodies(after.evidence)).toEqual([]);
+    expect.soft(after.evidence).toBe(before.evidence);
+  }, 60_000);
+});
 
 /** A change on "main" after the branch forked, merged into the ticket branch. */
 function mergeMain(fx: Fx, conflict: boolean): void {

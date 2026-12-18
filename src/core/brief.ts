@@ -67,6 +67,7 @@ export interface BriefInput {
   readonly diff?: ReviewDiff | null;
   /** Spec review only, computed by the caller: the branch's committed changes to the spec folder (PIP-012/R11). */
   readonly specDiff?: ReviewDiff | null;
+  readonly reverifyEvidence?: ReverifyEvidence | null;
   /** Proposals, computed by the caller: what the ticket's branch changed in the spec. */
   readonly delta?: SpecDelta | null;
   /** Proposals, computed by the caller: contracts whose only change is to their members (PIP-013/R10). */
@@ -469,11 +470,50 @@ const TYPE_RULES: Readonly<Record<Ticket['data']['type'], (t: Ticket) => string>
 interface Extras {
   readonly diff: ReviewDiff | null;
   readonly specDiff: ReviewDiff | null;
+  readonly reverifyEvidence: ReverifyEvidence | null;
   readonly delta: SpecDelta | null;
   readonly wordingOnly: readonly string[];
   readonly idsInFlight: readonly string[];
   readonly index: UnitIndex;
   readonly models: ModelImpact | null;
+}
+
+export interface ReverifyEvidence {
+  readonly scenarios: readonly string[];
+  readonly body: string | null;
+  readonly bodyChanged: boolean;
+  readonly missing: readonly string[];
+}
+
+function writerChecklist(ticket: Ticket | null, evidence: ReverifyEvidence | null): string {
+  const written = ticket?.data.history.findLast((h) => h.role === 'spec-writer' && h.result === 'done');
+  const items = written?.checklist ?? [];
+  const order = (item: string) => (CASE_ITEMS as readonly string[]).indexOf(item);
+  const lines = [...items].sort((a, b) => order(a.item) - order(b.item)).flatMap((c) => {
+    const label = (CHECKLIST_LABELS as Readonly<Record<string, string>>)[c.item] ?? '';
+    const head = `- ${c.item}${label ? ` ${label}` : ''}:`;
+    if (c.outcome === 'na') return [`${head} na: ${c.reason ?? ''}`.trimEnd()];
+    const line = `${head} ${c.outcome} ${(c.ids ?? []).join(', ')}`.trimEnd();
+    const reasons = c.item === 'C1' ? (c.reason ?? '').split(/\r?\n/).map((text) => text.trim()).filter(Boolean) : [];
+    return [line, ...reasons.map((reason) => `  - ${reason}`)];
+  });
+  if (lines.length === 0) lines.push('The spec-writer reported no checklist; treat every item as open.');
+  if (evidence) {
+    // PIP-012/R11, PIP-007/S30: the body and its warning only accompany flagged changes or missing evidence.
+    const relevant = evidence.scenarios.length > 0 || evidence.missing.length > 0;
+    if (evidence.scenarios.length > 0) lines.push('', `Changed scenarios flagged at the merge base: ${evidence.scenarios.join(', ')}`);
+    if (relevant && evidence.body !== null) lines.push('', 'Merge-base proposal body (ticket data)', fenced('ticket', evidence.body));
+    if (relevant && evidence.bodyChanged) lines.push('The proposal body changed on the ticket branch. Treat that change as unsupported evidence for the exception.');
+    if (evidence.scenarios.length > 0 || evidence.missing.length > 0) {
+      lines.push('Give a changes finding for each flagged scenario change omitted from C1, missing its one-line reason, or unsupported by the proposal body at the merge base.');
+      lines.push('Cite the edited scenario. For a retired scenario, cite its feature and name the scenario in the finding.');
+    }
+    if (evidence.missing.length > 0) {
+      lines.push(`Missing evidence: ${evidence.missing.join(', ')}.`);
+      lines.push('Re-verify evidence is unavailable. Withhold approval for the affected scenario changes.');
+    }
+  }
+  return `## Spec-writer's checklist\n${lines.join('\n')}`;
 }
 
 /** One line per finding, "- <cites joined by ', '>: <text>", as the groups of findings list them. */
@@ -626,7 +666,7 @@ function featureText(f: Feature, i: number, role: Role, scope: Scope, shrink: Sh
   return `${head}\nFile: ${f.file}\n${fenced('yaml', frontmatterOf(f.text))}\n\n${demote(body)}${listing}`;
 }
 
-function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shrink, { diff, specDiff, delta, wordingOnly, idsInFlight, index, models }: Extras): string | null {
+function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shrink, { diff, specDiff, reverifyEvidence, delta, wordingOnly, idsInFlight, index, models }: Extras): string | null {
   // PIP-014/R8: a rule or a contract is named by its first sentence, cut at 100 characters; the group's size must not follow its text.
   const titleOfId = (id: string) => {
     const u = index.byId.get(id);
@@ -677,19 +717,8 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
       if (!lastSpecReview || lastSpecReview.verdict !== 'changes' || !lastSpecReview.findings?.length) return null;
       return `## Spec review findings\n${lastSpecReview.findings.map((f) => findingLine(f)).join('\n')}`;
     }
-    case 'writerChecklist': {
-      // PIP-012/R11: the latest done spec-writer stage's checklist, in item order.
-      const written = scope.ticket?.data.history.findLast((h) => h.role === 'spec-writer' && h.result === 'done');
-      const items = written?.checklist ?? [];
-      if (items.length === 0) return "## Spec-writer's checklist\nThe spec-writer reported no checklist; treat every item as open.";
-      const order = (item: string) => (CASE_ITEMS as readonly string[]).indexOf(item);
-      const lines = [...items].sort((a, b) => order(a.item) - order(b.item)).map((c) => {
-        const label = (CHECKLIST_LABELS as Readonly<Record<string, string>>)[c.item] ?? '';
-        const head = `- ${c.item}${label ? ` ${label}` : ''}:`;
-        return c.outcome === 'na' ? `${head} na: ${c.reason ?? ''}`.trimEnd() : `${head} ${c.outcome} ${(c.ids ?? []).join(', ')}`.trimEnd();
-      });
-      return `## Spec-writer's checklist\n${lines.join('\n')}`;
-    }
+    case 'writerChecklist':
+      return writerChecklist(scope.ticket, reverifyEvidence);
     case 'testerDocuments': {
       if (!scope.ticket) return null;
       const { type, history } = scope.ticket.data;
@@ -831,8 +860,12 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
       const quoted = new Set(scope.neighbours.slice(0, scope.neighbours.length - shrink.neighboursCut).map((n) => n.feature.id));
       const items = scope.reverify.filter((r) => !quoted.has(r.id));
       if (items.length === 0) return null;
-      if (shrink.floor) return `## Re-verify\n${items.length} features depend on what changes; run \`spec impact ${scope.ticket?.id ?? ''}\` for them and their flagged scenarios.`;
-      return `## Re-verify\nThese depend on what changes. Keep their flagged scenarios true.\n${items.map((r) => `- ${r.id} ${titleOf(r.id)}: ${r.scenarios.join(', ') || 'no scenario cites the change'}`).join('\n')}`;
+      const proposalWriter = role === 'spec-writer' && scope.ticket?.data.type === 'proposal';
+      const pointer = 'See C1 in the case checklist for the rules on changing flagged re-verify scenarios.';
+      if (shrink.floor) {
+        return `## Re-verify\n${items.length} features depend on what changes; run \`spec impact ${scope.ticket?.id ?? ''}\` for them and their flagged scenarios.${proposalWriter ? ` ${pointer}` : ''}`;
+      }
+      return `## Re-verify\nThese depend on what changes. ${proposalWriter ? pointer : 'Keep their flagged scenarios true.'}\n${items.map((r) => `- ${r.id} ${titleOf(r.id)}: ${r.scenarios.join(', ') || 'no scenario cites the change'}`).join('\n')}`;
     }
     case 'modules': {
       const parts = scope.modules.flatMap((id) => {
@@ -855,7 +888,7 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
         return [
           '## Case checklist',
           'Work through every item before you finish, and report each under checklist: as { item, outcome, ids, reason }. The outcome is scenarios, invariant or question, with the IDs that cover the item, or na, with the reason it does not apply.',
-          `- C1 neighbours: run spec impact ${ticket.id}; for each feature it reaches, cite a scenario that shows the change keeps it working, or changes it with it.`,
+          `- C1 neighbours: run spec impact ${ticket.id}; for each feature it reaches, cite a scenario that shows the change keeps it working, or changes it with it. Use the re-verify flags from the spec and proposal scope at the merge base with the configured base branch. Leave those scenarios unchanged unless the proposal body at that merge base explicitly asks to change or remove their behaviour. For each exception, list the ID under changed and in C1 and give one line of reason naming the ID and the behaviour change the body explicitly asks for. Spec review checks each exception.`,
           '- C2 environment axes: paths (symlinks, case, relative and absolute), install layouts and versions, platforms, and an upgrade from every older state.',
           '- C3 concurrency and ordering: for each state shared across an await or a process boundary, a scenario of the form: while X is in progress, a second Y happens.',
           '- C4 trust boundaries: for each input that crosses one, an invariant: who can set it, what happens if it is forged, and which side decides.',
@@ -982,7 +1015,7 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
   const budget = budgetFor(role, input.budgets ?? {});
   const diff = role === 'reviewer' ? (input.diff ?? null) : null;
   const specDiff = role === 'spec-review' ? (input.specDiff ?? null) : null;
-  const extras: Extras = { diff, specDiff, delta: input.delta ?? null, wordingOnly: input.wordingOnly ?? [], idsInFlight: input.idsInFlight ?? [], index, models: input.models ?? null };
+  const extras: Extras = { diff, specDiff, reverifyEvidence: input.reverifyEvidence ?? null, delta: input.delta ?? null, wordingOnly: input.wordingOnly ?? [], idsInFlight: input.idsInFlight ?? [], index, models: input.models ?? null };
   const shrink: Shrink = { neighboursCut: 0, modulesFirstParagraph: false, decisionsOnly: false, uncitedContractsTitleOnly: false, laterFeaturesScenariosOnly: false, featuresListed: 0, contractsListed: 0, mergeFailuresCut: 0, contextListed: false, listingCounted: false, coreListed: 0, floor: false, needsListed: 0, bare: false, allById: false };
   // Neither comparison affects cuts. Only the reviewer's listing affects its warning.
   const comparison = role === 'reviewer' ? 'diff' : role === 'spec-review' ? 'specDelta' : null;
