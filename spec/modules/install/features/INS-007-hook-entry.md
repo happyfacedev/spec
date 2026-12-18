@@ -84,9 +84,22 @@ Then it appends `Spec-Ticket: <ID>` to the supplied message file unless that foo
 And on the base branch with a valid staged bypass record it adds the matching `Spec-Bypass: <ID>` footer line instead (R2, INS-015/R7)
 And on the base branch when a staged bypass record fails its scope check, it leaves the message unchanged and exits 1 with the record refusal on stderr (R2, INS-015/R7)
 
+### S18: Commit-msg refuses extra positional arguments
+Given a resolvable spec root and a ticket branch ready to add a trailer as in S17
+And a readable and writable message file with no ticket trailer
+When the user runs `spec hook git commit-msg <message-file> extra` with that file or with a path that does not exist
+Then each invocation reports cli.UsageError with empty stdout, exit 2 and the same stderr as `spec hook git pre-commit extra` in S15 (R2)
+And the readable message file keeps its original contents (R2)
+
+### S19: Commit-msg refuses a missing or unreadable message file
+Given a resolvable spec root and a message path that either does not exist or names a file the hook cannot read
+When `spec hook git commit-msg <message-file>` runs with either path on a branch ready to add the ticket or bypass trailer in S17, or on either branch without a staged governed change
+Then each invocation exits 1 with empty stdout and exactly one stderr line, "spec hook git commit-msg: cannot read the commit message file" (R3)
+
 ## Rules
 - R1: An unknown harness, an unknown or missing active event, or an unreadable active-hook payload exits 1 with its message on stderr; removed `before-delegate` and `before-finish` events are silent no-ops. A hook with no resolvable spec root exits 0 with empty stdout and stderr.
-- R2: With a resolvable spec root, `spec hook git` accepts `pre-commit` and `pre-merge-commit` without positionals after the hook name, and `commit-msg` with a message-file argument. A missing or unrecognized hook name, a missing message file argument or extra arguments to either staged check give the usage error of S15. The staged checks use the paths Git is about to commit (INS-015/R4, INS-016/R9), and check pending pull history as in INS-016/R11. Commit-msg uses the supplied path, relative to the invocation directory if needed, and checks its footer when adding a ticket or bypass trailer. A successful check is silent and exits 0. An enforcement refusal exits 1, with empty stdout and its reason on stderr.
+- R2: With a resolvable spec root, `spec hook git` accepts `pre-commit` and `pre-merge-commit` without positionals after the hook name, and `commit-msg` with exactly one message-file argument. A missing or unrecognized hook name, a missing message-file argument or extra positional arguments to any of these hooks give the usage error of S15. This applies even when the supplied message file cannot be read. A usage error leaves the message file unchanged. The staged checks use the paths Git is about to commit (INS-015/R4, INS-016/R9), and check pending pull history as in INS-016/R11. Commit-msg uses the supplied path, relative to the invocation directory if needed, and checks its footer when adding a ticket or bypass trailer. A successful check is silent and exits 0. An enforcement refusal exits 1, with empty stdout and its reason on stderr.
+- R3: With a resolvable spec root and a valid `commit-msg` command line, the hook refuses a missing or unreadable message file even when there is no trailer to add. It exits 1 with empty stdout and only the single diagnostic line in S19 on stderr.
 
 ## Out of scope
 - What each point does: INS-008, INS-010, INS-015, INS-016 and INS-020
