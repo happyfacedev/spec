@@ -2,7 +2,7 @@
 id: PROP-271
 type: proposal
 title: A run whose own turn keeps failing the ownership check backs off and gives up instead of spinning
-status: open
+status: done
 stage: null
 touches: [PIP-039, PIP-009]
 violates: []
