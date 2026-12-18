@@ -24,7 +24,7 @@ import { addedLinesSince, changedPaths, currentBranch, git, gitContext, isRepo, 
 import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
-import { forgetStageStartModel, loadSetupPaths, loadStageStartRecord, rememberedModel } from '../io/ticket-state';
+import { forgetStageStartMeasures, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel } from '../io/ticket-state';
 import { runCheckCommands } from '../io/check-commands';
 import { blockedStashName, closeStashName, findStash, restoreStashAdvice, stageExcludes, stashStage } from '../io/stash';
 import { projectGlobs, stageGeneratedProblem } from './generated';
@@ -1045,10 +1045,12 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   const stageStart = loadStageStartRecord(ws.projectRoot, ticket.id);
   const usage = readTranscriptUsage(transcript);
   const model = isRecordedModel(usage.model) ? usage.model : rememberedModel(ticket, role, stageStart);
+  const brief = rememberedBrief(ticket, role, stageStart);
   const measured: Measured = {
     duration_s: secondsBetween(stageStart?.stage === role ? stageStart.started : null, at),
     ...(model === undefined ? {} : { model }),
     ...(isRecordedCost(usage.cost_usd) ? { cost_usd: usage.cost_usd } : {}),
+    ...(brief === undefined ? {} : { brief }),
     ...(refusals > 0 ? { refusals } : {}),
   };
   // A blocked stage's work is kept for the next run of that stage, never reverted (H1): the CLI
@@ -1076,7 +1078,7 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   const result = { ticket: ticket.id, next: plan.next, status: plan.status, problems: c.problems, ...(stash === null ? {} : { stash }), ...(intake?.attempt === null || intake?.attempt === undefined ? {} : { attempt: intake.attempt }) };
   const stashLine = stash === null ? '' : `stash: ${stash}\n`;
   if (!c.ok) {
-    if (stageStart !== null) forgetStageStartModel(ws.projectRoot, ticket.id, stageStart.stage, stageStart.started);
+    if (stageStart !== null) forgetStageStartMeasures(ws.projectRoot, ticket.id, stageStart);
     // Nothing is committed: the stage's changes wait in the stash for the next run of the stage.
     const attemptLine = intake?.attempt === null || intake?.attempt === undefined ? '' : `report refused (attempt ${intake.attempt} of ${MAX_BOUNCES})\n`;
     return args.format === 'json' ? json(result, 1) : { stdout: '', stderr: `${attemptLine}${renderReportCheck(c)}${ticket.id} is blocked; nothing was committed.\n${stashLine}`, code: 1 };
@@ -1093,7 +1095,7 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   // rides along, and the branch must still show each stage.
   const commit = git(ws.projectRoot, ['commit', '-q', '--allow-empty', '-m', withTicketTrailer(plan.commitMessage, ticket.id)]);
   if (commit.code !== 0) return fail(`git commit failed: ${commit.stderr.trim() || commit.stdout.trim()}`);
-  if (stageStart !== null) forgetStageStartModel(ws.projectRoot, ticket.id, stageStart.stage, stageStart.started);
+  if (stageStart !== null) forgetStageStartMeasures(ws.projectRoot, ticket.id, stageStart);
   if (args.format === 'json') return json(result);
   const scopeLine = scopeAdded.length > 0 ? `scope: added ${scopeAdded.join(', ')} to changed\n` : '';
   const handedLine = notHanded.length === 0 ? '' : `not handed to the tester: ${notHanded.join('; ')}\n`;

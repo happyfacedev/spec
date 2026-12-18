@@ -6,7 +6,7 @@ import { mergeHoldText } from '../core/merge-order';
 import { isBuildStage, nextStage } from '../core/pipeline';
 import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
-import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type Effort, type Role, type StageRole } from '../core/schemas';
+import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type BriefMeasure, type Effort, type Role, type StageRole } from '../core/schemas';
 import { ASSETS } from '../generated/assets';
 import { expandRole, parseRoleFile, projectCliPath } from '../core/roles';
 import { type EffortGate, effortGate } from '../io/claude-version';
@@ -196,7 +196,7 @@ export const taskFilePath = (checkout: string, ticket: string, role: StageRole):
 const reportFilePath = (ws: Workspace, worktree: string, ticket: string, role: StageRole): string =>
   join(dirname(worktreeCheckout(ws, worktree)), `${ticket}-${role}-report.md`);
 
-function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null): string | null {
+function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null): { task: string; brief: BriefMeasure | undefined } | null {
   const prompt = rolePrompt(ws, role, ticket);
   if (prompt === null) return null;
   const current = ws.tickets.tickets.find((t) => t.id === ticket);
@@ -222,7 +222,7 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   const cli = projectCli(ws);
   const rooted = `${cli} --root ${shellQuote(worktreeSpecRoot(ws, worktree))}`;
   const brief = briefFor(ws, role, ticket, null, '', edits);
-  return [
+  const task = [
     local === null ? roleText : `${roleText.trimEnd()}\n\n${local}`,
     [
       '## Working folder',
@@ -237,22 +237,24 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
       `- Look at the worktree's git state only as \`git -C ${shellQuote(worktree)} status\`, \`git -C ${shellQuote(worktree)} diff\` or \`git -C ${shellQuote(worktree)} log\`.`,
       '- Give any other project command the worktree through its own directory option or path argument, written after the command words its allow rule names, so that a rule such as `Bash(dart format *)` still matches the whole command.',
     ].join('\n'),
-    `## Brief\n${brief}`,
+    `## Brief\n${brief.text}`,
     `## Report block\n${report}`,
   ].join('\n\n');
+  return { task, brief: brief.measure };
 }
 
-function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null): string | Out {
+function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null) {
   const local = localRoleText(ws, role);
   if (local !== null && typeof local === 'object') return fail(local.error);
   return taskFor(ws, role, ticket, worktree, local, planned, taskFile) ?? fail(`no valid spec/roles/${role}.md prompt`);
 }
 
 /** `gate` is null for a summary, which shows no effort, so `claude` is not run for it (CLI-007/R19). */
-function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree: string, harness: string | null, models: Workspace, gate: EffortGate | null, planned = false): DelegateEntry | Out {
+function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree: string, harness: string | null, models: Workspace, gate: EffortGate | null, planned = false): { entry: DelegateEntry; brief: BriefMeasure | undefined } | Out {
   const taskFile = !planned && harness === 'claude-code' ? taskFilePath(worktreeCheckout(ws, worktree), ticket, role) : null;
-  const task = delegateTask(ws, ticket, role, worktree, planned, taskFile);
-  if (typeof task !== 'string') return task;
+  const prepared = delegateTask(ws, ticket, role, worktree, planned, taskFile);
+  if ('code' in prepared) return prepared;
+  const { task, brief } = prepared;
   if (taskFile !== null) {
     try {
       replaceFileSync(taskFile, task, 0o600);
@@ -262,15 +264,18 @@ function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree:
   }
   const selection = selectionFor(models, harness, role);
   return {
-    role,
-    worktree,
-    branch: ticketBranch(ticket),
-    model: selection.model,
-    effort: gate?.send(selection.effort) ?? null,
-    skipped: selection.skipped,
-    missingModels: missingDelegationModels(models.delegation, harness),
-    advance: advanceCommandFor(ws, ticket, role, worktree),
-    task,
+    entry: {
+      role,
+      worktree,
+      branch: ticketBranch(ticket),
+      model: selection.model,
+      effort: gate?.send(selection.effort) ?? null,
+      skipped: selection.skipped,
+      missingModels: missingDelegationModels(models.delegation, harness),
+      advance: advanceCommandFor(ws, ticket, role, worktree),
+      task,
+    },
+    brief,
   };
 }
 
@@ -335,12 +340,11 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     project = realPath(project);
     const target = await workspaceAt(ws, project);
     const options = {
-      model: selectionFor(models, harness, role).model,
       selectedSpec: mode === 'wave',
       deferScope,
       prepare: (fresh: Workspace, branch: string) => {
-        const entry = delegateEntry(fresh, ticket, role, project, harness, models, gate);
-        return 'code' in entry ? { error: entry.stderr.trim() } : { entry: { ...entry, branch } };
+        const prepared = delegateEntry(fresh, ticket, role, project, harness, models, gate);
+        return 'code' in prepared ? { error: prepared.stderr.trim() } : { ...prepared, entry: { ...prepared.entry, branch } };
       },
     };
     const started = mode === 'restart' ? await restartTicketStage(target, ticket, role, now, timeout, options) : await startTicket(target, ticket, role, now, timeout, options);
@@ -405,8 +409,8 @@ async function runningEntry(ws: Workspace, id: string, ticket?: Ticket, diagnost
     const target = await workspaceAt(ws, worktree);
     const live = { ...target, spec: committedGateSpec(target, id) };
     const advance = advanceCommandFor(live, id, stage, worktree);
-    const task = delegateTask(live, id, stage, worktree);
-    return { ...running, worktree, branch, advance, ...(typeof task === 'string' ? { task } : {}) };
+    const prepared = delegateTask(live, id, stage, worktree);
+    return { ...running, worktree, branch, advance, ...('task' in prepared ? { task: prepared.task } : {}) };
   } catch {
     // A missing checkout or unreadable spec never turns a running stage into permission to start.
     return running;
@@ -631,7 +635,7 @@ export async function cmdNext(ws: Workspace, args: Args, env: Readonly<Record<st
         const result = delegateEntry(existing, candidate.id, stage, project, harness, models, args.summary ? null : gate, true);
         entry = 'code' in result
           ? waitEntry(candidate.id, { kind: 'question' }, [{ text: result.stderr.trim() }])
-          : { ...result, ticket: candidate.id, action: 'delegate' };
+          : { ...result.entry, ticket: candidate.id, action: 'delegate' };
       } catch (err) {
         entry = waitEntry(candidate.id, { kind: 'question' }, [{ text: err instanceof Error ? err.message : String(err) }]);
       }

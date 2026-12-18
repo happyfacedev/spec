@@ -30,6 +30,51 @@ Counts by exact flaky test name across the measured tickets, empty when none was
 #### pipeline.StatsResult.roles
 Across those tickets, one entry per role with at least one stage, in the order "spec-writer", "spec-review", "tester", "implementer", "reviewer"; [] when no ticket measured has a stage (PIP-020/R7). Type: pipeline.RoleStats[]
 
+#### pipeline.StatsResult.briefs
+Recorded brief sizes and role budgets across those tickets, with over-budget counts by ticket and role. Left out when there are no measured briefs (PIP-047/R4, R5). Type: pipeline.BriefStats?
+
+### pipeline.BriefMeasure
+Kind: type · Status: active
+The two positive whole numbers measured together when a stage starts (PIP-047/R1, R3).
+
+#### pipeline.BriefMeasure.tokens
+The brief's token estimate after cuts. Type: int
+
+#### pipeline.BriefMeasure.budget
+The role's brief budget in tokens at the start. Type: int
+
+### pipeline.BriefStats
+Kind: type · Status: active
+The brief breakdown of `spec stats --format json` (PIP-047/R4, R5).
+
+#### pipeline.BriefStats.stages
+One row per measured history entry, largest brief first. Type: pipeline.BriefStatsRow[]
+
+#### pipeline.BriefStats.overByTicket
+Over-budget counts keyed by ticket ID, including zero for a ticket with measured briefs that all fit. Type: map<string, int>
+
+#### pipeline.BriefStats.overByRole
+Over-budget counts keyed by role, including zero for a role with measured briefs that all fit. Type: map<pipeline.Role, int>
+
+### pipeline.BriefStatsRow
+Kind: type · Status: active
+The brief measurement and position of one recorded stage.
+
+#### pipeline.BriefStatsRow.ticket
+Ticket ID. Type: string
+
+#### pipeline.BriefStatsRow.entry
+The one-based position in the ticket's full history. Type: int
+
+#### pipeline.BriefStatsRow.role
+The history entry's role. Type: pipeline.Role
+
+#### pipeline.BriefStatsRow.tokens
+The recorded tokens from pipeline.StageRecord.brief. Type: int
+
+#### pipeline.BriefStatsRow.budget
+The recorded budget from pipeline.StageRecord.brief. Type: int
+
 ### pipeline.RoleStats
 Kind: type · Status: active
 One role's stages across the tickets measured, read from their pipeline.StageRecord.duration_s and pipeline.StageRecord.cost_usd. Nothing is estimated: a stage with no recorded duration or cost adds nothing to that sum (PIP-020/R7).
