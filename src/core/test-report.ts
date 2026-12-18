@@ -64,7 +64,7 @@ export interface TestRun {
   readonly tests: readonly TestCase[];
   /** Why there are no results, including when the run ended early. */
   readonly error: string | null;
-  /** Recorded for actual invocations; older kept runs and checks that never started have no timing. */
+  /** Execution time, or zero when launch is refused after repeated turn losses. Older kept runs may omit it. */
   readonly elapsedSeconds?: number;
   readonly limitSeconds?: number;
   readonly startLoad?: TestLoadSample | null;
