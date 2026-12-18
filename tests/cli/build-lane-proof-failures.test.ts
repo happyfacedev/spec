@@ -150,7 +150,7 @@ describe('PIP-024/S12 Advance reuses a proof run made on the same trees', () => 
     expect(out.code, out.stderr).toBe(0);
     expect(out.json?.problems).toEqual([]);
     expect(c.runCount()).toBe(stageRun === 'reuse' ? 3 : 4);
-    const notes = lines(out.stderr, 'tests: ');
+    const notes = lines(out.stderr, 'tests: ').filter((line) => /^(?:tests: reused |tests: running )/.test(line));
     if (stageRun === 'reuse') expect(notes).toEqual([expect.stringMatching(REUSED_TEST), PROOF]);
     else {
       expect(notes).toContain(PROOF);

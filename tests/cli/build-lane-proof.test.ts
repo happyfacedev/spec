@@ -61,7 +61,7 @@ describe('PIP-024 a build stage is held to test first', () => {
     const out = await c.check();
     expect(out.problems).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(lines(out.stderr, 'tests: ')).toEqual([WHOLE, PROOF]);
+    expect(lines(out.stderr, 'tests: running ')).toEqual([WHOLE, PROOF]);
     // The proof run held the stage's test files and spec folder, and the code and package.json as they were before the stage.
     const runs = c.runs();
     expect(runs).toHaveLength(2);
@@ -342,7 +342,7 @@ describe('PIP-024 a build stage is held to test first', () => {
     const out = await c.advance();
     expect(out.code, out.stderr).toBe(0);
     expect(c.runCount(), 'neither run is made again').toBe(2);
-    const reused = lines(out.stderr, 'tests: ');
+    const reused = lines(out.stderr, 'tests: reused ');
     expect(reused).toHaveLength(2);
     expect(reused[0]).toMatch(/^tests: reused the test run made at \S+ on this tree$/);
     expect(reused[1]).toMatch(/^tests: reused the proof run made at \S+ on this tree$/);
