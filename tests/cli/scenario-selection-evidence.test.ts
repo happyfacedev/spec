@@ -197,6 +197,9 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
   'PIP-041/S8 Stage and proof results come from their own trees (%s)', async (variant) => {
     if (variant === 'tester documents') {
       const f = await proposalWithScenario('tester', { documents: ['SET-001/S4'] });
+      // PIP-048/S1: the claim needs a literal source test before any run reaches the proof tree.
+      put(f.fx.repo, NEW_TEST, `import { it } from 'vitest';\n\nit(${JSON.stringify(SET)}, () => {});\n`);
+      gitOk(f.fx, 'commit', '-qam', 'Name the documented scenario in the stage test');
       put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
       const red = f.all.map((title) => title === PRV ? failed(title) : passed(title));
       f.results('scenario', [], { files: [file(NEW_TEST, red)], code: 1 });
