@@ -769,6 +769,18 @@
       "symbol": "ReportCheck",
       "file": "src/core/report.ts"
     },
+    "pipeline.ReservationRefused": {
+      "symbol": "reservationRefused",
+      "file": "src/cli/reservations.ts"
+    },
+    "pipeline.ReserveId": {
+      "symbol": "cmdReserve",
+      "file": "src/cli/reservations.ts"
+    },
+    "pipeline.ReserveId.scope": {
+      "symbol": "scopeSeed",
+      "file": "src/cli/reservations.ts"
+    },
     "pipeline.Result": {
       "symbol": "ReportSchema",
       "file": "src/core/schemas.ts"

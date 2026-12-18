@@ -42,6 +42,7 @@ export const RULES = {
   L039: 'inline-ticket-history',
   L040: 'scenario-selection-without-full-suite-globs',
   L041: 'empty-review-risk-globs',
+  L042: 'unreserved-spec-id',
 } as const;
 
 export type RuleId = keyof typeof RULES;

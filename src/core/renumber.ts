@@ -5,11 +5,12 @@ import type { Unit } from './model';
 import { allocationScope, nextAdditionId, occupiedIds } from './spec-additions';
 import type { UnitIndex } from './units';
 
-export function collidingAdditions(branch: UnitIndex, base: UnitIndex, forks: readonly UnitIndex[]): Map<string, string> {
+export function collidingAdditions(branch: UnitIndex, base: UnitIndex, forks: readonly UnitIndex[], issued: ReadonlySet<string> = new Set()): Map<string, string> {
   const prior = forks.map(occupiedIds);
   const taken = occupiedIds(base);
   const colliding = new Set(branch.definitions.filter((u) => allocationScope(u.id) && taken.has(u.id) && prior.every((ids) => !ids.has(u.id))).map((u) => u.id));
   for (const id of occupiedIds(branch)) if (!colliding.has(id)) taken.add(id);
+  for (const id of issued) taken.add(id);
 
   const mapping = new Map<string, string>();
   for (const id of colliding) {

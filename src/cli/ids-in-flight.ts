@@ -1,16 +1,19 @@
 import { compareIds, sortIds } from '../core/ids';
 import type { Ticket } from '../core/model';
 import { ticketScope } from '../core/scope';
-import { allocationKinds, allocationLabel, allocationScope, nextAdditionId, occupiedIds, type AllocationScope } from '../core/spec-additions';
-import { resolveCommit } from '../io/git';
+import { allocationKinds, allocationLabel, allocationScope, isReservableId, nextAdditionId, occupiedIds, type AllocationScope } from '../core/spec-additions';
+import { relativeInside } from '../io/fs';
+import { resolveBaseRef, resolveCommit } from '../io/git';
 import type { Workspace } from '../io/workspace';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
+import { addIssuedIds, readReservations } from './reservations';
 
 export function idsInFlight(ws: Workspace, ticket: Ticket): string[] {
   const root = ws.projectRoot;
   const folder = specFolder(ws);
-  const base = resolveCommit(root, ws.config?.baseBranch ?? 'main');
-  if (base === null) return [];
+  const resolved = resolveBaseRef(root, ws.config?.baseBranch ?? 'main');
+  if ('error' in resolved) return [];
+  const base = resolved.tip;
   const head = committedSpec(root, folder, `refs/heads/ticket/${ticket.id}`) ?? committedSpec(root, folder, 'HEAD');
   const landed = committedSpec(root, folder, base);
   if (!landed || !head) return [];
@@ -32,8 +35,18 @@ export function idsInFlight(ws: Workspace, ticket: Ticket): string[] {
     }
   };
   const groups = new Map<string, { slot: AllocationScope; ids: Map<string, Set<string>> }>();
+  const advise = (id: string, owner: string) => {
+    const slot = allocationScope(id);
+    if (!slot || !inScope(slot)) return;
+    const group = groups.get(slot.stem) ?? { slot, ids: new Map<string, Set<string>>() };
+    if (slot.number > group.slot.number) group.slot = slot;
+    const tickets = group.ids.get(id) ?? new Set<string>();
+    tickets.add(owner);
+    group.ids.set(id, tickets);
+    groups.set(slot.stem, group);
+  };
   for (const other of ws.tickets.tickets) {
-    if (other.id === ticket.id || other.data.status === 'absorbed' || !other.data.history.some((h) => h.role === 'spec-writer')) continue;
+    if (other.id === ticket.id || other.data.status === 'absorbed') continue;
     const tip = resolveCommit(root, `refs/heads/ticket/${other.id}`);
     if (tip === null) continue;
     const forks = commonAncestors(root, base, tip);
@@ -45,14 +58,21 @@ export function idsInFlight(ws: Workspace, ticket: Ticket): string[] {
     for (const id of occupiedIds(after.index)) {
       if (occupied.some((ids) => ids.has(id))) continue;
       taken.add(id);
-      const slot = allocationScope(id);
-      if (!slot || !inScope(slot)) continue;
-      const group = groups.get(slot.stem) ?? { slot, ids: new Map<string, Set<string>>() };
-      if (slot.number > group.slot.number) group.slot = slot;
-      const tickets = group.ids.get(id) ?? new Set<string>();
-      tickets.add(other.id);
-      group.ids.set(id, tickets);
-      groups.set(slot.stem, group);
+      advise(id, other.id);
+    }
+  }
+  try {
+    const issued = readReservations(ws, base);
+    addIssuedIds(taken, issued);
+    const here = ws.ticketGit.repoTop === null ? null : relativeInside(ws.specRoot, ws.ticketGit.repoTop);
+    for (const [id, claim] of issued) {
+      if (claim === null || claim.folder !== (here || '.') || claim.branch === `ticket/${ticket.id}`) continue;
+      advise(id, claim.branch.slice('ticket/'.length));
+    }
+  } catch {
+    for (const [stem, group] of groups) {
+      const first = group.ids.keys().next().value;
+      if (first !== undefined && isReservableId(first)) groups.delete(stem);
     }
   }
   return [...groups.values()].sort((a, b) => allocationKinds.indexOf(a.slot.kind) - allocationKinds.indexOf(b.slot.kind)
