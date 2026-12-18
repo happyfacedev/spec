@@ -75,7 +75,7 @@ it("FMT-006/S14 A member's own status line", async () => {
   };
   const project = citationProject(files);
 
-  expect((await project.showJson('alpha.Widget.size')).status).toBe('deprecated');
-  const { index } = baseWith(files);
-  expect(index.byId.get('alpha.Widget.size')).toMatchObject({ supersededBy: { id: 'alpha.Widget.name' } });
+  const member = await project.showJson('alpha.Widget.size');
+  expect(member.status).toBe('deprecated');
+  expect(member).toHaveProperty('supersededBy', 'alpha.Widget.name');
 });
