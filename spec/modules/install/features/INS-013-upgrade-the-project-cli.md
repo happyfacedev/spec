@@ -218,10 +218,17 @@ When the user runs `spec init <repo> --name <project>` or `spec upgrade <repo>`
 Then the command removes the agent file and reports the removal when its bytes match known old generated agent text (R5)
 But when that file's bytes are edited or unknown, the command preserves it and prints "kept (edited): .claude/agents/overseer.md" (R5)
 
+### S38: A marked launcher takes precedence over the installed registry
+Given launcher folders A and B each contain a working launcher and bundle, both files differ between A and B, and B has a newer CLI version than A
+And the installed plugin registry lists only a user-scoped `spec@happyface` installation pointing to B
+When the user runs `spec upgrade <repo>` through install.Upgrade from A's launcher without `--from` or `SPEC_PLUGIN_ROOT`, once with the launcher marker of INS-014/R2 present for A and once with it absent, using a fresh empty target folder each time
+Then with the marker present, install.ProjectCli.launcher and install.ProjectCli.bundle are byte-identical to A's corresponding files (R3)
+And with the marker absent, install.ProjectCli.launcher and install.ProjectCli.bundle are byte-identical to B's corresponding files (R3)
+
 ## Rules
 - R1: Upgrade copies both launcher and bundle from the selected source when the installed version differs; an identical version with identical bytes is up to date (R6 covers differing bytes)
 - R2: Version is read by running the project's launcher with --version
-- R3: Sources are tried in order: --from, SPEC_PLUGIN_ROOT/scripts, the newest eligible installed_plugins.json entry for spec@happyface, or for spec@spec when no spec@happyface entry is eligible (scope `user` or projectPath resolving to the target repository; INS-014/R15), then the running launcher folder unless it is the target project's .spec/bin. Eligible entries are ordered by `lastUpdated`, newest first, falling back to `installedAt` when it is absent. A launcher identified by the manifest marker in INS-014/R2 can supply both upgrade files from its folder.
+- R3: Sources are tried in order: `--from`, `SPEC_PLUGIN_ROOT/scripts`, the resolved running launcher's folder when INS-014/R2 identifies it as a plugin launcher, the newest eligible `installed_plugins.json` entry for `spec@happyface` or for `spec@spec` when no `spec@happyface` entry is eligible (scope `user` or `projectPath` resolving to the target repository, INS-014/R15), then the resolved running launcher's folder when it has no plugin marker. The running launcher's folder can supply the upgrade files only when it is distinct from the target project's `.spec/bin`. Eligible registry entries are ordered by `lastUpdated`, newest first, falling back to `installedAt` when it is absent.
 - R4: A source older than the installed CLI requires --force; a forced downgrade is reported as downgraded
 - R5: Migration removes a file only when its bytes match known old generated content, including the retired compiled `.claude/agents/overseer.md` from the generated layouts. Edited or unknown files are preserved and reported.
 - R6: When the installed version equals the selected source's version, upgrade compares the bytes of the launcher and of the bundle in .spec/bin/ with the source's; if either file differs or is missing it copies both and reports `rebuilt .spec/bin/spec <version>` with install.UpgradeResult.upgraded and install.UpgradeResult.rebuilt true and install.UpgradeResult.downgraded false, without --force. Identical bytes stay up to date, and a version difference is decided by R1 and R4 whatever the bytes.
