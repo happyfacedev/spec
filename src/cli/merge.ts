@@ -29,7 +29,7 @@ import { SETUP_LOCK_WAIT_MS, busyMessage } from './worktree';
 import { specFolder } from './committed-spec';
 import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
-import { prepareRenumber, type RenumberPlan } from './sync-renumber';
+import { prepareRenumber } from './sync-renumber';
 import { mergeOrderFor, syncWithBase } from './tickets';
 import { projectBaseBranch } from './ticket-comparison';
 
@@ -240,7 +240,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   life.track(candidate);
   let rebuiltOnSync = false;
   if (renumber) {
-    const synced = await syncMergeBranch(ws, candidate, ticket, branch, base, before, tip, renumber);
+    const synced = await syncMergeBranch(ws, candidate, ticket, branch, base, before, tip);
     if ('error' in synced) return no(synced.error);
     tip = synced.tip;
     ticket = synced.ticket;
@@ -385,7 +385,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
 }
 
 async function syncMergeBranch(
-  ws: Workspace, candidate: Candidate, ticket: Ticket, branch: string, base: string, baseTip: string, before: string, plan: RenumberPlan,
+  ws: Workspace, candidate: Candidate, ticket: Ticket, branch: string, base: string, baseTip: string, before: string,
 ): Promise<{ error: string } | { tip: string; ticket: Ticket; rebuilt: boolean }> {
   const root = ws.projectRoot;
   const ref = `refs/heads/${branch}`;
@@ -405,13 +405,17 @@ async function syncMergeBranch(
     }
     const spec = resolve(project, specFolder(ws));
     const local = await loadWorkspace(spec, ws.ticketsInRepo ? join(project, ws.ticketsRel) : null, project, project);
-    const synced = await syncWithBase(local, ticket.id, branch, base, 'merge', { baseTip, before, plan });
+    const synced = await syncWithBase(local, ticket.id, branch, base, 'merge', { baseTip, before });
     if (!synced.ok) return { error: synced.error };
     if (!synced.synced) return { error: branchMoved(branch) };
     if (checkout === undefined) {
       const restore = mergeGit(candidate.path, ['checkout', '-q', '--detach', baseTip]);
-      if (restore.code !== 0) return { error: `could not restore the merge checkout: ${restore.stderr.trim()}` };
+      if (restore.code !== 0) {
+        synced.releaseReplacements();
+        return { error: `could not restore the merge checkout: ${restore.stderr.trim()}` };
+      }
       if (worktreeBranches(root, true).has(branch) || mergeGit(root, ['update-ref', ref, synced.tip, before]).code !== 0) {
+        if (gitTip(root, ref) !== synced.tip) synced.releaseReplacements();
         return { error: branchMoved(branch) };
       }
     }

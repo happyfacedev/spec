@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Finding } from '../../src/core/findings';
 import { LINT_BASE, gitFixture } from '../helpers';
 import { ALP, ALPHA_CONTRACTS, BET, INV, ORDER_GIVEN, ORDER_SIZE, ORDER_THEN, ORDER_WHEN, append, baseFile, betSteps, makeWidget } from './citation-fixture';
+import { decisionPath, lint as lintReservations, ownershipFixture, specFile } from './reservation-fixture';
 
 const GLOSSARY = 'core/glossary.md';
 const TICKET = 'tickets/TASK-001.md';
@@ -65,6 +66,13 @@ describe('LNT-002 Lint only the named files', () => {
   it('LNT-002/S2 A file with no findings', async () => {
     const { findings } = await lint(fileFilterFixture(), '--files', specPath(GLOSSARY));
     expect(findings).toMatchObject([invariantError]);
+
+    const { other, authorAsOwner } = ownershipFixture();
+    const file = decisionPath('ADR-090');
+    const selected = [{ rule: 'L042', severity: 'warning', file: specFile(file), id: 'ADR-090' }];
+    expect.soft((await lintReservations(other, '--files', file)).reservations).toMatchObject(selected);
+    await authorAsOwner();
+    expect((await lintReservations(other, '--files', file)).reservations).toMatchObject(selected);
   });
 
   it('LNT-002/S3 Several files, space-separated', async () => {

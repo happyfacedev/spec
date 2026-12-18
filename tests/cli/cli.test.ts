@@ -245,6 +245,7 @@ commands:
   show <ID>                           one unit as stored, plus its backlinks
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  reserve <scope>                     reserve a spec ID for this ticket branch
   split <feature> <scenario or rule IDs...> --into <new feature title>  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit

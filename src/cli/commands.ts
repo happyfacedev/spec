@@ -18,6 +18,7 @@ import { codePointerFindings } from '../core/adopt';
 import { codeFiles } from './adopt';
 import { missingGitHookIntegrations } from './git-hooks';
 import { compareWithBase } from './lint-base';
+import { reservationFindings } from './reservations';
 import { afterMergeGeneratedGlobsWarning, legacyGeneratedGlobsWarning } from './config-warnings';
 import { type Out, json, ok, renderFindings, usageError } from './output';
 
@@ -112,6 +113,7 @@ export function cmdLint(ws: Workspace, args: Args, cwd: string): Out {
   if ('refused' in compared) return { stdout: '', stderr: compared.refused, code: 2 };
   const findings = normalizeFindings([
     ...core,
+    ...reservationFindings(ws, files),
     ...layout,
     ...reviewRisk,
     ...scenarioWarning,
