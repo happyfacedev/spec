@@ -229,6 +229,7 @@ export const reopened = (failures = ['restores a draft']) => entry('implementer'
 export async function proposal(role: Role, opts: {
   documents?: string[]; lane?: string; history?: object[];
   setup?: Parameters<typeof selectionFixture>[0];
+  handoffCode?: boolean;
 } = {}) {
   const writer = entry('spec-writer', {
     routingBase: 'main',
@@ -251,6 +252,10 @@ export async function proposal(role: Role, opts: {
   }));
   f.fx.apply('reference/PROP-201.spec-writer.patch');
   commit(f.fx, 'Spec approved');
+  if (opts.handoffCode) {
+    append(f.fx.repo, 'src/app.ts', '\n// Code changed by the implementer before hand-off\n');
+    commit(f.fx, 'Record the code change from the hand-off');
+  }
   await start(f, role, PROP);
   return f;
 }

@@ -98,7 +98,7 @@ it('PIP-041/S4 Missing scope coverage falls back to the full command (tester sti
 
 it.each(['passing', 'flaky', 'unresolved'] as const)(
   'PIP-008/S29 The tester after a hand-off records whether the tests pass (%s)', async (variant) => {
-    const f = await proposalWithScenario('tester', { history: [testsDone, handoff] });
+    const f = await proposalWithScenario('tester', { history: [testsDone, handoff], handoffCode: true });
     const first = f.rows.map((row) => row.title === PRV ? failed(PRV) : row);
     if (variant !== 'passing') f.sequence('scenario',
       { body: body(file(NEW_TEST, first)), code: 1 },

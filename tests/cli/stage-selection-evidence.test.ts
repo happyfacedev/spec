@@ -438,9 +438,11 @@ it('PIP-006/S38 A documented test left failing cannot pass the implementer', asy
 }, TIMEOUT);
 
 it('PIP-008/S29 The tester after a hand-off records whether the tests pass', async () => {
-  const f = await proposal('tester', { history: [testsDone, entry('implementer', {
+  const handoff = entry('implementer', {
     result: 'blocked', blockers: [{ text: 'Fix the expected status', cites: ['PRV-001/S4'], tests: true }],
-  })] });
+  });
+  const options = { history: [testsDone, handoff], handoffCode: true };
+  const f = await proposal('tester', options);
   const inventory = names(f.fx.repo, ['PRV-001', 'SET-001']);
   f.results('selected', inventory.map(passed));
   f.results('full', inventory.map((name) => name === PRV ? failed(name) : passed(name)), { code: 1 });
@@ -450,9 +452,7 @@ it('PIP-008/S29 The tester after a hand-off records whether the tests pass', asy
   expect(f.fx.ticket(PROP)?.history.at(-1)).toMatchObject({ role: 'tester', result: 'done', passed: false });
   expect(f.modes().sort()).toEqual(['full', 'full', 'selected']);
 
-  const recovered = await proposal('tester', { history: [testsDone, entry('implementer', {
-    result: 'blocked', blockers: [{ text: 'Fix the expected status', cites: ['PRV-001/S4'], tests: true }],
-  })] });
+  const recovered = await proposal('tester', options);
   recovered.results('selected', inventory.map(passed));
   recovered.sequence('full',
     { code: 1, body: jsonReport(...inventory.map((name) => name === PRV ? failed(name) : passed(name))) },

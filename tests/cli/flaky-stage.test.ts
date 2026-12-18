@@ -1,4 +1,4 @@
-import { closeSync, cpSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
@@ -299,21 +299,16 @@ it('PIP-032/S7 Disabling the policy leaves the first result in force', async () 
     select: false,
     configure(cfg, _selected, full) { cfg.testCommand = full.replace(" '{filter}'", ''); },
   });
-  // The ticket starts with a symlink so changing its target preserves the cache's Git tree.
-  gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
-  const file = join(f.fx.repo, 'spec/config.json');
-  const target = join(tempDir('spec-rerun-policy-'), 'config.json');
-  cpSync(file, target);
-  rmSync(file);
-  symlinkSync(target, file);
-  commit(f.fx, 'Set up the ticket config symlink');
   await start(f, 'implementer');
   append(f.fx.repo, 'src/app.ts', '\n// Save drafts\n');
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   checkAccepted(await check(f), [SAVE]);
   expect(f.modes()).toEqual(['full', 'full']);
   expect(existsSync(f.kept(TASK))).toBe(true);
-  config(f.fx.repo, (cfg) => { cfg.flakyRerun = false; });
+  const base = join(f.scratch, 'base');
+  gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+  config(base, (cfg) => { cfg.flakyRerun = false; });
+  commit(f.fx, 'Disable the rerun policy on the base tip', base);
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   const before = f.fx.ticket(TASK)?.history;
   const out = await advance(f);
