@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { REPO, gitFixture } from '../helpers';
+import { REPO, gitFixture, writeFixtureReport } from '../helpers';
 import { safeJson } from './build-lane-fixture';
 import { tree } from './next-waits-fixture';
 import {
@@ -227,7 +227,7 @@ it.each(['file', 'stdin', 'stored', 'hook'] as const)('PIP-026/S1 Both stage che
   append(worktree, 'src/app.ts', '\n// Stage change.\n');
   const input = message('implementer');
   const reportPath = join(f.scratch, 'final.md');
-  put(f.scratch, 'final.md', input);
+  writeFixtureReport(reportPath, input);
   const before = f.calls().length;
   const checked = await cli(worktree, 'spec', '', ['check-report', 'implementer', TASK, '--report-file', reportPath]);
   expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);

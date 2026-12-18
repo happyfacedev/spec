@@ -9,7 +9,9 @@
     { "step": "stepSafe", "samples": 300, "steps": 150,
       "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] },
     { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] },
-    { "step": "stepMergeLoad", "samples": 90, "steps": 50, "invariants": ["inv_loadWaitOutsideMergeLock"] }
+    { "step": "stepMergeLoad", "samples": 90, "steps": 50, "invariants": ["inv_loadWaitOutsideMergeLock"] },
+    { "step": "stepReportBinding", "samples": 1, "steps": 60,
+      "invariants": ["inv_mutexStart", "inv_noLeakedLock", "inv_staleReportKeepsStage", "inv_movedReviewKeepsStage"] }
   ],
   "known": {
     "inv_runningReportStrict": "by design (CLI-009/R1): a loser of a start race reports running before the winner marks the ticket",
@@ -31,7 +33,10 @@
     { "name": "w_restartGateKeepsWork", "step": "stepRestartGate", "samples": 1, "steps": 12 },
     { "name": "w_directGateKeepsCheckout", "step": "step", "samples": 400, "steps": 120 },
     { "name": "w_staleAdmissionRestoresCheckout", "step": "stepStaleAdmission", "samples": 1, "steps": 12 },
-    { "name": "w_secondMergeGatesOnNewBase", "step": "stepMergeLoad", "samples": 150, "steps": 70 }
+    { "name": "w_secondMergeGatesOnNewBase", "step": "stepMergeLoad", "samples": 150, "steps": 70 },
+    { "name": "w_staleStageReport", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" },
+    { "name": "w_reportTimeChangesDuringAdvance", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" },
+    { "name": "w_reviewTipMovesDuringAdvance", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" }
   ],
   "full": "models/workspace/check.sh code_now"
 }

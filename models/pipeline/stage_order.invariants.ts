@@ -202,7 +202,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     return h?.passed === undefined;
   }),
   { name: 'test first', rule: 'PIP-001 intent, PIP-021/R9–R10, WSP-010/R2', violations: testFirstShape },
-  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3', (edge) => {
+  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3; PIP-053/R5', (edge) => {
     if (edge.action.input.kind !== 'report' || !('problems' in edge.output)) return true;
     const { before, after, output } = edge;
     const problem = knownRefusal(edge);

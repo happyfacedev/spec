@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { clearSavedReport, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
-import { validTesterMutations } from '../helpers';
+import { validTesterMutations, writeFixtureReport } from '../helpers';
 import {
   advance, append, check, checkJson, cli, failed, message, missing, names, passed, pending, proposal, put,
   quote, selectionFixture, start, tester, PROP, PRV, SET, TIMEOUT,
@@ -80,7 +80,7 @@ it('PIP-022/S6 A report that ended early cannot establish test coverage', async 
     [DART_CLOSED, DART_CLOSURE],
   ] as const;
   const reportFile = join(f.scratch, 'final.md');
-  writeFileSync(reportFile, bugReport);
+  writeFixtureReport(reportFile, bugReport);
   for (const [body, reason] of cases) {
     rawResult(f, 'full', body, 1);
     const checked = await check(f, 'tester', BUG, bugReport);
