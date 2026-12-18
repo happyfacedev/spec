@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import type { Finding } from '../../src/core/findings';
 import { cli, config, quote } from './stage-selection-fixture';
 import { report } from '../helpers';
+import { writeLocalConfig } from './config-set-helpers';
 import { DART_PARTIAL, withRunLimit } from './early-run-fixture';
 import { protocol } from './protocol-check-fixture';
 import {
@@ -280,10 +281,12 @@ it('WSP-011/S4 A base advance at publication gets one fresh gate', async () => {
   let newer: string | undefined;
   let calls = 0;
   let removes = 0;
+  writeLocalConfig(f.repo, { maxWorkers: 2 });
   const newTest = f.tests.replace(' tests ', ' tests-new ');
   interceptGit(({ args, options }) => {
     if (args.includes('worktree') && args.includes('remove') && args.some((a) => a.includes('.spec-merge-'))) removes++;
     if (!publishing(args) || !at(options, f.repo) || ++calls !== 1) return;
+    writeLocalConfig(f.repo, { maxWorkers: 3 });
     config(f.root, (cfg) => {
       cfg.checkCommands = ['sh check-new.sh'];
       cfg.testCommand = newTest;
@@ -307,10 +310,10 @@ it('WSP-011/S4 A base advance at publication gets one fresh gate', async () => {
   const events = f.events();
   expect(events).toMatchObject([
     { label: 'check-old', parents: `${b} ${t}`, main: b },
-    { label: 'tests', main: b, app: 'ticket app\n' },
+    { label: 'tests', main: b, app: 'ticket app\n', workers: '2' },
     { label: 'check-new', parents: `${newer} ${t}`, main: newer, pin: 'other work\n' },
-    { label: 'tests-new', main: newer, pin: 'other work\n', app: 'ticket app\n' },
-    { label: 'tests-new', main: newer, pin: 'other work\n', app: 'ticket app\n' },
+    { label: 'tests-new', main: newer, pin: 'other work\n', app: 'ticket app\n', workers: '2' },
+    { label: 'tests-new', main: newer, pin: 'other work\n', app: 'ticket app\n', workers: '2' },
   ]);
   expect(events[1]?.head).not.toBe(events[3]?.head);
   expect(events[4]?.head).toBe(events[3]?.head);

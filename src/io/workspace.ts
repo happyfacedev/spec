@@ -4,9 +4,10 @@ import { resolve } from 'node:path';
 import type { Spec, TicketSet } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { mergeDelegation } from '../core/delegation';
-import { parseConfig, parseLocalConfig } from '../core/parse/tickets';
+import { parseConfig } from '../core/parse/tickets';
 import type { Config, Delegation } from '../core/schemas';
 import { loadDir, toPosix, type UnreadableEntry } from './fs';
+import { readLocalConfig } from './local-config';
 import { resolveProjectRoot } from './root';
 import { NO_TICKET_GIT, type TicketGitState, ticketGitState } from './ticket-git';
 import { CommandTicketStore, FileTicketStore, TRACKER_DIR, type TicketStore } from './ticket-store';
@@ -56,13 +57,21 @@ export function projectUsesLegacyCli(ws: Workspace): boolean {
 }
 
 /** The same workspace read again from disk, with the same ticket store. */
-export const reloadWorkspace = (ws: Workspace): Promise<Workspace> => loadWorkspace(ws.specRoot, ws.store instanceof FileTicketStore ? ws.ticketsDir : null, ws.projectRoot);
+export const reloadWorkspace = (ws: Workspace, local?: 'skip'): Promise<Workspace> =>
+  loadWorkspace(ws.specRoot, ws.store instanceof FileTicketStore ? ws.ticketsDir : null, ws.projectRoot, undefined, undefined, local);
 
-export async function loadWorkspace(specRoot: string, ticketsFlag: string | null, cwd: string, projectRootOverride?: string, ticketReadErrors?: Map<string, string>): Promise<Workspace> {
+function loadSpecFiles(specRoot: string, unreadable: UnreadableEntry[]) {
+  const localPath = resolve(specRoot, 'config.local.json');
+  return loadDir(specRoot, specRoot, unreadable, (_name, path) => path === localPath);
+}
+
+export async function loadWorkspace(
+  specRoot: string, ticketsFlag: string | null, cwd: string, projectRootOverride?: string,
+  ticketReadErrors?: Map<string, string>, localConfig?: 'skip',
+): Promise<Workspace> {
   const cfgPath = resolve(specRoot, 'config.json');
   const config = existsSync(cfgPath) ? parseConfig('config.json', readFileSync(cfgPath, 'utf8')).config : null;
-  const localPath = resolve(specRoot, 'config.local.json');
-  const local = existsSync(localPath) ? parseLocalConfig('config.local.json', readFileSync(localPath, 'utf8')) : { delegation: {}, unavailableModels: [], findings: [] };
+  const local = localConfig === 'skip' ? { delegation: {}, unavailableModels: [], findings: [] } : readLocalConfig(specRoot);
   const delegation = mergeDelegation(config?.delegation ?? {}, local.delegation);
   const mergedConfig = config === null ? null : { ...config, ...(Object.keys(delegation).length > 0 ? { delegation } : {}) };
   const projectRoot = projectRootOverride ?? resolveProjectRoot(specRoot, config?.projectRoot);
@@ -76,7 +85,7 @@ export async function loadWorkspace(specRoot: string, ticketsFlag: string | null
   const outside = store.dirRel !== null && store.dirRel.startsWith('..');
   const ticketGit = outside ? NO_TICKET_GIT : ticketGitState(projectRoot, store.dirRel, base, ticketReadErrors);
   const unreadable: UnreadableEntry[] = [];
-  const specFiles = loadDir(specRoot, specRoot, unreadable);
+  const specFiles = loadSpecFiles(specRoot, unreadable);
   const ticketSnapshot = store instanceof FileTicketStore ? store.snapshot(ticketGit, ticketReadErrors) : null;
   const tickets = ticketSnapshot?.tickets ?? await store.list(ticketGit);
   return {
@@ -103,6 +112,6 @@ export async function loadWorkspace(specRoot: string, ticketsFlag: string | null
 /** Re-reads the spec files without reloading the ticket store. */
 export function reloadWorkspaceSpec(ws: Workspace): Workspace {
   const unreadable: UnreadableEntry[] = [];
-  const specFiles = loadDir(ws.specRoot, ws.specRoot, unreadable);
+  const specFiles = loadSpecFiles(ws.specRoot, unreadable);
   return { ...ws, spec: parseSpec(specFiles), unreadable };
 }

@@ -16,6 +16,8 @@ import { clearSetupMarkers } from '../io/ticket-state';
 import { failedEntryDiagnostics, resolveTestGate, runTestGate } from '../io/test-gate';
 import { hasParentTestTurn, testRunLocation, withInterruptCleanup, type PlainShell } from '../io/test-run-turn';
 import { hasLoadThreshold, waitForTestLoad } from '../io/test-load';
+import { localConfigDiagnostic } from '../io/local-config';
+import { effectiveTestPolicy, readLocalTestConfig, type LocalTestSettings } from '../io/test-policy';
 import { keepBaseCoverage } from '../io/test-run-store';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, parseArgs, USAGE } from './args';
@@ -88,20 +90,41 @@ function testFailure(branch: string, run: TestRun, diagnostic?: ReturnType<typeo
 
 async function mergeTicket(
   ws: Workspace, id: string, env: NodeJS.ProcessEnv, write: Write, onRemoved: (path: string) => void, notices: string[],
-): Promise<MergeResult> {
+  localConfig: () => ReturnType<typeof readLocalTestConfig>,
+): Promise<MergeResult | { configError: string }> {
   const root = ws.projectRoot;
   const path = lockPath(root, 'merge.lock');
   if (path === null) return refusal(id, `${root} is not a git repository`);
-  const loadConfig = mergeBaseConfig(ws);
-  let preLockLoadWaitSeconds = 0;
-  if (!('error' in loadConfig) && hasLoadThreshold(loadConfig.config.testLoad) && loadConfig.config.testLoad.maxWaitSeconds !== 0
-    && !hasParentTestTurn(root, env)) {
-    const preliminary = mergePreflight(await reloadWorkspace(ws), id, loadConfig);
-    if ('ticket' in preliminary) {
-      preLockLoadWaitSeconds = await withInterruptCleanup(() => {}, (_shell, _interrupted, signal) =>
-        waitForTestLoad(loadConfig.config.testLoad, env, write, signal));
+  for (;;) {
+    const current = await reloadWorkspace(ws, 'skip');
+    const loadConfig = mergeBaseConfig(current);
+    let policy: MergeTestPolicy | undefined;
+    if (!('error' in loadConfig) && 'ticket' in mergePreflight(current, id, loadConfig)) {
+      const local = localConfig();
+      const configError = localConfigDiagnostic(local.findings);
+      if (configError !== '') return { configError };
+      const { testLoad } = effectiveTestPolicy(loadConfig.config, local);
+      const loadWaitSeconds = !hasLoadThreshold(testLoad) || testLoad.maxWaitSeconds === 0 || hasParentTestTurn(root, env)
+        ? 0 : await withInterruptCleanup(() => {}, (_shell, _interrupted, signal) => waitForTestLoad(testLoad, env, write, signal));
+      policy = { local, testLoad, loadWaitSeconds };
     }
+    const result = await mergeLocked(ws, id, path, env, write, onRemoved, notices, policy);
+    if (result !== 'needsPolicy') return result;
+    // A ticket became eligible while waiting for the lock. Resolve its policy before requesting it again.
   }
+}
+
+interface MergeTestPolicy {
+  local: LocalTestSettings;
+  testLoad: Config['testLoad'];
+  loadWaitSeconds: number;
+}
+
+async function mergeLocked(
+  ws: Workspace, id: string, path: string, env: NodeJS.ProcessEnv, write: Write, onRemoved: (path: string) => void,
+  notices: string[], policy: MergeTestPolicy | undefined,
+): Promise<MergeResult | 'needsPolicy'> {
+  const root = ws.projectRoot;
   const lock = await acquireMergeLock(path, id, env.SPEC_MERGE_LOCK_TIMEOUT_MS, write);
   if (typeof lock === 'string') return refusal(id, lock);
   const progress = mergeProgress(lock, id, write);
@@ -118,11 +141,11 @@ async function mergeTicket(
       progress.step('preparing');
       cleanAbandonedCandidates(root);
       for (let attempt = 0; attempt < 2; attempt++) {
-        const current = await reloadWorkspace(ws);
+        const current = await reloadWorkspace(ws, 'skip');
         const flakes: string[] = [];
         const result = await mergeAttempt(current, id, {
           progress, shell, interrupted, write, onRemoved, onInterrupt: finish, flakes,
-          loadWaitSeconds: preLockLoadWaitSeconds,
+          policy,
           track(candidate) {
             removeCandidate = () => {
               progress.step('cleanup');
@@ -137,10 +160,10 @@ async function mergeTicket(
           return result;
         }
         // A moved base is possible only after the first gate ran.
-        preLockLoadWaitSeconds = 0;
+        if (policy !== undefined) policy = { ...policy, loadWaitSeconds: 0 };
         progress.step('preparing');
       }
-      return refusal(id, `${(await reloadWorkspace(ws)).config?.baseBranch ?? 'main'} moved while testing; run spec merge ${id} again`);
+      return refusal(id, `${(await reloadWorkspace(ws, 'skip')).config?.baseBranch ?? 'main'} moved while testing; run spec merge ${id} again`);
     } finally {
       finish();
     }
@@ -150,7 +173,7 @@ async function mergeTicket(
 interface AttemptLifecycle {
   progress: MergeProgress;
   flakes: string[];
-  loadWaitSeconds: number;
+  policy: MergeTestPolicy | undefined;
   shell: PlainShell;
   interrupted: () => Promise<boolean>;
   write: Write;
@@ -217,7 +240,7 @@ function mergePreflight(ws: Workspace, id: string, { base, before }: MergeBase) 
   return { checkout, branch, tip, ticket, renumber };
 }
 
-async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): Promise<MergeResult | 'moved'> {
+async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): Promise<MergeResult | 'moved' | 'needsPolicy'> {
   const no = (error: string) => refusal(id, error);
   const root = ws.projectRoot;
   const baseConfig = mergeBaseConfig(ws);
@@ -232,6 +255,8 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
     return no(`${preflight.merged} is already merged into ${base}${tail}`);
   }
   if (await life.interrupted()) return no('merge interrupted');
+  if (life.policy === undefined) return 'needsPolicy';
+  const { local, testLoad, loadWaitSeconds } = life.policy;
 
   const { checkout, branch, renumber } = preflight;
   let { ticket, tip } = preflight;
@@ -278,8 +303,9 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   const { run: first } = await runTestGate(candidate.root, config.testCommand, {
     command: 'spec merge',
     testTimeoutSeconds: config.mergeTestTimeout ?? config.testTimeout,
-    preLockLoadWaitSeconds: life.loadWaitSeconds,
-    maxTestRuns: merged.config?.maxTestRuns ?? 1,
+    ...effectiveTestPolicy(config, local),
+    testLoad,
+    preLockLoadWaitSeconds: loadWaitSeconds,
     ticket: null,
     location: testRunLocation(checkout.top, null),
     repositoryRoot: root,
@@ -302,7 +328,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   if (enabled) life.flakes.push(...[...result.cleared].map((test) => test.name));
   if (!testRunPassed(checked)) {
     if (await life.interrupted()) return no('merge interrupted');
-    if (hasLoadThreshold(config.testLoad)) {
+    if (hasLoadThreshold(testLoad)) {
       const line = testStartLoadLine(checked);
       if (line !== '') life.write(line);
     }
@@ -357,7 +383,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
       const changes = [...tracked, ...untracked.filter((p) => !untrackedBefore.has(p))];
       if (changes.length > 0) {
         mergeGit(checkout.top, ['--literal-pathspecs', 'add', '-A', '--', ...changes]);
-        const committed = commitWithToken(await loadWorkspace(ws.specRoot, null, root), { kind: 'afterMerge', ticket: id },
+        const committed = commitWithToken(await loadWorkspace(ws.specRoot, null, root, undefined, undefined, 'skip'), { kind: 'afterMerge', ticket: id },
           ['commit', '-q', '-m', `${id}: after merge\n\nSpec-Ticket: ${id}`]);
         if (committed.code !== 0) {
           const detail = (committed.stderr.trim() || committed.stdout.trim()).split('\n').slice(0, 2).join(' ');
@@ -369,7 +395,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   const store = merged.config?.tickets;
   if (store?.adapter === 'files' && (store.archiveOnMerge ?? (merged.config?.formatVersion ?? 0) >= TICKET_EVENTS_FORMAT) && !await life.interrupted()) {
     // Reload git state after publication so the branch is now eligible for archival.
-    const current = await reloadWorkspace(ws);
+    const current = await reloadWorkspace(ws, 'skip');
     const archive = archiveTickets(current, new Date().toISOString(), null, true);
     if ('error' in archive) {
       const error = `archive failed: ${archive.error}`;
@@ -404,7 +430,7 @@ async function syncMergeBranch(
       return { error: `finish the manual sync of ${branch} before merging` };
     }
     const spec = resolve(project, specFolder(ws));
-    const local = await loadWorkspace(spec, ws.ticketsInRepo ? join(project, ws.ticketsRel) : null, project, project);
+    const local = await loadWorkspace(spec, ws.ticketsInRepo ? join(project, ws.ticketsRel) : null, project, project, undefined, 'skip');
     const synced = await syncWithBase(local, ticket.id, branch, base, 'merge', { baseTip, before });
     if (!synced.ok) return { error: synced.error };
     if (!synced.synced) return { error: branchMoved(branch) };
@@ -451,8 +477,12 @@ export async function cmdMerge(ws: Workspace, args: Args, callerCwd: string, env
   const removed: string[] = [];
   const onRemoved = (path: string) => { removed.push(path); };
   const selected = { ...ws, projectRoot: root, specRoot: realPath(ws.specRoot), ticketsDir: realPath(ws.ticketsDir) };
+  let local: ReturnType<typeof readLocalTestConfig> | undefined;
+  const localConfig = () => local ??= readLocalTestConfig(selected);
   for (const id of ids) {
-    results.push(await mergeTicket(selected, id, { ...process.env, ...env }, emit, onRemoved, flaky));
+    const result = await mergeTicket(selected, id, { ...process.env, ...env }, emit, onRemoved, flaky, localConfig);
+    if ('configError' in result) return { stdout: '', stderr: `${result.configError}\n${notices}`, code: 2 };
+    results.push(result);
   }
   if (removed.some((path) => inside(fold(caller), fold(path)))) emit(`your working directory ${caller} was removed; cd ${root}\n`);
   const code = results.every((r) => r.ok && r.afterMergeError === undefined) ? 0 : 1;

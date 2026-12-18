@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { writeLocalConfig } from './config-set-helpers';
 import { APP, DRAFT, FIRST, LIMIT, SECOND, finish, g, interceptGit, main, noCandidate, project, read, ticketTree } from './merge-candidate-fixture';
 import { config, entry, put, setTicket, waitFor, withHistory } from './stage-selection-fixture';
 import { loadClock, loadLines, virtualLoad } from './test-load-fixture';
@@ -140,6 +141,7 @@ it('WSP-011/S24 A merge that already knows it will not test skips the load wait'
   });
   const stop = virtualLoad(() => [8, 9, 10]);
   const clock = loadClock();
+  writeLocalConfig(f.repo, { maxTestRun: 1 });
   try {
     for (const [id, refusal] of [
       ['TASK-999', 'unknown ticket TASK-999'],
@@ -160,6 +162,7 @@ it('WSP-011/S24 A merge that already knows it will not test skips the load wait'
         const out = await running;
         expect(out.code, out.stdout + out.stderr).toBe(1);
         expect(out.stdout).toBe(`${id}: not merged, ${refusal}\n`);
+        expect(out.stderr).not.toContain('config.local.json');
         expect(loadLines(out.stderr)).toEqual([]);
         expect(existsSync(join(f.repo, '.git/spec-test-runs'))).toBe(false);
         expect(f.events()).toEqual([]);

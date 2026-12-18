@@ -581,6 +581,9 @@ const proofSource: Expect = (f, name) => {
   }
 };
 const proofSourceGroup: Group = { prefix: 'proof-source.', expect: proofSource, absolute: true };
+const namesUnreadableBase = (output: Output): boolean => output.kind === 'checked' && !output.ok &&
+  output.issues.some((issue) => issue.includes(documented) && issue.includes('base') &&
+    issue.includes('unverifiable') && issue.includes('tests/unreadable.test.ts'));
 const writerGroup: Group = { prefix: 'writer', expect: writer };
 const testsGroup: Group = { prefix: 'tests.', expect: tests, absolute: true };
 
@@ -1030,6 +1033,13 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
       }
     },
   },
+  {
+    name: 'an unreadable base source file is named in the claim refusal',
+    rule: 'PIP-048/R2, S3',
+    violations: ({ action: { input }, output }) => input.kind === 'check' &&
+      input.case === 'proof-source.unreadable-source' && !namesUnreadableBase(output)
+      ? ['the claim refusal did not identify the unreadable base file'] : [],
+  },
 ];
 
 export const witnesses: readonly Witness<State, Input, Output>[] = [{
@@ -1075,6 +1085,12 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
     name: 'a passing proof test with qualifying changed evidence admits a claim', rule: 'PIP-033/R1',
     reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof.claim-changed-ok'
       && output.kind === 'checked' && output.ok,
+  },
+  {
+    name: 'the claim refusal names the unreadable base file',
+    rule: 'PIP-048/R2, S3',
+    reached: ({ action: { input }, output }) => input.kind === 'check' &&
+      input.case === 'proof-source.unreadable-source' && namesUnreadableBase(output),
   },
   // PIP-033/S23 witnesses require tester inputs: non-source-fixtures admits the claim,
   // and unreadable-source refuses it because the source comparison is unverifiable.

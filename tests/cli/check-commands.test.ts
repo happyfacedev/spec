@@ -8,7 +8,8 @@ import type { Config } from '../../src/core/schemas';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
 import { REPO, gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
-import { cli, commit, config, gitOk, put } from './stage-selection-fixture';
+import { documentationStage, moveProviderTest, PRV, readCheck, SET, TICKET, unchangedSource } from './documents-fixture';
+import { append, cli, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -281,6 +282,30 @@ describe('PIP-006: check commands', () => {
       expect(refusal).toContain('fails (exit 1): model guard refused');
       expect(refusal).toContain('tests fail (exit ');
     }
+
+    const stage = await documentationStage({
+      writer: [SET], unchangedTest: true,
+      configureBase(cfg, scratch) {
+        cfg.checkCommands = ['lint', 'typecheck'].map((name) => ({
+          command: `printf '${name}\\n' >> ${quote(join(scratch, 'checks'))} && echo ${name}-refused && exit 1`, stages: 'all',
+        }));
+      },
+    });
+    const moved = moveProviderTest(stage.fx.repo);
+    stage.results('stage', stage.inventory, moved);
+    stage.results('proof', stage.inventory, moved);
+    append(stage.fx.repo, 'src/app.ts', '\nexport const forbiddenTesterEdit = true;\n');
+    const testerOut = await (command === 'check-report' ? stage.check([PRV]) : stage.advance([PRV]));
+    expect(testerOut.code, testerOut.stdout + testerOut.stderr).toBe(1);
+    const problems = readCheck(testerOut).problems;
+    expect.soft(problems).toContainEqual(expect.stringMatching(/src\/app\.ts.*SPEC-STUB|SPEC-STUB.*src\/app\.ts/i));
+    expect.soft(problems.find((problem) => problem.includes(PRV)) ?? '').toMatch(unchangedSource);
+    for (const name of ['lint', 'typecheck']) {
+      expect.soft(problems).toContainEqual(expect.stringContaining(`fails (exit 1): ${name}-refused`));
+    }
+    expect.soft(readFileSync(join(stage.scratch, 'checks'), 'utf8')).toBe('lint\ntypecheck\n');
+    expect.soft(stage.calls().map(({ tree }) => tree)).toEqual([]);
+    if (command === 'advance') expect(loadReportRefusals(stage.fx.repo, TICKET, 'tester')).toBe(1);
   }, 120_000);
 
   it('PIP-037/S6 A reviewer refusal needs only the applicable check commands', async () => {

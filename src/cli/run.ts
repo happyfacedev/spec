@@ -339,9 +339,13 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
   if (closing) return cmdTicketClose(root, projectRoot, config, args, e.cwd);
   const ticketReadErrors = reserving || args.command === 'lint' || args.command === 'brief'
     || args.command === 'show' && PATTERNS.ticket.test(args.positionals[0] ?? '') ? new Map<string, string>() : undefined;
-  const ws = await loadWorkspace(root, args.tickets, e.cwd, undefined, ticketReadErrors);
-  const readStdin = e.stdin ?? (() => Promise.resolve(''));
   const advancing = args.command === 'ticket' && args.positionals[0] === 'advance';
+  const finishHook = args.command === 'hook' && args.positionals[0] === 'claude-code'
+    && (args.positionals[1] === 'before-handback' || args.positionals[1] === 'subagent-stop');
+  // Test-consuming commands read the primary checkout's local policy at their test gate.
+  const skipLocal = advancing || finishHook || ['test', 'gaps', 'check-report', 'merge'].includes(args.command);
+  const ws = await loadWorkspace(root, args.tickets, e.cwd, undefined, ticketReadErrors, skipLocal ? 'skip' : undefined);
+  const readStdin = e.stdin ?? (() => Promise.resolve(''));
   const alreadyClosed = advancing && ws.tickets.tickets.some((t) => t.id === args.positionals[1] && t.data.status === 'absorbed');
   const input = !alreadyClosed && commandReadsStdin(args) ? await readStdin() : '';
   switch (args.command) {

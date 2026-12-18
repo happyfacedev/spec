@@ -11,7 +11,7 @@ import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
 import { activeMergeFailures, implementerRan, isBuildStage, laneOf, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
-import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
+import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestRun, coversScenario, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { scopeGaps, ticketScope } from '../core/scope';
@@ -32,6 +32,8 @@ import { fullRunNotice, runTestCommandWithTurn, testRunLocation, testRunTicket, 
 import { resolveTestGate, runTestGate } from '../io/test-gate';
 import { collectFullReport } from '../io/full-test-reports';
 import { hasLoadThreshold } from '../io/test-load';
+import { localConfigDiagnostic } from '../io/local-config';
+import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
 import { type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
 import { selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { ADVANCE_COMMAND, startLockPath, waitForLock, withLockDetails } from '../io/lock';
@@ -86,6 +88,7 @@ export interface TestRunUse {
   handoffProblems?: string[];
   flakyTests?: string[];
   policy?: TicketPolicy;
+  testPolicy?: TestPolicy;
 }
 
 /** Puts a line on stderr at once, or with the notices that lead the result's stderr when there is no live one. */
@@ -104,8 +107,10 @@ function sayReuse(use: TestRunUse, kept: KeptRun, proof = false, full?: TestRun)
     .map((run) => run === undefined ? '' : testTimingLine(run)).join('');
 }
 
-function sayStageStartLoad(use: TestRunUse | undefined, config: Config | null, run: TestRun | null): void {
-  if (!use || !run || !hasLoadThreshold(config?.testLoad)) return;
+type TestPolicy = ReturnType<typeof effectiveTestPolicy>;
+
+function sayStageStartLoad(use: TestRunUse | undefined, policy: TestPolicy, run: TestRun | null): void {
+  if (!use || !run || !hasLoadThreshold(policy.testLoad)) return;
   const line = testStartLoadLine(run);
   if (line !== '') say(use, line);
 }
@@ -160,11 +165,9 @@ function selectionStillMatches(ws: Workspace, ticket: Ticket, role: Role, before
 }
 
 /** The full run can serve two gates, but its required red evidence never becomes a retry target. */
-function testerRetryPolicy(ws: Workspace, ticket: Ticket, report: Report, base?: string) {
+function testerRetryPolicy(ticket: Ticket, report: Report, scenarios: readonly string[]) {
   const { type, lane, history, violates } = ticket.data;
   const testFirst = !implementerRan(type, history);
-  const delta = testFirst && type === 'proposal' && base !== undefined ? ticketDelta(ws, base) : null;
-  const scenarios = delta ? deltaScenarios(delta) : [];
   const claims = testerClaims(ticket, report, scenarios);
   const documented = (test: TestCase) => [...claims.keys()].some((id) => coversScenario(test.name, id));
   const redScenarios = !testFirst ? [] : type === 'bug' ? violates : scenarios.filter((id) => !claims.has(id));
@@ -175,7 +178,7 @@ function testerRetryPolicy(ws: Workspace, ticket: Ticket, report: Report, base?:
 
 /** Run the stage's required tests, or reuse the whole set on an exact match (PIP-026/R6). */
 async function testsFor(
-  ws: Workspace, ticket: Ticket, role: Role, use?: TestRunUse, testerPolicy?: ReturnType<typeof testerRetryPolicy>,
+  ws: Workspace, ticket: Ticket, role: Role, testPolicy: TestPolicy, use?: TestRunUse, testerPolicy?: ReturnType<typeof testerRetryPolicy>,
   checks?: { problems: readonly string[]; selection: StageRunContext | null | undefined },
   policy?: TicketPolicy,
 ): Promise<StageRunResult> {
@@ -203,8 +206,8 @@ async function testsFor(
     const execution = await runTestGate(root, selection?.command ?? config.testCommand, {
       command: use?.command ?? 'spec check-report',
       testTimeoutSeconds: config.testTimeout,
-      testLoad: use?.skipLoadWait ? undefined : config.testLoad,
-      maxTestRuns: config.maxTestRuns ?? 1,
+      ...testPolicy,
+      skipLoadWait: use?.skipLoadWait,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(root, ws.ticketGit.current),
       ...(selection ? { selection: { base: selection.base, files: selectionPaths(selection), ...(scenario ? { scenario: true as const } : {}) } } : retained?.options),
@@ -241,6 +244,41 @@ const BEFORE_BUILD = 'on the code before the build: ';
 
 const noProof = (reason: string): TestRun => ({ exitCode: null, tests: [], error: reason });
 
+interface DocumentationProof {
+  readonly base: string;
+  readonly tree: string;
+  readonly setupPaths: readonly string[];
+  readonly source: ReturnType<typeof proofTests>;
+}
+
+function proofSetupPaths(root: string, ticket: string): string[] {
+  const setup = loadSetupPaths(root, ticket);
+  if (!setup.length) return [];
+  const tracked = new Set(git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD']).stdout.split('\0'));
+  return setup.filter((path) => !tracked.has(path));
+}
+
+function documentationProof(ws: Workspace, ticket: Ticket, policy: TicketPolicy | null, tree: string | null, globs: readonly string[]): DocumentationProof | { error: string } {
+  const base = policy && mergeBase(ws.projectRoot, policy.base, 'HEAD');
+  if (base === null) return { error: `the spec at the merge base of HEAD and ${policy?.baseBranch ?? 'base'} cannot be read` };
+  if (tree === null) return { error: "git could not write the stage's tree" };
+  const setupPaths = proofSetupPaths(ws.projectRoot, ticket.id);
+  const source = proofTests(ws.projectRoot, base, tree, globs, setupPaths.length ? projectRelative(ws.projectRoot, setupPaths) : []);
+  return source.readableTrees() ? { base, tree, setupPaths, source } : { error: 'git could not read the stage and base test trees' };
+}
+
+function documentationProblems(proof: DocumentationProof, claims: Iterable<string>, changed: readonly string[]): string[] {
+  return [...claims].sort().flatMap((id) => {
+    const needsChange = changed.includes(id);
+    const candidates = proof.source.candidates(id, needsChange);
+    if (candidates === null) return [];
+    const problem = documentationSourceProblem(id, needsChange, candidates);
+    return problem === null ? [] : [problem];
+  });
+}
+
+const documentationInputsChanged = 'stage or documentation proof inputs changed during the check; run it again';
+
 /** The project root in the repository's primary worktree, which a ticket's worktree is set up from (WSP-001/R2). */
 function mainProjectRoot(ws: Workspace): string {
   const listed = ws.ticketGit.primaryWorktree ?? /^worktree ([^\0]+)\0/.exec(git(ws.projectRoot, ['worktree', 'list', '--porcelain', '-z']).stdout)?.[1];
@@ -254,10 +292,11 @@ interface ProofRunOptions {
   readonly namePattern?: string;
   readonly fullRunReason?: FullRunReason;
   readonly reuse?: (mode: ProofMode) => TestRun | undefined;
+  readonly setupPaths?: readonly string[];
 }
 
 /** PIP-024/R2, R4: the project's tests on the proof tree, a folder of its own that is removed however the run ends. */
-async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: string, use: TestRunUse, options: ProofRunOptions): Promise<TestRun> {
+async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: string, testPolicy: TestPolicy, use: TestRunUse, options: ProofRunOptions): Promise<TestRun> {
   const config = ws.config;
   if (!config) return noProof('config.json has no testCommand');
   let dir: string;
@@ -277,7 +316,7 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
         specGlobs: config.specGlobs,
         specPrefix: toPosix(relative(ws.projectRoot, ws.specRoot)),
         ticketsPrefix: ws.ticketsRel,
-        setupPaths: loadSetupPaths(ws.projectRoot, ticket.id),
+        setupPaths: options.setupPaths ?? proofSetupPaths(ws.projectRoot, ticket.id),
       });
       if ('error' in written || !config.worktreeSetup) return written;
       const s = await shell(written.project, config.worktreeSetup, { ...process.env, SPEC_MAIN_ROOT: mainProjectRoot(ws), SPEC_TICKET: ticket.id });
@@ -294,8 +333,8 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
     const execution = await runTestCommandWithTurn(set.project, scoped?.command ?? config.testCommand, '', {
       command: use.command,
       testTimeoutSeconds: config.testTimeout,
-      testLoad: use.skipLoadWait ? undefined : config.testLoad,
-      maxTestRuns: config.maxTestRuns ?? 1,
+      ...testPolicy,
+      skipLoadWait: use.skipLoadWait,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
       repositoryRoot: ws.projectRoot,
@@ -319,13 +358,13 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
  * PIP-024 and PIP-033: what the proof run finds after the stage tree has passed its checks. `kept` is the proof run an earlier check kept, which
  * advance reuses on the same trees (R6). A run with no results is the problem of a check that could not run (R5).
  */
-async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims: ReturnType<typeof writerClaims>, build: boolean, stages: StageRun | null, kept: KeptRun | null, use: TestRunUse, policy: TicketPolicy | null): Promise<string[]> {
+async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims: ReturnType<typeof writerClaims>, build: boolean, stages: StageRun | null, kept: KeptRun | null, testPolicy: TestPolicy, use: TestRunUse, policy: TicketPolicy | null, documentation?: DocumentationProof): Promise<{ problems: string[]; keep?: () => void }> {
   const branch = policy?.baseBranch ?? 'base';
-  const base = policy === null ? null : stages?.context?.mergeBase ?? mergeBase(ws.projectRoot, policy.base, 'HEAD');
-  if (ctx.deltaUnknown === true || base === null) return [noResults(`${BEFORE_BUILD}the spec at the merge base of HEAD and ${branch} cannot be read`)];
-  if (build && ctx.newScenarios.length === 0) return [];
+  const base = documentation?.base ?? (policy === null ? null : stages?.context?.mergeBase ?? mergeBase(ws.projectRoot, policy.base, 'HEAD'));
+  if (ctx.deltaUnknown === true || base === null) return { problems: [noResults(`${BEFORE_BUILD}the spec at the merge base of HEAD and ${branch} cannot be read`)] };
+  if (build && ctx.newScenarios.length === 0) return { problems: [] };
   const context = stages?.context;
-  if (!context) return [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)];
+  if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
   const scoped = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
   const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', ...(scoped ? { scopedProof: true } : {}) };
   let at = use.at;
@@ -338,22 +377,25 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     return kept.run;
   };
   const stageReason = context.retainFull ? (stages.full ?? stages.run).fullRunReason : undefined;
-  const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, use, {
+  const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, testPolicy, use, {
     selection: scoped,
     fullRunReason: scoped ? undefined : stageReason,
+    setupPaths: documentation?.setupPaths,
     // Older scoped proof entries recorded the planned selection only. Check which files survived on the proof tree.
     reuse: scoped && kept && kept.context.proofMode === undefined ? reuse : undefined,
   });
   if (scoped) proofMode ??= run.fullRunReason === undefined ? 'selected' : 'full';
   if (run.error !== null) {
-    sayStageStartLoad(use, ws.config, run);
-    return [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)];
+    sayStageStartLoad(use, testPolicy, run);
+    return { problems: [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)] };
   }
-  const tests = proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
-  const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, tests, build);
-  if (problems.length === 0) keepTestRun(ws.projectRoot, ticket.id, { ...now, proofMode }, at, run, 'proof');
-  else sayStageStartLoad(use, ws.config, run);
-  return problems;
+  const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
+  const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, tests, build, documentation !== undefined);
+  if (problems.length > 0) {
+    sayStageStartLoad(use, testPolicy, run);
+    return { problems };
+  }
+  return { problems, keep: () => { keepTestRun(ws.projectRoot, ticket.id, { ...now, proofMode }, at, run, 'proof'); } };
 }
 
 /** Validates a stage's final message against the working tree, running the tests when needed. */
@@ -370,6 +412,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     delete use.flakyTests;
     delete use.reusedTiming;
     delete use.policy;
+    delete use.testPolicy;
   }
   const { type, lane, history } = ticket.data;
   const handoff = !done && handoffCandidate(ticket, parsed);
@@ -426,6 +469,13 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
     return generated === null ? pure : refuseWith(pure, 'generated', [generated], true);
   }
+  const legacyDocsProbe = use?.mode === 'advance' && role === 'spec-writer' && policy !== null && !shortRoute
+    && laneOf(type, lane, history) === 'docs';
+  const local = needsTests(role) || approval || legacyDocsProbe ? readLocalTestConfig(ws) : null;
+  const localProblem = localConfigDiagnostic(local?.findings ?? []);
+  if (localProblem !== '') return refuseWith(pure, 'unavailableEvidence', localProblem.split('\n'));
+  const testPolicy = effectiveTestPolicy(config, local ?? {});
+  if (use) use.testPolicy = testPolicy;
   if (approval && policy) {
     const checked = checkReportEvidence(pure, { ...facts, checkProblems: stageCheckCommands(stage, ticket, role, use, policy).problems });
     const compared = compareTicket(stage, ticket, policy);
@@ -438,7 +488,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   if (uncovered?.length && policy) {
     const compared = compareTicket(stage, ticket, policy);
     if ('error' in compared) return refuseWith(pure, 'unavailableEvidence', [noResults(compared.error)], true);
-    return checkDocsTester(stage, ticket, compared, uncovered, pure, use);
+    return checkDocsTester(stage, ticket, compared, uncovered, pure, testPolicy, use);
   }
   // PIP-026/S7: validate selection inputs before either kind of command.
   const selection = needsTests(role) && policy ? stageRunContext(stage, ticket, role, policy) : undefined;
@@ -446,14 +496,38 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (use) dropTestRun(ws.projectRoot, ticket.id);
     return checkReportEvidence(pure, { ...facts, selectionProblem: selection.error });
   }
+  const testerPolicy = role === 'tester' ? testerRetryPolicy(ticket, parsed, facts.newScenarios) : undefined;
+  const claims = build ? writerClaims(ticket) : testerPolicy?.claims ?? new Map();
+  let documentation: DocumentationProof | undefined;
+  let sourceProblems: string[] = [];
+  if (testerPolicy && claims.size > 0) {
+    const inputs = documentationProof(stage, ticket, policy, selection?.checkedTree ?? null, facts.testGlobs);
+    if ('error' in inputs) {
+      if (use) dropTestRun(ws.projectRoot, ticket.id);
+      return refuseWith(pure, 'unavailableEvidence', [noResults(BEFORE_BUILD + inputs.error)], true);
+    }
+    documentation = inputs;
+    sourceProblems = documentationProblems(inputs, claims.keys(), facts.changedScenarios ?? []);
+  }
   const checks = stageCheckCommands(stage, ticket, role, use, policy, parsed, facts.index);
   const checkProblems = checks.problems;
-  const testerPolicy = role === 'tester' ? testerRetryPolicy(stage, ticket, parsed, baseRef) : undefined;
-  const claims = build ? writerClaims(ticket) : testerPolicy?.claims ?? new Map();
+  const documentationChanged = () => documentation !== undefined && policy !== null &&
+    (documentation.tree !== treeKey(stage.projectRoot) || documentation.base !== mergeBase(stage.projectRoot, policy.base, 'HEAD'));
+  const changedBeforeTests = documentationChanged();
+  if (sourceProblems.length > 0 || changedBeforeTests) {
+    if (use) {
+      dropTestRun(ws.projectRoot, ticket.id);
+      for (const problem of checkProblems) say(use, `checks: ${terminalLine(problem)}\n`);
+    }
+    const checked = refuseWith(pure, 'checkCommands', checkProblems, true);
+    return changedBeforeTests
+      ? refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true)
+      : refuseWith(checked, 'proof', sourceProblems, true);
+  }
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
   const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
-  const runs = needsTests(role) ? await testsFor(stage, ticket, role, use, testerPolicy, { problems: checkProblems, selection }, policy ?? undefined) : null;
+  const runs = needsTests(role) ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkProblems, selection }, policy ?? undefined) : null;
   if (runs && 'selectionProblem' in runs) {
     return checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: runs.selectionProblem });
   }
@@ -487,9 +561,12 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     ...(testerPolicy && tests ? { testerPassingResult: tests, testerRetryProblems } : {}),
   });
   const testsRefused = c.found?.some(({ kind }) => kind === 'tests') === true;
-  if (needsProof && c.ok) {
-    const problems = await proofOf(stage, ticket, ctx, claims, build, runs, keptProof, use ?? { mode: 'check', at: '', command: 'spec check-report' }, policy);
+  const changedBeforeProof = documentationChanged();
+  let keepProof: (() => void) | undefined;
+  if (needsProof && c.ok && !changedBeforeProof) {
+    const { problems, keep } = await proofOf(stage, ticket, ctx, claims, build, runs, keptProof, testPolicy, use ?? { mode: 'check', at: '', command: 'spec check-report' }, policy, documentation);
     if (problems.length > 0) c = refuseWith(c, 'proof', problems);
+    keepProof = keep;
   }
   if (c.ok && role === 'tester' && c.report?.result === 'done') {
     const handoff = followsHandoff(ticket.data.history);
@@ -503,12 +580,18 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
       if (testsLane && use?.mode === 'advance') use.testerWidens = !passed;
     }
   }
+  const proofInputsChanged = changedBeforeProof || documentationChanged();
   const inputsChanged = runs?.context && (policy && (runs.context.selection || runs.context.retainFull)
     ? runs.timeoutRetryInputsChanged || !selectionStillMatches(stage, ticket, role, runs.context, policy)
     : runs.timeoutRetried && runs.run.error === null && (runs.timeoutRetryInputsChanged || runs.context.checkedTree !== treeKey(stage.projectRoot)));
   runs?.publishFullReport?.();
+  if (proofInputsChanged) {
+    if (use) dropTestRun(ws.projectRoot, ticket.id);
+    const checked = refuseWith(pure, 'checkCommands', checkProblems, true);
+    return refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true);
+  }
   if (inputsChanged) {
-    if (testsRefused || c.ok) sayStageStartLoad(use, config, first);
+    if (testsRefused || c.ok) sayStageStartLoad(use, testPolicy, first);
     if (use && needsProof) dropTestRun(ws.projectRoot, ticket.id);
     if (runs.run.error !== null && (runs.full === undefined || runs.full.error !== null)) return c;
     return checkReportEvidence(pure, { ...ctx, tests: failedToRun('stage test selection inputs changed during the check; run it again') });
@@ -517,10 +600,11 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   if (testsRefused) {
     const selected = selectedResult?.run;
     if (selected && (selected.error !== null || (role === 'implementer' && !testRunPassed(selected)))) {
-      sayStageStartLoad(use, config, selected);
+      sayStageStartLoad(use, testPolicy, selected);
     }
-    sayStageStartLoad(use, config, first);
+    sayStageStartLoad(use, testPolicy, first);
   }
+  keepProof?.();
   if (runs && use) keepTestRun(ws.projectRoot, ticket.id, runs.context, runs.at, runs.run, 'whole', runs.full);
   if (c.ok && wantsRisk && policy && (role === 'implementer' || c.passed === true)) {
     if (history.some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) {
@@ -551,7 +635,7 @@ function stagePolicyProblems(failure: TicketPolicyFailure, needsPaths: boolean, 
   return problems;
 }
 
-async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: TicketComparison, uncovered: readonly string[], check: ReportCheck, use?: TestRunUse): Promise<ReportCheck> {
+async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: TicketComparison, uncovered: readonly string[], check: ReportCheck, testPolicy: TestPolicy, use?: TestRunUse): Promise<ReportCheck> {
   const { config, fork, tree, delta, specPrefix, ticketsPrefix, isTest, project } = comparison;
   const stage = { ...ws, projectRoot: project, ticketsRel: ticketsPrefix, config };
   if (stubsLeftIn(stage, ticket, fork).length > 0) {
@@ -580,8 +664,8 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     const execution = await runTestCommandWithTurn(project, config.testCommand, '', {
       command: use?.command ?? 'spec check-report',
       testTimeoutSeconds: config.testTimeout,
-      testLoad: use?.skipLoadWait ? undefined : config.testLoad,
-      maxTestRuns: config.maxTestRuns ?? 1,
+      ...testPolicy,
+      skipLoadWait: use?.skipLoadWait,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(project, ws.ticketGit.current),
       captureIdentity: true,
@@ -601,7 +685,7 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   const problems = failedRunProblem(run);
   for (const id of uncovered) {
     const hasPass = run.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id)
-      && !!test.identity?.path && isTest(test.identity.path) && proof.match(test, true, unloaded) === 'qualified');
+      && !!test.identity?.path && isTest(test.identity.path) && proof.match(test, true, unloaded).kind === 'qualified');
     if (!hasPass) problems.push(`docs lane: ${id} needs a passing test that the branch added or changed`);
   }
   if (problems.length > 0) result = refuseWith(result, 'tests', problems, true);
@@ -613,7 +697,7 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     const reused = keptProof !== null && reusable(keptProof, proofContext);
     if (reused) sayReuse(proofUse, keptProof, true);
     const prior = reused ? keptProof.run
-      : await proofRun({ ...stage, specRoot: resolve(project, specPrefix) }, ticket, tree, fork, proofUse, { namePattern: proofContext.namePattern });
+      : await proofRun({ ...stage, specRoot: resolve(project, specPrefix) }, ticket, tree, fork, testPolicy, proofUse, { namePattern: proofContext.namePattern });
     if (prior.error !== null) return refuseWith(result, 'unavailableEvidence', [noResults(BEFORE_BUILD + prior.error)], true);
     if (prior.tests.some((test) => test.status !== 'skipped' && !needsProof.some((id) => coversScenario(test.name, id)))) {
       return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true);
@@ -665,10 +749,10 @@ async function laneWidens(ws: Workspace, ticket: Ticket, role: Role, use: TestRu
   if (lane === 'full' || !isRepo(ws.projectRoot)) return false;
   const policy = use.policy;
   // The run is the CLI's own, on this tree; a reused one is said by the stage's own check only.
-  if (lane === 'docs' && role === 'spec-writer' && policy && !usesShortRoutes(d.history) && policy.start?.routingBase === undefined) {
+  if (lane === 'docs' && role === 'spec-writer' && policy && use.testPolicy && !usesShortRoutes(d.history) && policy.start?.routingBase === undefined) {
     const stage = { ...ws, projectRoot: policy.project, config: policy.config };
     const probe: TestRunUse = { ...use, mode: 'advance', at: use.at, saysReuse: false };
-    const result = await testsFor(stage, ticket, role, probe, undefined, undefined, policy);
+    const result = await testsFor(stage, ticket, role, use.testPolicy, probe, undefined, undefined, policy);
     use.notices = probe.notices;
     if ('selectionProblem' in result) return true;
     const inputsChanged = result.timeoutRetryInputsChanged || (result.context && (result.context.selection || result.context.retainFull)
@@ -819,6 +903,9 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
   const filter = args.positionals[0] ?? '';
   if (filter !== '' && !PATTERNS.scenario.test(filter)) return usageError(`Unknown ${filter}. spec test takes a scenario ID, or nothing for every test.`, USAGE);
   if (!ws.config) return fail('config.json has no testCommand');
+  const local = readLocalTestConfig(ws);
+  const localProblem = localConfigDiagnostic(local.findings);
+  if (localProblem !== '') return fail(localProblem);
   const root = ws.projectRoot;
   const cleanBase = () => {
     try {
@@ -833,8 +920,7 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
   const execution = await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, filter, {
     command: 'spec test',
     testTimeoutSeconds: ws.config.testTimeout,
-    testLoad: ws.config.testLoad,
-    maxTestRuns: ws.config.maxTestRuns ?? 1,
+    ...effectiveTestPolicy(ws.config, local),
     ticket: testRunTicket(ws.ticketGit.current),
     location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
     ...(revision === null ? {} : { captureIdentity: true as const }),
@@ -904,7 +990,7 @@ export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, n
     command: 'spec check-report', ...(write ? { stderr: write } : {}),
   };
   const project = ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id) ? worktreeProjectPath(ws, ticket.id) : null;
-  const stage = project === null ? ws : await loadWorkspace(resolve(project, relative(ws.projectRoot, ws.specRoot)), null, project);
+  const stage = project === null ? ws : await loadWorkspace(resolve(project, relative(ws.projectRoot, ws.specRoot)), null, project, undefined, undefined, 'skip');
   const live = project === null ? ticket : findTicket(stage, id);
   if ('code' in live) return live;
   const c = await checkStage(stage, live, role as Role, message, use);
@@ -987,7 +1073,7 @@ export async function cmdAdvance(ws: Workspace, args: Args, stdin: string, now: 
   const lock = lockFile === null ? null : await withLockDetails(ADVANCE_COMMAND, () => waitForLock(lockFile, ADVANCE_LOCK_WAIT_MS));
   if (lockFile !== null && lock !== null && !lock.ok) return fail(`another ticket advance of ${id} (pid ${String(lock.holder ?? '?')}) holds ${lockFile}; nothing was recorded, the stage is still running`);
   try {
-    const fresh = await reloadWorkspace(ws);
+    const fresh = await reloadWorkspace(ws, 'skip');
     const use: TestRunUse = { mode: 'advance', at: now(), saysReuse: true, command: 'spec ticket advance',
       skipLoadWait: expected !== undefined, ...(write ? { stderr: write } : {}) };
     const out = await advanceStage(fresh, args, stdin, now, use, reportRoot, redirected, expected);
@@ -1010,7 +1096,7 @@ async function advanceStage(ws: Workspace, args: Args, stdin: string, now: () =>
   if (ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id)) {
     const project = worktreeProjectPath(ws, ticket.id);
     const spec = resolve(project, relative(ws.projectRoot, ws.specRoot));
-    const live = await loadWorkspace(spec, null, project);
+    const live = await loadWorkspace(spec, null, project, undefined, undefined, 'skip');
     return advanceStage(live, args, stdin, now, use, reportRoot, true, expected);
   }
   const role = ticket.data.stage;

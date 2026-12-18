@@ -96,12 +96,6 @@ export const DelegationSchema = z
     }
   });
 export type Delegation = z.infer<typeof DelegationSchema>;
-/** config.local.json: other keys are ignored (format.LocalConfig). */
-export const LocalConfigSchema = z.looseObject({
-  delegation: DelegationSchema.optional(),
-  unavailableModels: z.partialRecord(z.enum(CLAUDE_CODE_MODELS), z.boolean()).optional(),
-});
-
 export const QUESTION_KINDS = ['blocker', 'external', 'preference'] as const;
 
 const questionShape = {
@@ -503,6 +497,17 @@ const TestLoadConfigSchema = z.strictObject({
 });
 export type TestLoadConfig = z.infer<typeof TestLoadConfigSchema>;
 
+const testCount = z.number().int().positive();
+
+/** Machine-specific settings in config.local.json (format.LocalConfig). */
+export const LocalConfigSchema = z.strictObject({
+  delegation: DelegationSchema.optional(),
+  unavailableModels: z.partialRecord(z.enum(CLAUDE_CODE_MODELS), z.boolean()).optional(),
+  maxTestRuns: testCount.optional(),
+  maxWorkers: testCount.optional(),
+  testLoad: TestLoadConfigSchema.optional(),
+});
+
 export const ConfigSchema = z.strictObject({
   /** The spec format the files are written in; lint (L001) compares it with FORMAT_VERSION. */
   formatVersion: z.number().int().positive().optional(),
@@ -537,7 +542,7 @@ export const ConfigSchema = z.strictObject({
   /** The most tickets `spec next` starts at once when called without an ID. Default: no cap. */
   maxParallel: z.number().int().positive().optional(),
   /** The most runs of the test command allowed at once across a repository's checkouts. */
-  maxTestRuns: z.number().int().positive().optional(),
+  maxTestRuns: testCount.optional(),
   /** Whether a confirmed rerun pass can clear a gate failure. Omitted means enabled. */
   flakyRerun: z.boolean().optional(),
   /** Accepted for compatibility with old dispatch configs, but ignored since X139. */

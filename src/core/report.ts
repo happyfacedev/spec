@@ -636,17 +636,81 @@ function testNameProblems(ctx: StageContext, run: TestRun): string[] {
 /** The problem of a check that has no test results: a check that could not run (PIP-022/R1) when it is the only one. */
 export const noResults = (reason: string): string => `${NO_RESULTS}${reason}`;
 
+export type ProofMatch =
+  | { kind: 'qualified' | 'unchanged' | 'unmatched' | 'ambiguous-proof' | 'ambiguous-base' | 'unverifiable-proof' }
+  | { kind: 'identifier'; name: string }
+  | { kind: 'expected-failure'; name: string }
+  | { kind: 'unverifiable-base'; paths: readonly string[]; unreadable: boolean };
+
 export interface ProofTests {
-  match(test: TestCase, changed: boolean, unloaded: ReadonlySet<string>): 'qualified' | 'unchanged' | 'unmatched' | 'identifier' | 'expected-failure' | 'unverifiable';
+  match(test: TestCase, changed: boolean, unloaded: ReadonlySet<string>): ProofMatch | ProofMatch['kind'];
   isExpectedFailure(test: TestCase): boolean;
   fileCovers(identity: TestIdentity, scenario: string): boolean;
+}
+
+/** PIP-048/R2: describe why none of a claim's source candidates can supply proof. */
+export function documentationSourceProblem(scenario: string, changed: boolean, matches: readonly ProofMatch[]): string | null {
+  if (matches.some(({ kind }) => kind === 'qualified')) return null;
+  const expected = matches.find((match) => match.kind === 'expected-failure');
+  const identifier = matches.find((match) => match.kind === 'identifier');
+  const simple = expected ?? identifier;
+  if (simple && matches.every(({ kind }) =>
+    kind === 'expected-failure' || kind === 'identifier' || kind === 'unchanged' || kind === 'unmatched')) {
+    return namedSourceProblem(simple);
+  }
+  const causes = new Set<string>();
+  const basePaths = new Set<string>();
+  for (const match of matches.length ? matches : [{ kind: 'unmatched' } as const]) {
+    switch (match.kind) {
+      case 'unchanged': causes.add('the test definition is unchanged from the base'); break;
+      case 'unmatched': causes.add('no matching complete literal test title was found'); break;
+      case 'ambiguous-proof': causes.add('the matching literal test title is ambiguous in the proof source'); break;
+      case 'ambiguous-base': causes.add('the matching literal test title is ambiguous in the base'); break;
+      case 'unverifiable-proof': causes.add('the source comparison is unverifiable in the proof source'); break;
+      case 'unverifiable-base':
+        for (const path of match.paths) basePaths.add(path);
+        break;
+      case 'identifier': case 'expected-failure': causes.add(namedSourceProblem(match)); break;
+    }
+  }
+  if (basePaths.size) {
+    const paths = [...basePaths].sort().map(terminalLine).join(', ');
+    causes.add(`the source comparison is unverifiable because of the base ${basePaths.size === 1 ? 'file' : 'files'} ${paths}`);
+  } else if (matches.some(({ kind }) => kind === 'unverifiable-base')) {
+    causes.add('the source comparison is unverifiable in the base source');
+  }
+  return `${needsDocumentationTest(scenario, changed)}; ${[...causes].join('; ')}`;
+}
+
+function namedSourceProblem(match: { kind: 'identifier' | 'expected-failure'; name: string }): string {
+  const test = `the test "${terminalLine(match.name)}"`;
+  return match.kind === 'identifier' ? `${test} needs a literal title to document an existing behaviour claim`
+    : `${test} is declared to fail and cannot prove an existing behaviour claim`;
+}
+
+function needsDocumentationTest(scenario: string, changed: boolean): string {
+  const required = changed ? 'a passing test on the code before the build that the branch added or changed'
+    : 'a passing test with a unique literal title on the code before the build';
+  return `the documentation claim for ${scenario} needs ${required}`;
+}
+
+/** The existing proof-only checks keep their wording for matches the tester's early check did not consider. */
+function proofSourceProblem(scenario: string, changed: boolean, matches: readonly ProofMatch[], prechecked: boolean): string | null {
+  if (prechecked || matches.some((match) => match.kind === 'unverifiable-base' && match.unreadable)) {
+    return documentationSourceProblem(scenario, changed, matches);
+  }
+  if (matches.some(({ kind }) => kind === 'qualified')) return null;
+  const named = matches.find((match) => match.kind === 'expected-failure') ?? (matches.length === 1 ? matches.find((match) => match.kind === 'identifier') : undefined);
+  if (named) return namedSourceProblem(named);
+  const uncertain = matches.some(({ kind }) => kind === 'unverifiable-proof' || kind === 'unverifiable-base');
+  return needsDocumentationTest(scenario, changed) + (uncertain ? '; the source comparison is unverifiable' : '');
 }
 
 /**
  * PIP-024/R3: what a build stage's proof run, its test files on the code before the build, does not show: each scenario the
  * branch added or changed fails there, on an assertion alone, and each documented one passes. No other test's result counts.
  */
-export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, proof: ProofTests, build: boolean): string[] {
+export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, proof: ProofTests, build: boolean, prechecked = false): string[] {
   const out: string[] = [];
   const loadFailures = (run.entries ?? []).flatMap(({ identity, independent, messages }) =>
     identity?.kind === 'file' && independent ? [{ identity, messages: messages ?? [] }] : []);
@@ -687,20 +751,15 @@ export function proofProblems(newScenarios: readonly string[], claims: Claims, c
         continue;
       }
       const changed = changedScenarios.includes(s);
-      const results = passing.map((test) => proof.match(test, changed, unloaded));
-      if (results.includes('qualified')) continue;
-      const solePass = passing.length === 1 ? passing[0] : undefined;
-      const expectedFailure = passing[results.indexOf('expected-failure')];
-      const unverifiable = results.includes('unverifiable') ? '; the source comparison is unverifiable' : '';
-      if (expectedFailure) {
-        out.push(`the test "${terminalLine(expectedFailure.name)}" is declared to fail and cannot prove an existing behaviour claim`);
-      } else if (solePass && results[0] === 'identifier') {
-        out.push(`the test "${terminalLine(solePass.name)}" needs a literal title to document an existing behaviour claim`);
-      } else if (changed) {
-        out.push(`the documentation claim for ${s} needs a passing test on the code before the build that the branch added or changed${unverifiable}`);
-      } else {
-        out.push(`the documentation claim for ${s} needs a passing test with a unique literal title on the code before the build${unverifiable}`);
-      }
+      const matches = passing.map((test): ProofMatch => {
+        const match = proof.match(test, changed, unloaded);
+        if (typeof match !== 'string') return match;
+        if (match === 'identifier' || match === 'expected-failure') return { kind: match, name: test.name };
+        if (match === 'unverifiable-base') return { kind: match, paths: [], unreadable: false };
+        return { kind: match };
+      });
+      const problem = proofSourceProblem(s, changed, matches, prechecked);
+      if (problem !== null) out.push(problem);
       continue;
     }
     if (own.length === 0) out.push(missingBuildTest(s, where));

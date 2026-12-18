@@ -18,7 +18,7 @@ export interface ProofTreeSource {
   /** The spec and tickets folders, relative to the project root. */
   readonly specPrefix: string;
   readonly ticketsPrefix: string;
-  /** What the worktree's setup made, relative to the repository root: the proof tree's own setup makes it again. */
+  /** Untracked paths the worktree's setup made, relative to the repository root. */
   readonly setupPaths: readonly string[];
 }
 
@@ -65,8 +65,7 @@ export function writeProofTree(dir: string, s: ProofTreeSource): { project: stri
       if (m[1] === '000000') gone(path);
       else restored.push(`${m[1] ?? ''} ${m[2] ?? ''}\t${path}\0`);
     }
-    const tracked = new Set(git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']).stdout.split('\0'));
-    for (const path of s.setupPaths) if (!tracked.has(path)) gone(path);
+    for (const path of s.setupPaths) gone(path);
     if (removed.length + restored.length > 0) {
       // Removals first, so a file put back where the branch made a folder finds its place free.
       const put = gitWithInput(root, ['update-index', '-z', '--index-info'], [...removed, ...restored].join(''), env);
