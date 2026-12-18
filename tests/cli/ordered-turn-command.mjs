@@ -11,6 +11,8 @@ const snapshot = {
   head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   filter,
   limit: process.env.SPEC_TEST_TIMEOUT_MS,
+  workers: process.env.SPEC_TEST_MAX_WORKERS,
+  vitestWorkers: process.env.VITEST_MAX_WORKERS,
 };
 const marker = join(state, 'start-' + event);
 fs.writeFileSync(marker + '.tmp', JSON.stringify(snapshot));

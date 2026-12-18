@@ -1,4 +1,4 @@
-// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5 and INV-016.
+// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5, PIP-054/R2 and INV-016.
 // Admission publishes the held record before its acquisition file. Release unlinks the record
 // first, and reaping under the gate unlinks the acquisition file first. Operations on these two
 // files are separate actions so a crash can leave one without the other.
@@ -20,7 +20,8 @@ module turnProtocol {
   type Proc = { incarnation: int, phase: str, parent: int, turn: int, waited: bool, degraded: bool, removesGate: bool,
     orphan: bool, registered: Request, ordered: bool, merge: bool, invocation: str, acquisition: int, replacing: bool }
   type State = {
-    limit: int,
+    limit: int, // effective limit for the shared profile, before any per-caller override
+    machineLimit: int,
     overrides: int -> int,
     dir: str,
     removing: bool,
@@ -61,9 +62,17 @@ module turnProtocol {
     (not(s.procs.get(p).ordered) or
       (s.acquisitions.get(p) > 0 and s.acquisitions.get(p) == s.procs.get(p).acquisition))
   pure def ownActive(s: State, p: int): bool = active(s.procs.get(p)) and s.procs.get(p).turn == p
-  // Effective policy comes from the caller. A stage caller supplies the committed base limit (PIP-046/R2).
-  pure def configuredLimit(s: State, p: int): int =
-    if (s.overrides.get(p) == 0) s.limit else s.overrides.get(p)
+  // Zero represents an omitted setting. A stage caller's project limit comes from its base.
+  pure def effectiveLimit(projectLimit: int, machineLimit: int): int =
+    if (machineLimit == 0) {
+      if (projectLimit == 0) 1 else projectLimit
+    } else if (projectLimit == 0 or machineLimit < projectLimit) machineLimit
+    else projectLimit
+
+  pure def configuredLimit(s: State, p: int): int = {
+    val override = s.overrides.get(p)
+    if (override == 0) s.limit else effectiveLimit(override, s.machineLimit)
+  }
   pure def liveCount(s: State): int = PIDS.filter(p => live(s, p)).size()
   // The registration is independent of the queue file, and a reused PID has a different incarnation.
   pure def verified(s: State, p: int): bool = {
@@ -119,7 +128,7 @@ module turnProtocol {
         form: if (seed == "preboot") "old" else if (seed == "malformed") "bad" else "valid",
         duringRemoval: false }
     {
-      limit: limit, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
+      limit: limit, machineLimit: 0, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
       highLoad: false, seen: Set(),
       gate: oldGate, gateOwner: if (oldGate) 1 else 0, gateBeforeBoot: oldGate, emptyGateAged: false,
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
@@ -192,6 +201,14 @@ module turnProtocol {
     st' = if (pick == 14) priorityPrefix(s) else racePrefix(s, setup)
   }
 
+  // Use one stable machine policy across all participants in this profile.
+  action initMachine = {
+    nondet projectLimit = Set(0, 1, 2).oneOf()
+    nondet machineLimit = Set(0, 1, 2).oneOf()
+    nondet dir = Set("normal", "readonly", "unreadable").oneOf()
+    st' = initial(effectiveLimit(projectLimit, machineLimit), "none", dir, false).with("machineLimit", machineLimit)
+  }
+
   action requestWith(p: int, parent: int, ordered: bool, merge: bool): bool = {
     val x = st.procs.get(p)
     all {
@@ -216,9 +233,11 @@ module turnProtocol {
     }
   }
 
-  // PIP-009/S25: every failed look at a missing directory can recreate it before admission.
+  // PIP-009/S25: a failed look at a missing directory can recreate it before admission.
+  // In the machine profile, access can also be restored while a run waits (PIP-054/R2).
   action restoreFolder(p: int): bool = all {
-    startReady(st.procs.get(p)), st.dir == "absent",
+    startReady(st.procs.get(p)),
+    st.dir == "absent" or (st.machineLimit > 0 and Set("readonly", "unreadable").contains(st.dir)),
     st' = progressForWaiters(st.with("dir", "normal"), "waiter-after-restore")
   }
 
@@ -303,12 +322,24 @@ module turnProtocol {
     val x = st.procs.get(p)
     all {
       startReady(x),
+      st.machineLimit == 0,
       not(x.replacing),
       st.dir == "absent" and x.degraded or st.dir == "unreadable" or
         ((st.dir == "readonly" or x.degraded) and liveCount(st) < configuredLimit(st, p)),
       x.parent == 0 or not(live(st, x.parent)),
       val fallback = if (x.degraded) say(st, "fallback-after-removal") else st
       st' = proc(dequeue(fallback, p), p, x.with("phase", "admitted").with("registered", NO_REQUEST))
+    }
+  }
+
+  action waitForAccess(p: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      startReady(x),
+      st.machineLimit > 0,
+      Set("readonly", "unreadable").contains(st.dir) or x.degraded,
+      x.parent == 0 or not(live(st, x.parent)),
+      st' = proc(say(st, "machine-limit-waiting-for-access"), p, x.with("phase", "waiting").with("waited", true))
     }
   }
 
@@ -704,7 +735,7 @@ module turnProtocol {
     any {
       request(p, 0), requestMerge(p), requestLegacy(p), all { ownActive(st, q), request(p, q) },
       restoreFolder(p), reapAcquisition(p, q), reap(p, q), waitForTurn(p), poll(p), loseRequest(p), repairRequest(p), forgeMerge(p),
-      nest(p), ignoreParent(p), take(p), withoutTurn(p),
+      nest(p), ignoreParent(p), take(p), withoutTurn(p), waitForAccess(p),
       all { EXPLICIT_GATE, concrete(p) },
       prepareStart(p), prepareRerun(p), prepareRetry(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), stopWaiter(p),
       setLoad(true), setLoad(false), authorizeAfterLoad(p, true), authorizeAfterLoad(p, false), stopLoadWait(p),
@@ -717,10 +748,15 @@ module turnProtocol {
   // PIP-009/R3: "removing the file frees the turn", also for a run that already holds it, and
   // "(a person removed it, which frees every turn)". So a run whose record a person removed no
   // longer holds a turn, and another run may take it: that is not a violation. The invariants
-  // below count the test commands of runs that still hold their turn, and the records.
+  // below count the test commands of runs that still hold their turn, and the records,
+  // against the effective limit stored in st.limit.
   val activeTurnRuns = PIDS.filter(p => ownActive(st, p)).size()
   val inv_capacity = PIDS.filter(p => ownActive(st, p) and not(st.freed.contains(p))).size() <= st.limit
   val inv_recordCapacity = PIDS.filter(p => ours(st, p)).size() <= st.limit
+  // The witness fixes one machine policy for the participating current callers.
+  val inv_machineRecordCapacity = st.machineLimit > 0 implies PIDS.filter(p => ours(st, p)).size() <= st.machineLimit
+  val inv_machineLimitRequiresTurn = st.machineLimit > 0 implies
+    PIDS.forall(p => active(st.procs.get(p)) implies st.procs.get(p).turn != 0)
   val inv_gateExcludes = PIDS.filter(p => inGate(st.procs.get(p))).size() <= 1
   val inv_noRecordWithoutFolder = st.dir == "absent" implies PIDS.forall(p => not(present(st, p)))
   val inv_noAcquisitionWithoutFolder = st.dir == "absent" implies PIDS.forall(p => st.acquisitions.get(p) == 0)
@@ -782,12 +818,29 @@ module turnProtocol {
     }
   }
 
+  // Focus the machine-limit profile on admission and restored access.
+  action stepMachine = {
+    nondet p = PIDS.oneOf()
+    any {
+      request(p, 0), ignoreParent(p), waitForAccess(p), poll(p), restoreFolder(p),
+      makeCandidate(p), writeOwner(p), acquireGate(p), countSlots(p), writeTemporaryRecord(p),
+      publishRecord(p), publishAcquisition(p), unlockOwner(p), unlockFolder(p),
+      prepareStart(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), st' = st
+    }
+  }
+
   val w_waiterAfterRelease = not(st.seen.contains("waiter-after-release"))
   val w_waiterAfterReap = not(st.seen.contains("waiter-after-reap"))
   val w_waiterAfterRestore = not(st.seen.contains("waiter-after-restore"))
   val w_loadWaitHoldsTurn = not(PIDS.exists(p => waitingForLoad(st.procs.get(p)) and ours(st, p)))
   val w_interruptedLoadWait = not(st.seen.contains("interrupted-load-wait"))
   val w_laterMergeTakesReleasedTurn = not(st.seen.contains("later-merge-took-turn"))
+  val w_machineLimitWaits = not(PIDS.exists(p => {
+    val x = st.procs.get(p)
+    st.machineLimit > 0 and x.phase == "waiting" and
+      verified(st, p) and x.registered.limit == st.machineLimit and liveCount(st) == st.machineLimit
+  }))
+  val w_machineLimitWaitsForAccess = not(st.seen.contains("machine-limit-waiting-for-access"))
   val w_reapPreboot = not(st.seen.contains("reaped-preboot"))
   val w_reapMalformed = not(st.seen.contains("reaped-malformed"))
   val w_reusedPidWaits = not(PIDS.exists(p => live(st, p) and not(ours(st, p))) and

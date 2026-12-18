@@ -2,6 +2,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, syml
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { writeLocalConfig } from './config-set-helpers';
 import { g } from './merge-candidate-fixture';
 import { config } from './stage-selection-fixture';
 import { emptyWait, limit, notice, observed, passed, suspended, turnFixture, turnWait, waiting, type Cli, type Request, type TurnFixture } from './ordered-turn-fixture';
@@ -300,17 +301,23 @@ it('PIP-039/S5 A retry or rerun also needs a turn when it starts', async () => {
 
 it('PIP-039/S6 A request can use capacity its predecessor cannot use', async () => {
   for (const isMerge of [false, true]) {
-    const f = turnFixture();
+    const f = turnFixture({ maxTestRuns: 1 });
     try {
       f.candidate();
       const stage = await f.stage();
       const tree = f.worktree('two-turns');
-      config(tree, (cfg) => { cfg.maxTestRuns = 2; });
+      writeLocalConfig(f.repo, { maxTestRuns: 2 });
+      config(tree, (cfg) => { delete cfg.maxTestRuns; });
       const active = await holder(f);
       const older = isMerge ? f.start('earlier', mergeArgs) : f.start('earlier', stage.args, { cwd: stage.cwd });
       const request = await waiting(f, older, { command: isMerge ? mergeCommand : stageCommand, maxTestRuns: 1 });
       const later = f.start('later', ['test'], { cwd: tree });
-      await f.started('later', later);
+      const admitted = await observed(() => {
+        if (f.names().includes('start-later-1')) return true;
+        return later.stderr.includes(turnWait) ? false : undefined;
+      }, 'the later request neither started nor reported waiting', later);
+      expect.soft(admitted, later.stderr).toBe(true);
+      if (!admitted) continue;
       expect(f.holders()).toEqual([active.pid, later.pid].sort((a, b) => a - b));
       expect(f.request(older)).toEqual(request);
       f.finish('holder');

@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { isClaudeCodeModel } from '../core/delegation';
 import { closestId } from '../core/ids';
-import { parseConfig } from '../core/parse/tickets';
-import { ConfigSchema, LocalConfigSchema, STAGE_ROLES } from '../core/schemas';
+import { parseConfig, parseLocalConfig } from '../core/parse/tickets';
+import { ConfigSchema, STAGE_ROLES } from '../core/schemas';
+import { localConfigDiagnostic, localConfigReadFailure } from '../io/local-config';
 import { realPath, replaceFileSync } from '../io/fs';
 import { type Lock, lockPath, tryLock } from '../io/lock';
 import { resolveProjectRoot } from '../io/root';
@@ -323,7 +324,14 @@ function setConfig(
   if (stat?.isSymbolicLink()) return refused(symlinkMessage(name));
   if (!local && !stat) return usageError('spec/config.json does not exist; run spec init first', USAGE);
 
-  const text = stat ? readFileSync(file, 'utf8') : '{\n  "delegation": {}\n}\n';
+  let text: string;
+  try {
+    if (local && stat && !stat.isFile()) throw new Error('expected a regular file');
+    text = stat ? readFileSync(file, 'utf8') : '{\n  "delegation": {}\n}\n';
+  } catch (error) {
+    if (!local) throw error;
+    throw new Error(localConfigDiagnostic([localConfigReadFailure(error)]), { cause: error });
+  }
   if (pinned) {
     const shared = join(specRoot, 'config.json');
     const configText = !local ? text : existsSync(shared) ? readFileSync(shared, 'utf8') : null;
@@ -332,13 +340,23 @@ function setConfig(
     if (delegate) return delegate;
   }
 
-  const updated = setJsonPath(text, path, value);
-  const checked: unknown = JSON.parse(updated);
-  const result = local ? LocalConfigSchema.safeParse(checked) : ConfigSchema.safeParse(checked);
-  if (!result.success) {
-    const issue = result.error.issues[0];
-    const at = issue?.path.map(String).join('.') || '(root)';
-    throw new Error(`${name} ${at}: ${issue?.message ?? 'invalid value'}`);
+  let updated: string;
+  try {
+    updated = setJsonPath(text, path, value);
+  } catch (error) {
+    const diagnostic = local ? localConfigDiagnostic(parseLocalConfig(name, text).findings) : '';
+    throw diagnostic === '' ? error : new Error(diagnostic, { cause: error });
+  }
+  if (local) {
+    const diagnostic = localConfigDiagnostic(parseLocalConfig(name, updated).findings);
+    if (diagnostic !== '') throw new Error(diagnostic);
+  } else {
+    const result = ConfigSchema.safeParse(JSON.parse(updated));
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      const at = issue?.path.map(String).join('.') || '(root)';
+      throw new Error(`${name} ${at}: ${issue?.message ?? 'invalid value'}`);
+    }
   }
 
   const current = local ? null : JSON.parse(text) as Record<string, unknown>;

@@ -178,20 +178,24 @@ const scoped = /(?:run|execute)[^.\n]*(?:only|limit|restrict)[^.\n]*(?:ticket[^.
 const filtered = /`[^\n`]*\bspec test <scenario ID>`/;
 const unfiltered = /`[^\n`]*\bspec test`/;
 
-it.each(['tester', 'implementer'] as const)('PIP-017/S24 Opted-in tester and implementer prompts ask for the ticket\'s tests (%s)', async (role) => {
-  for (const variant of ['opted in', 'branch removes'] as const) {
-    const prompt = await delegatedPrompt(role, variant);
-    expect.soft(prompt).toContain(local);
-    expect.soft(prompt).toMatch(scoped);
-    expect.soft(prompt).toMatch(filtered);
-    expect.soft(prompt).toMatch(/\btest files\b/i);
-    expect.soft(prompt).toMatch(role === 'tester' ? /(?:fail|red)[^\n]*before[^\n]*(?:implement|code)/i : /(?:tests?[^\n]*pass|pass[^\n]*tests?)/i);
-    expect.soft(prompt).not.toMatch(unfiltered);
+it('PIP-017/S24 Opted-in tester and implementer prompts ask for the ticket\'s tests', async () => {
+  for (const role of ['tester', 'implementer'] as const) {
+    for (const variant of ['opted in', 'branch removes'] as const) {
+      const prompt = await delegatedPrompt(role, variant);
+      const workingInstruction = prompt.split('\n').find((line) => scoped.test(line)) ?? '';
+      expect.soft(prompt).toContain(local);
+      expect.soft(workingInstruction).toMatch(filtered);
+      expect.soft(workingInstruction).toContain('`.claude/skills/chat-spec/scripts/spec test <scenario ID>`');
+      expect.soft(workingInstruction).not.toMatch(/\bor\b[^.\n]*(?:test files|vitest|test runner)|\b(?:directly|via)\b[^.\n]*(?:test files|vitest|test runner)/i);
+      expect.soft(prompt).not.toMatch(/^\s*-\s*(?:run|execute|use)\b[^.\n]*(?:\bvitest\b|\btest files\b|\btest runner\b)/im);
+      expect.soft(prompt).toMatch(role === 'tester' ? /(?:fail|red)[^\n]*before[^\n]*(?:implement|code)/i : /(?:tests?[^\n]*pass|pass[^\n]*tests?)/i);
+      expect.soft(prompt).not.toMatch(unfiltered);
+    }
+    const old = await delegatedPrompt(role, 'old installed');
+    expect.soft(old).toContain(local);
+    expect.soft(old).toContain(legacyLine[role].replaceAll('`spec test', '`.claude/skills/chat-spec/scripts/spec test'));
+    expect.soft(old).not.toMatch(scoped);
   }
-  const old = await delegatedPrompt(role, 'old installed');
-  expect.soft(old).toContain(local);
-  expect.soft(old).toContain(legacyLine[role].replaceAll('`spec test', '`.claude/skills/chat-spec/scripts/spec test'));
-  expect.soft(old).not.toMatch(scoped);
 }, TIMEOUT);
 
 it.each([

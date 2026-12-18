@@ -104,9 +104,9 @@ export const terminalLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf
 const validSeconds = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const displaySeconds = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 3 });
 
-export function testTimingLine({ elapsedSeconds, limitSeconds }: TestRun): string {
+export function testTimingLine({ elapsedSeconds, limitSeconds }: TestRun, suffix = ''): string {
   return validSeconds(elapsedSeconds) && validSeconds(limitSeconds)
-    ? `ran ${displaySeconds.format(elapsedSeconds)}s of a ${displaySeconds.format(limitSeconds)}s limit\n`
+    ? `ran ${displaySeconds.format(elapsedSeconds)}s of a ${displaySeconds.format(limitSeconds)}s limit${suffix}\n`
     : '';
 }
 

@@ -47,18 +47,20 @@ interface Start {
   head: string;
   limit: string;
   filter: string;
+  workers?: string;
+  vitestWorkers?: string;
 }
 
 export type Cli = ReturnType<typeof launch>;
 
-function launch(cwd: string, entry: string[], args: string[], more: NodeJS.ProcessEnv) {
+function launch(cwd: string, entry: string[], args: string[], more: NodeJS.ProcessEnv, specRoot: string) {
   const env = testGitEnv({ ...process.env, ...more });
   delete env.SPEC_ROOT;
   delete env.CLAUDE_PROJECT_DIR;
   delete env.SPEC_CLI_DELEGATED;
   delete env.SPEC_PLUGIN_VERSION;
   delete env.SPEC_TEST_RUN_PARENT;
-  const child = trackChild(spawn(process.execPath, [...entry, ...args, '--root', join(cwd, 'spec')], {
+  const child = trackChild(spawn(process.execPath, [...entry, ...args, '--root', specRoot], {
     cwd, env, stdio: ['ignore', 'pipe', 'pipe'],
   }));
   let stdout = '';
@@ -116,13 +118,14 @@ export function turnFixture(extra: Record<string, unknown> = {}) {
     return JSON.parse(readFileSync(file, 'utf8')) as Request;
   };
   const names = () => readdirSync(scratch).filter((name) => name.startsWith('start-') && !name.endsWith('.tmp')).sort();
-  const start = (name: string, args: string[], opts: { cwd?: string; stop?: string; env?: NodeJS.ProcessEnv; pinned?: string } = {}) => {
-    const cli = launch(opts.cwd ?? repo, opts.pinned ? [opts.pinned] : entry, args, {
+  const start = (name: string, args: string[], opts: { cwd?: string; stop?: string; env?: NodeJS.ProcessEnv; pinned?: string; root?: string } = {}) => {
+    const cwd = opts.cwd ?? repo;
+    const cli = launch(cwd, opts.pinned ? [opts.pinned] : entry, args, {
       NODE_OPTIONS: [process.env.NODE_OPTIONS, preload].filter(Boolean).join(' '),
       SPEC_FIXTURE_TURN_NAME: name, SPEC_FIXTURE_STOP_AT: opts.stop,
       SPEC_TEST_RUN_NOTICE_INTERVAL_MS: '100', SPEC_TEST_RUN_POLL_INTERVAL_MS: '15',
       ...opts.env,
-    });
+    }, opts.root ?? join(cwd, 'spec'));
     runs.push(cli);
     return cli;
   };
@@ -170,8 +173,9 @@ export function turnFixture(extra: Record<string, unknown> = {}) {
     },
     clock(name: string) {
       const file = join(scratch, `clock-${name}.json`);
-      const set = (now: number, high: boolean) => {
-        writeFileSync(file + '.tmp', JSON.stringify({ now, load: high ? [8, 9, 10] : [0, 0, 0] }));
+      const set = (now: number, reading: boolean | [number, number, number]) => {
+        const load = typeof reading === 'boolean' ? (reading ? [8, 9, 10] : [0, 0, 0]) : reading;
+        writeFileSync(file + '.tmp', JSON.stringify({ now, load }));
         renameSync(file + '.tmp', file);
       };
       set(0, true);

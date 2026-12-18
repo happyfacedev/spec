@@ -171,7 +171,7 @@ async function recordStage(ws: Workspace, args: Args, message: string, now: () =
     return { kind: 'refused', attempt: typeof parsed.attempt === 'number' ? parsed.attempt : 1, max: MAX_BOUNCES, problems };
   }
   // Another advance recorded the stage while this one waited for its turn (R10).
-  const fresh = (await reloadWorkspace(ws)).tickets.tickets.find((t) => t.id === id);
+  const fresh = (await reloadWorkspace(ws, 'skip')).tickets.tickets.find((t) => t.id === id);
   if (fresh?.data.status === 'absorbed') return { kind: 'none' };
   if (justRecorded(fresh, role)) return { kind: 'already', ticket: id, role };
   return { kind: 'failed', error: `${id} ${role} report was not recorded: ${(out.stderr || out.stdout).trim()}` };

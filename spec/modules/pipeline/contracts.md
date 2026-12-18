@@ -379,6 +379,9 @@ A caller-supplied ceiling in milliseconds for one invocation of the test command
 #### pipeline.TestRunSettings.SPEC_TEST_TIMEOUT_MS
 The effective limit in milliseconds, set by spec for the test command as decimal digits, replacing any value inherited from the caller. A runner can use it for its own cutoff; spec does not read it as an override. Type: string
 
+#### pipeline.TestRunSettings.SPEC_TEST_MAX_WORKERS
+The local worker ceiling as decimal digits, set by spec for the test command when format.LocalConfig.maxWorkers is present. Spec passes the same ceiling as VITEST_MAX_WORKERS and does not read either value from the caller as an override (PIP-054/R2). Type: string?
+
 #### pipeline.TestRunSettings.SPEC_TEST_RUN_NOTICE_INTERVAL_MS
 How often, in milliseconds, a waiting run repeats its waiting line. Default: 60000. Type: string?
 
@@ -414,7 +417,7 @@ Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "workt
 The whole millisecond on the machine's shared monotonic clock when the waiting request becomes visible. It stays fixed for that request. Required for requests and omitted for held turns. Type: int?
 
 #### pipeline.TestRunTurn.maxTestRuns
-The requesting run's effective limit from format.Config.maxTestRuns, including its default (PIP-009/R5). Required for requests and omitted for held turns. Type: int?
+The requesting run's effective turn limit (PIP-054/R2). Required for requests and omitted for held turns. Type: int?
 
 #### pipeline.TestRunTurn.requestId
 A fresh identifier for each request, including when the same process asks again. Required for requests and omitted for held turns. Type: string?

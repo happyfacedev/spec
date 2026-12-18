@@ -26,7 +26,7 @@ export type Row = ReturnType<typeof passed> | ReturnType<typeof failed>;
 type FileResult = { name: string; status: string; message: string; assertionResults: Row[]; startTime?: number; endTime?: number };
 export type Mode = 'selected' | 'full' | 'proof' | 'scenario' | 'scenario-proof';
 // The full command uses the selected command's base slot to pass its optional name filter.
-export type Invocation = { mode: Mode; cwd: string; report: string; base: string; args: string[]; merge: string; shell: string; turn?: string; timeoutMs?: string };
+export type Invocation = { mode: Mode; cwd: string; report: string; base: string; args: string[]; merge: string; shell: string; turn?: string; timeoutMs?: string; workers?: string; vitestWorkers?: string };
 type Role = 'implementer' | 'tester' | 'reviewer';
 type Fx = ReturnType<typeof gitFixture>;
 
@@ -113,6 +113,7 @@ const sequence = join(scratch, mode + '-steps');
 const steps = existsSync(sequence) ? JSON.parse(readFileSync(sequence, 'utf8')) : [];
 const next = steps.shift();
 appendFileSync(join(scratch, 'calls'), JSON.stringify({ mode, cwd: realpathSync(process.cwd()), report, base, args, merge, shell, timeoutMs: process.env.SPEC_TEST_TIMEOUT_MS,
+  workers: process.env.SPEC_TEST_MAX_WORKERS, vitestWorkers: process.env.VITEST_MAX_WORKERS,
   ...(next?.hold ? { turn: process.env.SPEC_TEST_RUN_PARENT } : {}) }) + '\\n');
 const gate = join(scratch, mode + '-gate');
 const held = () => existsSync(gate) || (next?.hold && existsSync(join(scratch, next.hold)));
