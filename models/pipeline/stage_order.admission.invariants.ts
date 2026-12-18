@@ -706,8 +706,9 @@ function handoffJudged({ before, action, output }: { before: State; action: { in
   const history = before.data.history;
   const candidate = report.role === 'implementer' && report.result === 'blocked' && order(before.data.type, lane(before)).includes('tester')
     && report.blockers.length > 0 && report.blockers.every((b) => b.tests === true) && history.filter(isHandOff).length < 2;
-  // Check problems here are refusing results: a verified tester-owned lint or typecheck
-  // diagnostic alone contributes no problem under PIP-057/R1. The path and stub checks still apply.
+  // Check problems are already classified under PIP-057/R1. They include protocol and
+  // intent failures and diagnostics in protected files. Only qualifying, fully attributed
+  // failures in editable tester files are omitted. The path and stub checks still apply.
   const changed = (input.ctx?.changedPaths ?? []).filter((p) => p !== 'tickets' && !p.startsWith('tickets/'));
   const guarded = (input.ctx?.protectedGlobs?.length ?? 0) > 0 ? [] : changed.filter(isProtected);
   const problems: string[] = [];
@@ -1077,7 +1078,9 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
     name: 'an unattributed check failure prevents an eligible hand-off',
     rule: 'PIP-057/S2',
     reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'handoff.checks'
-      && output.kind === 'checked' && output.handoff?.candidate === true && output.handoff.problems.length > 0,
+      && output.kind === 'checked' && output.handoff?.candidate === true
+      && equal(output.handoff.problems, input.ctx?.checkProblems)
+      && output.handoff.problems.length > 0,
   },
   {
     name: 'a blocked stage records its measured brief', rule: 'PIP-047/S6',
