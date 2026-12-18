@@ -19,6 +19,10 @@ const startRecord = (f: Selection, id: string) => {
   const file = recordPath(f, id);
   return existsSync(file) ? safeJson<Record<string, unknown>>(readFileSync(file, 'utf8')) : undefined;
 };
+const routingEvidence = (f: Selection, id: string) => {
+  const file = join(f.fx.repo, '.git/spec/stages', `${id}.routing`);
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+};
 const ticket = (dir: string, id: string) => {
   const path = `tickets/${id}.md`;
   return parseTicket(path, readFileSync(join(dir, path), 'utf8')).ticket?.data;
@@ -62,12 +66,14 @@ async function firstWriter(f: ReturnType<typeof routingFixture>, viaNext = false
   expect.soft(startRecord(f, PROP)).toMatchObject({ stage: 'spec-writer', routingBase: 'release' });
 }
 
+const writerReport = report([
+  'role: spec-writer', `ticket: ${PROP}`, 'result: done', 'summary: Add gemini', 'changed: [PRV-001/S4, SET-001/S4]',
+  validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1'),
+].join('\n'));
+
 async function recordWriter(f: ReturnType<typeof routingFixture>) {
   gitOk(f.fx, '-C', f.wt, 'apply', join(REPO, 'evals/reference/PROP-201.spec-writer.patch'));
-  const out = await advance(f.wt, PROP, report([
-    'role: spec-writer', `ticket: ${PROP}`, 'result: done', 'summary: Add gemini', 'changed: [PRV-001/S4, SET-001/S4]',
-    validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1'),
-  ].join('\n')));
+  const out = await advance(f.wt, PROP, writerReport);
   expect(out.code, output(out)).toBe(0);
   expect(ticket(f.wt, PROP)?.history[0]?.role).toBe('spec-writer');
 }
@@ -112,13 +118,17 @@ it.each(['ticket start', 'next --start', 'legacy'] as const)('PIP-046/S1 A ticke
     const f = routingFixture(true);
     config(f.fx.repo, (cfg) => { cfg.baseBranch = 'side'; });
     await firstWriter(f, viaNext);
+    expect.soft(routingEvidence(f, PROP)).toBe('');
     await recordWriter(f);
+    expect.soft(routingEvidence(f, PROP)).toBe('recorded\n');
     commit(f.fx, 'The primary branch now advertises side');
     await laterImplementer(f);
+    expect.soft(routingEvidence(f, PROP)).toBe('recorded\n');
     expect.soft(ticket(f.wt, PROP)?.history[0]?.routingBase).toBe('release');
     expect.soft(startRecord(f, PROP)).toMatchObject({ stage: 'implementer', routingBase: 'release' });
     const restarted = await cli(f.wt, 'spec', '', ['next', PROP, '--restart', '--format', 'json']);
     expect.soft(restarted.code, output(restarted)).toBe(0);
+    expect.soft(routingEvidence(f, PROP)).toBe('recorded\n');
     expect.soft(ticket(f.wt, PROP)?.history[0]?.routingBase).toBe('release');
     expect.soft(startRecord(f, PROP)).toMatchObject({ stage: 'implementer', routingBase: 'release' });
     await refusesMissingWork(f, viaNext ? f.fx.repo : f.wt);
@@ -131,6 +141,7 @@ it.each(['ticket start', 'next --start', 'legacy'] as const)('PIP-046/S1 A ticke
   history(legacy.wt, PROP, [entry('spec-writer', { routingBase: 'side' }), approved, testsDone]);
   commit(legacy.fx, 'Legacy stage with history naming side', legacy.wt);
   expect(startRecord(legacy, PROP)).toBeUndefined();
+  expect(routingEvidence(legacy, PROP)).toBeUndefined();
   await refusesMissingWork(legacy, legacy.fx.repo);
 }, TIMEOUT);
 
@@ -261,7 +272,12 @@ it('PIP-046/S14 An older pin cannot turn a recorded base into a legacy ticket', 
       await recordWriter(f);
       await laterImplementer(f);
       expect.soft(ticket(f.wt, PROP)?.history[0]?.routingBase).toBe('release');
+    } else {
+      expect.soft(ticket(f.wt, PROP)?.history).toHaveLength(0);
+      gitOk(f.fx, '-C', f.wt, 'apply', join(REPO, 'evals/reference/PROP-201.spec-writer.patch'));
     }
+    const phase = afterFirstRecord ? 'recorded\n' : '';
+    expect.soft(routingEvidence(f, PROP)).toBe(phase);
     config(f.fx.repo, (cfg) => { cfg.baseBranch = 'side'; });
     commit(f.fx, 'The primary config now points to a different usable base');
     const role = afterFirstRecord ? 'implementer' : 'spec-writer';
@@ -269,11 +285,10 @@ it('PIP-046/S14 An older pin cannot turn a recorded base into a legacy ticket', 
     const { routingBase, ...oldShape } = startRecord(f, PROP) ?? {};
     expect.soft(routingBase).toBe('release');
     put(f.fx.repo, `.git/spec/stages/${PROP}.json`, JSON.stringify(oldShape));
-    const input = afterFirstRecord ? message('implementer', PROP) : report([
-      'role: spec-writer', `ticket: ${PROP}`, 'result: done', 'summary: Finish the first stage', validSpecWriterChecklist(),
-    ].join('\n'));
+    const input = afterFirstRecord ? message('implementer', PROP) : writerReport;
     const problem = `the stage-start record for ${PROP} is missing routingBase (sync the ticket worktree with main to update its pinned CLI)`;
     await unavailable(f, f.wt, problem, PROP, f.wt, role, input);
+    expect.soft(routingEvidence(f, PROP)).toBe(phase);
   }
 }, TIMEOUT);
 

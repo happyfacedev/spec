@@ -9,7 +9,7 @@ import { FileTicketStore } from '../../src/io/ticket-store';
 import { lockPath, tryLock } from '../../src/io/lock';
 import { stageRecordPath } from './model-lists-helpers';
 import { gitFixture, tempDir } from '../helpers';
-import { invoke } from './next-waits-fixture';
+import { invoke, write } from './next-waits-fixture';
 
 const entry = (role: string, result: string) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: null, assumed: [] }`;
 
@@ -176,13 +176,17 @@ describe('PIP-002/S5 checkout after a refused start', () => {
 describe('PIP-002/S5 a refused start leaves another start on its branch', () => {
   const fx = stashed('spec-start-raced-checkout', {
     'TASK-101': ticketText('TASK-101', 'task', []),
-    'TASK-102': ticketText('TASK-102', 'task', []),
+    'TASK-102': ticketText('TASK-102', 'task', [entry('implementer', 'blocked').replace(' }', ', routingBase: main }')]),
   }, []);
   afterAll(() => {
     fx.cleanup();
   });
 
   it('PIP-002/S5 a refusal after another start moves the tree leaves that start on its branch', async () => {
+    write(fx.repo, '.git/spec/stages/TASK-102.json', JSON.stringify({
+      stage: 'implementer', started: '2026-10-28T09:59:00.000Z', routingBase: 'main',
+    }));
+    write(fx.repo, '.git/spec/stages/TASK-102.routing', 'recorded\n');
     let enteredReload!: () => void;
     let resumeReload!: () => void;
     const entered = new Promise<void>((resolve) => { enteredReload = resolve; });
