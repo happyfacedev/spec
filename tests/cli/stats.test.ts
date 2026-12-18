@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { run } from '../../src/cli/run';
+import { git } from '../../src/io/git';
 import { FileTicketStore } from '../../src/io/ticket-store';
 import { fileBarrier } from '../file-barrier';
 import { gitFixture, report, tempDir } from '../helpers';
@@ -158,7 +159,7 @@ function setTestCommand(dir: string, command: string): void {
 
 const testerReport = report('role: tester\nticket: PROP-202\nresult: done\nsummary: Tested the proposal');
 const wrongTesterReport = report('role: implementer\nticket: PROP-202\nresult: done\nsummary: Incorrect role');
-const COLUMNS = ['ticket', 'stages', 'time', 'timed', 'blocked', 'reopened', 'refused', 'answered', 'spec review', 'review', 'findings', 'flaky', 'running'];
+const COLUMNS = ['ticket', 'stages', 'time', 'timed', 'lead time', 'blocked', 'reopened', 'refused', 'answered', 'spec review', 'review', 'findings', 'flaky', 'running'];
 const ROLE_COLUMNS = ['role', 'stages', 'time', 'median', 'timed', 'cost', 'costed'];
 
 /** The cells of a table line: runs of text with single spaces, which two or more spaces separate; and where each starts and ends. */
@@ -167,19 +168,21 @@ const cellsOf = (line: string): { text: string; start: number; end: number }[] =
 
 /** The table before the totals, as rows of cell texts, the header first; the lines from "total:" on. */
 function read(stdout: string) {
-  const [tables = ''] = stdout.split(/\n(?:briefs|flaky tests):\n/);
+  const [tables = ''] = stdout.split(/\n(?:briefs|merges per day|flaky tests):\n/);
   const lines = tables.split('\n');
   const at = lines.findIndex((line) => line.startsWith('total:'));
   expect(at, stdout).toBeGreaterThan(0);
   const roleAt = lines.findIndex((line, index) => index > at && line.trimStart().startsWith('role'));
   const table = lines.slice(0, at).filter((line) => line.trim() !== '' && !/^[\s\-─|+=]+$/.test(line));
   const parsed = table.map(cellsOf);
+  const header = parsed[0]?.map((c) => c.text) ?? [];
   const totals = lines.slice(at, roleAt < 0 ? undefined : roleAt).filter((line) => line.trim() !== '');
   const roles = roleAt < 0
     ? []
     : lines.slice(roleAt).filter((line) => line.trim() !== '' && !/^[\s\-─|+=]+$/.test(line)).map(cellsOf);
   return {
-    header: parsed[0]?.map((c) => c.text) ?? [],
+    header,
+    cell: (row: readonly string[] | undefined, column: string) => row?.[header.indexOf(column)],
     rows: parsed.slice(1).map((row) => row.map((c) => c.text)),
     parsed,
     totals,
@@ -187,6 +190,60 @@ function read(stdout: string) {
     roleRows: roles.slice(1).map((row) => row.map((c) => c.text)),
     roleParsed: roles,
   };
+}
+
+function datedGit(repo: string, committedAt: string, args: string[], authoredAt = committedAt): string {
+  const out = git(repo, args, { GIT_COMMITTER_DATE: committedAt, GIT_AUTHOR_DATE: authoredAt });
+  expect(out.code, out.stderr).toBe(0);
+  return out.stdout.trim();
+}
+
+function dateFixtureBase(fx: Fx, at: string): string {
+  datedGit(fx.repo, at, ['commit', '--amend', '--no-edit', '--reset-author', '-q']);
+  return gitOk(fx, 'rev-parse', 'HEAD').trim();
+}
+
+// Keep the fixture tree fixed so merge qualification depends on topology and commit messages.
+function datedCommit(fx: Fx, parents: [string, ...string[]], message: string, committedAt: string, authoredAt?: string): string {
+  return datedGit(fx.repo, committedAt, [
+    'commit-tree', `${parents[0]}^{tree}`, ...parents.flatMap((parent) => ['-p', parent]), '-m', message,
+  ], authoredAt);
+}
+
+const completion = (ticket: string) => `Merge ticket/${ticket}\n\nSpec-Ticket: ${ticket}`;
+
+function setBaseBranch(repo: string, baseBranch: string): void {
+  const path = join(repo, 'spec/config.json');
+  const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  writeFileSync(path, JSON.stringify({ ...config, baseBranch }));
+}
+
+async function timingStats(repo: string, ...args: string[]) {
+  const text = await statsAt(repo, ...args);
+  const json = await statsAt(repo, ...args, '--format', 'json');
+  expect(text.code, text.stderr).toBe(0);
+  expect(json.code, json.stderr).toBe(0);
+  return {
+    text: text.stdout,
+    table: read(text.stdout),
+    json: JSON.parse(json.stdout) as {
+      tickets: { id: string; lead_time_s: number | null }[];
+      roles: { role: string; median_s: number | null; stages: number; timed: number }[];
+      mergesByDay: Record<string, number>;
+    },
+  };
+}
+
+function expectMerges(output: Awaited<ReturnType<typeof timingStats>>, days: Record<string, number>): void {
+  expect.soft(output.json.mergesByDay).toEqual(days);
+  const heading = '\nmerges per day:\n';
+  const lines = Object.entries(days).map(([day, count]) => `${day} ${count}`);
+  if (lines.length === 0) {
+    expect.soft(output.text).not.toContain('merges per day:');
+  } else {
+    const section = output.text.split(heading)[1]?.split('\n\n')[0];
+    expect.soft(section?.trimEnd().split('\n')).toEqual(lines);
+  }
 }
 
 const briefRow = (ticket: string, entry: number, role: string, tokens: number, budget: number) => ({ ticket, entry, role, tokens, budget });
@@ -205,7 +262,7 @@ function expectBriefStats(
   overByTicket: Record<string, number>, overByRole: Record<string, number>,
   byTicket: string, byRole: string,
 ) {
-  const section = /\n\nbriefs:\n([\s\S]*?)(?=\n\nflaky tests:\n|$)/.exec(output.text)?.[1];
+  const section = /\n\nbriefs:\n([\s\S]*?)(?=\n\n(?:merges per day|flaky tests):\n|$)/.exec(output.text)?.[1];
   const lines = (section ?? '').trimEnd().split('\n').filter((line) => line.trim() !== '' && !/^[\s\-─|+=]+$/.test(line));
   const table = lines.slice(0, -2);
   expect.soft(table.map((line) => line.trim().replace(/\s+/g, ' '))).toEqual([
@@ -344,14 +401,14 @@ async function expectRefusals(fx: Fx, id: string, running: string, rowCount: num
   const json = await statsJson(fx, id);
   const ticket = json.tickets[0];
   expect.soft({
-    text: { running: row?.at(-1), refusals: row?.[6], total: /, (\d+) refused,/.exec(table.totals[0] ?? '')?.[1] },
+    text: { running: row?.at(-1), refusals: table.cell(row, 'refused'), total: /, (\d+) refused,/.exec(table.totals[0] ?? '')?.[1] },
     json: { id: ticket?.id, running: ticket?.running, refusals: ticket?.refusals, total: json.totals.refusals },
   }).toEqual({
     text: { running, refusals: String(rowCount), total: String(rowCount) },
     json: { id, running: jsonRunning, refusals: rowCount, total: rowCount },
   });
   if (blocked !== undefined) {
-    expect.soft(row?.[4]).toBe(String(blocked));
+    expect.soft(table.cell(row, 'blocked')).toBe(String(blocked));
     expect.soft(json.tickets[0]?.blocked).toBe(blocked);
     expect.soft(json.totals.blocked).toBe(blocked);
   }
@@ -373,8 +430,8 @@ describe('PIP-020 spec stats', () => {
       expect(starts.size === 1 || ends.size === 1, `column ${COLUMNS[column]} is aligned`).toBe(true);
     }
     expect(rows).toEqual([
-      ['BUG-301', '3/3', '-', '0/3', '0', '0', '0', '0', '-', 'approve', '-', '0', '-'],
-      ['PROP-201', '11/5', '-', '0/11', '1', '1', '1', '2', 'changes, approve', 'changes, approve', 'C1 2, C4 1', '0', '-'],
+      ['BUG-301', '3/3', '-', '0/3', '-', '0', '0', '0', '0', '-', 'approve', '-', '0', '-'],
+      ['PROP-201', '11/5', '-', '0/11', '-', '1', '1', '1', '2', 'changes, approve', 'changes, approve', 'C1 2, C4 1', '0', '-'],
     ]);
     expect(totals).toEqual([
       'total: 2 tickets, 14 stages for a minimum of 8, 1 blocked, 1 reopened, 1 refused, 2 answered',
@@ -407,9 +464,12 @@ describe('PIP-020 spec stats', () => {
     const fx = fixtureWith('stats-s2', [prop201('2026-10-20'), bug301('2026-10-30')]);
     const out = await stats(fx, 'PROP-201', '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
-    const result = JSON.parse(out.stdout) as { spec: string; tickets: unknown[]; totals: Record<string, unknown>; roles: unknown[]; flakyTests: unknown };
+    const result = JSON.parse(out.stdout) as {
+      spec: string; tickets: unknown[]; totals: Record<string, unknown>; roles: unknown[]; flakyTests: unknown; mergesByDay: unknown;
+    };
     expect(result.spec).toMatch(/^spec@\w+/);
     expect(result.flakyTests).toEqual({});
+    expect.soft(result.mergesByDay).toEqual({});
     expect(result.tickets).toEqual([
       {
         id: 'PROP-201',
@@ -426,6 +486,7 @@ describe('PIP-020 spec stats', () => {
         findings: { C1: 2, C4: 1 },
         duration_s: null,
         timed: 0,
+        lead_time_s: null,
         flaky: 0,
         running: null,
       },
@@ -489,7 +550,7 @@ describe('PIP-020 spec stats', () => {
     const named = await stats(fx, 'TASK-101');
     expect(named.code, named.stderr).toBe(0);
     const namedTable = read(named.stdout);
-    expect(namedTable.rows.map((row) => row.filter((_, n) => namedTable.header[n] !== 'flaky')))
+    expect(namedTable.rows.map((row) => row.filter((_, n) => !['lead time', 'flaky'].includes(namedTable.header[n] ?? ''))))
       .toEqual([['TASK-101', '0/2', '-', '0/0', '0', '0', '0', '0', '-', '-', '-', '-']]);
     expect(namedTable.roleHeader).toEqual([]);
     expect(named.stdout).toMatch(/findings: none\n?$/);
@@ -537,12 +598,13 @@ describe('PIP-020 spec stats', () => {
     const fx = fixtureWith('stats-s4', [old(undefined)]);
     const out = await stats(fx, 'PROP-205');
     expect(out.code, out.stderr).toBe(0);
-    expect(read(out.stdout).rows).toEqual([['PROP-205', '6/4', '-', '0/6', '0', '0', '0', '0', '-', 'changes, approve', 'unclassified 1', '0', '-']]);
+    const row = ['PROP-205', '6/4', '-', '0/6', '-', '0', '0', '0', '0', '-', 'changes, approve', 'unclassified 1', '0', '-'];
+    expect.soft(read(out.stdout).rows).toEqual([row]);
     // A class outside the finding classes, as a hand-edited history may hold, is unclassified too.
     writeFileSync(join(fx.repo, 'tickets/PROP-205.md'), ticketFile(old('C10')));
     const edited = await stats(fx, 'PROP-205');
     expect(edited.code, edited.stderr).toBe(0);
-    expect(read(edited.stdout).rows).toEqual([['PROP-205', '6/4', '-', '0/6', '0', '0', '0', '0', '-', 'changes, approve', 'unclassified 1', '0', '-']]);
+    expect.soft(read(edited.stdout).rows).toEqual([row]);
     // Findings of the classes count in class order, with other and unclassified last.
     const mixed: TicketSpec = {
       id: 'PROP-205',
@@ -556,9 +618,150 @@ describe('PIP-020 spec stats', () => {
     };
     writeFileSync(join(fx.repo, 'tickets/PROP-205.md'), ticketFile(mixed));
     const ordered = await stats(fx, 'PROP-205');
-    expect(read(ordered.stdout).rows[0]?.[10]).toBe('C2 1, C9 2, other 1, unclassified 2');
-    expect(read(ordered.stdout).totals.at(-1)).toBe('findings: C2 1, C9 2, other 1, unclassified 2');
+    const table = read(ordered.stdout);
+    expect(table.cell(table.rows[0], 'findings')).toBe('C2 1, C9 2, other 1, unclassified 2');
+    expect(table.totals.at(-1)).toBe('findings: C2 1, C9 2, other 1, unclassified 2');
   }, 120_000);
+
+  it('PIP-020/S20 Lead time spans the first stage start to completion merge creation', async () => {
+    const fx = fixtureWith('stats-s20', [
+      { id: 'PROP-201', type: 'proposal', status: 'done', history: historyOf('2026-12-17', [
+        { role: 'spec-writer', at: '2026-12-17T00:10:00.500Z', duration_s: 1200, brief: { tokens: 900, budget: 700 } },
+        { role: 'implementer', duration_s: 600 },
+      ]) },
+      { id: 'TASK-101', type: 'task', status: 'done', history: historyOf('2026-12-17', [{ role: 'implementer', duration_s: 60 }]) },
+      { id: 'TASK-102', type: 'task', status: 'done', history: historyOf('2026-12-16', [{ role: 'implementer', duration_s: 60 }]) },
+    ], (repo) => {
+      setBaseBranch(repo, 'delivery');
+    });
+    const filed = dateFixtureBase(fx, '2026-12-15T12:00:00Z');
+    const work = datedCommit(fx, [filed], 'Ticket work', '2026-12-17T11:00:00Z');
+    const singleParent = datedCommit(fx, [filed], completion('PROP-201'), '2026-12-17T12:00:00Z');
+    const subjectOnly = datedCommit(fx, [singleParent, work], 'Merge ticket/PROP-201', '2026-12-17T13:00:00Z');
+    const duplicate = datedCommit(fx, [subjectOnly, work], `${completion('PROP-201')}\nSpec-Ticket: PROP-201`, '2026-12-17T14:00:00Z');
+    const sideMerge = datedCommit(fx, [filed, work], completion('PROP-201'), '2026-12-17T15:00:00Z');
+    const beforeGate = datedCommit(fx, [duplicate, sideMerge], 'Merge a side branch', '2026-12-17T16:00:00Z');
+    const propMerge = datedCommit(fx, [beforeGate, work], completion('PROP-201'), '2026-12-18T00:10:00Z', '2026-12-17T23:59:00Z');
+    datedGit(fx.repo, '2026-12-17T16:00:00Z', ['update-ref', '--create-reflog', 'refs/heads/delivery', beforeGate]);
+    datedGit(fx.repo, '2026-12-18T00:20:00Z', ['update-ref', '-m', 'publish PROP-201', 'refs/heads/delivery', propMerge, beforeGate]);
+
+    // This repeat qualifies, but is later in first-parent order and earlier by committer time.
+    const repeat = datedCommit(fx, [propMerge, work], completion('PROP-201'), '2026-12-17T23:58:00Z');
+    const task101 = datedCommit(fx, [repeat, work], completion('TASK-101'), '2026-12-18T01:59:59+02:00');
+    const task102 = datedCommit(fx, [task101, work], completion('TASK-102'), '2026-12-18T00:21:00Z');
+    datedGit(fx.repo, '2026-12-18T00:22:00Z', ['update-ref', 'refs/heads/delivery', task102, propMerge]);
+
+    for (const { args, ids, days } of [
+      { args: [], ids: ['PROP-201', 'TASK-101', 'TASK-102'], days: { '2026-12-17': 1, '2026-12-18': 2 } },
+      { args: ['--since', '2026-12-17'], ids: ['PROP-201', 'TASK-101'], days: { '2026-12-17': 1, '2026-12-18': 1 } },
+      { args: ['PROP-201', 'TASK-102', '--since', '2026-12-17'], ids: ['PROP-201'], days: { '2026-12-18': 1 } },
+    ]) {
+      const output = await timingStats(fx.repo, ...args);
+      expect.soft(output.table.rows.map(([id]) => id)).toEqual(ids);
+      expect.soft(output.json.tickets.map(({ id }) => id)).toEqual(ids);
+      const prop = output.table.rows.find(([id]) => id === 'PROP-201');
+      expect.soft(output.table.cell(prop, 'time')).toBe('0:30:00');
+      expect.soft(output.table.cell(prop, 'lead time')).toBe('24:19:59');
+      expect.soft(output.json.tickets.find(({ id }) => id === 'PROP-201')?.lead_time_s).toBe(87599);
+      expect.soft(output.text).toMatch(/^over budget by role:[^\n]*\n\nmerges per day:$/m);
+      expectMerges(output, days);
+    }
+  }, 60_000);
+
+  it('PIP-020/S21 Stats reports only the timing evidence it has', async () => {
+    const task101 = (at: string, duration_s?: number): TicketSpec => ({
+      id: 'TASK-101', type: 'task', status: 'done', history: historyOf('2026-12-18', [
+        { role: 'implementer', at, ...(duration_s === undefined ? {} : { duration_s }) },
+        { role: 'reviewer', verdict: 'approve', at: '2026-12-18T00:12:00Z', duration_s: 180, flakyTests: ['opens a draft'] },
+      ]),
+    });
+    const initial = task101('2026-12-18T00:06:00Z');
+    const fx = fixtureWith('stats-s21', [initial, {
+      id: 'TASK-102', type: 'task', status: 'in_progress',
+      history: historyOf('2026-12-17', [{ role: 'implementer', duration_s: 60 }]),
+    }]);
+    const base = dateFixtureBase(fx, '2026-12-17T12:00:00Z');
+    const work = datedCommit(fx, [base], 'TASK-101 work', '2026-12-18T00:08:00Z');
+    const landed = datedCommit(fx, [base, work], completion('TASK-101'), '2026-12-18T00:10:00Z');
+    datedGit(fx.repo, '2026-12-18T00:20:00Z', ['update-ref', 'refs/heads/main', landed, base]);
+    const nextWork = datedCommit(fx, [landed], 'TASK-102 work', '2026-12-18T00:21:00Z');
+    const testing = datedCommit(fx, [landed, nextWork], completion('TASK-102'), '2026-12-18T00:22:00Z');
+    datedGit(fx.repo, '2026-12-18T00:22:00Z', ['update-ref', `refs/spec/merge/TASK-102/${process.pid}`, testing]);
+
+    for (const ticket of [initial, task101('not an instant', 60), task101('2026-12-18T00:11:00.500Z', 60)]) {
+      writeFileSync(join(fx.repo, 'tickets/TASK-101.md'), ticketFile(ticket));
+      const output = await timingStats(fx.repo);
+      expect.soft(output.table.rows.map((row) => [row[0], output.table.cell(row, 'lead time')]))
+        .toEqual([['TASK-101', '-'], ['TASK-102', '-']]);
+      expect.soft(output.json.tickets.map(({ id, lead_time_s }) => [id, lead_time_s]))
+        .toEqual([['TASK-101', null], ['TASK-102', null]]);
+      expectMerges(output, { '2026-12-18': 1 });
+      expect.soft(output.text).toMatch(/^[ \t]*reviewer[ \t]+1[^\n]*\n\nmerges per day:\n2026-12-18 1\n\nflaky tests:$/m);
+    }
+
+    expectMerges(await timingStats(fx.repo, 'TASK-102'), {});
+  }, 60_000);
+
+  it('PIP-020/S22 Tester and implementer medians use the selected recorded stages', async () => {
+    const fx = fixtureWith('stats-s22', [
+      { id: 'PROP-201', type: 'proposal', history: historyOf('2026-12-17', [
+        { role: 'spec-writer' },
+        { role: 'tester', duration_s: 40 }, { role: 'tester', duration_s: 81 },
+        { role: 'implementer', duration_s: 100 }, { role: 'implementer' },
+      ]) },
+      { id: 'PROP-202', type: 'proposal', history: historyOf('2026-12-16', [
+        { role: 'tester', duration_s: 900 }, { role: 'implementer', duration_s: 900 },
+      ]) },
+      { id: 'PROP-203', type: 'proposal', history: historyOf('2026-12-17', [{ role: 'tester', duration_s: 800 }]) },
+      { id: 'PROP-204', type: 'proposal', status: 'in_progress', stage: 'implementer', history: historyOf('2026-12-17', [{ role: 'spec-writer' }]) },
+    ]);
+    const { table, json } = await timingStats(fx.repo, 'PROP-201', 'PROP-202', 'PROP-204', '--since', '2026-12-17');
+    expect(table.rows.map(([id]) => id)).toEqual(['PROP-201', 'PROP-204']);
+    expect(json.tickets.map(({ id }) => id)).toEqual(['PROP-201', 'PROP-204']);
+    const tester = table.roleRows.find(([role]) => role === 'tester');
+    const implementer = table.roleRows.find(([role]) => role === 'implementer');
+    expect(tester?.slice(3, 5)).toEqual(['0:01:00', '2/2']);
+    expect(implementer?.slice(3, 5)).toEqual(['0:01:40', '1/2']);
+    expect(json.roles.find(({ role }) => role === 'tester')).toMatchObject({ median_s: 60, timed: 2, stages: 2 });
+    expect(json.roles.find(({ role }) => role === 'implementer')).toMatchObject({ median_s: 100, timed: 1, stages: 2 });
+  }, 60_000);
+
+  it('PIP-020/S23 Stats succeeds without usable merge history', async () => {
+    const fx = fixtureWith('stats-s23', [{
+      id: 'TASK-101', type: 'task', status: 'done',
+      history: historyOf('2026-12-17', [{ role: 'implementer', duration_s: 60 }]),
+    }]);
+    const base = dateFixtureBase(fx, '2026-12-17T12:00:00Z');
+    const work = datedCommit(fx, [base], 'Ticket work', '2026-12-18T00:05:00Z');
+    const merge = datedCommit(fx, [base, work], completion('TASK-101'), '2026-12-18T00:10:00Z');
+    const tip = datedCommit(fx, [merge], 'Later change', '2026-12-18T00:20:00Z');
+    datedGit(fx.repo, '2026-12-18T00:20:00Z', ['update-ref', 'refs/heads/main', tip, base]);
+
+    const check = async (label: string, repo: string) => {
+      const output = await timingStats(repo, 'TASK-101');
+      expect.soft(output.table.cell(output.table.rows[0], 'lead time'), label).toBe('-');
+      expect.soft(output.json.tickets, label).toMatchObject([{ id: 'TASK-101', lead_time_s: null }]);
+      expectMerges(output, {});
+    };
+
+    // At depth three, Git still sees both parents of the merge on the shallow clone's base.
+    const shallow = tempDir('stats-s23-shallow-');
+    gitOk(fx, 'clone', '--quiet', '--no-local', '--depth=3', fx.repo, shallow);
+    expect(git(shallow, ['rev-parse', '--is-shallow-repository']).stdout.trim()).toBe('true');
+    expect(git(shallow, ['rev-list', '--first-parent', '--merges', 'main']).stdout.trim()).toBe(merge);
+    await check('shallow base with a visible merge', shallow);
+
+    setBaseBranch(fx.repo, 'missing-base');
+    await check('unresolvable configured base', fx.repo);
+    setBaseBranch(fx.repo, 'main');
+
+    const rewritten = datedCommit(fx, [base], 'Replacement history', '2026-12-18T00:30:00Z');
+    datedGit(fx.repo, '2026-12-18T00:30:00Z', ['update-ref', 'refs/heads/main', rewritten, tip]);
+    await check('rewritten base without the merge', fx.repo);
+
+    rmSync(join(fx.repo, '.git'), { recursive: true });
+    await check('ticket store outside Git', fx.repo);
+  }, 60_000);
 
   it('PIP-020/S18 Flaky tests are counted from recorded history', async () => {
     const opened = 'opens a draft';
@@ -608,7 +811,8 @@ describe('PIP-020 spec stats', () => {
       return out.stdout;
     };
     const table = await text();
-    expect(Object.fromEntries(read(table).rows.map((row) => [row[0], row[11]]))).toEqual({
+    const ticketTable = read(table);
+    expect(Object.fromEntries(ticketTable.rows.map((row) => [row[0], ticketTable.cell(row, 'flaky')]))).toEqual({
       'BUG-301': '0', 'TASK-101': '3', 'TASK-102': '2', 'TASK-103': '1',
     });
     const section = table.split('\nflaky tests:\n')[1]?.trimEnd().split('\n');
@@ -701,10 +905,10 @@ describe('PIP-020 spec stats', () => {
     expect(result.totals.review).toEqual({ approved: 1, meanRounds: 2, firstRound: 0 });
     const text = await stats(fx, 'PROP-203', 'PROP-204');
     expect(text.code, text.stderr).toBe(0);
-    const { totals, rows } = read(text.stdout);
+    const { totals, rows, cell } = read(text.stdout);
     expect(totals).toContain('spec review: 3.0 rounds to approve, 0% approved in one round (1 ticket)');
     expect(totals).toContain('review: 2.0 rounds to approve, 0% approved in one round (1 ticket)');
-    expect(rows.map((row) => [row[0], row[8], row[9]])).toEqual([
+    expect(rows.map((row) => [row[0], cell(row, 'spec review'), cell(row, 'review')])).toEqual([
       ['PROP-203', 'approve, changes, approve', 'changes, approve'],
       ['PROP-204', 'approve, changes', '-'],
     ]);
@@ -878,7 +1082,7 @@ describe('PIP-020 spec stats', () => {
       const out = await stats(fx, 'PROP-201', 'PROP-202');
       expect(out.code, out.stderr).toBe(0);
       const table = read(out.stdout);
-      expect.soft(table.rows.map((row) => [row[0], row[6], row.at(-1)])).toEqual([
+      expect.soft(table.rows.map((row) => [row[0], table.cell(row, 'refused'), row.at(-1)])).toEqual([
         ['PROP-201', '1', '-'], ['PROP-202', '3', 'tester 2/3'],
       ]);
       expect.soft(table.rows[1]?.[1]).toBe('2/5');
@@ -914,8 +1118,8 @@ describe('PIP-020 spec stats', () => {
     const observer = observeTicketUpdate('PROP-202', async () => {
       const out = await stats(fx, 'PROP-202');
       expect(out.code, out.stderr).toBe(0);
-      const { rows: [row], totals: [total] } = read(out.stdout);
-      samples.push({ row: [row?.[1], row?.[6], row?.at(-1)], total });
+      const { rows: [row], totals: [total], cell } = read(out.stdout);
+      samples.push({ row: [row?.[1], cell(row, 'refused'), row?.at(-1)], total });
     });
     try {
       const done = await fx.spec(testerReport, 'ticket', 'advance', 'PROP-202', '--report', '-');
@@ -993,7 +1197,7 @@ describe('PIP-020 spec stats', () => {
           const text = await statsAt(cwd, ...ids);
           expect(text.code, text.stderr).toBe(0);
           const table = text.stdout.startsWith('no tickets') ? undefined : read(text.stdout);
-          expect.soft(table?.rows.map((row) => [row[0], row[1], row[6], row.at(-1)])).toEqual([
+          expect.soft(table?.rows.map((row) => [row[0], row[1], table.cell(row, 'refused'), row.at(-1)])).toEqual([
             ['TASK-102', '0/2', '1', 'implementer 1/3'],
           ]);
           expect.soft(table?.roleHeader).toEqual([]);
@@ -1075,8 +1279,8 @@ describe('PIP-020 spec stats', () => {
     const observer = observeTicketUpdate('TASK-101', async () => {
       const out = await stats(fx, 'TASK-101');
       expect(out.code, out.stderr).toBe(0);
-      const { rows: [row], totals: [total] } = read(out.stdout);
-      samples.push({ running: row?.at(-1), refused: row?.[6], total });
+      const { rows: [row], totals: [total], cell } = read(out.stdout);
+      samples.push({ running: row?.at(-1), refused: cell(row, 'refused'), total });
     });
     try {
       const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
