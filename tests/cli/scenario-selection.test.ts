@@ -1,10 +1,11 @@
 import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as testTurns from '../../src/io/test-run-turn';
 import { safeJson } from './build-lane-fixture';
 import {
   append, check, checkJson, cli, commit, config, failed, gitOk, message, names, passed, pending, put,
-  setTicket, start, testsDone, withHistory, TASK, TIMEOUT,
+  quote, setTicket, start, testsDone, withHistory, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import {
   callsSince, CONFIG, file, FIRST, inventory, OTHER, runningBaseline, scenarioFixture, seed, store,
@@ -58,10 +59,9 @@ it('PIP-041/S1 The selected files cover the ticket and its test changes', async 
   await start(f, 'implementer');
   const base = join(f.scratch, 'base');
   gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+  const currentCommand = join(f.scratch, 'current-scenario-command');
   config(base, (cfg) => {
-    cfg.scenarioTestCommand = 'different-runner {testFiles} {report}';
-    cfg.alwaysRunTestGlobs = [];
-    cfg.testGlobs = [];
+    cfg.scenarioTestCommand = `touch ${quote(currentCommand)} && ${String(cfg.scenarioTestCommand)}`;
   });
   append(base, 'tests/base-tip-only.test.ts', '\n// Different on main only.\n');
   commit(f.fx, 'Diverged base tip', base);
@@ -89,6 +89,7 @@ it('PIP-041/S1 The selected files cover the ticket and its test changes', async 
     'tests/staged.test.ts', 'tests/untracked.test.ts', ...extraScope.map(({ name }) => name),
   ].sort());
   expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
+  expect(existsSync(currentCommand)).toBe(true);
 }, TIMEOUT);
 
 it('PIP-041/S1 The selected files cover the ticket and its test changes (violated scenario scopes the whole feature)', async () => {
@@ -237,7 +238,7 @@ it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timin
     callsSince(f, before, [selected ? 'scenario' : 'full'], selected ? [FIRST, empty, newTest, skipped] : []);
   }, TIMEOUT);
 
-it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'ticket clears glob', 'empty selection', 'outside root'] as const)(
+it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'base tip adds glob', 'ticket clears glob', 'empty selection', 'outside root'] as const)(
   'PIP-041/S6 A shared path forces the full command (%s)', async (variant) => {
     const setup = 'tests/setup.ts';
     const f = scenarioFixture({
@@ -251,7 +252,7 @@ it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'ticket clea
         }
       },
       configure(cfg) {
-        cfg.fullSuiteGlobs = [setup, 'package*.json'];
+        cfg.fullSuiteGlobs = variant === 'base tip adds glob' ? ['package*.json'] : [setup, 'package*.json'];
         if (variant === 'outside root') cfg.projectRoot = '../app';
       },
     });
@@ -268,10 +269,10 @@ it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'ticket clea
       return;
     }
     await start(f, 'implementer');
-    if (variant === 'base tip clears glob') {
+    if (variant === 'base tip clears glob' || variant === 'base tip adds glob') {
       const base = join(f.scratch, 'base');
       gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
-      config(base, (cfg) => { cfg.fullSuiteGlobs = []; });
+      config(base, (cfg) => { cfg.fullSuiteGlobs = variant === 'base tip adds glob' ? [setup, 'package*.json'] : []; });
       commit(f.fx, 'Change only the tip config', base);
     }
     if (variant === 'ticket clears glob') {
@@ -285,7 +286,8 @@ it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'ticket clea
     else editCode(f.fx.repo);
     const before = f.calls().length;
     expect.soft(checkJson(await check(f)).ok).toBe(true);
-    callsSince(f, before, ['full'], []);
+    if (variant === 'base tip clears glob') callsSince(f, before, ['scenario'], [FIRST]);
+    else callsSince(f, before, ['full'], []);
   }, TIMEOUT);
 
 it.each(['literal paths', 'escaped path'] as const)('PIP-041/S10 Selected arguments are literal and stay inside the project (%s)', async (variant) => {
@@ -392,28 +394,76 @@ it.each(['committed', 'staged', 'unstaged'] as const)('PIP-041/S19 A change to c
   callsSince(f, after, ['full'], []);
 }, TIMEOUT);
 
-it('PIP-041/S20 Unreadable base config forces the full command', async () => {
+it('PIP-041/S19 A change to config.json forces the full command (base fails and ticket passes)', async () => {
+  const f = scenarioFixture({ configure(cfg) { cfg.fullSuiteGlobs = []; cfg.flakyRerun = false; } });
+  await seed(f);
+  await start(f, 'implementer');
+  runningBaseline(f);
+  const ticketCommand = join(f.scratch, 'ticket-ran');
+  config(f.fx.repo, (cfg) => { cfg.testCommand = `touch ${quote(ticketCommand)} && printf '%s' '{"testResults":[{"assertionResults":[{"title":"ticket passes","status":"passed"}]}]}' > "{report}"`; });
+  commit(f.fx, 'Ticket substitutes a passing full command');
+  f.results('full', [failed('The base full run fails')], { code: 1 });
+  const before = f.calls().length;
+  const out = await check(f);
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect.soft(checkJson(out).problems).toContain('tests fail (exit 1): The base full run fails');
+  callsSince(f, before, ['full'], []);
+  expect(existsSync(ticketCommand)).toBe(false);
+}, TIMEOUT);
+
+it.each(['unreadable blob', 'missing', 'invalid', 'newer format'] as const)('PIP-041/S20 Unavailable base config stops the stage before any test command (%s)', async (variant) => {
   const f = scenarioFixture();
   await seed(f);
   await start(f, 'implementer');
   editCode(f.fx.repo);
+  expect(checkJson(await check(f))).toMatchObject({ ok: true });
+  expect(existsSync(f.kept(TASK))).toBe(true);
   const repo = f.fx.repo;
   const hash = gitOk(f.fx, 'rev-parse', 'main:' + CONFIG);
   const object = join(repo, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
   const hidden = join(f.scratch, 'config-blob');
-  renameSync(object, hidden);
+  if (variant === 'unreadable blob') renameSync(object, hidden);
+  else {
+    const base = join(f.scratch, 'base');
+    gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+    if (variant === 'missing') rmSync(join(base, CONFIG));
+    else config(base, (cfg) => {
+      if (variant === 'invalid') cfg.scenarioTestCommand = '';
+      else cfg.formatVersion = 999;
+    });
+    commit(f.fx, 'Make the resolved base config unavailable', base);
+  }
+  const turn = vi.spyOn(testTurns, 'runTestCommandWithTurn');
   try {
-    expect(f.fx.git('show', 'main:' + CONFIG).code).not.toBe(0);
-    expect(gitOk(f.fx, 'merge-base', 'HEAD', 'main')).toBe(gitOk(f.fx, 'rev-parse', 'main'));
-    expect(gitOk(f.fx, 'diff', '--name-only', 'main')).toContain(CODE);
-    expect(gitOk(f.fx, 'diff', '--name-only', 'main')).not.toContain(relative(repo, join(repo, CONFIG)));
+    if (variant === 'unreadable blob') expect(f.fx.git('show', 'main:' + CONFIG).code).not.toBe(0);
+    const fork = gitOk(f.fx, 'merge-base', 'HEAD', 'main');
+    expect(gitOk(f.fx, 'diff', '--name-only', fork)).toContain(CODE);
+    expect(gitOk(f.fx, 'diff', '--name-only', fork)).not.toContain(relative(repo, join(repo, CONFIG)));
     const before = f.calls().length;
+    const checks = f.checkCount();
+    const commandProblem = 'cannot read stage policy from committed config spec/config.json on main'
+      + (variant === 'newer format' ? ' (sync the ticket worktree with main to update its pinned CLI)' : '');
+    const advanced = await cli(repo, 'spec', message('implementer'), ['ticket', 'advance', TASK, '--report', '-', '--format', 'json']);
+    expect.soft(advanced.code, advanced.stdout + advanced.stderr).toBe(3);
+    expect.soft(safeJson(advanced.stdout)).toMatchObject({ status: 'in_progress', next: null });
+    expect.soft(safeJson<{ problems: string[] }>(advanced.stdout)?.problems[0]).toBe(commandProblem);
     const out = await check(f);
-    // The unreadable base policy also leaves the final review undecided (PIP-043/S8).
     expect.soft(out.code, out.stdout + out.stderr).toBe(1);
-    expect.soft(out.stdout).toContain('final review: cannot determine ticket changes: the committed config.json is missing or invalid');
-    callsSince(f, before, ['full'], []);
+    expect.soft(checkJson(out)).toMatchObject({ ok: false });
+    const problems = checkJson(out).problems;
+    expect.soft(problems[0]).toBe(commandProblem);
+    const checkCommand = problems.findIndex((problem) => problem.includes('cannot read stage check commands'));
+    const paths = problems.findIndex((problem) => problem.includes("could not establish the stage's path policy"));
+    const review = problems.findIndex((problem) => problem.includes('final review: cannot determine ticket changes'));
+    expect.soft(checkCommand).toBeGreaterThan(0);
+    expect.soft(paths).toBeGreaterThan(checkCommand);
+    expect.soft(review).toBeGreaterThan(paths);
+    expect.soft(f.fx.ticket(TASK)).toMatchObject({ stage: 'implementer', status: 'in_progress', history: [] });
+    expect.soft(f.checkCount()).toBe(checks);
+    callsSince(f, before, []);
+    expect(turn).not.toHaveBeenCalled();
   } finally {
-    renameSync(hidden, object);
+    turn.mockRestore();
+    if (variant === 'unreadable blob') renameSync(hidden, object);
   }
 }, TIMEOUT);

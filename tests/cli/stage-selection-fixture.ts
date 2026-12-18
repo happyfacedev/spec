@@ -231,6 +231,7 @@ export async function proposal(role: Role, opts: {
   setup?: Parameters<typeof selectionFixture>[0];
 } = {}) {
   const writer = entry('spec-writer', {
+    routingBase: 'main',
     ...(opts.documents ? { documents: opts.documents } : {}),
     ...(opts.lane ? { lane: opts.lane } : {}),
   });
@@ -245,6 +246,9 @@ export async function proposal(role: Role, opts: {
     },
   });
   gitOk(f.fx, 'switch', '-qc', 'ticket/' + PROP);
+  put(f.fx.repo, `.git/spec/stages/${PROP}.json`, JSON.stringify({
+    stage: 'spec-writer', started: NOW, routingBase: 'main',
+  }));
   f.fx.apply('reference/PROP-201.spec-writer.patch');
   commit(f.fx, 'Spec approved');
   await start(f, role, PROP);

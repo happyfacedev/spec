@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { MALFORMED, NO_RESULTS, rawResult } from './early-run-fixture';
 import {
-  advance, append, check, checkJson, entry, failed, gitOk, implemented, message, missing,
+  advance, append, check, checkJson, commit, config, entry, failed, gitOk, implemented, message, missing,
   names, passed, proposal, put, reopened, reviewed, setTicket, start, tester, testsDone,
   PROP, PRV, SET, TIMEOUT,
 } from './stage-selection-fixture';
@@ -298,9 +298,12 @@ async function docsLane() {
   } });
   await seed(f);
   const base = gitOk(f.fx, 'rev-parse', 'HEAD');
-  gitOk(f.fx, 'switch', '-qc', 'ticket/' + PROP);
   const opened = await f.fx.spec('', 'ticket', 'start', PROP, 'spec-writer');
   expect(opened.code, opened.stdout + opened.stderr).toBe(0);
+  const baseRoot = join(f.scratch, 'base-tip');
+  gitOk(f.fx, 'worktree', 'add', '-q', baseRoot, 'main');
+  config(baseRoot, (cfg) => { cfg.scenarioTestCommand = String(cfg.scenarioTestCommand) + ' && true'; });
+  commit(f.fx, 'Change the scenario command at the base tip', baseRoot);
   put(f.fx.repo, feature, readFileSync(join(f.fx.repo, feature), 'utf8').replace('### S1: Fallback enabled', '### S1: Fallback is enabled'));
   expect(gitOk(f.fx, 'merge-base', 'HEAD', 'main')).toBe(base);
   const input = message('implementer', PROP, `changed: [PRV-002/S1]\n${validSpecWriterChecklist('PRV-002/S2')}`)
@@ -310,6 +313,7 @@ async function docsLane() {
 
 it('PIP-041/S21 The docs lane starts no selected run', async () => {
   const f = await docsLane();
+  expect(gitOk(f.fx, 'show', 'main:spec/config.json')).not.toBe(gitOk(f.fx, 'show', 'HEAD:spec/config.json'));
   const before = f.calls().length;
   const out = await f.fx.spec(f.input, 'ticket', 'advance', PROP, '--report', '-');
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);

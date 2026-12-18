@@ -7,7 +7,7 @@ import { gateTicket } from '../../src/core/gate';
 import { activeMergeFailures, backRefusal, isBuildStage, laneOf, nextStage, pipelineOf } from '../../src/core/pipeline';
 import {
   checkReport, couldNotRun, extractReport, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems,
-  hasReportBlock, proofProblems, testerClaims, treePasses, writerClaims, type ProofTests, type ReportCheck, type StageContext,
+  hasReportBlock, proofProblems, refuseWith, testerClaims, treePasses, writerClaims, type ProofTests, type ReportCheck, type StageContext,
 } from '../../src/core/report';
 import type { HistoryEntry, Role, TicketFrontmatter } from '../../src/core/schemas';
 import type { Ticket } from '../../src/core/model';
@@ -250,7 +250,8 @@ function intake(input: Intake): Output {
     running: () => input.running,
     checkReport: () => {
       calls.checked++;
-      return { ok: input.problems.length === 0 && input.unsaid !== true, problems: [...input.problems], report: null };
+      const check = { ok: input.problems.length === 0 && input.unsaid !== true, problems: [...input.problems], report: null };
+      return input.unavailablePolicy ? refuseWith(check, 'unavailableEvidence', input.problems) : check;
     },
     ...(input.couldNotRun === 'none' ? {} : { couldNotRun: (checked: ReportCheck) => input.couldNotRun === 'real' ? couldNotRun(checked, input.hasTestCommand ?? true) : input.couldNotRun === true }),
     bounce: () => {

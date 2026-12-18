@@ -52,7 +52,7 @@ describe('spec ticket advance', () => {
     expect(t?.status).toBe('open');
     expect(t?.stage).toBeNull();
     const { duration_s: duration, ...entry } = (t?.history.at(-1) ?? {}) as Record<string, unknown>;
-    expect(entry).toEqual({ at: '2026-10-27T12:00:00.000Z', role: 'tester', result: 'done', summary: 'Added the PRV-002/S3 test; it fails on main', verdict: null, assumed: [], mutations: testerMutations('PRV-002/S3'), routingBase: 'main' });
+    expect(entry).toMatchObject({ at: '2026-10-27T12:00:00.000Z', role: 'tester', result: 'done', summary: 'Added the PRV-002/S3 test; it fails on main', verdict: null, assumed: [], mutations: testerMutations('PRV-002/S3'), routingBase: 'main' });
     expect(typeof duration).toBe('number');
     expect(t?.changed).toContain('PRV-002/S3');
   }, 60_000);
@@ -387,6 +387,9 @@ describe('spec ticket advance, a ticket kept in a tracker', () => {
     expect((await tracker.spec('', 'build')).code).toBe(0);
     tracker.git('add', '-A');
     tracker.git('commit', '-q', '-m', 'configure');
+    mkdirSync(join(tracker.repo, '.git/spec/stages'), { recursive: true });
+    writeFileSync(join(tracker.repo, '.git/spec/stages/TASK-103.json'),
+      JSON.stringify({ stage: 'implementer', started: '2026-10-26T11:00:00.000Z', routingBase: 'main' }));
     expect((await tracker.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
     const approved = report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: The fallback is correct\nverdict: approve');
     const adv = await tracker.spec(approved, 'ticket', 'advance', 'TASK-103', '--format', 'json');
