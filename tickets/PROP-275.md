@@ -2,7 +2,7 @@
 id: PROP-275
 type: proposal
 title: A model intent edit runs the intent guard at the stage and in CI, not only at final review
-status: open
+status: done
 stage: null
 touches: [PIP-036]
 violates: []
