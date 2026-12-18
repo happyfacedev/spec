@@ -46,7 +46,7 @@ export function mergeStatus(lock: string): string {
 }
 
 export async function acquireMergeLock(
-  path: string, id: string, ms: string | undefined, write: Write,
+  path: string, id: string, ms: string | undefined, write: Write, retry = `spec merge ${id}`,
 ): Promise<Extract<Lock, { ok: true }> | string> {
   const value = ms !== undefined && /^\d+$/.test(ms) ? Number(ms) : 0;
   const wait = value > 0 && value < DEFAULT_WAIT ? value : DEFAULT_WAIT;
@@ -66,7 +66,7 @@ export async function acquireMergeLock(
         notice = began + (Math.floor((now - began) / MINUTE) + 1) * MINUTE;
       }
       if (now >= began + wait) {
-        return `another merge (${ticket}, pid ${owner?.pid ?? 'unknown'}) held the lock for at least ${wait === DEFAULT_WAIT ? '30 minutes' : `${wait} ms`}; run spec merge ${id} again`;
+        return `another merge (${ticket}, pid ${owner?.pid ?? 'unknown'}) held the lock for at least ${wait === DEFAULT_WAIT ? '30 minutes' : `${wait} ms`}; run ${retry} again`;
       }
     }
     await new Promise((resolve) => setTimeout(resolve, Math.min(1000, notice - now, began + wait - now)));

@@ -65,7 +65,7 @@ export interface Args {
   readonly errors: readonly string[];
 }
 
-export const COMMANDS = new Set(['build', 'lint', 'show', 'find', 'impact', 'split', 'reserve', 'gate', 'queue', 'plan', 'stats', 'next', 'ticket', 'worktree', 'merge', 'gaps', 'confirm', 'brief', 'check-report', 'test', 'hook', 'init', 'upgrade', 'detect', 'config', 'bypass', 'verify-history', 'migrate']);
+export const COMMANDS = new Set(['build', 'lint', 'show', 'find', 'impact', 'split', 'reserve', 'gate', 'queue', 'plan', 'stats', 'next', 'ticket', 'worktree', 'merge', 'land', 'gaps', 'confirm', 'brief', 'check-report', 'test', 'hook', 'init', 'upgrade', 'detect', 'config', 'bypass', 'verify-history', 'migrate']);
 
 type Option = readonly [kind: 'switch' | 'value' | 'back' | 'depth' | 'files', ...commands: string[]];
 
@@ -262,6 +262,7 @@ commands:
   worktree add|remove <TICKET>        a ticket's own git worktree; worktree list
   merge <TICKET>...                   merge done tickets when the merged result passes
   merge --status                     show the running merge, if any
+  land <TICKET> [<TICKET>...]         gate and publish a batch under an approved bypass
   bypass "<reason>" [--approved-by-person] | --status | --cancel create or inspect a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
