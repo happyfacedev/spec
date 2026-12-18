@@ -637,6 +637,7 @@ export function recordsOf(state: State, stage: Role): Action<Input>[] {
   add('record.flaky-none', {}, { flakyTests: [] });
   add('record.flaky-blocked', blocked, { flakyTests: ['a flaky test'] });
   add('record.model', {}, { model: 'claude-test' });
+  if (stage === 'implementer') add('record.brief-blocked', blocked, { brief: { tokens: 900, budget: 700 } });
   add('record.blockers', { ...blocked, blockers: [blocker, second, { text: 'Third blocker', cites: [], tests: false }] });
   add('record.stash', { ...blocked, blockers: [blocker, second] }, { stash: `${state.data.id} ${stage}: blocked` });
   add('record.stash-unpunctuated', { ...blocked, blockers: [{ text: 'Needs a meta field', cites: [documented] }] }, { stash: 'kept' });

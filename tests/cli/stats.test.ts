@@ -2,11 +2,13 @@
 // A command line runs through the CLI entry point in a git copy of chat-mini whose tickets hold the histories below.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { run } from '../../src/cli/run';
 import { FileTicketStore } from '../../src/io/ticket-store';
+import { fileBarrier } from '../file-barrier';
 import { gitFixture, report, tempDir } from '../helpers';
-import { append, check, gitOk, selectionFixture, start, TASK } from './stage-selection-fixture';
+import { stageRecordPath } from './model-lists-helpers';
+import { append, check, cli, gitOk, selectionFixture, start, TASK } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
@@ -27,6 +29,7 @@ interface Stage {
   readonly cost_usd?: number;
   readonly at?: string;
   readonly flakyTests?: string[] | string;
+  readonly brief?: unknown;
 }
 /** A history of stages, one minute apart from `day` (or the stage's own `at`), as the YAML lines of a ticket. */
 const historyOf = (day: string, stages: readonly Stage[]): string[] =>
@@ -38,7 +41,8 @@ const historyOf = (day: string, stages: readonly Stage[]): string[] =>
     const model = s.model === undefined ? '' : `, model: "${s.model}"`;
     const cost = s.cost_usd === undefined ? '' : `, cost_usd: ${s.cost_usd}`;
     const flaky = s.flakyTests === undefined ? '' : `, flakyTests: ${JSON.stringify(s.flakyTests).replaceAll('\x7f', '\\u007f').replaceAll('\x9b', '\\u009b')}`;
-    return `  - { at: "${at}", role: ${s.role}, result: ${s.result ?? 'done'}, summary: x, verdict: ${s.verdict ?? 'null'}, assumed: []${findings}${refusals}${duration}${model}${cost}${flaky} }`;
+    const brief = s.brief === undefined ? '' : `, brief: ${JSON.stringify(s.brief)}`;
+    return `  - { at: "${at}", role: ${s.role}, result: ${s.result ?? 'done'}, summary: x, verdict: ${s.verdict ?? 'null'}, assumed: []${findings}${refusals}${duration}${model}${cost}${flaky}${brief} }`;
   });
 const question = (id: string, answer: string | null) => `  - id: ${id}\n    kind: blocker\n    text: A question\n    default: null\n    cites: []\n    answer: ${answer === null ? 'null' : `"${answer}"`}\n    raised_by: null`;
 interface TicketSpec {
@@ -163,8 +167,8 @@ const cellsOf = (line: string): { text: string; start: number; end: number }[] =
 
 /** The table before the totals, as rows of cell texts, the header first; the lines from "total:" on. */
 function read(stdout: string) {
-  const [beforeFlakes = ''] = stdout.split('\nflaky tests:\n');
-  const lines = beforeFlakes.split('\n');
+  const [tables = ''] = stdout.split(/\n(?:briefs|flaky tests):\n/);
+  const lines = tables.split('\n');
   const at = lines.findIndex((line) => line.startsWith('total:'));
   expect(at, stdout).toBeGreaterThan(0);
   const roleAt = lines.findIndex((line, index) => index > at && line.trimStart().startsWith('role'));
@@ -184,6 +188,153 @@ function read(stdout: string) {
     roleParsed: roles,
   };
 }
+
+const briefRow = (ticket: string, entry: number, role: string, tokens: number, budget: number) => ({ ticket, entry, role, tokens, budget });
+type BriefRow = ReturnType<typeof briefRow>;
+
+async function briefStats(cwd: string, ...args: string[]) {
+  const text = await statsAt(cwd, ...args);
+  expect(text.code, text.stderr).toBe(0);
+  const json = await statsAt(cwd, ...args, '--format', 'json');
+  expect(json.code, json.stderr).toBe(0);
+  return { text: text.stdout, json: JSON.parse(json.stdout) as Record<string, unknown> };
+}
+
+function expectBriefStats(
+  output: Awaited<ReturnType<typeof briefStats>>, stages: readonly BriefRow[],
+  overByTicket: Record<string, number>, overByRole: Record<string, number>,
+  byTicket: string, byRole: string,
+) {
+  const section = /\n\nbriefs:\n([\s\S]*?)(?=\n\nflaky tests:\n|$)/.exec(output.text)?.[1];
+  const lines = (section ?? '').trimEnd().split('\n').filter((line) => line.trim() !== '' && !/^[\s\-─|+=]+$/.test(line));
+  const table = lines.slice(0, -2);
+  expect.soft(table.map((line) => line.trim().replace(/\s+/g, ' '))).toEqual([
+    'ticket entry role tokens budget',
+    ...stages.map(({ ticket, entry, role, tokens, budget }) => `${ticket} ${entry} ${role} ${tokens} ${budget}`),
+  ]);
+  if (table.length === stages.length + 1) {
+    const cells = table.map(cellsOf);
+    for (const [column, name] of ['ticket', 'entry', 'role', 'tokens', 'budget'].entries()) {
+      const starts = new Set(cells.map((row) => row[column]?.start));
+      const ends = new Set(cells.map((row) => row[column]?.end));
+      expect.soft(starts.size === 1 || ends.size === 1, `column ${name} is aligned`).toBe(true);
+    }
+  }
+  expect.soft(lines.slice(-2)).toEqual([
+    `over budget by ticket: ${byTicket}`,
+    `over budget by role: ${byRole}`,
+  ]);
+  expect.soft(output.json['briefs']).toEqual({ stages, overByTicket, overByRole });
+}
+
+it('PIP-047/S4 Show the largest measured stages and count those that started over budget', async () => {
+  const bug = 'BUG-302';
+  const bugDay = '2026-10-21';
+  const resumed = { tokens: 4000, budget: 1 };
+  const barrier = fileBarrier(tempDir('stats-brief-check-'));
+  const fx = fixtureWith('stats-brief-sorting', [{
+    id: TASK,
+    type: 'task',
+    status: 'done',
+    history: historyOf('2026-10-20', [
+      { role: 'implementer', brief: { tokens: 900, budget: 700 } },
+      { role: 'implementer', result: 'reopened', brief: { tokens: 3000, budget: 1 } },
+      { role: 'implementer', result: 'blocked', brief: { tokens: 1100, budget: 1200 } },
+      { role: 'implementer', brief: { tokens: 900, budget: 900 } },
+      { role: 'reviewer', verdict: 'approve' },
+    ]),
+  }, {
+    id: bug,
+    type: 'bug',
+    status: 'in_progress',
+    stage: 'implementer',
+    history: historyOf(bugDay, [
+      { role: 'tester', brief: { tokens: 900, budget: 800 } },
+      { role: 'implementer', result: 'blocked', brief: { tokens: 600, budget: 100 } },
+    ]),
+  }], (dir) => {
+    setTestCommand(dir, `${barrier.pauseInShell}\nprintf '%s\\n' '{"testResults":[{"assertionResults":[{"title":"PRV-002/S3 Fallback provider also rate-limits","status":"passed"}]}]}' > "{report}"`);
+  });
+  const worktree = tempDir('stats-brief-resumed-');
+  gitOk(fx, 'worktree', 'add', '-b', `ticket/${bug}`, worktree);
+  onTestFinished(() => { fx.git('worktree', 'remove', '--force', worktree); });
+  const startPath = stageRecordPath(fx, bug);
+  mkdirSync(join(fx.repo, '.git/spec/stages'), { recursive: true });
+  writeFileSync(startPath, JSON.stringify({ stage: 'implementer', started: '2026-10-26T12:00:00.000Z', entries: 2, brief: resumed }));
+
+  const taskRows = [
+    briefRow(TASK, 3, 'implementer', 1100, 1200),
+    briefRow(TASK, 1, 'implementer', 900, 700),
+    briefRow(TASK, 4, 'implementer', 900, 900),
+  ] as const;
+  const bugRows = [briefRow(bug, 1, 'tester', 900, 800), briefRow(bug, 2, 'implementer', 600, 100)] as const;
+  const rows = [taskRows[0], bugRows[0], taskRows[1], taskRows[2], bugRows[1]];
+  const message = report(`role: implementer\nticket: ${bug}\nresult: done\nsummary: Finished the repair`);
+  let finished = false;
+  const recording = cli(worktree, join(worktree, 'spec'), message, ['ticket', 'advance', bug]).finally(() => { finished = true; });
+  try {
+    expect(await barrier.waitUntilReady('advance did not reach the report check', { exited: () => finished })).toBe(true);
+    expectBriefStats(await briefStats(fx.repo, TASK, bug), rows, { [bug]: 2, [TASK]: 1 },
+      { tester: 1, implementer: 2 }, 'BUG-302 2/2, TASK-101 1/3', 'tester 1/1, implementer 2/4');
+    expectBriefStats(await briefStats(fx.repo, TASK), taskRows, { [TASK]: 1 }, { implementer: 1 },
+      'TASK-101 1/3', 'implementer 1/3');
+    expectBriefStats(await briefStats(fx.repo, TASK, bug, '--since', bugDay), bugRows, { [bug]: 2 }, { tester: 1, implementer: 1 },
+      'BUG-302 2/2', 'tester 1/1, implementer 1/1');
+  } finally {
+    barrier.release();
+    const out = await recording;
+    expect(out.code, out.stderr).toBe(0);
+  }
+  expectBriefStats(await briefStats(fx.repo, TASK, bug), [briefRow(bug, 3, 'implementer', 4000, 1), ...rows],
+    { [bug]: 3, [TASK]: 1 }, { tester: 1, implementer: 3 }, 'BUG-302 3/3, TASK-101 1/3', 'tester 1/1, implementer 3/5');
+}, 120_000);
+
+it('PIP-047/S5 Missing or malformed measurements leave other stats usable', async () => {
+  const known = { tokens: 400, budget: 400 };
+  const ticket = (brief: unknown): TicketSpec => ({
+    id: TASK, type: 'task', status: 'in_progress', stage: 'implementer',
+    history: historyOf('2026-10-20', [{ role: 'implementer', duration_s: 125 }, { role: 'reviewer', verdict: 'changes', brief }]),
+  });
+  const fx = fixtureWith('stats-brief-malformed', [ticket(known)]);
+  const worktree = tempDir('stats-brief-malformed-ticket-');
+  gitOk(fx, 'worktree', 'add', '-b', `ticket/${TASK}`, worktree);
+  onTestFinished(() => { fx.git('worktree', 'remove', '--force', worktree); });
+  const path = `tickets/${TASK}.md`;
+  const startPath = stageRecordPath(fx, TASK);
+  mkdirSync(join(fx.repo, '.git/spec/stages'), { recursive: true });
+  writeFileSync(startPath, JSON.stringify({ stage: 'implementer', started: '2026-10-27T12:00:00.000Z', entries: 2 }));
+  const gitDir = gitOk(fx, '-C', worktree, 'rev-parse', '--absolute-git-dir');
+  const pending = setPending(gitDir, TASK, 'implementer', '2 1\n');
+  const state = () => [join(fx.repo, path), join(worktree, path), startPath, pending].map((file) => readFileSync(file, 'utf8'));
+
+  const invalid = [
+    400,
+    ...(['tokens', 'budget'] as const).flatMap((key) => [undefined, 1.5, 0, -1, '400'].map((value) => ({ ...known, [key]: value }))),
+  ];
+  for (const [index, brief] of [known, ...invalid].entries()) {
+    writeFileSync(join(worktree, path), ticketFile(ticket(brief)));
+    const before = state();
+    const check = async (cwd: string) => {
+      const output = await briefStats(cwd);
+      const row = read(output.text).rows.find(([id]) => id === TASK);
+      expect(row?.slice(1, 4)).toEqual(['2/2', '0:02:05', '1/2']);
+      expect(output.json['tickets']).toContainEqual(expect.objectContaining({ id: TASK, stages: 2, duration_s: 125, timed: 1 }));
+      if (index === 0) {
+        expectBriefStats(output, [briefRow(TASK, 2, 'reviewer', 400, 400)], { [TASK]: 0 }, { reviewer: 0 },
+          'TASK-101 0/1', 'reviewer 0/1');
+      } else {
+        expect.soft(output.text).not.toContain('\nbriefs:\n');
+        expect.soft(output.json).not.toHaveProperty('briefs');
+      }
+    };
+    for (const cwd of [fx.repo, worktree]) await check(cwd);
+    const lint = await cli(worktree, join(worktree, 'spec'), '', ['lint', '--format', 'json']);
+    const findings = JSON.parse(lint.stdout) as { findings: { rule: string; file: string; severity: string }[] };
+    expect(findings.findings).not.toContainEqual(expect.objectContaining({ rule: 'L020', file: path, severity: 'error' }));
+    await check(worktree);
+    expect(state()).toEqual(before);
+  }
+}, 120_000);
 
 async function expectRefusals(fx: Fx, id: string, running: string, rowCount: number, jsonRunning: unknown, blocked?: number) {
   const text = await stats(fx, id);
