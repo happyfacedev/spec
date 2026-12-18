@@ -20,6 +20,7 @@ import { saveStageStart } from '../../src/io/ticket-state';
 import { observeAdvance } from './advance-lock-observer';
 import { config, waitFor } from './stage-selection-fixture';
 import { editBase } from './short-route-fixture';
+import { TURN_PROBLEM, TURN_REJECTION, withRejectedLaunches } from './turn-rejection-fixture';
 import { FIXTURE_NOW, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations, tempDir, writeFixtureReport } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -415,20 +416,29 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     expect(recorded.code, recorded.stderr).toBe(0);
     expect(recorded.stdout.split('\n')[1]).toBe('next: implementer');
 
-    const ways: { mode: Mode; reason: string }[] = [
+    const ways: { mode: Mode | 'rejected-turns'; reason: string }[] = [
       { mode: 'nostart', reason: 'spawnSync /bin/sh ENOENT' },
       { mode: 'timeout', reason: REASON },
       { mode: 'noreport', reason: 'the test command wrote no report' },
       { mode: 'garbage', reason: 'the test report is neither JSON nor JUnit XML' },
+      { mode: 'rejected-turns', reason: TURN_REJECTION },
     ];
     for (const way of ways) {
       const e = make(`pip022-s3-${way.mode}`);
       await startTester(e);
       appendTest(e);
-      e.mode(way.mode);
+      e.mode(way.mode === 'rejected-turns' ? 'red' : way.mode);
       const before = snapshot(e.fx, 'BUG-301');
       const run = () => e.fx.spec(testerDone, 'ticket', 'advance', 'BUG-301');
-      const out = await (way.mode === 'nostart' ? withSpawnError(e, 'ENOENT', run) : way.mode === 'timeout' ? timed(run) : run());
+      const runsBefore = e.runs();
+      const out = await (way.mode === 'nostart' ? withSpawnError(e, 'ENOENT', run)
+        : way.mode === 'timeout' ? timed(run)
+          : way.mode === 'rejected-turns' ? withRejectedLaunches(e.fx.repo, run) : run());
+      if (way.mode === 'rejected-turns') {
+        expect.soft(verdictLines(out.stderr).filter((line) => /test command gave no results|tests fail/.test(line)))
+          .toEqual(['the check could not run: ' + TURN_PROBLEM]);
+        expect.soft(e.runs(), 'no command launched under the rejected turns').toBe(runsBefore);
+      }
       expect(out.stderr, `${way.mode}: ${out.stderr}`).toMatch(/^the check could not run: the test command gave no results: /m);
       expect(out.stderr, way.mode).toContain(way.reason);
       if (way.mode === 'timeout') expect(e.runs()).toBe(2);

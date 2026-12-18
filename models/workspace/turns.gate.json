@@ -13,7 +13,9 @@
         "inv_noOwnRecordWhenWaiting",
         "inv_nestedDoesNotPublish",
         "inv_startHasRecord",
-        "inv_orderedAdmission"
+        "inv_orderedAdmission",
+        "inv_boundedRejections",
+        "inv_noAdmissionAfterInspectionTimeout"
       ]
     },
     {
@@ -64,6 +66,12 @@
     {
       "name": "w_laterMergeTakesReleasedTurn",
       "step": "stepPriority",
+      "samples": 400,
+      "steps": 100
+    },
+    {
+      "name": "w_inspectionTimeoutWaits",
+      "step": "step",
       "samples": 400,
       "steps": 100
     }
