@@ -7,6 +7,7 @@ import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture, tempDir } from '../helpers';
+import { config, g } from './next-waits-fixture';
 import { decisionPath, decisionText } from './ticket-close-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -28,6 +29,10 @@ const mk = (files: Record<string, string> = {}, setup?: (dir: string) => void): 
 const file = (fx: Fx, id: string) => readFileSync(join(fx.repo, 'tickets', `${id}.md`), 'utf8');
 const bodyOf = (text: string) => text.slice(text.indexOf('\n---\n', 4) + 5);
 const allTickets = (fx: Fx) => Object.fromEntries(readdirSync(join(fx.repo, 'tickets')).map((f) => [f, readFileSync(join(fx.repo, 'tickets', f), 'utf8')]));
+const remoteRefusal = {
+  code: 1, stdout: '',
+  stderr: 'base ref origin/main is outside the local branch namespace. Configure a local branch and check it out\n',
+};
 
 interface Spec {
   type?: 'proposal' | 'bug' | 'task';
@@ -166,6 +171,13 @@ describe('TKT-012 spec ticket combine', () => {
       other.git('worktree', 'remove', '--force', tree);
       rmSync(join(tree, '..'), { recursive: true, force: true });
     }
+
+    const remote = mk({}, (dir) => { config(dir, { baseBranch: 'origin/main' }); });
+    g(remote.repo, 'update-ref', 'refs/remotes/origin/main', 'refs/heads/main');
+    const initial = state(remote);
+    const unavailable = await remote.spec('', 'ticket', 'combine', 'PROP-201', 'PROP-202', 'PROP-205');
+    expect.soft(unavailable).toEqual(remoteRefusal);
+    expect.soft(state(remote)).toEqual(initial);
   }, 60_000);
 
   it('TKT-012/S4 Tickets that may not be combined', async () => {
@@ -353,6 +365,7 @@ const state = (fx: Fx) => ({
   stashes: fx.git('stash', 'list', '--format=%H %gs').stdout,
   trees: fx.git('worktree', 'list', '--porcelain').stdout,
   status: fx.git('status', '--porcelain').stdout,
+  index: fx.git('ls-files', '--stage').stdout,
 });
 const Q1_OPEN = '  - id: Q1\n    kind: blocker\n    text: Which order?\n    default: null\n    cites: []\n    answer: null\n    raised_by: null';
 /** A project whose spec config says `tickets`, with a tracker program that lists nothing. */
@@ -521,6 +534,18 @@ describe('TKT-012 spec ticket close', () => {
     expect(fx.ticket('PROP-210')?.status).toBe('absorbed');
     expect(fx.git('show', '--name-only', '--format=', 'HEAD').stdout.trim()).toBe('tickets/PROP-210.md');
     expect(fx.git('diff', '--cached', '--name-only').stdout.trim()).toBe('notes.txt');
+
+    const remote = mk({
+      'PROP-063': tk('PROP-063', { status: 'done' }),
+      'PROP-210': tk('PROP-210', { status: 'blocked', questions: Q1_OPEN }),
+      'PROP-212': tk('PROP-212', { status: 'blocked', questions: Q1_OPEN }),
+    }, (dir) => { config(dir, { baseBranch: 'origin/main' }); });
+    g(remote.repo, 'update-ref', 'refs/remotes/origin/main', 'refs/heads/main');
+    writeFileSync(join(remote.repo, 'tickets/PROP-212.md'), answered);
+    g(remote.repo, 'add', '--', 'tickets/PROP-212.md');
+    const initial = state(remote);
+    expect.soft(await close(remote, 'PROP-210', 'PROP-063')).toEqual(remoteRefusal);
+    expect.soft(state(remote)).toEqual(initial);
   }, 180_000);
 
   it('TKT-012/S17 Closing an absorber keeps its absorbed tickets', async () => {

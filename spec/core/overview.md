@@ -9,3 +9,6 @@ spec keeps a project's specification as a graph of small Markdown units with sta
 - Stage role: spec-writer, tester, implementer or reviewer; it reads its brief, changes only permitted files, and ends with a report block the CLI checks.
 - Harness: the agent runtime (Claude Code) through which the main session delegates tasks and the plugin hooks run.
 - Ticket tracker: where tickets live, either Markdown files in the repository or any tracker reached through a command adapter.
+
+## Requirements
+The Git-backed ticket workflow requires Git 2.43 or later. An older Git that cannot check whether a ticket branch ref exists produces the version refusal in PIP-045/R3.

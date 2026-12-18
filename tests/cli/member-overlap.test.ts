@@ -247,6 +247,48 @@ it('PIP-031/S4 Independent member additions do not hold up work', async () => {
   }
 }, TEST_TIMEOUT);
 
+it('PIP-031/S17 Recorded scope is compared with the configured remote-tracking base', async () => {
+  const remoteRef = 'refs/remotes/origin/main';
+  const description = 'Options for a recorded request.';
+  function forkFromRemote(baseBranch: string) {
+    const r = memberRepo({ [FIRST]: task(CONTRACT), [SECOND]: task(CONTRACT) }, (dir) => {
+      config(dir, { baseBranch });
+      write(dir, CONTRACTS, settings([RETRIES]));
+      write(dir, featurePath('OPT-001'), writer('OPT-001', CONTRACT));
+      write(dir, OPT2, reader('OPT-002', RETRIES));
+      write(dir, OPT3, reader('OPT-003', CONTRACT));
+    });
+    g(r.fx.repo, 'switch', '--detach');
+    write(r.fx.repo, CONTRACTS, settings([RETRIES], description));
+    const remoteTip = commit(r.fx.repo, 'Clarify the contract before adding either member', CONTRACTS);
+    g(r.fx.repo, 'update-ref', remoteRef, remoteTip);
+    const older = r.checkout(FIRST, ready(FIRST, [LIMIT, 'OPT-001']), { [CONTRACTS]: settings([RETRIES, LIMIT], description) });
+    const younger = r.checkout(SECOND, ready(SECOND, [TIMEOUT, 'OPT-001']), { [CONTRACTS]: settings([RETRIES, TIMEOUT], description) });
+    g(r.fx.repo, 'switch', 'main');
+    return { ...r, older, younger };
+  }
+
+  for (const base of ['origin/main', remoteRef]) {
+    for (const request of ['start', 'next']) {
+      const r = forkFromRemote(base);
+      const p = await listing(r, FIRST, SECOND);
+      startable(p, FIRST, SECOND);
+      startable(p, SECOND, FIRST);
+
+      setState(r.older, FIRST, { ...running, touches: [CONTRACT], changed: [LIMIT, 'OPT-001'] });
+      const out = request === 'start' ? await start(r.younger, SECOND, 'tester') : await next(r.fx.repo, SECOND);
+      expect.soft(out.code, out.stderr || out.stdout).toBe(0);
+      if (request === 'next') expect.soft(entry(out)).toMatchObject({ ticket: SECOND, action: 'delegate', role: 'tester' });
+      expect.soft(ticket(r.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+    }
+  }
+
+  const local = forkFromRemote('main');
+  const p = await listing(local, FIRST, SECOND);
+  startable(p, FIRST, SECOND);
+  expect.soft(held(p, SECOND)).toBe('both change ' + CONTRACT);
+}, TEST_TIMEOUT);
+
 it('PIP-031/S4 Independent member additions do not hold up work on invariants and screens', async () => {
   const wholeInv = 'INV-007';
   const wholeScreen = 'UI-007';

@@ -37,7 +37,7 @@ The separate git checkout, on branch `ticket/<ID>`, that one ticket runs in.
 The agent runtime spec plugs into, such as Claude Code: it loads the skill, runs the hooks and runs the agents.
 
 ### Base branch
-The branch tickets start from and merge into: `baseBranch` in the config, `main` by default.
+The configured Git reference point for ticket work, named by format.Config.baseBranch and set to "main" by default. The readers in PIP-045/R2 can resolve a remote-tracking ref for comparison. Publishing a merge and committing ticket changes on the base require a local branch (WSP-007/R6, WSP-004/R2).
 
 ### Live copy
 A ticket's newest text, wherever it is: another worktree, an unmerged branch tip or a tracker. Every tree reads it.

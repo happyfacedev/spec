@@ -17,8 +17,10 @@ interface Footprint {
   readonly units: ReadonlySet<string>;
   readonly edits: ReadonlySet<string>;
   readonly added: ReadonlySet<string> | undefined;
-  readonly paths: () => ReadonlySet<string> | null;
+  readonly paths: () => PathEvidence;
 }
+
+export type PathEvidence = ReadonlySet<string> | { error: string } | null;
 
 export interface RecordedScope {
   readonly units: readonly string[];
@@ -111,6 +113,11 @@ function specConflict(a: Footprint, b: Footprint): string | null {
       const edited = a.edits.has(left) || b.edits.has(right);
       if (!edited && !SHARED.has(classifyId(left) ?? '')) continue;
       const unit = classifyId(right) === 'field' ? right : left;
+      // When both branches edit the contract itself, their member edits do not narrow the conflict.
+      if (classifyId(unit) === 'field') {
+        const entity = parseContractRef(unit).entity;
+        if (a.edits.has(entity) && b.edits.has(entity) && !independent(a, b, entity)) return `both change ${entity}`;
+      }
       return `both ${edited ? 'change' : 'name'} ${unit}`;
     }
   }
@@ -126,15 +133,20 @@ function dependencyConflict(a: Footprint, b: Footprint): string | null {
 }
 
 type KnownOverlap = { reason: string; unit: boolean };
-type Overlap = KnownOverlap | { unavailable: string };
+type PathFailure = { unavailable: string; error?: string };
+type Overlap = KnownOverlap | PathFailure;
+
+const readablePaths = (evidence: PathEvidence): evidence is ReadonlySet<string> => evidence !== null && !('error' in evidence);
 
 function compareOverlap(a: Footprint, b: Footprint): Overlap | null {
   const spec = specConflict(a, b);
   if (spec !== null) return { reason: spec, unit: true };
   const mine = a.paths();
-  if (mine?.size === 0) return null;
+  if (readablePaths(mine) && mine.size === 0) return null;
   const theirs = b.paths();
-  if (theirs?.size === 0) return null;
+  if (readablePaths(theirs) && theirs.size === 0) return null;
+  if (mine !== null && 'error' in mine) return { unavailable: a.ticket.id, error: mine.error };
+  if (theirs !== null && 'error' in theirs) return { unavailable: b.ticket.id, error: theirs.error };
   if (mine === null) return { unavailable: a.ticket.id };
   if (theirs === null) return { unavailable: b.ticket.id };
   const path = firstSharedPath(mine, theirs);
@@ -154,13 +166,17 @@ type StageOverlap = KnownOverlap & { kind: 'writer' | 'review' | 'done' };
 interface StageOverlaps {
   readonly waits: ReadonlyMap<string, StageOverlap>;
   readonly error?: string;
-  readonly unavailable?: string;
+  readonly unavailable?: PathFailure;
 }
 
-function firstUnavailable(candidate: string, next: string, previous?: string): string {
-  if (previous === undefined || next === candidate) return next;
-  return previous === candidate || compareIds(previous, next) <= 0 ? previous : next;
+function firstUnavailable(candidate: string, next: PathFailure, previous?: PathFailure): PathFailure {
+  if (previous === undefined) return next;
+  if (previous.error !== next.error) return next.error === undefined ? previous : next;
+  if (next.unavailable === candidate) return next;
+  return previous.unavailable === candidate || compareIds(previous.unavailable, next.unavailable) <= 0 ? previous : next;
 }
+
+const pathError = (failure: PathFailure): string => failure.error ?? unavailableEdits(failure.unavailable).error;
 
 /** Live overlaps shared by start and plan admission. */
 export function stageOverlaps(
@@ -184,7 +200,7 @@ export function stageOverlaps(
     if (baseError !== undefined) return { waits, error: baseError };
     let mine: Footprint | undefined;
     let error: string | undefined;
-    let unavailable: string | undefined;
+    let unavailable: PathFailure | undefined;
     for (const other of contenders) {
       const done = other.data.status === 'done';
       if (other.id === ticket.id || (done && ticket.data.history.length === 0)) continue;
@@ -199,7 +215,7 @@ export function stageOverlaps(
       const overlap = dependency === null ? compareOverlap(mine, otherPrint) : { reason: dependency, unit: false };
       if (overlap === null) continue;
       if ('unavailable' in overlap) {
-        unavailable = firstUnavailable(ticket.id, overlap.unavailable, unavailable);
+        unavailable = firstUnavailable(ticket.id, overlap, unavailable);
         continue;
       }
       if (order === null) {
@@ -215,7 +231,7 @@ export function stageOverlaps(
 
 export function admissionError({ waits, error, unavailable }: StageOverlaps): string | undefined {
   if (error !== undefined) return error;
-  if (unavailable !== undefined && ![...waits.values()].some((wait) => wait.unit)) return unavailableEdits(unavailable).error;
+  if (unavailable !== undefined && ![...waits.values()].some((wait) => wait.unit)) return pathError(unavailable);
   return undefined;
 }
 
@@ -265,7 +281,7 @@ export interface PlanGroup {
 
 interface PlanEvidence {
   readonly baseError?: string | undefined;
-  readonly pathsFor: (ticket: Ticket) => ReadonlySet<string> | null;
+  readonly pathsFor: (ticket: Ticket) => PathEvidence;
   readonly mergeOrder: (ticket: Ticket, includeNotes: boolean) => MergeOrder;
   readonly gateIndex: (ticket: Ticket, scope: RecordedScope | null) => UnitIndex;
 }
@@ -517,14 +533,14 @@ export function buildPlan(
       min = Math.max(min, (wave.get(id) ?? hidden.get(id) ?? 1) + 1);
     }
     const mine: (KnownOverlap & { id: string })[] = [];
-    const unavailablePeers: { id: string; unavailable: string }[] = [];
+    const unavailablePeers: (PathFailure & { id: string })[] = [];
     for (const other of order) {
       if (other.id === t.id || !wave.has(other.id)) continue;
       if (blockedIds.has(other.id) && !inFlight(other)) continue;
       const why = waitFor(t, other);
       if (why === null) continue;
       if ('unavailable' in why) {
-        unavailablePeers.push({ id: other.id, unavailable: why.unavailable });
+        unavailablePeers.push({ id: other.id, ...why });
         continue;
       }
       const wait = { id: other.id, reason: why.reason };
@@ -566,10 +582,10 @@ export function buildPlan(
       let unavailable = live?.unavailable;
       if (!unitWait) {
         for (const peer of unavailablePeers.filter(couldHoldWave)) {
-          unavailable = firstUnavailable(t.id, peer.unavailable, unavailable);
+          unavailable = firstUnavailable(t.id, peer, unavailable);
         }
         if (unavailable !== undefined) {
-          blocked.push({ id: t.id, reason: unavailableEdits(unavailable).error });
+          blocked.push({ id: t.id, reason: pathError(unavailable) });
           blockedIds.add(t.id);
           wave.set(t.id, inFlight(t) ? 1 : Number.POSITIVE_INFINITY);
           continue;
