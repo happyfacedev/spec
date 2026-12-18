@@ -41,7 +41,7 @@ What stopped a blocked stage. Type: pipeline.Blocker[]?
 Reviewer and spec-review only. Type: (pipeline.Verdict | null)?
 
 #### pipeline.Report.findings
-Reviewer and spec-review findings, or a done proposal tester's advisory findings on failing tests for unchanged scenarios (PIP-058/R1). Type: pipeline.ReviewFinding[]?
+Reviewer and spec-review only: what the review found. Type: pipeline.ReviewFinding[]?
 
 #### pipeline.Report.documents
 On a proposal, a done spec-writer or an eligible done tester may list added or changed scenario IDs that describe existing behaviour. The writer runs the current build on them. Neither role's claim establishes the exemption: the CLI verifies it in the proof run (PIP-006/R10, PIP-006/R11, PIP-033/R1). Type: string[]?
@@ -175,7 +175,7 @@ The report's summary on one line, or "invalid report". Type: string
 Reviewer and spec-review stages only. Type: pipeline.Verdict | null
 
 #### pipeline.StageRecord.findings
-Reviewer or spec-review stages, and done proposal tester stages only: the report's findings, kept whole including pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests and pipeline.ReviewFinding.class; left out when the report has none. Type: pipeline.ReviewFinding[]?
+Reviewer and spec-review stages only: the report's findings, kept whole including pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests and pipeline.ReviewFinding.class; left out when the report has none. Type: pipeline.ReviewFinding[]?
 
 #### pipeline.StageRecord.checklist
 Done spec-writer stages only: the report's checklist, kept whole, so the spec review's brief can show the spec-writer's answers (PIP-012/R11); only the latest done spec-writer stage's checklist counts. Left out when the report has none. Type: pipeline.ChecklistItem[]?

@@ -1,13 +1,13 @@
 ---
 id: PROP-186
 type: proposal
-title: Writers may change re-verify scenarios the ticket contradicts, and invariant wording edits do not serialize citers
+title: Allow ticket-authorized changes to flagged re-verify scenarios
 status: open
 stage: null
-touches: [PIP-031, PIP-012, PIP-007]
+touches: [PIP-007, PIP-012]
 violates: []
 depends_on: []
-changed: [ADR-084, PIP-004/R3, PIP-004/S10, PIP-004/S13, PIP-004/S19, PIP-007/R6, PIP-007/R12, PIP-007/R13, PIP-007/S15, PIP-007/S29, PIP-008/R10, PIP-008/S23, PIP-012/R9, PIP-012/R11, PIP-012/R13, PIP-012/S13, PIP-012/S20, PIP-012/S21, PIP-012/S22, PIP-012/S24, PIP-058, PIP-058/R1, PIP-058/S1, PIP-058/S2, pipeline.Report, pipeline.Report.findings, pipeline.StageRecord, pipeline.StageRecord.findings]
+changed: [PIP-007/R6, PIP-007/R12, PIP-007/R13, PIP-007/S15, PIP-007/S29, PIP-007/S30, PIP-012/R9, PIP-012/R11, PIP-012/S13, PIP-012/S20, PIP-012/S22]
 questions: []
 ---
 Field findings from running spec on itself, 2026-12-06. The owner is away; decisions are written here.
