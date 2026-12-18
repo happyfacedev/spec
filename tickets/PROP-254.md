@@ -28,13 +28,33 @@ questions:
     text: The PIP-008/S20 and PIP-025/S1 and S3 fixtures overwrite or remove a new admission record to simulate older model metadata. PIP-046/R1 requires that record to retain routingBase and refuses its loss. Set model metadata without erasing routingBase and use a genuinely legacy stage for the older-pin cases.
     default: null
     cites: [PIP-008/S20, PIP-025/S1, PIP-025/S3, PIP-046/R1, PIP-046/S14]
-    answer: null
+    answer: "Coordinator triage at /Users/alexpavelm/dev/happyface/spec.worktrees/PROP-254-triage.md: the 11 class-B fixture failures are the tester's (fix per the table); the 13 class-A pass in isolation. Then the implementer fixes the 2 class-C items in the same file."
     raised_by: implementer
   - id: Q4
     kind: blocker
     text: The full stage check also rejected legacy base diagnostics, merge recovery and model checks. It recorded 29 initial failures and 11 failures in its name-filtered rerun. The required full validation is still open.
     default: null
     cites: [PIP-036/S21, PIP-044/S7, WSP-010/S3, PIP-036/S15, PIP-036/S3, PIP-036/S4]
+    answer: "Coordinator triage at /Users/alexpavelm/dev/happyface/spec.worktrees/PROP-254-triage.md classified all 29: A 13 flaky/load (pass alone), B 11 fixture (tester), C 5 code (implementer: add 'could not resolve <base>' after 'base ref <base> does not exist' in stagePolicyProblems; drop the stale StageStartRecord entry from traceability/exports-classified.json), D 0. Route: tester (B + the S21 test deleting the ref after admission), then implementer (C)."
+    raised_by: implementer
+  - id: Q5
+    kind: blocker
+    text: |-
+      Update these twelve fixture cases against the committed base policy and recorded routing evidence.
+      1. PIP-008/S20 (advance-record.test.ts, refusal setup). Merge the model and entry count into the existing implementer admission record. Expect routingBase to survive measure cleanup.
+      2. PIP-025/S1 (advance-record.test.ts). Preserve routingBase when remembered() injects the model. Include it in the cleanup assertion.
+      3. PIP-025/S3 (advance-record.test.ts). Preserve routingBase when editing model metadata. Construct older-pin fixtures as stages whose route was never written, before any admission sidecar exists.
+      4. PIP-044/S7 (merge-recovery-suite.ts, part 1). Invalidate the authoritative committed routing source to exercise the uncounted refusal. A ticket-only baseBranch edit leaves the route from committed main usable under PIP-046/R1.
+      5. WSP-010/S3 (merge-recovery-suite.ts, part 2). Add a real code edit to the recovery fixture so it meets the risky-change premise and requires the full suite before review.
+      6. PIP-036/S15 (model-mismatch.test.ts). Use a linked ticket worktree and keep main checked out in the primary worktree so the real next start can admit the stage.
+      7. PIP-036/S21 (stage-base-config.test.ts, missing config). Admit against a valid base, then remove its committed config. Assert the PIP-046/R3 problem followed by the S21 problem.
+      8. PIP-036/S21 (stage-base-config.test.ts, invalid config). Admit against a valid base, then corrupt its committed config. Assert the PIP-046/R3 problem followed by the S21 problem.
+      9. PIP-036/S21 (stage-base-config.test.ts, implementer hand-off). Admit against a valid base before removing its config. Assert both diagnostics in order, the unchanged stage, and the empty command log.
+      10. PIP-002/S32 (ticket-start-rules.test.ts). Preserve the required first routingBase history copy when writing fixture history, or record the first stage through the CLI to reach the intended overlap refusal.
+      11. PIP-002/S5 (ticket-start-stash.test.ts). Give TASK-102 previously recorded routing evidence so it can move the checkout during the paused start.
+      12. PIP-036/S21 (stage-base-config.test.ts, unresolved ref). Admit against a valid ref, then delete the recorded ref. Assert that both check-report and advance give "base ref <base> does not exist" immediately followed by "could not resolve <base>". Its changes are kept in git stash "PROP-254 implementer: blocked"; the next implementer stage gets them back.
+    default: null
+    cites: [PIP-008/S20, PIP-025/S1, PIP-025/S3, PIP-044/S7, WSP-010/S3, PIP-036/S15, PIP-036/S21, PIP-002/S32, PIP-002/S5]
     answer: null
     raised_by: implementer
 ---
