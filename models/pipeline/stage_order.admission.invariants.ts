@@ -91,9 +91,13 @@ const blockedReview: Expect = (f, name) => {
 
 const strays: Expect = (f, name) => {
   if (!name.startsWith('verdict.stray')) return null;
-  // PIP-004/R8: the class rule is the review roles'; any other role's finding is refused once, for being there.
-  if (name === 'verdict.stray-no-class') return f.review ? only(noClass('Correct the example.')) : only(STRAY);
-  return f.review ? [] : only(STRAY);
+  if (f.review) return name === 'verdict.stray-no-class' ? only(noClass('Correct the example.')) : [];
+  const { report, ctx } = f.input;
+  if (f.stage !== 'tester' || f.type !== 'proposal' || report.result !== 'done' || report.verdict !== null) return only(STRAY);
+  const added = ctx?.newScenarios ?? (f.state.evidence === 'delta' ? scenarios : []);
+  const unchanged = scenarios.filter((id) => !added.includes(id) && !ctx?.changedScenarios?.includes(id));
+  const advisory = report.findings.every((finding) => !finding.spec && !finding.tests && finding.cites.some((id) => unchanged.includes(id)));
+  return advisory ? [] : only(STRAY);
 };
 
 const testsBlocker: Expect = (f, name) => {
@@ -932,7 +936,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
   { name: 'a report names its stage and its ticket', rule: 'PIP-004/R1, S4–S6', violations: groupViolations(frameGroup) },
   { name: 'a blocked stage has a blocker and a done one has none', rule: 'PIP-004/R2, S7–S9', violations: groupViolations(blockersGroup) },
   { name: 'a blocked review sets no verdict and no findings, by report', rule: 'PIP-004/R14, S13, S31', violations: groupViolations(blockedReviewGroup) },
-  { name: 'only a review role sets a verdict or findings', rule: 'PIP-004/S13', violations: groupViolations(straysGroup) },
+  { name: 'only a review sets a verdict and a done proposal tester can report advisory findings', rule: 'PIP-004/S13, PIP-058/R1', violations: groupViolations(straysGroup) },
   { name: 'only the implementer on a proposal or bug marks a blocker tests', rule: 'PIP-004/R9, S23, PIP-021/R12', violations: groupViolations(testsBlockerGroup) },
   { name: 'every ID a report names exists and an assumption is an open preference', rule: 'PIP-004/R3, S10–S12', violations: groupViolations(citesGroup) },
   { name: 'only the spec-writer gives a checklist', rule: 'PIP-004/R7, S21', violations: groupViolations(checklistOtherGroup) },
@@ -1057,7 +1061,7 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
   { name: 'refusal reached: ' + 'a report names its stage and its ticket', rule: 'PIP-004/R1, S4–S6', reached: groupReached(frameGroup) },
   { name: 'refusal reached: ' + 'a blocked stage has a blocker and a done one has none', rule: 'PIP-004/R2, S7–S9', reached: groupReached(blockersGroup) },
   { name: 'refusal reached: ' + 'a blocked review sets no verdict and no findings, by report', rule: 'PIP-004/R14, S13, S31', reached: groupReached(blockedReviewGroup) },
-  { name: 'refusal reached: ' + 'only a review role sets a verdict or findings', rule: 'PIP-004/S13', reached: groupReached(straysGroup) },
+  { name: 'refusal reached: ' + 'only a review sets a verdict and a done proposal tester can report advisory findings', rule: 'PIP-004/S13, PIP-058/R1', reached: groupReached(straysGroup) },
   { name: 'refusal reached: ' + 'only the implementer on a proposal or bug marks a blocker tests', rule: 'PIP-004/R9, S23, PIP-021/R12', reached: groupReached(testsBlockerGroup) },
   { name: 'refusal reached: ' + 'every ID a report names exists and an assumption is an open preference', rule: 'PIP-004/R3, S10–S12', reached: groupReached(citesGroup) },
   { name: 'refusal reached: ' + 'only the spec-writer gives a checklist', rule: 'PIP-004/R7, S21', reached: groupReached(checklistOtherGroup) },

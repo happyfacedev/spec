@@ -110,7 +110,8 @@ function recordedReport(edge: Step): boolean {
   const { report: r } = input;
   const h = last(edge.after);
   if (!h || !records(edge)) return false;
-  const review = r.role === 'reviewer' || r.role === 'spec-review';
+  const keepsFindings = r.role === 'reviewer' || r.role === 'spec-review'
+    || (r.role === 'tester' && r.result === 'done' && edge.before.data.type === 'proposal');
   const writesDocs = r.result === 'done' && (r.role === 'spec-writer' || r.role === 'tester');
   const build = r.role === 'implementer' && lane(edge.before) === 'build' && r.lane !== 'full';
   const namesMutations = r.result === 'done' && (r.role === 'tester' || build);
@@ -120,7 +121,7 @@ function recordedReport(edge: Step): boolean {
   const expectedSubject = subject.length > 120 ? subject.slice(0, 119).trimEnd() + '…' : subject;
   return h.at === at && h.role === r.role && h.result === r.result && h.summary === expectedSummary && h.verdict === r.verdict
     && h.duration_s === 7 && h.refusals === (edge.before.refusals || undefined)
-    && equal(h.findings, optional(review, r.findings)) && equal(h.documents, optional(writesDocs, r.documents))
+    && equal(h.findings, optional(keepsFindings, r.findings)) && equal(h.documents, optional(writesDocs, r.documents))
     && equal(h.checklist, optional(r.result === 'done' && r.role === 'spec-writer', r.checklist))
     && equal(h.mutations, optional(namesMutations, r.mutations))
     && equal(h.assumed, r.assumed) && 'plan' in edge.output && edge.output.plan?.commitMessage === expectedSubject;
@@ -228,7 +229,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
       && q.answer === null && q.default === null
       && q.text === 'The ' + role + ' stage ended with an invalid report: ' + output.problems.join('; ') + '. Answer to resume.';
   }),
-  check('accepted reports preserve the stage record and subject', 'PIP-008/R1, R10, R11; PIP-019/R3', recordedReport),
+  check('accepted reports preserve the stage record and subject', 'PIP-008/R1, R10, R11; PIP-019/R3; PIP-058/R1', recordedReport),
   check('advance plan status and next agree with its record', 'PIP-008/R2, R6, R13', ({ after, output }) => {
     if (!('plan' in output) || !output.plan) return true;
     const route = next(after);

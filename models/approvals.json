@@ -1,111 +1,450 @@
 [
-  { "change": "0e3099bfd93b0358d00216e991f2820a08d907a6012af01c049de8be4462e390", "decision": "ADR-076" },
-  { "change": "03869eae24db4e1e5c6d5167f5fa85772213af24d58ef3390ecd936c51b6bfdc", "decision": "ADR-076" },
-  { "change": "0f959094af1314c3a4b79d63948c78d4680e49b83364400699013bb87f2b189b", "decision": "ADR-076" },
-  { "change": "21c51c452afd300da3ac06167e796f737ae2073ebdb12c3ae34a98d0a3ce219d", "decision": "ADR-077" },
-  { "change": "0f75dad42636039c1ab8d7cb3fb4fb2760eadcc4225f7b50df0124e9fc245e45", "decision": "ADR-077" },
-  { "change": "e08fa3d1659f53d49f782233e3e0527f3baf7b916e12def840c3f97b756affed", "decision": "ADR-077" },
-  { "change": "76739f31efb2d7686dd6a9101d12dd8302caf91c3d639410b5627fb1862d5d89", "decision": "ADR-077" },
-  { "change": "1593855e2e46b9e88ccae1ac235963cb273ef0791b558aa2dc9caba2571ea3d3", "decision": "ADR-078" },
-  { "change": "38d750f92c6025e0b89d5011592cdd13c53283eacbb775a5694d04d4be6f406d", "decision": "ADR-078" },
-  { "change": "570a0ba7f86f834b7d456aa7ecd8f847e91edb21a3b88073a8fb8c28d95953ac", "decision": "ADR-078" },
-  { "change": "c18aa651791b29ac1f6c77f382d4b85504e4c8a66513ceb6fbb6fe00f1d9f46d", "decision": "ADR-078" },
-  { "change": "8cb6825d0b04884ba0e94f29f008620b69ed9dbc0aa91b57514ee6f5eacf07e7", "decision": "ADR-078" },
-  { "change": "88e9294dce5839975583613f104c6ad75dd6b060981c0373da045dd515e85681", "decision": "ADR-078" },
-  { "change": "e5719ceca58fae53c528c3d1a12428e42b1d1570d0d866378afe58256d4f6739", "decision": "ADR-078" },
-  { "change": "ec452e477237a6f708ee88669ddf2afb495a18bdf4be5b5c43a01256e5372d3d", "decision": "ADR-078" },
-  { "change": "6f6fa5e0bb43e4897a8d06db96bfbc905a732fa308103dbb56500736c3921e1c", "decision": "ADR-078" },
-  { "change": "3e71d7e4b6a2fdf11eeefade8f3f537998b149e67f29f4f8b2d8f3cd02a438b0", "decision": "ADR-078" },
-  { "change": "70c5b0c8c4bb11d30b9f82fa7e8ca4411101e8226c423e7e00a1e63ce08e270a", "decision": "ADR-078" },
-  { "change": "da08f698c5fdd405596e25e55de6157bd6c3ead44105745ee7511a9f453cbd56", "decision": "ADR-078" },
-  { "change": "58baa5926983d009f7c978fce3a7eab56f5c5b5506ded67bd4577685081061a3", "decision": "ADR-078" },
-  { "change": "5f66fe2b9f324e9cb2d4c80e92ee4078461b7482a844c37633bf19bc87fb4e34", "decision": "ADR-078" },
-  { "change": "b3f5095584408234af7394167e9e3ca8bd73c3649e88998866d4d42834c1beb2", "decision": "ADR-078" },
-  { "change": "956d7d386362a2f9dee08281331833fa26e7f89e86cc832c5669c34bd87db751", "decision": "ADR-078" },
-  { "change": "b6dc142299fa7af411c65ac244d88e7a37845835e5f76a5551aad347c99804ca", "decision": "ADR-078" },
-  { "change": "ed389fc6d67f406482bd675fd2696240804f18dabffe00830bc4dd8741ec0f48", "decision": "ADR-078" },
-  { "change": "c1abd526442dab2cee1f719d5aa812ad6e705e420bd92dfa6928d60a29315001", "decision": "ADR-078" },
-  { "change": "58b156c9a61e19d5e31f0b1d90418b119d5efdc43600cfe3e277c1714d967f09", "decision": "ADR-078" },
-  { "change": "aeb32a479f08aed0ea44b3c4ba308d5250689bc351999d5d191004869a99c0fa", "decision": "ADR-078" },
-  { "change": "7daf010b1b0dad4a9ce8d440895898e82508bf28087a56eac0aa21e3a3b0ddfc", "decision": "ADR-078" },
-  { "change": "b2577e705b788d4b1305e4d74ad33f95822c078d0d977b2edaa0b88b40220879", "decision": "ADR-078" },
-  { "change": "f3b31856cd4d7c3714868f9bac1acb78f0e153a50ff314d5263a159c535274d2", "decision": "ADR-078" },
-  { "change": "d0997f446442d6ec2c3a824e6b86316064934708d34bea3cf6b9cc52347a1894", "decision": "ADR-078" },
-  { "change": "d18af14d48a82159c7a1de0cba2e9cffa298fb0fd28bd71e05aed55456ff878d", "decision": "ADR-078" },
-  { "change": "986574bc3d230530ffb8ae2d38b6110fababadcf8fac41bb1e1e9b6f173e1a8e", "decision": "ADR-078" },
-  { "change": "f7de964539405a6be5675fa03525cf1f8c211249fc73c4c1cd70046ddf749209", "decision": "ADR-078" },
-  { "change": "290b9925b83d074d3ac2c50afe8e5585240b6a581e055a769b36dc1bd5fc1f76", "decision": "ADR-078" },
-  { "change": "57a69f4996f2f76e8d8890b6a9622e30ac0548dcbb36e19e486ff40050f2c8ae", "decision": "ADR-078" },
-  { "change": "d2aef750ddab87e1fcd114b5fa835f9b75bd94c6806122d56ebab5876b312a8a", "decision": "ADR-078" },
-  { "change": "ddddb03928bcc88739193f1e82b8f482731d18ea3c36c2184be2f015cca6d71c", "decision": "ADR-078" },
-  { "change": "dd8ff0fa2b98487ed7a5073a2a419733c842593122a20afebf54f23aa5ee6912", "decision": "ADR-078" },
-  { "change": "37a7cd1fa5f70de79775d1393492d43c4bfd92b702ecc108c958aa9cec53bebc", "decision": "ADR-078" },
-  { "change": "b11bf28aceec3f9f77f0ffbfe21394d4e18cd268dc5c55d509fd585efbbfa370", "decision": "ADR-078" },
-  { "change": "e35323b46a4b8efe9f70ead3320da416e98a583d5d7c49e0306c9695d9b0353a", "decision": "ADR-078" },
-  { "change": "da0c4d462353aa94f7b0a6194f09322234d8ede84c8641e2febd37ec52ba7a2f", "decision": "ADR-078" },
-  { "change": "e29a13b1fd3557e648c2b3d6b86e42d83fdc237674923526a2081f32cc9880a0", "decision": "ADR-078" },
-  { "change": "a81b2935c72c4ea31806421d4f02fced1b7434fc0d24d3f6527218de095025f0", "decision": "ADR-078" },
-  { "change": "c21115e130feb20e0ac4c9c996655ca32c63e1d7391b020ffbc4998700dd822d", "decision": "ADR-078" },
-  { "change": "102e14ab2f500282f5e0cd92f715d809e8f6ce3f12171f741146fea27f6bcc4c", "decision": "ADR-078" },
-  { "change": "d81bf17289391bd2200fb44d32a63c9e62179269e196b03f18bab369685984c9", "decision": "ADR-078" },
-  { "change": "4a26b8991bbfaec744672dd4bea7208e9ee015032c6f0653205f63dd626f80b2", "decision": "ADR-078" },
-  { "change": "84aac831ab0c9c280d953b7a286d687953752f9c7575f06628a6695bd24cd437", "decision": "ADR-078" },
-  { "change": "ec4e75a25332703be81e96b4fee60a904f94e1f66a83c99295ba5cc2260bf3ed", "decision": "ADR-078" },
-  { "change": "57afa086e2f46ebd3b5d222eff5995281b2a0ae4c1270fd4690d0104c7b488d6", "decision": "ADR-078" },
-  { "change": "fe80ff82de128443a9c5cad1b7c9def48838298167399b50b4f1ba68e23c0915", "decision": "ADR-078" },
-  { "change": "858d59bad7cc7229b41913302f44125864806ee52b6e0c3ad12f5c784e1134b2", "decision": "ADR-078" },
-  { "change": "e9778cf8b797d5fc3cb1ccab6401aaff9c843feb277343e852a8931aaaa40625", "decision": "ADR-078" },
-  { "change": "6e7a55f2bf9b1875f1b3116158b544b410c67a8436f797c9394b85e56e8bbfd8", "decision": "ADR-078" },
-  { "change": "5764574345ebf9340ee290ad4ddc29228653e7468e1f2918ebccf8fefb613213", "decision": "ADR-078" },
-  { "change": "72191be728c9e74535dd485e874f809b937a0adfd5b2937a3f405b0c640c7b84", "decision": "ADR-078" },
-  { "change": "85b70a814bafc0dfd23e150c766fcf9cb43bdaa3438d306c5f57d2a928fb9b51", "decision": "ADR-078" },
-  { "change": "8482df38d0ec029f07410ec6f89f3fe682e4df435889af88f23c1cc285b3f205", "decision": "ADR-078" },
-  { "change": "6e3fd1b5ddb12ff523e7b97bf23fe323f37db6366a00e59f4942812433a864a9", "decision": "ADR-078" },
-  { "change": "9cacc63737259b036a0cfde8ba59a5172163718954ca3d9595e43760d3b32045", "decision": "ADR-078" },
-  { "change": "d2de2d52247e302c9522f0f0bc9bb2eb0fa541cd32eb47d1955e053a18b8f3de", "decision": "ADR-078" },
-  { "change": "4cfcc6caad29f74aacab180448f285d0798f188e5a61c219366048f2782a30b2", "decision": "ADR-078" },
-  { "change": "4b8c117278980f3cab6455826186ea29f468aed9b689bed5de0f0f562cb72700", "decision": "ADR-078" },
-  { "change": "f081bd6fa4aa79665fe7fa0800edd9ba441f3553d6bc1e60194301da2f7498a9", "decision": "ADR-078" },
-  { "change": "45d0b5ba042bb9819b79a345938323424376dd2218e725aae5d2043c7f751d4b", "decision": "ADR-078" },
-  { "change": "60b3d9e4238b6af2b4a2d64a2647eefe4431ea3bbf1096ff1e15ac8b6de269e1", "decision": "ADR-078" },
-  { "change": "57c57d107f84264816ccae42badf94cd794eae7efc1f9a081339b2f92e4ab47e", "decision": "ADR-078" },
-  { "change": "1aa771aa7c9f7c0ac7ac812a378e464c2c96a130239fb7e05c6097f89cab835b", "decision": "ADR-078" },
-  { "change": "a7fd2ffad694c1cda0487c4867c4fbc59400e001c5387a57cd65157de011edc3", "decision": "ADR-078" },
-  { "change": "2e6176f323b17be8881097720a2d76e4821e2f31d400fb217d058e6555d7be66", "decision": "ADR-078" },
-  { "change": "4a6c8231f07bdd05daa1ca9b39da3f774e58a96ede9fc9bda6c8995a2019bbda", "decision": "ADR-078" },
-  { "change": "5219608b1db1b700072c60f70a2620a0675942c01b4794c0a7df8c3f5a535a23", "decision": "ADR-078" },
-  { "change": "5feb57fa80ccae2959cab1be2c31f92d7fe0cfbbd527c4255dfbc2673a38d537", "decision": "ADR-078" },
-  { "change": "f51bcc43c6276d900f2c5755df700dee5f773ee136ffb6221425148703c90de1", "decision": "ADR-078" },
-  { "change": "63e358842a834b5e4870d89c81b2f01bd03e8fe4531f3974fbd350bcdc8c9d25", "decision": "ADR-078" },
-  { "change": "6306f41e01239eabbc5e5b2c60c13c3a5eb18283413cba13fe062889f4865cda", "decision": "ADR-078" },
-  { "change": "f4360ca3db009695372cc90e9186668168e3ad4f28e2d93a6d4927ab16928799", "decision": "ADR-078" },
-  { "change": "ecf4d3af13dde6b3aa3fdc85d1f3241304769ed34c2b767c36b7da8e6057381c", "decision": "ADR-078" },
-  { "change": "1278faaff50152ea55337b0bd893648e66a0a218e74e04f73a1d643022ee43d8", "decision": "ADR-078" },
-  { "change": "bef12a2e8ff325ea9c4f910fe5a3d01994064ccb0ebf417e1f47136d777e26dc", "decision": "ADR-078" },
-  { "change": "8efac80d51781685b09b5c0436e3780509bc91feb269d6fba5d71843d119aa3a", "decision": "ADR-078" },
-  { "change": "db71228dd09cf7aafa66149b5335a74de56332e4b5e69a5f6fbcf4626bf4e55a", "decision": "ADR-078" },
-  { "change": "cfbc67d6e9cebf91d1fbe53b0ea3d26248461e494ea52fd41b8d3a61db55e4cc", "decision": "ADR-078" },
-  { "change": "019a71f9f1d513c17cdc6d62e596385e5f0db89198916a826b8d9e18074fbf14", "decision": "ADR-078" },
-  { "change": "a8161e8780f6b847d3d0481b304da0b7d44abb9dac24b2fe227394b19e28df90", "decision": "ADR-078" },
-  { "change": "2fdfafd04b517f5836fe970d79ac04d2e98965c61daedb672b30a89479ce2620", "decision": "ADR-078" },
-  { "change": "9c6b8afaa465afd13065c333f0043d87133f0a0ee474236ebabbac5ec66cea33", "decision": "ADR-078" },
-  { "change": "af0c7589716884617bfed797cc88b518af0884f5d9b91928e9a3721a92c4df34", "decision": "ADR-078" },
-  { "change": "a91b14503820baf42edc89c570449649378a0b91b834aafa6a241e304ec7eb0d", "decision": "ADR-078" },
-  { "change": "226d6e830791561614fafa10e81d59516294dffdefe99c50b6f99dc7e5f9ee67", "decision": "ADR-078" },
-  { "change": "4a8ce4dc0a41e50cfeb3d3c6fce7364cfb43ed5c07727a8cfd51f8f8b8d52471", "decision": "ADR-078" },
-  { "change": "90ed6923f39f3e82608a6702d9760a46815ecafdaa6a73911d4f3853a9d31e4b", "decision": "ADR-078" },
-  { "change": "e6f37c95a97dc7f247f752c61d4881eba3536273e890ff651bca1cc7ef1548a5", "decision": "ADR-078" },
-  { "change": "ed4745e214f576d77923e4214e8f63a37a5b70034fdd7c0bf52faf3ea027012a", "decision": "ADR-078" },
-  { "change": "7912deeb0321092c39d88d5d219ce34427c3dd7ef1e1d0a9e16304829b1b87ad", "decision": "ADR-078" },
-  { "change": "51070cca26eb10dc876db79126c29bf4bbc6856a95f68db240272e8b373074cb", "decision": "ADR-079" },
-  { "change": "94d77881997e8803c92d4a6036e783fe4cf74ba59a38d5a83fde7a721eb45810", "decision": "ADR-079" },
-  { "change": "51854a0a9dec6df574b55b553abd6f6837d7a46a03210b48479e611918403a63", "decision": "ADR-079" },
-  { "change": "83dfc98cdbf9f12b8e6b8a24a1a335e9cfbbec9f189ae3c3dc96834b4910e482", "decision": "ADR-079" },
-  { "change": "7cdd9dd56961a89acd4843ea43651d51125d6d468dd3c8ac0aa5fb91073378fa", "decision": "ADR-079" },
-  { "change": "585ac4ea4b38b703720e7aff9d929465aeaef1b49293aab65a5cfa12217f5192", "decision": "ADR-079" },
-  { "change": "32d9094425fb0a3d803030bde9639087f9f42412052c245cc87773edfc99822c", "decision": "ADR-080" },
-  { "change": "16fb65b789c5febc37604b4b77228e2f11349a0c42e1eb1553fed4a070d99d8f", "decision": "ADR-080" },
-  { "change": "51b91a9899adb469831241edc012f1544a3e897bc97554391c504e7fa36f112e", "decision": "ADR-082" },
-  { "change": "4baf1d6df4ae68764a7cbc6c62d3a8947484d0c29705f2307aaff631171ec2f4", "decision": "ADR-083" },
-  { "change": "4ffa4b73fc2d124160b251cd60ee3c1310b0d5eb89241e5b8dff1f4b1873f860", "decision": "ADR-083" }
+  {
+    "change": "0e3099bfd93b0358d00216e991f2820a08d907a6012af01c049de8be4462e390",
+    "decision": "ADR-076"
+  },
+  {
+    "change": "03869eae24db4e1e5c6d5167f5fa85772213af24d58ef3390ecd936c51b6bfdc",
+    "decision": "ADR-076"
+  },
+  {
+    "change": "0f959094af1314c3a4b79d63948c78d4680e49b83364400699013bb87f2b189b",
+    "decision": "ADR-076"
+  },
+  {
+    "change": "21c51c452afd300da3ac06167e796f737ae2073ebdb12c3ae34a98d0a3ce219d",
+    "decision": "ADR-077"
+  },
+  {
+    "change": "0f75dad42636039c1ab8d7cb3fb4fb2760eadcc4225f7b50df0124e9fc245e45",
+    "decision": "ADR-077"
+  },
+  {
+    "change": "e08fa3d1659f53d49f782233e3e0527f3baf7b916e12def840c3f97b756affed",
+    "decision": "ADR-077"
+  },
+  {
+    "change": "76739f31efb2d7686dd6a9101d12dd8302caf91c3d639410b5627fb1862d5d89",
+    "decision": "ADR-077"
+  },
+  {
+    "change": "1593855e2e46b9e88ccae1ac235963cb273ef0791b558aa2dc9caba2571ea3d3",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "38d750f92c6025e0b89d5011592cdd13c53283eacbb775a5694d04d4be6f406d",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "570a0ba7f86f834b7d456aa7ecd8f847e91edb21a3b88073a8fb8c28d95953ac",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "c18aa651791b29ac1f6c77f382d4b85504e4c8a66513ceb6fbb6fe00f1d9f46d",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "8cb6825d0b04884ba0e94f29f008620b69ed9dbc0aa91b57514ee6f5eacf07e7",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "88e9294dce5839975583613f104c6ad75dd6b060981c0373da045dd515e85681",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "e5719ceca58fae53c528c3d1a12428e42b1d1570d0d866378afe58256d4f6739",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "ec452e477237a6f708ee88669ddf2afb495a18bdf4be5b5c43a01256e5372d3d",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "6f6fa5e0bb43e4897a8d06db96bfbc905a732fa308103dbb56500736c3921e1c",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "3e71d7e4b6a2fdf11eeefade8f3f537998b149e67f29f4f8b2d8f3cd02a438b0",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "70c5b0c8c4bb11d30b9f82fa7e8ca4411101e8226c423e7e00a1e63ce08e270a",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "da08f698c5fdd405596e25e55de6157bd6c3ead44105745ee7511a9f453cbd56",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "58baa5926983d009f7c978fce3a7eab56f5c5b5506ded67bd4577685081061a3",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "5f66fe2b9f324e9cb2d4c80e92ee4078461b7482a844c37633bf19bc87fb4e34",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "b3f5095584408234af7394167e9e3ca8bd73c3649e88998866d4d42834c1beb2",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "956d7d386362a2f9dee08281331833fa26e7f89e86cc832c5669c34bd87db751",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "b6dc142299fa7af411c65ac244d88e7a37845835e5f76a5551aad347c99804ca",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "ed389fc6d67f406482bd675fd2696240804f18dabffe00830bc4dd8741ec0f48",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "c1abd526442dab2cee1f719d5aa812ad6e705e420bd92dfa6928d60a29315001",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "58b156c9a61e19d5e31f0b1d90418b119d5efdc43600cfe3e277c1714d967f09",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "aeb32a479f08aed0ea44b3c4ba308d5250689bc351999d5d191004869a99c0fa",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "7daf010b1b0dad4a9ce8d440895898e82508bf28087a56eac0aa21e3a3b0ddfc",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "b2577e705b788d4b1305e4d74ad33f95822c078d0d977b2edaa0b88b40220879",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "f3b31856cd4d7c3714868f9bac1acb78f0e153a50ff314d5263a159c535274d2",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "d0997f446442d6ec2c3a824e6b86316064934708d34bea3cf6b9cc52347a1894",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "d18af14d48a82159c7a1de0cba2e9cffa298fb0fd28bd71e05aed55456ff878d",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "986574bc3d230530ffb8ae2d38b6110fababadcf8fac41bb1e1e9b6f173e1a8e",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "f7de964539405a6be5675fa03525cf1f8c211249fc73c4c1cd70046ddf749209",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "290b9925b83d074d3ac2c50afe8e5585240b6a581e055a769b36dc1bd5fc1f76",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "57a69f4996f2f76e8d8890b6a9622e30ac0548dcbb36e19e486ff40050f2c8ae",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "d2aef750ddab87e1fcd114b5fa835f9b75bd94c6806122d56ebab5876b312a8a",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "ddddb03928bcc88739193f1e82b8f482731d18ea3c36c2184be2f015cca6d71c",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "dd8ff0fa2b98487ed7a5073a2a419733c842593122a20afebf54f23aa5ee6912",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "37a7cd1fa5f70de79775d1393492d43c4bfd92b702ecc108c958aa9cec53bebc",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "b11bf28aceec3f9f77f0ffbfe21394d4e18cd268dc5c55d509fd585efbbfa370",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "e35323b46a4b8efe9f70ead3320da416e98a583d5d7c49e0306c9695d9b0353a",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "da0c4d462353aa94f7b0a6194f09322234d8ede84c8641e2febd37ec52ba7a2f",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "e29a13b1fd3557e648c2b3d6b86e42d83fdc237674923526a2081f32cc9880a0",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "a81b2935c72c4ea31806421d4f02fced1b7434fc0d24d3f6527218de095025f0",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "c21115e130feb20e0ac4c9c996655ca32c63e1d7391b020ffbc4998700dd822d",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "102e14ab2f500282f5e0cd92f715d809e8f6ce3f12171f741146fea27f6bcc4c",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "d81bf17289391bd2200fb44d32a63c9e62179269e196b03f18bab369685984c9",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "4a26b8991bbfaec744672dd4bea7208e9ee015032c6f0653205f63dd626f80b2",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "84aac831ab0c9c280d953b7a286d687953752f9c7575f06628a6695bd24cd437",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "ec4e75a25332703be81e96b4fee60a904f94e1f66a83c99295ba5cc2260bf3ed",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "57afa086e2f46ebd3b5d222eff5995281b2a0ae4c1270fd4690d0104c7b488d6",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "fe80ff82de128443a9c5cad1b7c9def48838298167399b50b4f1ba68e23c0915",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "858d59bad7cc7229b41913302f44125864806ee52b6e0c3ad12f5c784e1134b2",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "e9778cf8b797d5fc3cb1ccab6401aaff9c843feb277343e852a8931aaaa40625",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "6e7a55f2bf9b1875f1b3116158b544b410c67a8436f797c9394b85e56e8bbfd8",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "5764574345ebf9340ee290ad4ddc29228653e7468e1f2918ebccf8fefb613213",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "72191be728c9e74535dd485e874f809b937a0adfd5b2937a3f405b0c640c7b84",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "85b70a814bafc0dfd23e150c766fcf9cb43bdaa3438d306c5f57d2a928fb9b51",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "8482df38d0ec029f07410ec6f89f3fe682e4df435889af88f23c1cc285b3f205",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "6e3fd1b5ddb12ff523e7b97bf23fe323f37db6366a00e59f4942812433a864a9",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "9cacc63737259b036a0cfde8ba59a5172163718954ca3d9595e43760d3b32045",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "d2de2d52247e302c9522f0f0bc9bb2eb0fa541cd32eb47d1955e053a18b8f3de",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "4cfcc6caad29f74aacab180448f285d0798f188e5a61c219366048f2782a30b2",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "4b8c117278980f3cab6455826186ea29f468aed9b689bed5de0f0f562cb72700",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "f081bd6fa4aa79665fe7fa0800edd9ba441f3553d6bc1e60194301da2f7498a9",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "45d0b5ba042bb9819b79a345938323424376dd2218e725aae5d2043c7f751d4b",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "60b3d9e4238b6af2b4a2d64a2647eefe4431ea3bbf1096ff1e15ac8b6de269e1",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "57c57d107f84264816ccae42badf94cd794eae7efc1f9a081339b2f92e4ab47e",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "1aa771aa7c9f7c0ac7ac812a378e464c2c96a130239fb7e05c6097f89cab835b",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "a7fd2ffad694c1cda0487c4867c4fbc59400e001c5387a57cd65157de011edc3",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "2e6176f323b17be8881097720a2d76e4821e2f31d400fb217d058e6555d7be66",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "4a6c8231f07bdd05daa1ca9b39da3f774e58a96ede9fc9bda6c8995a2019bbda",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "5219608b1db1b700072c60f70a2620a0675942c01b4794c0a7df8c3f5a535a23",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "5feb57fa80ccae2959cab1be2c31f92d7fe0cfbbd527c4255dfbc2673a38d537",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "f51bcc43c6276d900f2c5755df700dee5f773ee136ffb6221425148703c90de1",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "63e358842a834b5e4870d89c81b2f01bd03e8fe4531f3974fbd350bcdc8c9d25",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "6306f41e01239eabbc5e5b2c60c13c3a5eb18283413cba13fe062889f4865cda",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "f4360ca3db009695372cc90e9186668168e3ad4f28e2d93a6d4927ab16928799",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "ecf4d3af13dde6b3aa3fdc85d1f3241304769ed34c2b767c36b7da8e6057381c",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "1278faaff50152ea55337b0bd893648e66a0a218e74e04f73a1d643022ee43d8",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "bef12a2e8ff325ea9c4f910fe5a3d01994064ccb0ebf417e1f47136d777e26dc",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "8efac80d51781685b09b5c0436e3780509bc91feb269d6fba5d71843d119aa3a",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "db71228dd09cf7aafa66149b5335a74de56332e4b5e69a5f6fbcf4626bf4e55a",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "cfbc67d6e9cebf91d1fbe53b0ea3d26248461e494ea52fd41b8d3a61db55e4cc",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "019a71f9f1d513c17cdc6d62e596385e5f0db89198916a826b8d9e18074fbf14",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "a8161e8780f6b847d3d0481b304da0b7d44abb9dac24b2fe227394b19e28df90",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "2fdfafd04b517f5836fe970d79ac04d2e98965c61daedb672b30a89479ce2620",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "9c6b8afaa465afd13065c333f0043d87133f0a0ee474236ebabbac5ec66cea33",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "af0c7589716884617bfed797cc88b518af0884f5d9b91928e9a3721a92c4df34",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "a91b14503820baf42edc89c570449649378a0b91b834aafa6a241e304ec7eb0d",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "226d6e830791561614fafa10e81d59516294dffdefe99c50b6f99dc7e5f9ee67",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "4a8ce4dc0a41e50cfeb3d3c6fce7364cfb43ed5c07727a8cfd51f8f8b8d52471",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "90ed6923f39f3e82608a6702d9760a46815ecafdaa6a73911d4f3853a9d31e4b",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "e6f37c95a97dc7f247f752c61d4881eba3536273e890ff651bca1cc7ef1548a5",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "ed4745e214f576d77923e4214e8f63a37a5b70034fdd7c0bf52faf3ea027012a",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "7912deeb0321092c39d88d5d219ce34427c3dd7ef1e1d0a9e16304829b1b87ad",
+    "decision": "ADR-078"
+  },
+  {
+    "change": "51070cca26eb10dc876db79126c29bf4bbc6856a95f68db240272e8b373074cb",
+    "decision": "ADR-079"
+  },
+  {
+    "change": "94d77881997e8803c92d4a6036e783fe4cf74ba59a38d5a83fde7a721eb45810",
+    "decision": "ADR-079"
+  },
+  {
+    "change": "51854a0a9dec6df574b55b553abd6f6837d7a46a03210b48479e611918403a63",
+    "decision": "ADR-079"
+  },
+  {
+    "change": "83dfc98cdbf9f12b8e6b8a24a1a335e9cfbbec9f189ae3c3dc96834b4910e482",
+    "decision": "ADR-079"
+  },
+  {
+    "change": "7cdd9dd56961a89acd4843ea43651d51125d6d468dd3c8ac0aa5fb91073378fa",
+    "decision": "ADR-079"
+  },
+  {
+    "change": "585ac4ea4b38b703720e7aff9d929465aeaef1b49293aab65a5cfa12217f5192",
+    "decision": "ADR-079"
+  },
+  {
+    "change": "32d9094425fb0a3d803030bde9639087f9f42412052c245cc87773edfc99822c",
+    "decision": "ADR-080"
+  },
+  {
+    "change": "16fb65b789c5febc37604b4b77228e2f11349a0c42e1eb1553fed4a070d99d8f",
+    "decision": "ADR-080"
+  },
+  {
+    "change": "51b91a9899adb469831241edc012f1544a3e897bc97554391c504e7fa36f112e",
+    "decision": "ADR-082"
+  },
+  {
+    "change": "4baf1d6df4ae68764a7cbc6c62d3a8947484d0c29705f2307aaff631171ec2f4",
+    "decision": "ADR-083"
+  },
+  {
+    "change": "4ffa4b73fc2d124160b251cd60ee3c1310b0d5eb89241e5b8dff1f4b1873f860",
+    "decision": "ADR-083"
+  },
+  {
+    "change": "eab51ee51ad068e5e3762a593f3602dfb85ede890eace83ebcf99ef4844baa3a",
+    "decision": "ADR-084"
+  },
+  {
+    "change": "2cdcd04fd04f7d3c9a226678e3c30d9947d0caddb505678afe35153460747bb3",
+    "decision": "ADR-084"
+  },
+  {
+    "change": "7977989c02e4fdb09ff905d45572d638dc243edd091b1e6488865741d137821a",
+    "decision": "ADR-084"
+  }
 ]

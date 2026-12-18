@@ -3,29 +3,33 @@ id: PIP-058
 title: A proposal's tester may report findings about unchanged scenarios
 module: pipeline
 status: active
+writes: [pipeline.StageRecord.findings]
 ---
 
 ## Intent
-A tester who finds an unchanged scenario's test failing outside the proposal's intent says so in its done report, as an advisory finding that the reviewer can read; it is never a verdict and never test evidence.
+A tester reports observed failures for unchanged in-scope scenarios as advisory findings that the reviewer can read.
 
 ## Behaviour
-### S1: A proposal tester's finding is not a review verdict
-Given a done tester on "PROP-201" with usable results and the required coverage and test-first evidence, and a finding that cites an unchanged scenario and explains how its test failed outside the proposal's intent
-When the report with just that unmarked finding and no verdict is checked through pipeline.CheckReport
+### S1: A done proposal tester can submit an advisory finding
+Given a proposal tester with an otherwise valid done report with no verdict and a pipeline.Report.findings entry citing an unchanged in-scope scenario and describing its failing test, with no review marks or class
+When the report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true (R1)
-But setting verdict "approve", marking the finding spec or tests true, or sending it without a scenario cite is refused (PIP-004/R3, PIP-004/R6, R1)
-And a done proposal tester report with an accepted unchanged-scenario finding keeps it whole in its own pipeline.StageRecord.findings and records no review verdict; the tester's next stage is unchanged (R1, PIP-008/R10)
+But setting a verdict, setting pipeline.ReviewFinding.spec or pipeline.ReviewFinding.tests true, or giving a finding with no citation of an unchanged in-scope scenario refuses the report (R1)
+And a blocked tester or a tester on a bug cannot submit that advisory finding (R1)
 
 ### S2: An unchanged scenario's failing test is reported separately
-Given "PROP-201" changes "OPT-003/S1" but not "OPT-003/S2", and "PROP-202" has its own separate change to another feature
-When `spec next PROP-201` prepares the first proposal's tester task
-Then the task still asks for a test for both scenarios, and tells the tester to report a failing test of the unchanged "OPT-003/S2" under findings, citing the scenario, describing the failure and saying it is outside this proposal's intent (PIP-006/R1, R1)
-And checking and recording the done report with that finding and otherwise sufficient test evidence keeps the finding with "PROP-201", not "PROP-202"; the reviewer brief shows it in the tester's history record (R1, PIP-008/R10, PIP-012/R13)
-But if the only failure is the unchanged scenario's test and the change to "OPT-003/S1" still requires a red test, the finding does not make the report pass (PIP-006/R3, R1)
-And omitting the unchanged scenario's test still fails the inventory check (PIP-006/R1, R1)
+Given "PROP-201" runs in the full lane, changes "OPT-003/S1", leaves "OPT-003/S2" unchanged and still requires a red test for "OPT-003/S1"
+When the tester brief is printed directly through pipeline.Brief or included in the tester task, including in a project whose installed report form still reserves findings for reviews
+Then the brief requires a test for both scenarios and tells the tester to report a failing test of the unchanged "OPT-003/S2" under findings, citing the scenario, describing the failure and saying it is outside this proposal's intent (PIP-006/R1, R1)
+And the task says the brief's instruction governs if the installed report form restricts findings to reviews (R1)
+When the tester submits that finding and a done report with otherwise sufficient evidence through pipeline.AdvanceTicket
+Then the tester's own pipeline.StageRecord.findings holds the finding as submitted, its verdict is null and the ordinary next stage is the implementer (R1)
+And the reviewer brief shows that finding with the latest done tester record, without placing it in "## Review findings" (R1, PIP-012/R13)
+But with only the unchanged scenario's test failing, the proposal still fails the required red-test check for "OPT-003/S1" (PIP-006/R3, R1)
+And if there is no test for "OPT-003/S2", a reported finding cannot satisfy the inventory check (PIP-006/R1, R1)
 
 ## Rules
-- R1: Only the reviewer and spec review set a non-null verdict. Findings in other roles' reports are allowed only on a done tester report for a proposal. On a proposal, the tester's task says to report each observed failing test for an unchanged in-scope scenario, describing the failure and saying it is outside the proposal's intent. Each tester finding cites at least one current scenario ID, may omit class, and carries neither pipeline.ReviewFinding.spec nor pipeline.ReviewFinding.tests true. A tester finding without a scenario cite gives "a tester finding must cite a scenario". Findings are observations, not test evidence; the usual required test and stage checks still decide acceptance.
+- R1: A proposal tester's brief asks for an advisory finding in the done report for each observed failing test of an unchanged in-scope scenario. Cite the scenario, describe the failure and say it is outside the proposal's intent. The task says this instruction takes precedence over an installed report form that reserves findings for reviews. The CLI accepts these findings only from a done proposal tester with a null verdict. Each finding cites at least one unchanged in-scope scenario and carries neither pipeline.ReviewFinding.spec nor pipeline.ReviewFinding.tests true. Class is optional. Apply the ordinary test inventory and test-first requirements. Keep accepted findings whole under the tester's own record and show them in the reviewer brief under PIP-012/R13. Findings have no effect on the verdict or the stage order.
 
 ## Out of scope
 - Which tests a tester must write and what test evidence a done tester report needs (PIP-006)

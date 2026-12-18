@@ -92,7 +92,7 @@ And a C8 entry with outcome question and ids ["PRV-001/S4"] gives "checklist C8 
 Given the "PROP-201" of S11, whose C1 entry cites "PRV-001/S9" and whose C8 entry cites "PROP-201#Q7", while the spec has no "PRV-001/S9" and the ticket has no question Q7
 When the spec-writer's done report is checked through pipeline.CheckReport
 Then the problems are "checklist C1 cites PRV-001/S9, which does not exist" and "checklist C8 cites PROP-201#Q7, which does not exist" (R6)
-And a number already retired in the merge base is not accepted as a C1 scenario ID under R12 (R6)
+And a C1 scenarios entry citing a number already retired at the merge base is refused even when the report lists that ID under pipeline.Report.changed (R6, R12)
 
 ### S16: An unverified external fact holds the stage
 Given the "PROP-201" of S11, but "PROP-201#Q1" has no answer yet
@@ -182,17 +182,21 @@ But a bug's report that holds a complete checklist gives the stage problem alone
 
 ### S29: Only an explicit proposal change may change a flagged scenario
 Given "PROP-201" and "PROP-202" each touch the same contract, and impact flags "CNV-001/S1" and "CNV-001/S2" for re-verify on both proposals
-And only the body of "PROP-201" explicitly removes the second-confirmation requirement that "CNV-001/S1" checks; neither proposal changes the behaviour checked by "CNV-001/S2"
-When the session obtains each spec-writer task with `spec next` from its own ready state, then checks the report for the resulting "PROP-201" change through pipeline.CheckReport
-Then the task says to change a flagged scenario only when the proposal body explicitly changes or removes its behaviour, to list each such ID in pipeline.Report.changed, and to cite it in C1 with one line of reason (R12, R13)
-And the "PROP-201" report listing "CNV-001/S1" in changed and C1 is accepted whether the branch updates the scenario or retires it under R1; "CNV-001/S2" stays unchanged (R6, R12, PIP-004/R3)
-And the spec-review task for "PROP-201" shows the C1 reason and asks the reviewer to check the delta against the proposal body (R12, PIP-012/R11)
-And with the C1 reason "CNV-001/S1: The proposal removes the requirement for a second confirmation." for that exception, that brief, including when part of the task from `spec next`, shows "  - CNV-001/S1: The proposal removes the requirement for a second confirmation." immediately below the C1 entry (R12, PIP-012/R11)
-But the same flagged scenario is frozen on "PROP-202"; if its delta changes that scenario without explicit support in the body, the spec-review prompt calls for a changes finding about it, even if the checklist claims the change is needed (R12)
+And only the body of "PROP-201" explicitly removes the second-confirmation requirement that "CNV-001/S1" checks, and neither proposal changes the behaviour checked by "CNV-001/S2"
+When `spec brief spec-writer` is run for each proposal, and in separate runs `spec next` prepares each writer's task, including with an installed role prompt that still calls any such change a blocker
+Then the brief says to change a flagged scenario only when the proposal body explicitly changes or removes its behaviour, to list each such ID in pipeline.Report.changed, and to cite it in C1 with one line of reason (R12, R13)
+And the task says its brief's exception governs even when the installed role text calls the change a blocker (R13)
+When each writer edits or retires "CNV-001/S1" in separate runs, leaves "CNV-001/S2" unchanged, and checks its otherwise valid done report through pipeline.CheckReport
+Then the "PROP-201" report with "CNV-001/S1" in changed and C1 passes, for the edit and for the retirement under R1 (R6, R12)
+When an accepted writer stage is recorded and `spec brief spec-review` is run or that brief is included in the review task
+Then the "PROP-201" spec-review brief identifies "CNV-001/S1" as flagged before the writer's changes and shows the reason given for it, even though its feature is now in scope (R12, PIP-012/R11)
+But when either writer leaves "CNV-001/S1" out of changed and out of C1 while still citing "CNV-001/S2", the spec-review brief still identifies the edited or retired "CNV-001/S1" as previously flagged and asks for a changes finding about the omission (R12, PIP-012/R11)
+And the spec-review brief asks for a changes finding on an unsupported exception, so a C1 reason on "PROP-202" cannot authorize the change to "CNV-001/S1" (R12)
+And when the pre-edit view needed to identify the flagged change cannot be recovered, the brief reports that evidence is unavailable and asks the reviewer to withhold approval for the change (PIP-012/R11)
 
 ## Rules
-- R13: The spec-writer's re-verify instructions state the exception and reporting requirement of R12. The neighbours instructions do not require preserving behaviour the proposal body explicitly removes or changes; the flagged scenarios and their order are otherwise unchanged (PIP-012/R10).
-- R12: A proposal's spec-writer leaves each flagged re-verify scenario unchanged unless the proposal body explicitly changes or removes its behaviour. For each exception, list the scenario under pipeline.Report.changed and in the C1 scenarios IDs, and give one line in the C1 reason with the scenario ID and the change to its behaviour that the proposal body explicitly asks for. Normal scenario retirement rules still apply. A C1 scenarios entry may cite a scenario that this branch retires, if it existed at the Git merge base with the configured base and is also listed in changed. The CLI checks the ID, not the meaning of the proposal or checklist prose. Spec review checks each such change against the body and the recorded reason, and asks for changes with a finding citing the scenario when the exception is unsupported or unreported; for a retired scenario, cite its feature and name the scenario in the finding (PIP-012/R11, R13).
+- R13: The proposal writer's brief states the exception and reporting requirement of R12 in C1. The task says that instruction takes precedence over an installed role prompt that forbids all edits to flagged scenarios.
+- R12: A proposal's spec-writer leaves each flagged re-verify scenario unchanged unless the proposal body explicitly changes or removes its behaviour. For each exception, list the scenario under pipeline.Report.changed and in the C1 scenarios IDs, and give one line in the C1 reason naming the scenario and the behaviour change the body explicitly asks for. A done proposal writer can cite a scenario under changed and C1 after retiring it under R1, provided it was live at the Git merge base with the configured base. The CLI checks the ID and the retirement. Spec review checks the delta against the original flags and judges each exception against the body and recorded reason (PIP-012/R11). Its brief instructs the reviewer to give a changes finding for each unsupported or unreported exception. Cite the edited scenario, or cite its feature and name the scenario in the finding if it was retired.
 - R1: A unit in the base spec stays in the spec: a scenario or rule by its number in `retired:`, any other unit as a tombstone with status removed.
 - R2: Nothing comes off `retired:`, and a removed unit is never live again.
 - R3: A rule, an invariant or a screen that the branch added or changed has at least one changed or added scenario among those that show it, when any scenario shows it.

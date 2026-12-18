@@ -65,7 +65,6 @@ When it is checked through pipeline.CheckReport
 Then the only problem is "changed lists PRV-001/S9, which does not exist" (R3)
 And a blocker or finding citing a missing ID gives "a blocker cites <ID>, which does not exist" or "a finding cites <ID>, which does not exist"
 And a blocker citing "tombstone" gives that problem unless the glossary defines a term "tombstone", and one citing "Rate limit" gives "report blockers.0: not a valid ID" whatever the glossary holds (R3)
-But a done spec-writer on a proposal can list a scenario in changed that existed at the Git merge base with the configured base and is retired by the branch (R3, PIP-007/R12)
 
 ### S11: A blocker may cite its own ticket and its questions
 Given "TASK-102" is in its "implementer" stage and the report is blocked with one pipeline.Blocker whose pipeline.Blocker.cites are ["conversation.Message.meta", "TASK-102"]
@@ -79,12 +78,11 @@ When it is checked through pipeline.CheckReport
 Then the only problem is "assumed PROP-202#Q1 is not an open preference of TASK-101"
 But on "PROP-202" itself, whose open preference Q1 it is, the same pipeline.AssumedPreference is accepted
 
-### S13: Only the reviews set verdicts, and an eligible tester may report findings
+### S13: Only the reviewer and the spec review set a verdict or findings
 Given an implementer report with verdict "approve"
 When it is checked through pipeline.CheckReport
-Then the only problem is "only the reviewer and the spec review set verdict"
-And an implementer, spec-writer, blocked tester, or tester of a bug listing findings has the problem "only the reviewer, the spec review and a done proposal tester report findings" (PIP-058/R1)
-But a spec-review report with a verdict and findings gives neither problem (PIP-007)
+Then the only problem is "only the reviewer and the spec review set verdict and findings"
+But a spec-review report with a verdict and findings gives no such problem (PIP-007)
 
 ### S14: Lint must be clean when done
 Given "PROP-201" is in its "spec-writer" stage and lint reports an error in the spec
@@ -125,7 +123,7 @@ Given "PROP-201" is in its "reviewer" stage with a clean tree
 And the report has verdict "approve" and one finding with pipeline.ReviewFinding.spec true
 When it is checked through pipeline.CheckReport
 Then a problem is "a finding marked spec: true needs verdict changes" (R6)
-And with verdict "changes" the same finding is accepted, and adding that mark to an otherwise eligible tester finding is refused (R6, PIP-058/R1)
+And with verdict "changes" the same finding is accepted, and a report from any role but the reviewer and the spec review holding one gives "only the reviewer and the spec review set verdict and findings" (S13)
 
 ### S20: Only a verdict of changes asks for tests
 Given "PROP-201" is in its "reviewer" stage with a clean tree
@@ -238,7 +236,7 @@ And a blocked spec-review report is refused the same way (R15, PIP-007/S21)
 - R1: Every rule about paths and tests applies to the role whose stage is running, not to the role the report names.
 - R2: A blocked stage has at least one blocker, and may leave uncommitted changes for `ticket advance` to keep, except the reviewer and the spec review (R15); a done stage has no blockers.
 - R5: A reviewer's report with verdict approve is refused when its summary or a finding holds, in any case, one of the words "does not", "doesn't", "not implemented", "missing" or "TODO", kept in one list: an approval means every checklist item holds and names no gap. The words match whole words: "does nothing wrong" does not hold "does not" and "dismissing" does not hold "missing". A finding whose text starts with "Follow-up:", after any leading whitespace, is optional by definition and is not checked for these words; every other finding is.
-- R3: Every ID in changed, in a blocker's cites or in a finding's cites is a unit of the spec, the ticket itself, or one of the ticket's questions, or a glossary term. A report holds only text in the shape of an ID, so a term counts only when it is spelled in one of those shapes, a lowercase single word such as "tombstone"; any other term, such as "Rate limit", is refused as not a valid ID (PIP-003/S9). A done proposal spec-writer's changed list may also name a scenario the branch retires under PIP-007/R12.
+- R3: Every ID in changed, in a blocker's cites or in a finding's cites is a unit of the spec, the ticket itself, or one of the ticket's questions, or a glossary term. A report holds only text in the shape of an ID, so a term counts only when it is spelled in one of those shapes, a lowercase single word such as "tombstone"; any other term, such as "Rate limit", is refused as not a valid ID (PIP-003/S9).
 - R4: Lint errors refuse a done stage unless they come from another ticket's file (PIP-030/R1); warnings do not.
 
 ## Out of scope
