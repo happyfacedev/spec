@@ -2,7 +2,7 @@
 id: PROP-272
 type: proposal
 title: Stage full-suite triggers hold only test infrastructure, and every full run records why it ran
-status: open
+status: done
 stage: null
 touches: [PIP-041, PIP-026]
 violates: []
