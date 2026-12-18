@@ -74,6 +74,10 @@ export interface TestRetry {
 export interface TestRunTurnOptions {
   readonly command: TestRunCommand;
   readonly maxTestRuns: number;
+  readonly maxWorkers?: number | undefined;
+  readonly requireTurn?: boolean;
+  readonly showTestPolicy?: boolean;
+  readonly skipLoadWait?: boolean | undefined;
   readonly testTimeoutSeconds?: number | undefined;
   readonly testLoad?: TestLoadConfig | undefined;
   /** Merge waits before its lock and credits the wait to its first invocation only. */
@@ -823,9 +827,17 @@ export async function runTestCommandWithTurn(
   };
 
   try {
-    const environment: NodeJS.ProcessEnv = { ...process.env, SPEC_TEST_TIMEOUT_MS: String(testTimeoutMs) };
+    const workers = options.maxWorkers === undefined ? undefined : String(options.maxWorkers);
+    const environment: NodeJS.ProcessEnv = {
+      ...process.env,
+      SPEC_TEST_TIMEOUT_MS: String(testTimeoutMs),
+      ...(workers === undefined ? {} : { SPEC_TEST_MAX_WORKERS: workers, VITEST_MAX_WORKERS: workers }),
+    };
+    const policyTiming = options.showTestPolicy
+      ? `; maxTestRuns=${limit} maxWorkers=${options.maxWorkers ?? 'off'} testLoad=${options.testLoad?.max1m ?? 'off'}/${options.testLoad?.max5m ?? 'off'}`
+      : '';
     const parent = repository === null ? null : readParentMarker(environment, repository);
-    if (parent === null) heldTurn = await acquire(false);
+    if (parent === null) heldTurn = await acquire(options.requireTurn === true);
     if (wasInterrupted()) return { run: makeTestRun('test run interrupted'), stderr: notices };
     if (repository !== null && (parent !== null || heldTurn !== null)) {
       const marker = parent ?? { pid: ownerPid, repository };
@@ -857,7 +869,7 @@ export async function runTestCommandWithTurn(
         let prepareOriginal = retry === undefined ? options.beforeOriginal : undefined;
         let startLoad: ReturnType<typeof sampleTestLoad>;
         for (;;) {
-          if (heldTurn !== null && options.command !== 'spec merge') {
+          if (heldTurn !== null && !options.skipLoadWait && options.command !== 'spec merge') {
             loadWaitSeconds += await waitForTestLoad(options.testLoad, env, write, loadWait.signal, loadWaitSeconds);
           }
           if (wasInterrupted()) return { run: makeTestRun('test run interrupted') };
@@ -880,7 +892,7 @@ export async function runTestCommandWithTurn(
           startLoad, endLoad, loadWaitSeconds,
         };
         if (!retry && !wasInterrupted()) options.afterOriginal?.(run);
-        write(testTimingLine(run) + slowFileNotices(run));
+        write(testTimingLine(run, policyTiming) + slowFileNotices(run));
         return { run: wasInterrupted() ? makeTestRun('test run interrupted') : run, outcome };
       } finally {
         stopChild = null;

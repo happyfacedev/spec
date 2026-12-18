@@ -4,7 +4,7 @@ import { parseFrontmatter } from '../frontmatter';
 import { compareIds } from '../ids';
 import { parseMarkdown } from '../markdown';
 import type { Ticket, TicketSet } from '../model';
-import { ConfigSchema, LocalConfigSchema, type Config, type Delegation, TicketFrontmatter, TicketQuestionSchema, unknownTicketKeys } from '../schemas';
+import { ConfigSchema, LocalConfigSchema, type Config, type Delegation, type TestLoadConfig, TicketFrontmatter, TicketQuestionSchema, unknownTicketKeys } from '../schemas';
 import { type SourceFile, textOf } from '../source';
 import { EVENTS_SUFFIX, eventPath, hasInlineHistory, readStageLines, splitInlineHistory } from '../ticket-events';
 import { basename, ownedQuestions } from './common';
@@ -192,8 +192,11 @@ export function parseConfig(file: string, text: string): { config: Config | null
   };
 }
 
-/** config.local.json: one person's delegation, and the models marked unavailable on this machine (format.LocalConfig). */
-export function parseLocalConfig(file: string, text: string): { delegation: Delegation; unavailableModels: string[]; findings: Finding[] } {
+/** Parse and validate the machine's whole local config (format.LocalConfig). */
+export function parseLocalConfig(file: string, text: string): {
+  delegation: Delegation; unavailableModels: string[]; findings: Finding[];
+  maxTestRuns?: number | undefined; maxWorkers?: number | undefined; testLoad?: TestLoadConfig | undefined;
+} {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -207,10 +210,11 @@ export function parseLocalConfig(file: string, text: string): { delegation: Dele
       delegation: {},
       unavailableModels: [],
       findings: local.error.issues.map((i) =>
-        finding('L001', file, 1, null, `${file} ${i.path.map(String).join('.') || '(root)'}: ${i.message}`, 'match the delegation config schema in the README'),
+        finding('L001', file, 1, null, `${file} ${i.path.map(String).join('.') || '(root)'}: ${i.message}`, 'match the local config schema'),
       ),
     };
   }
-  const marks = Object.entries(local.data.unavailableModels ?? {});
-  return { delegation: local.data.delegation ?? {}, unavailableModels: marks.filter(([, marked]) => marked).map(([model]) => model), findings: [] };
+  const { delegation = {}, unavailableModels = {}, ...settings } = local.data;
+  const marks = Object.entries(unavailableModels);
+  return { delegation, unavailableModels: marks.filter(([, marked]) => marked).map(([model]) => model), findings: [], ...settings };
 }
