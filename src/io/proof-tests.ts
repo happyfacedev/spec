@@ -29,7 +29,18 @@ const testCalls = new Set(['test', 'it', 'specify', 'testWidgets', 'testGoldens'
 const groups = new Set(['describe', 'group', 'suite', 'context']);
 const modifiers = new Set(['only', 'skip', 'todo', 'concurrent', 'sequential', 'serial', 'parallel', 'fixme']);
 const expectedFailureModifiers = new Set(['fails', 'failing']);
+const nonCallHeads = new Set([
+  'if', 'while', 'for', 'with', 'switch', 'catch', 'function', 'return', 'throw', 'await', 'yield',
+  'case', 'delete', 'in', 'instanceof', 'typeof', 'void', 'else', 'do', 'default',
+]);
 const escapes: Readonly<Record<string, string>> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '0': '\0' };
+
+function possibleCall(code: readonly string[], open: number): boolean {
+  const head = code[open - 1] === '?.' ? open - 2 : open - 1;
+  const token = code[head] ?? '';
+  return token === ')' || token === ']' || token === '>' || token.startsWith('`') ||
+    (identifier.test(token) && (!nonCallHeads.has(token) || code[head - 1] === '.' || code[head - 1] === '?.'));
+}
 
 function stringValue(token: string, dart: boolean): string | undefined {
   const raw = dart && /^r['"]/.test(token);
@@ -83,11 +94,22 @@ function definitions(source: string, ext: string): SourceTests {
     if ((token === 'def' || token === 'func' || token === 'function') && name && code[i + 2] === '(') identifiers.add(name);
   }
   const value = (token: string) => stringValue(token, dart);
+  const groupCalls = new Map<number, string | undefined>();
+  const testOpenings = new Set<number>();
   const scopes: { title: string | undefined; end: number }[] = [];
   for (const [i, token] of code.entries()) {
-    const group = groups.has(token);
-    if (!group && !testCalls.has(token)) continue;
     while ((scopes.at(-1)?.end ?? Infinity) < i) scopes.pop();
+    if (token === '(') {
+      const end = ends.get(i);
+      // An unknown callee can register the tests in its callback under a runtime prefix.
+      if (end !== undefined && (groupCalls.has(i) || (!dart && !testOpenings.has(i) && possibleCall(code, i)))) {
+        scopes.push({ title: groupCalls.get(i), end });
+      }
+      continue;
+    }
+    // In JS/TS, `group` can be a project wrapper that rewrites the supplied title.
+    const group = groups.has(token) && (dart || token !== 'group');
+    if (!group && !testCalls.has(token)) continue;
     let call = i + 1;
     let expectedFailure = false;
     while (code[call] === '.') {
@@ -105,9 +127,10 @@ function definitions(source: string, ext: string): SourceTests {
       ? value((titleAt === call + 2 ? 'r' : '') + (code[titleAt] ?? '')) : undefined;
     const end = ends.get(call);
     if (group) {
-      if (end !== undefined) scopes.push({ title, end });
+      groupCalls.set(call, title);
       continue;
     }
+    testOpenings.add(call);
     const groupTitles = scopes.map((scope) => scope.title);
     if (end === undefined) {
       if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure, groupTitles });
