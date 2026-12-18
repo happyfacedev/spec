@@ -2,7 +2,7 @@
 id: PROP-126
 type: proposal
 title: spec stats shows each stage's brief size against its role budget, and how often briefs ran over
-status: open
+status: done
 stage: null
 touches: [PIP-020, PIP-025, PIP-013]
 violates: []
