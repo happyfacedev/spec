@@ -2,7 +2,7 @@
 id: PROP-254
 type: proposal
 title: Every stage-config read that decides how much checking a change gets uses the base revision
-status: open
+status: done
 stage: null
 touches: [PIP-024, PIP-034, PIP-026]
 violates: []
