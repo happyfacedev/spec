@@ -27,6 +27,7 @@ export interface TicketStats {
   readonly stages: number;
   readonly duration_s: number | null;
   readonly timed: number;
+  readonly lead_time_s: number | null;
   readonly minimum: number;
   readonly rounds: Readonly<Record<string, number>>;
   readonly blocked: number;
@@ -83,6 +84,7 @@ export interface StatsResult {
   readonly totals: StatsTotals;
   readonly roles: readonly RoleStats[];
   readonly briefs?: BriefStats;
+  readonly mergesByDay: Readonly<Record<string, number>>;
   readonly flakyTests: Readonly<Record<string, number>>;
 }
 
@@ -124,6 +126,7 @@ function minimumOf(ticket: Ticket): number {
 }
 
 type PendingRefusals = (ticket: Ticket, role: Role) => number | null;
+type MeasureMerge = (ticket: Ticket) => { day: string; leadTime: number | null } | undefined;
 
 function flakyNames(ticket: Ticket): string[] {
   return ticket.data.history.flatMap(({ result, flakyTests }) =>
@@ -132,7 +135,7 @@ function flakyNames(ticket: Ticket): string[] {
 
 const runningRole = (ticket: Ticket): Role | null => ticket.data.status === 'in_progress' ? ticket.data.stage : null;
 
-export function ticketStats(ticket: Ticket, pending: PendingRefusals): TicketStats {
+export function ticketStats(ticket: Ticket, pending: PendingRefusals, leadTime: number | null = null): TicketStats {
   const { history, questions } = ticket.data;
   const role = runningRole(ticket);
   const running: RunningStageStats | null = role === null ? null : { role, attempts: pending(ticket, role), limit: MAX_BOUNCES };
@@ -159,6 +162,7 @@ export function ticketStats(ticket: Ticket, pending: PendingRefusals): TicketSta
     stages: stages.length,
     duration_s,
     timed: timedStages.length,
+    lead_time_s: leadTime,
     minimum: minimumOf(ticket),
     rounds,
     blocked: history.filter((h) => h.result === 'blocked').length,
@@ -247,19 +251,29 @@ function briefStatsOf(tickets: readonly Ticket[]): BriefStats | undefined {
  * then, with `since`, only those whose first entry's `at` it accepts (the caller reads the clock-free
  * UTC day rule). In ID order.
  */
-export function buildStats(spec: string, tickets: readonly Ticket[], ids: readonly string[], since: ((firstAt: string) => boolean) | null, pending: PendingRefusals): StatsResult {
+export function buildStats(
+  spec: string, tickets: readonly Ticket[], ids: readonly string[], since: ((firstAt: string) => boolean) | null,
+  pending: PendingRefusals, measureMerge: MeasureMerge = () => undefined,
+): StatsResult {
   const chosen = ids.length > 0 ? tickets.filter((t) => ids.includes(t.id)) : tickets.filter((t) => t.data.history.length > 0 || runningRole(t) !== null);
   const kept = since === null ? chosen : chosen.filter((t) => {
     const first = t.data.history[0];
     return first !== undefined && since(first.at);
   });
   const orderedTickets = [...kept].sort((a, b) => compareIds(a.id, b.id));
-  const rows = orderedTickets.map((ticket) => ticketStats(ticket, pending));
+  const mergesByDay = new Map<string, number>();
   const flaky = new Map<string, number>();
-  for (const ticket of orderedTickets) for (const name of flakyNames(ticket)) flaky.set(name, (flaky.get(name) ?? 0) + 1);
+  const rows = orderedTickets.map((ticket) => {
+    const merge = measureMerge(ticket);
+    if (merge !== undefined) {
+      mergesByDay.set(merge.day, (mergesByDay.get(merge.day) ?? 0) + 1);
+    }
+    for (const name of flakyNames(ticket)) flaky.set(name, (flaky.get(name) ?? 0) + 1);
+    return ticketStats(ticket, pending, merge?.leadTime);
+  });
   const briefs = briefStatsOf(orderedTickets);
   return { spec, tickets: rows, totals: totalsOf(rows), roles: roleStatsOf(orderedTickets),
-    ...(briefs === undefined ? {} : { briefs }), flakyTests: Object.fromEntries(flaky) };
+    ...(briefs === undefined ? {} : { briefs }), mergesByDay: Object.fromEntries(mergesByDay), flakyTests: Object.fromEntries(flaky) };
 }
 
 const cell = (n: number) => String(n);
@@ -274,7 +288,7 @@ function roundsLine(label: string, r: RoundStats): string {
   return `${label}: ${r.meanRounds.toFixed(1)} rounds to approve, ${Math.round(r.firstRound * 100)}% approved in one round (${r.approved} ${r.approved === 1 ? 'ticket' : 'tickets'})`;
 }
 
-const COLUMNS = ['ticket', 'stages', 'time', 'timed', 'blocked', 'reopened', 'refused', 'answered', 'spec review', 'review', 'findings', 'flaky', 'running'] as const;
+const COLUMNS = ['ticket', 'stages', 'time', 'timed', 'lead time', 'blocked', 'reopened', 'refused', 'answered', 'spec review', 'review', 'findings', 'flaky', 'running'] as const;
 const NUMERIC = new Set(['stages', 'timed', 'blocked', 'reopened', 'refused', 'flaky', 'answered']);
 const ROLE_COLUMNS = ['role', 'stages', 'time', 'median', 'timed', 'cost', 'costed'] as const;
 const ROLE_NUMERIC = new Set(['stages', 'timed', 'costed', 'cost']);
@@ -363,7 +377,11 @@ function codePointOrder(a: string, b: string): number {
 /** The text output: a table with one row per ticket, then totals, role measures and observed flakes. */
 export function renderStats(result: StatsResult): string {
   if (result.tickets.length === 0) return 'no tickets with a recorded stage\n';
-  const rows = result.tickets.map((t) => [t.id, `${t.stages}/${t.minimum}`, durationText(t.duration_s), `${t.timed}/${t.stages}`, cell(t.blocked), cell(t.reopened), cell(t.refusals), cell(t.answered), verdictsCell(t.specReview), verdictsCell(t.review), countsText(t.findings) || '-', cell(t.flaky), runningText(t.running)]);
+  const rows = result.tickets.map((t) => [
+    t.id, `${t.stages}/${t.minimum}`, durationText(t.duration_s), `${t.timed}/${t.stages}`, durationText(t.lead_time_s),
+    cell(t.blocked), cell(t.reopened), cell(t.refusals), cell(t.answered), verdictsCell(t.specReview),
+    verdictsCell(t.review), countsText(t.findings) || '-', cell(t.flaky), runningText(t.running),
+  ]);
   const table = renderTable(COLUMNS, rows, NUMERIC);
   const t = result.totals;
   const totals = [
@@ -373,7 +391,9 @@ export function renderStats(result: StatsResult): string {
     `findings: ${countsText(t.findings) || 'none'}`,
   ];
   const flakes = Object.entries(result.flakyTests).sort(([a, x], [b, y]) => y - x || codePointOrder(a, b));
+  const mergeDays = Object.keys(result.mergesByDay).sort();
   return `${table}\n\n${totals.join('\n')}${result.roles.length === 0 ? '' : `\n\n${roleRows(result.roles)}`}\n`
     + (result.briefs === undefined ? '' : renderBriefStats(result.briefs))
+    + (mergeDays.length === 0 ? '' : '\nmerges per day:\n' + mergeDays.map((day) => `${day} ${result.mergesByDay[day]}\n`).join(''))
     + (flakes.length === 0 ? '' : '\nflaky tests:\n' + flakes.map(([name, count]) => `${count} ${terminalLine(name)}\n`).join(''));
 }

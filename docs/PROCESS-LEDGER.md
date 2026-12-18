@@ -25,6 +25,7 @@ One row per ticket:
 | stages | `<stages>/<minimum>`: stages that ran (done or blocked) against the fewest the type needs: 5 for a proposal, 3 for a bug, 2 for a task (4 for a proposal recorded before the spec review existed). Anything above the minimum is churn; the other columns say where it came from |
 | time | Sum of recorded `duration_s` values for the ticket's stages, formatted `hours:mm:ss` (hours are not padded); `-` when no stage has a duration. A missing duration is never estimated as zero |
 | timed | `<stages with a duration>/<stages>`; a stage with no duration does not contribute to time |
+| lead time | Elapsed time from the first stage's reconstructed start to the completion merge's committer time, rounded down to whole seconds and shown as `hours:mm:ss`. Uses the first record's timestamp less its duration. Shows `-` when an endpoint is unavailable or the interval is negative |
 | blocked | stages that ended blocked, an invalid report included |
 | reopened | times `ticket answer --back` sent a role back; a reopened entry is not a stage |
 | refused | refusals from recorded stages plus any known pending refusals from the current run. Once recorded, that run contributes only through its history entry |
@@ -60,6 +61,13 @@ When at least one measured ticket has a stage, a per-role table follows the tota
 | costed | `<stages with a cost>/<stages>`; costs are shown only for stages that reported one, never estimated |
 
 The JSON output carries the unrounded role cost sums. A measured ticket with no stage has no role row; if no measured ticket has a stage, the role table and its preceding blank line are omitted.
+
+The `merges per day:` section follows the brief table when present, or the role table otherwise.
+For each measured ticket, the oldest two-parent merge on the configured base's first-parent history
+with a single matching `Spec-Ticket` footer trailer counts on its UTC committer day. The committer
+time marks candidate creation, before the merge gate and its test-turn wait. A merge counts even
+when the ticket's lead time is unavailable. The section appears only when at least one merge counts.
+JSON reports `lead_time_s` in seconds or as `null`, and `mergesByDay` as counts by UTC day or `{}`.
 
 The rule this serves: a ticket with more than one review round gets a retro and at least one process
 change, made spec-first, before the next ticket. Put its row here, with the `spec stats` counts, and the

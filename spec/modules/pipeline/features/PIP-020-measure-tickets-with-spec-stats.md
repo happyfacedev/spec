@@ -7,7 +7,7 @@ provides: [pipeline.Stats]
 invariants: [INV-015, INV-017, INV-021]
 ---
 ## Intent
-The process is improved from numbers the tool produces, not from memory. `spec stats` reads each ticket's history and questions and shows where it churned: how many stages ran against the fewest its type needs, how often a stage blocked, was reopened or had its report refused, how many questions a person answered, each review's verdicts in order, and the findings per class. It includes refusals of a running stage and shows how many of its attempts the stage has used. A clean proposal takes 5 stages, 4 in the build lane, or 3 in another light lane; a churned one takes many more, and the columns say why. Totals give the mean rounds each review took to approve and the share approved in one round. Each ticket shows the time its stages took, and each role its stages, their total and median time and their total cost, from what the records hold. A time is elapsed time from a stage's start to its recording: waiting for a test-run turn (PIP-009) is in it and cannot be told apart, so a long time may be a wait and not work. A stage whose record has no duration or no cost adds none, and the "timed" and "costed" counts say how many stages a sum is from, so nothing is estimated. It changes nothing.
+Lead time and daily merge counts show how quickly the pipeline delivers work. `spec stats` reads each ticket's history and questions and shows where it churned: how many stages ran against the fewest its type needs, how often a stage blocked, was reopened or had its report refused, how many questions a person answered, each review's verdicts in order, and the findings per class. It includes refusals of a running stage and shows how many of its attempts the stage has used. A clean proposal takes 5 stages, 4 in the build lane, or 3 in another light lane; a churned one takes many more, and the columns say why. Totals give the mean rounds each review took to approve and the share approved in one round. Each ticket shows the time its stages took, and each role, including tester and implementer, shows its stages, their total and median time and their total cost. Stage time includes any wait for a test-run turn (PIP-009). A stage whose record has no duration or no cost adds none, and the "timed" and "costed" counts say how many stages a sum is from. Stats changes nothing.
 
 ## Behaviour
 ### S1: One row per ticket, then the totals
@@ -15,9 +15,9 @@ Given "PROP-201" whose tickets.Ticket.history holds, in order: done "spec-writer
 And "PROP-201" has two tickets.Question with an answer and one without
 And "BUG-301" whose history is done "tester", done "implementer", "reviewer" verdict "approve" with no findings, and which has no questions, and neither ticket has a running stage
 When the developer runs "spec stats" through pipeline.Stats
-Then stdout is a table with the columns "ticket", "stages", "time", "timed", "blocked", "reopened", "refused", "answered", "spec review", "review", "findings", "flaky" and "running", aligned, and one row per ticket in ID order (R1, R2, R8, R10, R11)
-And the "BUG-301" row reads "BUG-301", "3/3", "-", "0/3", "0", "0", "0", "0", "-", "approve", "-", "0", "-": none of its records holds a pipeline.StageRecord.duration_s (R2, R3, R8, R10)
-And the "PROP-201" row reads "PROP-201", "11/5", "-", "0/11", "1", "1", "1", "2", "changes, approve", "changes, approve", "C1 2, C4 1", "0", "-" (R2, R3, R4, R8, R10)
+Then stdout is a table with the columns "ticket", "stages", "time", "timed", "lead time", "blocked", "reopened", "refused", "answered", "spec review", "review", "findings", "flaky" and "running", aligned, and one row per ticket in ID order (R1, R2, R8, R10, R11, R12)
+And the "BUG-301" row reads "BUG-301", "3/3", "-", "0/3", "-", "0", "0", "0", "0", "-", "approve", "-", "0", "-": none of its records holds a pipeline.StageRecord.duration_s (R2, R3, R8, R10, R12)
+And the "PROP-201" row reads "PROP-201", "11/5", "-", "0/11", "-", "1", "1", "1", "2", "changes, approve", "changes, approve", "C1 2, C4 1", "0", "-" (R2, R3, R4, R8, R10, R12)
 And then the lines "total: 2 tickets, 14 stages for a minimum of 8, 1 blocked, 1 reopened, 1 refused, 2 answered", "spec review: 2.0 rounds to approve, 0% approved in one round (1 ticket)", "review: 1.5 rounds to approve, 50% approved in one round (2 tickets)" and "findings: C1 2, C4 1" (R5)
 And then, after a blank line, the role table with rows "spec-writer" with 2 stages, "spec-review" with 2, "tester" with 3, "implementer" with 4 and "reviewer" with 3, in that order, each with "-" for time, median and cost and "0/<stages>" for timed and costed (R7)
 And the exit code is 0, and no file changes
@@ -25,7 +25,7 @@ And the exit code is 0, and no file changes
 ### S2: JSON output
 Given the tickets of S1
 When the developer runs "spec stats PROP-201 --format json" through pipeline.Stats
-Then stdout is one pipeline.StatsResult whose pipeline.StatsResult.tickets is one pipeline.TicketStats: {"id": "PROP-201", "type": "proposal", "stages": 11, "minimum": 5, "rounds": {"spec-writer": 2, "spec-review": 2, "tester": 2, "implementer": 3, "reviewer": 2}, "blocked": 1, "reopened": 1, "refusals": 1, "answered": 2, "specReview": ["changes", "approve"], "review": ["changes", "approve"], "findings": {"C1": 2, "C4": 1}, "duration_s": null, "timed": 0, "flaky": 0, "running": null} (R2, R3, R4, R8, R10, R11)
+Then stdout parses to a pipeline.StatsResult whose pipeline.StatsResult.tickets contains one pipeline.TicketStats equal to {"id": "PROP-201", "type": "proposal", "stages": 11, "minimum": 5, "rounds": {"spec-writer": 2, "spec-review": 2, "tester": 2, "implementer": 3, "reviewer": 2}, "blocked": 1, "reopened": 1, "refusals": 1, "answered": 2, "specReview": ["changes", "approve"], "review": ["changes", "approve"], "findings": {"C1": 2, "C4": 1}, "duration_s": null, "timed": 0, "lead_time_s": null, "flaky": 0, "running": null} (R2, R3, R4, R8, R10, R11, R12)
 And pipeline.StatsResult.roles holds one pipeline.RoleStats per role that ran, in the order of R7, the "implementer" one {"role": "implementer", "stages": 3, "duration_s": null, "median_s": null, "timed": 0, "cost_usd": null, "costed": 0} (R7)
 And pipeline.StatsResult.totals has pipeline.StatsTotals.refusals 1, pipeline.StatsTotals.specReview {"approved": 1, "meanRounds": 2, "firstRound": 0} and pipeline.StatsTotals.review {"approved": 1, "meanRounds": 2, "firstRound": 0} (R5)
 And with no ticket approved by a review, its pipeline.RoundStats is {"approved": 0, "meanRounds": null, "firstRound": null}, and the text line reads "review: no ticket approved yet" (R5)
@@ -42,7 +42,7 @@ And when no ticket is left, stdout is "no tickets with a recorded stage" and the
 ### S4: A history recorded by an earlier version
 Given "PROP-205" whose history, recorded before the spec review and finding classes existed, is done "spec-writer", done "tester", done "implementer", then "reviewer" verdict "changes" with one finding that has no class, done "implementer" and "reviewer" verdict "approve"
 When the developer runs "spec stats PROP-205" through pipeline.Stats
-Then its row reads "PROP-205", "6/4", "-", "0/6", "0", "0", "0", "0", "-", "changes, approve", "unclassified 1", "0", "-": none of its records holds a duration, a refusal count or flaky names, and no stage is running (R3, R4, R8, R10, R11)
+Then its row reads "PROP-205", "6/4", "-", "0/6", "-", "0", "0", "0", "0", "-", "changes, approve", "unclassified 1", "0", "-": none of its records holds a duration, a refusal count or flaky names, and no stage is running (R3, R4, R8, R10, R11, R12)
 And a finding whose class is "C10", as a hand-edited history may hold, is counted as "unclassified" too (R4)
 
 ### S5: A wrong command line
@@ -165,6 +165,42 @@ Given "PROP-220" finished on a docs approval with pipeline.StageRecord.uncovered
 When the developer runs `spec stats` through pipeline.Stats
 Then the stages cells are "2/2", "2/2" and "1/1", respectively, and their pipeline.TicketStats.minimum values are 2, 2 and 1 (R2)
 
+### S20: Lead time spans the first stage start to completion merge creation
+Given "PROP-201" was filed on the 15th, has its first pipeline.StageRecord.at at "2026-12-17T00:10:00.500Z" with pipeline.StageRecord.duration_s 1200 and a measured brief, and has just one other timed stage of 600 seconds
+And on the base's first-parent history its oldest two-parent commit with a single well-formed "Spec-Ticket: PROP-201" footer trailer has committer time "2026-12-18T00:10:00Z", author time "2026-12-17T23:59:00Z", and lands after its gate at "2026-12-18T00:20:00Z"
+And earlier two-parent commits on that history with committer times on the 17th name "PROP-201" only in the subject or have two "Spec-Ticket" footer trailers
+And commits with the valid trailer and committer times on the 17th include a one-parent ancestor on that history and a two-parent ancestor reachable from the base only through a second parent, and a qualifying descendant has committer time "2026-12-17T23:58:00Z"
+And "TASK-101" first records on the 17th and has a qualifying merge with committer time "2026-12-18T01:59:59+02:00", and "TASK-102" first records on the 16th and has one with committer time "2026-12-18T00:21:00Z"
+When the developer runs `spec stats` through pipeline.Stats in text and with `--format json`
+Then "PROP-201" shows "24:19:59" for "lead time" and "0:30:00" for "time", and pipeline.TicketStats.lead_time_s is 87599 (R8, R12)
+And one blank line follows the brief table and its totals before "merges per day:", which has "2026-12-17 1" followed by "2026-12-18 2", and pipeline.StatsResult.mergesByDay equals {"2026-12-17": 1, "2026-12-18": 2} (R13)
+And `spec stats --since 2026-12-17` still measures "PROP-201" with that lead time, leaves out "TASK-102" and reports one merge on each of the 17th and 18th in both formats (R1, R12, R13)
+And `spec stats PROP-201 TASK-102 --since 2026-12-17` reports only the one merge on the 18th in both formats (R1, R13)
+
+### S21: Stats reports only the timing evidence it has
+Given "TASK-101" has a qualifying completion merge with committer time "2026-12-18T00:10:00Z" and a first stage record without duration, followed by a timed stage
+And "TASK-102" is done, its first stage has a usable timestamp and duration, and its candidate is still testing and is outside the base's first-parent history
+When the developer runs `spec stats` through pipeline.Stats in text and with `--format json` while that merge is testing
+Then both rows show "-" for "lead time" and pipeline.TicketStats.lead_time_s is null for each (R12)
+And the only daily count is one on "2026-12-18" in text and JSON (R13)
+And selecting "TASK-102" alone omits the text "merges per day:" section and gives pipeline.StatsResult.mergesByDay equal to {} (R1, R13)
+And if "TASK-101" instead has a first stage duration of 60 seconds and a pipeline.StageRecord.at that cannot be read as an instant or is "2026-12-18T00:11:00.500Z", its lead time still shows "-" and null and its merge still counts on the 18th (R12, R13)
+
+### S22: Tester and implementer medians use the selected recorded stages
+Given "PROP-201" has a first recorded spec-writer stage on the 17th followed by two recorded tester stages of 40 and 81 seconds and two recorded implementer stages of 100 seconds and no duration
+And "PROP-202" first recorded on the 16th and has a tester duration of 900 and an implementer duration of 900
+And "PROP-203" first recorded on the 17th and has a tester duration of 800, and "PROP-204" has a spec-writer record from the 17th and a running implementer stage
+When the developer runs `spec stats PROP-201 PROP-202 PROP-204 --since 2026-12-17` through pipeline.Stats in text and with `--format json`
+Then the "tester" median is "0:01:00" with "2/2" timed and the "implementer" median is "0:01:40" with "1/2" timed, and their pipeline.RoleStats.median_s values are 60 and 100 (R1, R7)
+And the measured ticket rows are "PROP-201" and "PROP-204" in both formats (R1)
+
+### S23: Stats succeeds without usable merge history
+Given a measured ticket has a first stage with a usable timestamp and duration
+And in separate runs the repository is a shallow clone with a qualifying merge still visible above the shallow boundary, its configured base cannot be resolved, rewritten history has dropped the qualifying merge from the base's first-parent history, or the ticket store has no Git repository
+When the developer runs `spec stats` through pipeline.Stats in text and with `--format json` in each case
+Then each invocation exits 0, the ticket's "lead time" cell shows "-", and pipeline.TicketStats.lead_time_s is null (R12, R13)
+And text omits "merges per day:" and pipeline.StatsResult.mergesByDay equals {} (R13)
+
 ## Rules
 - R11: The "flaky" column counts only the entries of pipeline.StageRecord.flakyTests in each measured ticket's stage records, with zero for missing lists. JSON gives that count as pipeline.TicketStats.flaky. Ignore a malformed flakyTests list without raising a lint error or excluding the ticket from stats. Count a name again when it recurs in another recorded check, not when advance reuses the check that produced the same record. After the other tables and totals, print a "flaky tests:" section only if any names were counted, one "<count> <test name>" line per exact name, most frequent first, then by name in ascending code point order on a tie. Escape C0 (U+0000 to U+001F), DEL (U+007F) and C1 (U+0080 to U+009F) in names on those lines as in PIP-032/R5. JSON instead holds the counts by name in pipeline.StatsResult.flakyTests. Neither live test results nor pending reports contribute.
 - R1: Without ticket IDs, every ticket with at least one history entry or a running stage is measured; with IDs, those tickets, even with an empty history. `--since <date>` then keeps only tickets whose first history entry was recorded on or after that UTC day; a ticket with an empty history is left out, even if a stage is running. Rows are in ID order.
@@ -178,6 +214,8 @@ Then the stages cells are "2/2", "2/2" and "1/1", respectively, and their pipeli
 - R9: Only values a ticket file may hold are measured: a record's duration_s is a whole number, 0 or more, its cost_usd a finite number, 0 or more and below 1000000, and its model 1 to 100 printable ASCII characters (PIP-025/R3); a ticket file that holds anything else there fails lint with an L020 error (TKT-001) and is not measured at all; `spec queue` still lists it as a file that does not parse, as for any other schema error (TKT-010/S7). A cost is written "$<amount>" with two decimals: the sum's shortest decimal text, the one JSON writes for it, rounded to cents, a third decimal of 5 or more rounding up. JSON holds the unrounded sum, added in ticket ID order and then history order; with each cost below 1000000 the sum stays finite. A ticket measured with no stage leaves the role table out, its blank line too.
 
 - R10: The last column, "running", shows "<role> <n>/3" when tickets.Ticket.status is "in_progress" and tickets.Ticket.stage names the role. It uses the count for that ticket, role and run from the checkout that runs the stage (PIP-018/R8). If the count is missing, unreadable, malformed or cannot be attributed to that run, text shows "<role> ?/3", pipeline.RunningStageStats.attempts is null, and nothing is added under R3. A known zero shows "<role> 0/3" and attempts 0. With no running stage text shows "-" and pipeline.TicketStats.running is null, even if a count remains. Reading changes neither the stage nor its budget (INV-021).
+- R12: Add a "lead time" column after "timed". Start at the first stage's start, using the first record's pipeline.StageRecord.at minus its pipeline.StageRecord.duration_s (INV-017). This uses the recorded run if the first stage was restarted. End at the completion merge's committer time under R13, which leaves out the merge gate and its test-turn wait. Subtract the start from the end and round down to whole seconds. Show the elapsed time as in R7 and give the seconds in pipeline.TicketStats.lead_time_s. Show "-" and null if either endpoint is unavailable or the interval is negative before rounding. A filing date or later stage cannot supply the start.
+- R13: For each measured ticket, its completion merge is the oldest qualifying commit in first-parent order on the configured base. It must have two parents and a single well-formed `Spec-Ticket` footer trailer naming that ticket, read as in INS-022/R1. A subject match supplies no trailer. The committer time records when the candidate was created, before the merge gate and its test-turn wait (WSP-011/R1, R2, R3). Convert it to UTC and count one merge on that UTC day, even when lead time is unavailable. A shallow clone, an unresolvable base, rewritten history without the qualifying merge, or a store without Git history supplies no merge time and leaves stats exiting 0. Use the same selection as R1 for all measures. Print "merges per day:" after the brief table and its totals when present, preceded by one blank line, with one "<YYYY-MM-DD> <count>" line per day with a counted merge in ascending date order. Omit the section when no merge was counted. JSON gives the same counts in pipeline.StatsResult.mergesByDay, equal to {} when none were counted. A person with local write access can change the timing evidence and the displayed numbers. The measures are read-only and do not enter any pipeline decision.
 
 ## Out of scope
 - Which brief sizes and budgets the command shows: PIP-047
