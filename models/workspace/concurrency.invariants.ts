@@ -52,6 +52,19 @@ interface StartGateResult {
 
 type StartGate = Edge<StartGateState, StartGateAction, StartGateResult>;
 
+interface BatchLanding {
+  readonly outcome: 'published' | 'refused' | 'indeterminate';
+  readonly requestedTickets: readonly string[];
+  readonly closedTickets: readonly string[];
+  readonly testedCandidate: string | null;
+  readonly verifiedCandidate: string | null;
+  readonly publishedCandidate: string | null;
+}
+
+function closesRequestedTickets({ requestedTickets, closedTickets }: BatchLanding): boolean {
+  return closedTickets.length === requestedTickets.length && requestedTickets.every(ticket => closedTickets.includes(ticket));
+}
+
 function precedes(events: readonly StartEvent[], first: StartEvent, second: StartEvent): boolean {
   const index = events.indexOf(first);
   return index >= 0 && index < events.indexOf(second);
@@ -60,7 +73,7 @@ function precedes(events: readonly StartEvent[], first: StartEvent, second: Star
 // What a check of this file may read. The array has one element type, and the checks read different things: the setup checks read
 // an explorer edge, the merge-order checks one observation they name themselves (a Predecessor, a MergeOrder, a first-start record).
 // A check receives the observation it declares or the edge; the intersection lets each parameter be typed from this one type.
-type Observed = Edge<SetupState, SetupAction, SetupResult> & MergeOrder & Predecessor & StartGate
+type Observed = Edge<SetupState, SetupAction, SetupResult> & MergeOrder & Predecessor & StartGate & BatchLanding
   & { readonly admissionOverlap: boolean }
   & { readonly synced: boolean; readonly admissionLost: boolean; readonly savedWorkKept: boolean };
 
@@ -77,6 +90,21 @@ interface IntentWitness {
 }
 
 export const invariants: readonly IntentInvariant[] = [
+  {
+    name: 'landing publishes the tested and verified candidate with all its ticket closures',
+    rule: 'WSP-012/R3, WSP-012/R4, WSP-012/S1, WSP-012/S3, WSP-012/S4',
+    violations: (landing: BatchLanding) => {
+      const { outcome, publishedCandidate, testedCandidate, verifiedCandidate, closedTickets } = landing;
+      if (outcome === 'refused' && (publishedCandidate !== null || closedTickets.length > 0)) {
+        return ['a refused landing published changes'];
+      }
+      if (publishedCandidate !== null && (publishedCandidate !== testedCandidate
+        || publishedCandidate !== verifiedCandidate || !closesRequestedTickets(landing))) {
+        return ['landing published an unchecked or incomplete batch'];
+      }
+      return outcome === 'published' && publishedCandidate === null ? ['landing reported a publication without a candidate'] : [];
+    },
+  },
   {
     name: 'only shared edits with a predecessor that can progress hold a later merge',
     rule: 'PIP-027/R1, PIP-027/R2, PIP-027/S6, WSP-007/R5',
@@ -168,6 +196,18 @@ export const invariants: readonly IntentInvariant[] = [
 ];
 
 export const witnesses: readonly IntentWitness[] = [
+  {
+    name: 'one landing publishes multiple ticket closures',
+    rule: 'WSP-012/S1',
+    reached: (landing: BatchLanding) => landing.outcome === 'published' && landing.requestedTickets.length > 1
+      && closesRequestedTickets(landing),
+  },
+  {
+    name: 'history refusal follows a passing batch gate and closes no ticket',
+    rule: 'WSP-012/S4',
+    reached: (landing: BatchLanding) => landing.outcome === 'refused' && landing.testedCandidate !== null
+      && landing.verifiedCandidate === null && landing.publishedCandidate === null && landing.closedTickets.length === 0,
+  },
   {
     name: 'a startable predecessor with a shared edit holds a merge',
     rule: 'PIP-027/S6, WSP-007/S28',

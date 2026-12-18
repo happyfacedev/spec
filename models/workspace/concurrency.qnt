@@ -1,4 +1,27 @@
 // Concurrent tickets: start lock, racing `spec next`, merge lock, worktree lock, overlap order, crashes.
+module landingIntent {
+  // WSP-012/R3, WSP-012/R4: observe the changes attributable to one landing.
+  // An empty commit ID means no passing evidence or publication for that step.
+  type Landing = {
+    requested: Set[int], closed: Set[int], outcome: str,
+    tested: str, verified: str, published: str
+  }
+
+  pure def publicationIsAtomic(landing: Landing): bool = all {
+    landing.outcome == "refused" implies (landing.published == "" and landing.closed == Set()),
+    landing.outcome == "published" implies landing.published != "",
+    landing.published != "" implies (
+      landing.published == landing.tested and landing.published == landing.verified
+        and landing.closed == landing.requested
+    ),
+  }
+
+  // WSP-012/S4: a passing gate can still be followed by a history refusal.
+  pure def refusedByHistory(landing: Landing): bool =
+    landing.outcome == "refused" and landing.tested != "" and landing.verified == ""
+      and landing.published == "" and landing.closed == Set()
+}
+
 //
 // Written from the rules text only (BLIND: before reading src/ or any fix commit). Sources:
 //   workspace WSP-001/002/004/006/007/010/011 and contracts, cli CLI-007/CLI-009, tickets TKT-011/012/013,
