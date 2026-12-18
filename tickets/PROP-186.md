@@ -2,7 +2,7 @@
 id: PROP-186
 type: proposal
 title: Allow ticket-authorized changes to flagged re-verify scenarios
-status: open
+status: done
 stage: null
 touches: [PIP-007, PIP-012]
 violates: []
