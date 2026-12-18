@@ -214,6 +214,9 @@ The first line of the unit in its file. Type: int
 #### graph.ShownUnit.status
 The unit's status; a scenario or rule takes its feature's unless it is listed in the feature's `retired:` and `moved:` frontmatter, when it is removed; a term has none. Type: string | null
 
+#### graph.ShownUnit.supersededBy
+The replacement ID, present only for a shown member that declares an explicit replacement. Type: string?
+
 #### graph.ShownUnit.text
 The unit's text: a file's whole text, a heading's section, a scenario's heading and steps, or a rule's `- R<n>: <text>` line as stored; for a moved scenario or rule it is `Status: removed · Superseded by: <new ID>`. Type: string
 

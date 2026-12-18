@@ -437,6 +437,10 @@
       "symbol": "ShownUnit",
       "file": "src/core/show.ts"
     },
+    "graph.ShownUnit.supersededBy": {
+      "symbol": "ShownUnit.supersededBy",
+      "file": "src/core/show.ts"
+    },
     "graph.ShownWait": {
       "symbol": "ShownWait",
       "file": "src/core/show.ts"
