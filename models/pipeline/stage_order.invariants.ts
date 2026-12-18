@@ -206,10 +206,16 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     if (edge.action.input.kind !== 'report' || !('problems' in edge.output)) return true;
     const { before, after, output } = edge;
     const problem = knownRefusal(edge);
-    if (problem && !equal(output.problems, [problem])) return false;
+    if (problem && (output.kind === 'unchecked' || !equal(output.problems, [problem]))) return false;
     if (edge.action.label.endsWith('approve follow-up') && !accepted(edge)) return false;
     if (output.kind === 'admitted') return output.attempt === null && output.problems.length === 0;
-    if (output.kind === 'unchecked') return output.attempt === null && equal(after.data, before.data) && after.refusals === before.refusals;
+    if (output.kind === 'unchecked') {
+      // The explorer can admit the stage on the same edge as its first report.
+      const route = before.data.status === 'in_progress' ? { stage: before.data.stage } : next(before);
+      return 'stage' in route && route.stage !== null && output.problems.length > 0 && output.attempt === null
+        && equal(after.data, { ...before.data, status: 'in_progress', stage: route.stage })
+        && after.refusals === before.refusals;
+    }
     if (output.attempt !== before.refusals + 1 || !output.problems.length) return false;
     if (output.kind === 'refused') return after.data.status === 'in_progress' && !records(edge)
       && output.attempt < 3 && after.refusals === output.attempt && equal(after.data.questions, before.data.questions);

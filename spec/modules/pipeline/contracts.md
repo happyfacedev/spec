@@ -241,10 +241,13 @@ The history copy of pipeline.StageStartRecord.routingBase, written on the first 
 
 ### pipeline.StageStartRecord
 Kind: type · Status: active
-The CLI's JSON record for a ticket in "spec/stages/<ID>.json" in the repository's common Git directory (PIP-025/R2).
+The CLI's shared start state for a ticket. The JSON record is "spec/stages/<ID>.json" in the repository's common Git directory (PIP-025/R2).
 
 #### pipeline.StageStartRecord.routingBase
 The ref used for the ticket's first stage admission. The CLI writes it at that start and retains it for later stages (PIP-046/R1). This record is outside the ticket branch. A same-user process with access to the common Git directory can write it (INV-017). Older records may omit the member. Type: string?
+
+#### pipeline.StageStartRecord.routingEvidence
+Retained first-write evidence for pipeline.StageStartRecord.routingBase. The CLI keeps it in `spec/stages/<ticket>.routing` in the repository's common Git directory, shared by all worktrees. The CLI creates an empty file at first admission and writes the UTF-8 text `recorded` followed by one line feed when it records the first stage. Later starts keep the recorded phase (PIP-046/R1). The file records the phase of the first write. The ref comes from pipeline.StageStartRecord.routingBase. Older pinned CLIs can replace the JSON start record without writing this file. As with other shared start state under INV-017, a same-user process with write access to the common Git directory can alter the file. Protection from such writes is outside the branch-content guarantee. Type: string?
 
 ### pipeline.StartStage
 Kind: operation · Status: active
