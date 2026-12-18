@@ -286,7 +286,7 @@ it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'base tip ad
     else editCode(f.fx.repo);
     const before = f.calls().length;
     expect.soft(checkJson(await check(f)).ok).toBe(true);
-    if (variant === 'base tip clears glob') callsSince(f, before, ['scenario'], [FIRST]);
+    if (variant === 'base tip clears glob') callsSince(f, before, ['scenario'], [FIRST, setup]);
     else callsSince(f, before, ['full'], []);
   }, TIMEOUT);
 

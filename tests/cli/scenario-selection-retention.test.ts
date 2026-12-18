@@ -137,6 +137,7 @@ function expectRecord(f: ReturnType<typeof scenarioFixture>, commitId: string, t
 async function checkFromLaterWorktree(f: ReturnType<typeof scenarioFixture>, branch = 'ticket/TASK-102') {
   const worktree = join(f.scratch, 'later-ticket');
   gitOk(f.fx, 'worktree', 'add', '-qb', branch, worktree, 'HEAD');
+  gitOk(f.fx, 'switch', '-q', 'main');
   const later = 'TASK-102';
   setTicket(worktree, later, (text) => text.replace(/touches: \[.*\]/, 'touches: [PRV-002]'));
   const started = await cli(worktree, 'spec', '', ['ticket', 'start', later, 'implementer']);

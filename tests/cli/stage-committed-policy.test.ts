@@ -269,7 +269,7 @@ it('PIP-046/S11 Selection uses the commands and file globs at the base tip', asy
     const out = await check(wt);
     expect.soft(out.code, output(out)).toBe(0);
     expect.soft(f.calls().slice(1)).toMatchObject([{
-      mode: scenario ? 'scenario' : 'selected', args: scenario ? [scope, smoke] : [CODE],
+      mode: scenario ? 'scenario' : 'selected', args: scenario ? [scope, smoke] : [CODE, `tickets/${TASK}.md`],
     }]);
     expect.soft(existsSync(old)).toBe(false);
     expect.soft(existsSync(current)).toBe(!scenario);

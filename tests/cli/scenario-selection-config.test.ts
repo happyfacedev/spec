@@ -143,9 +143,12 @@ async function delegatedPrompt(role: Role, variant: 'opted in' | 'branch removes
     commit(fx, 'Write a distinct config blob on the ticket branch', wt);
   }
   const movesBase = variant === 'opted in' || variant === 'omitted';
-  if (movesBase) {
+  const running = movesBase || variant === 'unreadable';
+  if (running) {
     const started = await cli(wt, 'spec', '', ['ticket', 'start', PROP, role]);
     expect(started.code, started.stdout + started.stderr).toBe(0);
+  }
+  if (movesBase) {
     config(fx.repo, (cfg) => {
       if (variant === 'opted in') cfg.scenarioTestCommand = 'scenario-tests {testFiles} {report}';
       else delete cfg.scenarioTestCommand;
@@ -159,9 +162,11 @@ async function delegatedPrompt(role: Role, variant: 'opted in' | 'branch removes
   if (variant === 'unreadable') renameSync(blob, parked);
   try {
     const out = await cli(wt, 'spec', '', ['next', PROP, '--format', 'json']);
-    expect.soft(out.code, out.stdout + out.stderr).toBe(movesBase ? 1 : 0);
+    expect.soft(out.code, out.stdout + out.stderr).toBe(running ? 1 : 0);
     const task = safeJson<{ task: string; worktree: string; role: string; action: string }>(out.stdout);
-    expect.soft(task, out.stdout).toMatchObject({ role, action: movesBase ? 'waiting' : 'delegate' });
+    expect.soft(task, out.stdout).toMatchObject(running
+      ? { role, action: 'waiting', reason: { kind: 'running' } }
+      : { role, action: 'delegate' });
     expect.soft(readFileSync(join(task?.worktree ?? wt, rolePath), 'utf8')).toBe(installed);
     return (task?.task ?? '').split('\n## Working folder\n')[0] ?? '';
   } finally {
@@ -185,7 +190,7 @@ it.each(['tester', 'implementer'] as const)('PIP-017/S24 Opted-in tester and imp
   }
   const old = await delegatedPrompt(role, 'old installed');
   expect.soft(old).toContain(local);
-  expect.soft(old).toContain(legacyLine[role].replaceAll('`spec test', '`.spec/bin/spec test'));
+  expect.soft(old).toContain(legacyLine[role].replaceAll('`spec test', '`.claude/skills/chat-spec/scripts/spec test'));
   expect.soft(old).not.toMatch(scoped);
 }, TIMEOUT);
 
