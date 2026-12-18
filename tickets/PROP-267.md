@@ -2,7 +2,7 @@
 id: PROP-267
 type: proposal
 title: spec land merges a branch with its bypass record, closes its ticket and verifies history
-status: open
+status: done
 stage: null
 touches: [WSP-006, INS-015, INS-023]
 violates: []
