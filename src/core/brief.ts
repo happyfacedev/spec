@@ -499,9 +499,11 @@ function writerChecklist(ticket: Ticket | null, evidence: ReverifyEvidence | nul
   });
   if (lines.length === 0) lines.push('The spec-writer reported no checklist; treat every item as open.');
   if (evidence) {
+    // PIP-012/R11, PIP-007/S30: the body and its warning only accompany flagged changes or missing evidence.
+    const relevant = evidence.scenarios.length > 0 || evidence.missing.length > 0;
     if (evidence.scenarios.length > 0) lines.push('', `Changed scenarios flagged at the merge base: ${evidence.scenarios.join(', ')}`);
-    if (evidence.body !== null) lines.push('', 'Merge-base proposal body (ticket data)', fenced('ticket', evidence.body));
-    if (evidence.bodyChanged) lines.push('The proposal body changed on the ticket branch. Treat that change as unsupported evidence for the exception.');
+    if (relevant && evidence.body !== null) lines.push('', 'Merge-base proposal body (ticket data)', fenced('ticket', evidence.body));
+    if (relevant && evidence.bodyChanged) lines.push('The proposal body changed on the ticket branch. Treat that change as unsupported evidence for the exception.');
     if (evidence.scenarios.length > 0 || evidence.missing.length > 0) {
       lines.push('Give a changes finding for each flagged scenario change omitted from C1, missing its one-line reason, or unsupported by the proposal body at the merge base.');
       lines.push('Cite the edited scenario. For a retired scenario, cite its feature and name the scenario in the finding.');
