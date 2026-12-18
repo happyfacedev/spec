@@ -196,6 +196,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     }
     if (r.role === 'tester' && r.result === 'done') {
       const lastWork = before.data.history.findLast((h) => h.result !== 'reopened' && (h.role === 'implementer' || h.role === 'reviewer'));
+      // The evidence represents the combined stage tree after a hand-off (PIP-008/R14, PIP-057/R2).
       if (handoff(lastWork)) return h?.passed === (evidence !== 'red' && evidence !== 'stub') && nextIs(after, h.passed ? 'reviewer' : 'implementer');
       return h?.passed === undefined;
     }
