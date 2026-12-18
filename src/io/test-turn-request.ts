@@ -59,11 +59,13 @@ function precedes(left: TurnRequest, right: TurnRequest): boolean {
  * snapshot ties the helper to its waiting parent even while that parent is stopped. A file in the
  * queue cannot create that parent/child relationship, and reuse of the parent's PID cannot restore it.
  */
-function registeredDigests(): Map<string, number> {
+function registeredDigests(): Map<string, number> | null {
   const listing = spawnSync('/bin/ps', ['-ww', '-ax', '-o', 'pid=', '-o', 'ppid=', '-o', 'stat=', '-o', 'command='], {
     encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, timeout: 1000, maxBuffer: 8 * 1024 * 1024,
   });
-  if (listing.status !== 0) throw listing.error ?? Object.assign(new Error('could not inspect waiting processes'), { code: 'EIO' });
+  const error: NodeJS.ErrnoException | undefined = listing.error;
+  if (error?.code === 'ETIMEDOUT') return null;
+  if (listing.status !== 0) throw error ?? Object.assign(new Error('could not inspect waiting processes'), { code: 'EIO' });
   const registrations = new Map<string, number>();
   const parents = new Map<number, number>();
   const helpers: { parent: number; owner: number; hash: string }[] = [];
@@ -151,7 +153,7 @@ export class TestTurnRequest {
     }
     if (earlier.length === 0) return true;
     const registrations = registeredDigests();
-    return !earlier.some((request) => registrations.get(digest(this.repository, request)) === request.pid);
+    return registrations !== null && !earlier.some((request) => registrations.get(digest(this.repository, request)) === request.pid);
   }
 
   clear(): void {

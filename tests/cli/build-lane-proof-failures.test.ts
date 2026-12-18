@@ -11,6 +11,7 @@ import { report } from '../helpers';
 import { buildStage, cleanupAll, history, lines, safeJson, snapshot, timeOutProofRuns, type Case } from './build-lane-fixture';
 import { editBase } from './short-route-fixture';
 import { config } from './stage-selection-fixture';
+import { TURN_REJECTION, withRejectedLaunches } from './turn-rejection-fixture';
 
 const repos = new Map<string, string>();
 
@@ -79,6 +80,12 @@ const TIMEOUT: Way = {
   name: 'a test command that times out', reason: 'the test command timed out after 2s',
   arm: (c) => { c.flag('proof-timeout', true); }, disarm: (c) => { c.flag('proof-timeout', false); },
 };
+const REJECTED_TURNS: Way = {
+  name: 'three rejected launch turns',
+  reason: TURN_REJECTION,
+  arm: () => undefined,
+  disarm: () => undefined,
+};
 const SETUP_FAILS: Way = {
   name: 'a worktreeSetup that fails',
   reason: 'worktreeSetup failed: ',
@@ -92,7 +99,14 @@ async function couldNotRun(c: Case, way: Way): Promise<void> {
   const before = { git: snapshot(c.fx), ticket: readFileSync(ticketFile, 'utf8'), history: history(c).length, folders: proofFolders(c).length };
   way.arm(c);
   const advance = () => c.fx.spec(c.implementer(), 'ticket', 'advance', c.id, '--report', '-');
-  const out = await (way === TIMEOUT ? timeOutProofRuns(c, advance) : advance());
+  // Proof setup logs the new folder after the stage-tree run has released its turn.
+  const proofStarted = () => proofFolders(c).length > before.folders;
+  const out = await (way === TIMEOUT ? timeOutProofRuns(c, advance)
+    : way === REJECTED_TURNS ? withRejectedLaunches(c.fx.repo, advance, proofStarted) : advance());
+  if (way === REJECTED_TURNS) {
+    expect.soft(c.runCount(), 'only the stage-tree command started').toBe(1);
+    expect.soft(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + TURN_REJECTION]);
+  }
   expect(out.code, `${way.name}: ${out.stderr}`).toBe(3);
   expect(lines(out.stderr, `${NOT_RUN}${way.reason}`), way.name).toHaveLength(1);
   expect(snapshot(c.fx), `${way.name}: git`).toEqual(before.git);
@@ -108,7 +122,7 @@ async function couldNotRun(c: Case, way: Way): Promise<void> {
 }
 
 describe('PIP-022/S3 Every way a run gives no results is a check that could not run', () => {
-  it('PIP-022/S3 the proof run of a build stage that gives no results, in each of its four ways, counts no refusal and leaves no folder', async () => {
+  it('PIP-022/S3 Every way a run gives no results is a check that could not run', async () => {
     for (const way of [NO_REPORT, GARBAGE, NO_START]) {
       const c = await stage(`failures-s3-${way.reason.length}`);
       await couldNotRun(c, way);
@@ -122,6 +136,7 @@ describe('PIP-022/S3 Every way a run gives no results is a check that could not 
     } finally {
       if (implementation) vi.spyOn(process, 'getBuiltinModule').mockImplementation(implementation);
     }
+    await couldNotRun(await stage('failures-s3-rejected-turns'), REJECTED_TURNS);
   }, 300_000);
 });
 

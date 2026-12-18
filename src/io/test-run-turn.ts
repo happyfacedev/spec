@@ -39,6 +39,8 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 const STOP_GRACE_MS = 150;
 const DEFAULT_NOTICE_INTERVAL_MS = 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
+const MAX_FRESH_TURN_REJECTIONS = 3;
+const TURN_REPLACEMENT_BACKOFF_MS = 100;
 const GATE = '.turn-gate';
 const NESTED_ENV = 'SPEC_TEST_RUN_PARENT';
 const TIMEOUT_ENV = 'SPEC_TEST_RUN_TIMEOUT_MS';
@@ -881,7 +883,12 @@ export async function runTestCommandWithTurn(
       environment[NESTED_ENV] = undefined;
     }
     let preLockLoadWaitSeconds = options.preLockLoadWaitSeconds ?? 0;
+    let initialAcquisition = heldTurn !== null;
     const invoke = async (retry?: TestRetry): Promise<{ run: TestRun; outcome?: ShellResult }> => {
+      // A retry or rerun can carry over a turn acquired for a previous invocation.
+      let freshTurn = initialAcquisition;
+      initialAcquisition = false;
+      let rejectedTurns = 0;
       const selection = retry?.selection ?? options.selection;
       const temporary = mkdtempSync(join(tmpdir(), 'spec-tests-'));
       const report = join(temporary, 'report');
@@ -912,8 +919,27 @@ export async function runTestCommandWithTurn(
           prepareOriginal = undefined;
           startLoad = sampleTestLoad();
           if (heldTurn === null || ownsTurn(heldTurn)) break;
+          releaseTurn(heldTurn);
+          heldTurn = null;
+          if (freshTurn) {
+            rejectedTurns++;
+            if (rejectedTurns === MAX_FRESH_TURN_REJECTIONS) {
+              return {
+                run: {
+                  ...makeTestRun(`could not verify the test turn after ${rejectedTurns} attempts`),
+                  elapsedSeconds: 0,
+                  limitSeconds: testTimeoutMs / 1000,
+                  startLoad: null,
+                  endLoad: null,
+                  loadWaitSeconds,
+                },
+              };
+            }
+            await pause(rejectedTurns * TURN_REPLACEMENT_BACKOFF_MS);
+          }
           heldTurn = await acquireForRun(true);
           if (heldTurn === null) return { run: makeTestRun('test run interrupted') };
+          freshTurn = true;
         }
         if (retry === undefined && options.fullRun) write(fullRunNotice(options.fullRun));
         const childProcess = process.getBuiltinModule('node:child_process');

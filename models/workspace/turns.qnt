@@ -7,18 +7,21 @@ module turnProtocol {
   const WAIT_FOR_LOAD: bool // PIP-009/R6: a load wait belongs to the turn holder, before each invocation
   const ORDER_REQUESTS: bool // PIP-039/R1, WSP-012/R2: verified eligible merges and landings share priority and the same record shape
   const CHECK_OWNERSHIP: bool // PIP-039/R2: each invocation must authorize its start against the current held turn
+  const BOUNDED_REPLACEMENT: bool // PIP-039/S13: limit rejections of turns newly taken for this invocation
   pure val PIDS = Set(1, 2, 3)
   pure val EMPTY: Record = { incarnation: 0, form: "absent", duringRemoval: false }
   pure val NO_REQUEST: Request = { incarnation: 0, order: 0, merge: false, limit: 0 }
   pure val IDLE: Proc = { incarnation: 0, phase: "idle", parent: 0, turn: 0, waited: false, degraded: false, removesGate: false,
-    orphan: false, registered: NO_REQUEST, ordered: false, merge: false, invocation: "first", acquisition: 0, replacing: false }
+    orphan: false, registered: NO_REQUEST, ordered: false, merge: false, invocation: "first", acquisition: 0, replacing: false,
+    freshTurn: false, rejectedTurns: 0 }
 
   type Record = { incarnation: int, form: str, duringRemoval: bool }
   type Request = { incarnation: int, order: int, merge: bool, limit: int }
   // turn is the pid whose record the run uses, or zero for an untracked run.
   // orphan: the test command started a process in a session of its own (it leaves the command's process group).
   type Proc = { incarnation: int, phase: str, parent: int, turn: int, waited: bool, degraded: bool, removesGate: bool,
-    orphan: bool, registered: Request, ordered: bool, merge: bool, invocation: str, acquisition: int, replacing: bool }
+    orphan: bool, registered: Request, ordered: bool, merge: bool, invocation: str, acquisition: int, replacing: bool,
+    freshTurn: bool, rejectedTurns: int }
   type State = {
     limit: int, // effective limit for the shared profile, before any per-caller override
     machineLimit: int,
@@ -41,6 +44,7 @@ module turnProtocol {
     freed: Set[int],
     progress: Set[(int, str)],
     highLoad: bool,
+    processInspectionAvailable: bool,
     seen: Set[str]
   }
   var st: State
@@ -87,10 +91,15 @@ module turnProtocol {
     val b = s.requests.get(q)
     if (a.merge != b.merge) a.merge else a.order < b.order or (a.order == b.order and p < q)
   }
+  // PIP-039/S14: a plausible predecessor requires inspection, whether or not its registration is genuine.
+  pure def inspectionNeeded(s: State, p: int): bool =
+    PIDS.exists(q => q != p and s.requests.get(q).order != 0 and
+      liveCount(s) < s.requests.get(q).limit and ahead(s, q, p))
   pure def canTake(s: State, p: int): bool = {
     val x = s.procs.get(p)
     liveCount(s) < configuredLimit(s, p) and (not(x.ordered) or
-      (eligible(s, p) and not(PIDS.exists(q => q != p and eligible(s, q) and ahead(s, q, p)))))
+      (eligible(s, p) and (s.processInspectionAvailable or not(inspectionNeeded(s, p))) and
+        not(PIDS.exists(q => q != p and eligible(s, q) and ahead(s, q, p)))))
   }
   pure def queue(s: State, p: int): State = {
     val x = s.procs.get(p)
@@ -106,7 +115,7 @@ module turnProtocol {
     val taken = record(s.with("freed", s.freed.exclude(Set(p))), p,
       { incarnation: x.incarnation, form: "valid", duringRemoval: s.removing })
     proc(dequeue(taken, p), p, x.with("registered", NO_REQUEST).with("acquisition", x.registered.order)
-      .with("turn", p).with("phase", phase).with("replacing", false))
+      .with("turn", p).with("phase", phase).with("replacing", false).with("freshTurn", BOUNDED_REPLACEMENT and x.ordered))
   }
   pure def startReady(x: Proc): bool = x.phase == "ready" or x.phase == "poll"
   pure def progressForWaiters(s: State, cause: str): State =
@@ -129,7 +138,7 @@ module turnProtocol {
         duringRemoval: false }
     {
       limit: limit, machineLimit: 0, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
-      highLoad: false, seen: Set(),
+      highLoad: false, processInspectionAvailable: true, seen: Set(),
       gate: oldGate, gateOwner: if (oldGate) 1 else 0, gateBeforeBoot: oldGate, emptyGateAged: false,
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
       records: PIDS.mapBy(p => if (p == 1) r else EMPTY),
@@ -155,7 +164,7 @@ module turnProtocol {
   }
   pure def beforeLaunch(s: State): State = {
     val x = { ...IDLE, incarnation: 1, phase: "admitted", turn: 1, ordered: ORDER_REQUESTS,
-      acquisition: if (ORDER_REQUESTS) 1 else 0 }
+      acquisition: if (ORDER_REQUESTS) 1 else 0, freshTurn: BOUNDED_REPLACEMENT }
     val ready = record(s.with("removing", true), 1, { ...EMPTY, incarnation: 1, form: "valid" })
     proc(acquisition(ready, 1, x.acquisition).with("lastRequest", x.acquisition), 1, x)
   }
@@ -362,11 +371,25 @@ module turnProtocol {
     val x = s.procs.get(p)
     val missing = x.turn == p and not(ours(s, p))
     if (missing and CHECK_OWNERSHIP and x.ordered) {
-      val replacement = x.with("phase", "ready").with("replacing", true).with("turn", 0).with("degraded", false)
-      queue(proc(s, p, replacement), p)
+      val replacement = x.with("replacing", true).with("turn", 0).with("degraded", false).with("freshTurn", false)
+      if (BOUNDED_REPLACEMENT and x.freshTurn) {
+        val rejected = replacement.with("rejectedTurns", x.rejectedTurns + 1)
+        if (rejected.rejectedTurns == 3)
+          say(dequeue(proc(s, p, rejected.with("phase", "done")), p), "test-turn-could-not-run")
+        else proc(s, p, rejected.with("phase", "backoff"))
+      } else queue(proc(s, p, replacement.with("phase", "ready")), p)
     } else {
       val authorized = proc(s, p, x.with("phase", "authorized"))
       if (missing and not(CHECK_OWNERSHIP)) say(authorized, "started-without-record") else authorized
+    }
+  }
+
+  pure def backoffMs(rejectedTurns: int): int = 100 * rejectedTurns
+  action endBackoff(p: int, elapsedMs: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      x.phase == "backoff", elapsedMs >= backoffMs(x.rejectedTurns),
+      st' = queue(proc(st, p, x.with("phase", "ready")), p)
     }
   }
 
@@ -374,7 +397,9 @@ module turnProtocol {
   action spawnChecked(p: int): bool = all { st.procs.get(p).phase == "authorized", st' = launch(st, p) }
 
   pure def prepare(s: State, p: int, invocation: str): State = {
-    val x = s.procs.get(p).with("invocation", invocation)
+    val previous = s.procs.get(p)
+    val x = if (previous.invocation == invocation) previous
+      else previous.with("invocation", invocation).with("rejectedTurns", 0).with("freshTurn", false)
     if (needsLoadWait(s, p) and not(x.merge))
       proc(s, p, x.with("phase", if (invocation == "first") "load" else if (invocation == "reran") "rerun-load" else "retry-load"))
     else authorize(proc(s, p, x), p)
@@ -410,6 +435,9 @@ module turnProtocol {
   // The deadline is independent of test execution; only a start or retry action runs the command.
   action setLoad(high: bool): bool = all {
     WAIT_FOR_LOAD, st.highLoad != high, st' = st.with("highLoad", high)
+  }
+  action processInspection(available: bool): bool = all {
+    ORDER_REQUESTS, st.processInspectionAvailable != available, st' = st.with("processInspectionAvailable", available)
   }
   action authorizeAfterLoad(p: int, capped: bool): bool = {
     val x = st.procs.get(p)
@@ -459,7 +487,7 @@ module turnProtocol {
   action stopWaiter(p: int): bool = {
     val x = st.procs.get(p)
     all {
-      x.phase == "waiting" or x.phase == "poll" or x.phase == "gate-wait",
+      Set("waiting", "poll", "gate-wait", "backoff").contains(x.phase),
       st' = proc(dequeue(st, p), p, x.with("phase", "done").with("registered", NO_REQUEST))
     }
   }
@@ -633,7 +661,10 @@ module turnProtocol {
       val result = proc(st, p, x.with("phase", if (admitted) "slot" else "full"))
       val checked = if (x.ordered and admitted and (predecessor or not(eligible(st, p))))
         say(result, "admitted-out-of-order") else result
-      st' = if (x.ordered and not(admitted) and eligible(st, p) and liveCount(st) == 0 and
+      st' = if (x.ordered and not(st.processInspectionAvailable) and inspectionNeeded(st, p) and
+        liveCount(st) < configuredLimit(st, p))
+        say(checked, if (admitted) "admitted-without-inspection" else "waited-for-process-inspection")
+      else if (x.ordered and not(admitted) and eligible(st, p) and liveCount(st) == 0 and
         PIDS.exists(q => q != p and eligible(st, q) and st.requests.get(q).merge and not(x.merge) and
           st.requests.get(q).order > x.registered.order))
         say(checked, "earlier-stage-yielded") else checked
@@ -738,6 +769,8 @@ module turnProtocol {
       nest(p), ignoreParent(p), take(p), withoutTurn(p), waitForAccess(p),
       all { EXPLICIT_GATE, concrete(p) },
       prepareStart(p), prepareRerun(p), prepareRetry(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), stopWaiter(p),
+      endBackoff(p, backoffMs(st.procs.get(p).rejectedTurns)),
+      processInspection(false), processInspection(true),
       setLoad(true), setLoad(false), authorizeAfterLoad(p, true), authorizeAfterLoad(p, false), stopLoadWait(p),
       detach(p), orphanEnds(p), interrupt(p), crash(p), reusePid(p),
       beginRemoval, unlinkRecord(p), removalDeletesAcquisition(p), replaceHeldRecord(p),
@@ -775,6 +808,13 @@ module turnProtocol {
   val inv_interruptStopsDescendants = not(st.seen.contains("interrupted-leaving-descendant"))
   val inv_restoreBeforeFallback = not(st.seen.contains("fallback-after-removal"))
   val inv_prebootGateCanBeReaped = not(st.gateBeforeBoot) or gateStale(st)
+  val inv_boundedRejections = PIDS.forall(p => {
+    val x = st.procs.get(p)
+    x.rejectedTurns <= 3 and
+      (x.rejectedTurns == 3 implies (x.phase == "done" and x.turn == 0 and st.requests.get(p) == NO_REQUEST)) and
+      (x.phase == "backoff" implies (1.to(2).contains(x.rejectedTurns) and st.requests.get(p) == NO_REQUEST))
+  })
+  val inv_noAdmissionAfterInspectionTimeout = not(st.seen.contains("admitted-without-inspection"))
 
   // Reachability witnesses are expressed as negated predicates, as in concurrency.qnt.
   // A directed schedule for the progress witnesses. It starts with the same initial states
@@ -835,6 +875,8 @@ module turnProtocol {
   val w_loadWaitHoldsTurn = not(PIDS.exists(p => waitingForLoad(st.procs.get(p)) and ours(st, p)))
   val w_interruptedLoadWait = not(st.seen.contains("interrupted-load-wait"))
   val w_laterMergeTakesReleasedTurn = not(st.seen.contains("later-merge-took-turn"))
+  val w_turnRejectionExhausted = not(st.seen.contains("test-turn-could-not-run"))
+  val w_inspectionTimeoutWaits = not(st.seen.contains("waited-for-process-inspection"))
   val w_machineLimitWaits = not(PIDS.exists(p => {
     val x = st.procs.get(p)
     st.machineLimit > 0 and x.phase == "waiting" and
@@ -851,23 +893,25 @@ module turnProtocol {
   val w_rmDeletesNewWaiter = not(st.rmRemovedWaiters.exists(p => ownActive(st, p)) and activeTurnRuns > st.limit)
 }
 
-module blind { import turnProtocol(EXPLICIT_GATE = false, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).* }
-module code_now { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true).* }
-module prefix_prop148 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = false, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).* }
-module prefix_prop230 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).* }
+module blind { import turnProtocol(EXPLICIT_GATE = false, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false).* }
+module code_now { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true).* }
+module prefix_prop148 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = false, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false).* }
+module prefix_prop230 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false).* }
 
 module turns {
-  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true).*
 
   action setup(limit: int, seed: str): bool = st' = initial(limit, seed, "normal", false)
   action arrive(p: int): bool = request(p, 0).then(ignoreParent(p))
   action arriveMerge(p: int): bool = requestMerge(p).then(ignoreParent(p))
   action arriveLegacy(p: int): bool = requestLegacy(p).then(ignoreParent(p))
   action spawnIfAuthorized(p: int): bool = if (st.procs.get(p).phase == "authorized") spawnChecked(p) else st' = st
-  action start(p: int): bool = prepareStart(p).then(spawnIfAuthorized(p))
+  action elapseBackoff(p: int): bool =
+    if (st.procs.get(p).phase == "backoff") endBackoff(p, backoffMs(st.procs.get(p).rejectedTurns)) else st' = st
+  action start(p: int): bool = prepareStart(p).then(spawnIfAuthorized(p)).then(elapseBackoff(p))
   action rerun(p: int): bool = prepareRerun(p).then(spawnIfAuthorized(p))
   action timeoutRetry(p: int): bool = prepareRetry(p).then(spawnIfAuthorized(p))
-  action finishLoadWait(p: int, capped: bool): bool = authorizeAfterLoad(p, capped).then(spawnIfAuthorized(p))
+  action finishLoadWait(p: int, capped: bool): bool = authorizeAfterLoad(p, capped).then(spawnIfAuthorized(p)).then(elapseBackoff(p))
   action enterGate(p: int): bool = makeCandidate(p).then(writeOwner(p)).then(acquireGate(p))
   action publish(p: int): bool = writeTemporaryRecord(p).then(publishRecord(p))
     .then(if (st.procs.get(p).ordered) publishAcquisition(p) else st' = st)
@@ -876,6 +920,32 @@ module turns {
   action unlock(p: int): bool = unlockOwner(p).then(unlockFolder(p))
   action admit(p: int): bool = enterGate(p).then(countSlots(p)).then(publish(p)).then(unlock(p))
   action waitBehindHolder(p: int): bool = arrive(p).then(enterGate(p)).then(countSlots(p)).then(unlock(p))
+
+  // PIP-039/S13: no new request until the backoff has elapsed, and no fourth admission.
+  run repeatedRejectionTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(unlinkRecord(1)).then(prepareStart(1))
+    .then(all {
+      st.procs.get(1).phase == "backoff", st.requests.get(1) == NO_REQUEST,
+      backoffMs(st.procs.get(1).rejectedTurns) == 100, st' = st
+    })
+    .then(endBackoff(1, 100)).then(admit(1)).then(unlinkRecord(1)).then(prepareStart(1))
+    .then(all { st.procs.get(1).phase == "backoff", backoffMs(st.procs.get(1).rejectedTurns) == 200, st' = st })
+    .then(endBackoff(1, 200)).then(admit(1)).then(unlinkRecord(1)).then(prepareStart(1))
+    .then(all { not(w_turnRejectionExhausted), inv_boundedRejections, st.lastRequest == 3, st' = st })
+
+  // PIP-039/S14: a failed inspection preserves the original request and requires a fresh check.
+  run inspectionTimeoutTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2)).then(waitBehindHolder(3))
+    .then(finish(1)).then(release(1)).then(processInspection(false))
+    .then(poll(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(all {
+      not(w_inspectionTimeoutWaits), inv_noAdmissionAfterInspectionTimeout,
+      verified(st, 3), st.requests.get(3).order == 3, not(present(st, 3)), st' = st
+    })
+    .then(processInspection(true)).then(poll(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), not(present(st, 3)), st' = st })
+
   action waitLegacy(p: int): bool = arriveLegacy(p).then(enterGate(p)).then(countSlots(p)).then(unlock(p))
 
   run waiterAfterReleaseTest = setup(1, "none")
@@ -1142,7 +1212,7 @@ module turns {
 }
 
 module turns_before_prop230 {
-  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false).*
   run missingRecordCouldAuthorizeStartTest = (st' = racePrefix(initial(1, "none", "normal", false), 10))
     .then(unlinkRecord(1)).then(removeFolder).then(prepareStart(1)).then(spawnChecked(1))
     .then(all { not(inv_startHasRecord), st' = st })
