@@ -196,13 +196,15 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     }
     if (r.role === 'tester' && r.result === 'done') {
       const lastWork = before.data.history.findLast((h) => h.result !== 'reopened' && (h.role === 'implementer' || h.role === 'reviewer'));
+      // Lint and typecheck use the combined tree (PIP-057/R2). The evidence also
+      // includes the ordinary tester test verdict (PIP-006/R9, PIP-026, PIP-008/R14).
       if (handoff(lastWork)) return h?.passed === (evidence !== 'red' && evidence !== 'stub') && nextIs(after, h.passed ? 'reviewer' : 'implementer');
       return h?.passed === undefined;
     }
     return h?.passed === undefined;
   }),
   { name: 'test first', rule: 'PIP-001 intent, PIP-021/R9–R10, WSP-010/R2', violations: testFirstShape },
-  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3', (edge) => {
+  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3; PIP-053/R5', (edge) => {
     if (edge.action.input.kind !== 'report' || !('problems' in edge.output)) return true;
     const { before, after, output } = edge;
     const problem = knownRefusal(edge);

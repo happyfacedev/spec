@@ -857,6 +857,10 @@
       "symbol": "rememberRecordedRouting",
       "file": "src/io/ticket-state.ts"
     },
+    "pipeline.StageStartRecord.ticketTip": {
+      "symbol": "StageStartRecord.ticketTip",
+      "file": "src/io/ticket-state.ts"
+    },
     "pipeline.StageStarted": {
       "symbol": "ticketStart",
       "file": "src/cli/tickets.ts"
@@ -875,6 +879,10 @@
     },
     "pipeline.StatsResult.briefs": {
       "symbol": "StatsResult.briefs",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.StatsResult.mergesByDay": {
+      "symbol": "StatsResult.mergesByDay",
       "file": "src/core/stats.ts"
     },
     "pipeline.StatsTotals": {
@@ -915,6 +923,10 @@
     },
     "pipeline.TicketStats": {
       "symbol": "TicketStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.TicketStats.lead_time_s": {
+      "symbol": "TicketStats.lead_time_s",
       "file": "src/core/stats.ts"
     },
     "pipeline.UnknownRole": {

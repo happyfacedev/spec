@@ -570,12 +570,12 @@ export const ConfigSchema = z.strictObject({
   alwaysRunTestGlobs: z.array(ProjectGlob).optional(),
   fullSuiteGlobs: z.array(ProjectGlob).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
-  /** Strings and selected protocol checks run for testers and implementers; all-stage checks apply to every role. */
+  /** Strings and protocol checks apply to testers and implementers. All-stage and selected intent checks apply to every role. */
   checkCommands: z.array(z.union([
     z.string().min(1),
     z.discriminatedUnion('stages', [
       z.strictObject({ command: z.string().min(1), stages: z.literal('all'), protocolGlobs: z.never().optional() }),
-      z.strictObject({ command: z.string().min(1), stages: z.literal('protocol'), protocolGlobs: z.array(ProjectGlob).min(1) }),
+      z.strictObject({ command: z.string().min(1), stages: z.literal(['protocol', 'intent']), protocolGlobs: z.array(ProjectGlob).min(1) }),
     ]),
   ], {
     // Preserve the string diagnostic for values that cannot be the object form.

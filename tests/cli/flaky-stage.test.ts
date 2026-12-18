@@ -2,7 +2,7 @@ import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, 
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { report, tempDir, validSpecWriterChecklist } from '../helpers';
+import { report, tempDir, validSpecWriterChecklist, writeFixtureReport } from '../helpers';
 import { JEST_INTERRUPTED, withRunLimit } from './early-run-fixture';
 import { documentationStage, readCheck, SET_TITLE } from './documents-fixture';
 import {
@@ -525,7 +525,7 @@ it('PIP-010/S22 The report supplies identity for rerun matching', async () => {
 it('PIP-022/S4 A run that gave results, or a report with another problem, is still refused', async () => {
   const f = await stage();
   const reportPath = join(f.scratch, 'report.md');
-  put(f.scratch, 'report.md', message('implementer'));
+  writeFixtureReport(reportPath, message('implementer'));
   f.sequence('full', result(1, failed(SAVE)), raw(1, JEST_INTERRUPTED));
   const out = await f.fx.spec('', 'ticket', 'advance', TASK, '--report-file', reportPath);
   expect(out.code).toBe(1);

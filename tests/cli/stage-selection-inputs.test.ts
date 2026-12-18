@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { isAbsolute, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { saveReport } from '../../src/io/report-store';
+import { writeFixtureReport } from '../helpers';
 import {
   advance, append, check, checkJson, cli, commit, config, failed, gitOk, message, missing, passed, proposal, put, quote,
   selectionFixture, setTicket, start, testsDone, withHistory, PROP, PRV, SET, SMOKE, TASK, TIMEOUT,
@@ -92,7 +93,7 @@ it('PIP-026/S1 Both stage check entry points use the selected command', async ()
     edit(worktree);
     const input = message('implementer');
     const file = join(main.scratch, 'final.md');
-    put(main.scratch, 'final.md', input);
+    writeFixtureReport(file, input);
     const hookCheck = await cli(worktree, 'spec', '', ['check-report', 'implementer', TASK, '--report-file', file]);
     expect(hookCheck.stdout, hookCheck.stderr).toBe('report ok\n');
     expect(main.modes()).toEqual(['selected']);

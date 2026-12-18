@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { footerTicketId, ticketTrailerLines, trailerFooter } from '../core/commit-trailers';
 import { matchesAny } from '../core/glob';
 import { PATTERNS } from '../core/ids';
 import type { Ticket } from '../core/model';
@@ -940,10 +941,6 @@ function preCommit(ws: Workspace, now: string, consumeToken = true): Out {
   return { stdout: '', stderr: `spec refused this base-branch commit: governed paths are staged (${changed.slice(0, 8).join(', ')}). Work through a ticket, or ask the person whether to open a bypass (\`.spec/bin/spec bypass "<reason>"\`).\n`, code: 1 };
 }
 
-function trailerFooter(message: string): string {
-  return message.trimEnd().split(/\n\s*\n/).at(-1) ?? '';
-}
-
 function appendTicketTrailer(ws: Workspace, msgPath: string, message: string, ticket: string): Out {
   const root = ws.projectRoot;
   const tickets = toPosix(relative(root, ws.ticketsDir));
@@ -1342,10 +1339,6 @@ function bypassTrailerIds(message: string): string[] {
 function ticketTrailerId(message: string): string | null {
   const ids = [...trailerFooter(message).matchAll(/^Spec-Ticket:\s*(\S+)\s*$/gm)].map((m) => m[1]).filter((x): x is string => x !== undefined);
   return ids.length === 1 ? ids[0] ?? null : null;
-}
-
-function ticketTrailerLines(message: string): string[] {
-  return trailerFooter(message).split('\n').filter((line) => /^Spec-Ticket\s*:/i.test(line));
 }
 
 function closeTrailerLines(message: string): string[] {
@@ -1973,11 +1966,8 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
 }
 
 function historyMergeTicket(merge: HistoryCommit): string | undefined {
-  const lines = ticketTrailerLines(merge.message);
-  if (lines.length === 1 && trailerFooter(merge.message) !== merge.message.trimEnd()) {
-    const id = /^Spec-Ticket:[ \t]*(\S+)[ \t]*$/.exec(lines[0] ?? '')?.[1];
-    if (id !== undefined && PATTERNS.ticket.test(id)) return id;
-  }
+  const id = footerTicketId(merge.message);
+  if (id !== undefined) return id;
   const ids = new Set(merge.subject.split(/[^A-Za-z0-9_-]+/).filter((word) => PATTERNS.ticket.test(word)));
   return ids.size === 1 ? ids.values().next().value : undefined;
 }
