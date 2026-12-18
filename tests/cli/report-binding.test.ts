@@ -53,9 +53,9 @@ function timeProblem(problem: string | undefined, path: string, modified: string
     return;
   }
   expect.soft(problem, label).toContain(path);
-  expect.soft(problem, label).toContain(started);
+  expect.soft(problem, `${label}: stage start time`).toContain(started);
   if (modified === null) expect.soft(problem, label).toMatch(UNAVAILABLE);
-  else expect.soft(problem, label).toContain(modified);
+  else expect.soft(problem, `${label}: file modification time`).toContain(modified);
 }
 
 function state(cwd: string, id: string) {
@@ -227,17 +227,19 @@ it('PIP-053/S4 The file and the review tip are checked again before publication'
   const turn = turnFixture();
   try {
     const cwd = turn.worktree(TASK, TASK);
-    const early = new Date(Date.now() - 20_000).toISOString();
-    expect(await start(cwd, early)).toMatchObject({ code: 0 });
-    const oldFile = file(join(turn.scratch, 'report.md'), REPORT, new Date(Date.parse(early) + 10_000).toISOString());
-    const oldTime = timestamp(oldFile);
+    // Whole seconds keep Stats.mtime and the CLI's mtimeMs conversion in agreement on Linux.
+    const clock = Math.floor(Date.now() / 1_000) * 1_000;
+    const restartAt = new Date(clock).toISOString();
+    const startedAt = new Date(clock - 20_000).toISOString();
+    const oldTime = new Date(clock - 10_000).toISOString();
+    expect(await start(cwd, startedAt)).toMatchObject({ code: 0 });
+    const oldFile = file(join(turn.scratch, 'report.md'), REPORT, oldTime);
     const holder = turn.start('holder', ['test']);
     await turn.started('holder', holder);
     const queued = turn.start('queued', ['ticket', 'advance', TASK, '--report-file', oldFile], { cwd });
     await waiting(turn, queued, { command: 'spec ticket advance', ticket: TASK });
     expect(queued.closed).toBe(false);
 
-    const restartAt = new Date().toISOString();
     const restarted = await invoke(turn.repo, ['next', TASK, '--restart', '--format', 'json'], { now: restartAt });
     expect.soft(restarted.code, restarted.stdout + restarted.stderr).toBe(0);
     if (restarted.code === 0) delegate(restarted, TASK, 'implementer');

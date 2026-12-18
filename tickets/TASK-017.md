@@ -2,7 +2,7 @@
 id: TASK-017
 type: task
 title: "PIP-053/S4 fails on Linux CI: the refusal names a later stage start than the restart"
-status: open
+status: done
 stage: null
 touches: [PIP-053]
 violates: []
