@@ -658,6 +658,25 @@ it('PIP-048/S3 An uncertain comparison names the files that could block proof', 
 }, TIMEOUT);
 
 it('PIP-048/S4 Possible source evidence still needs a finished proof result', async () => {
+  const vitestStage = fallbackClaim({});
+  const inner = "() => { it('emits tokens', () => { expect('Hello').toContain('Hello'); }); }";
+  for (const { label, setup, group, title, prefix } of [
+    { label: 'describe.each', setup: "const table = [['claude']];", group: 'describe.each(table)',
+      title: `${FALLBACK} streams from %s`, prefix: 'streams from claude' },
+    { label: 'describe.skipIf', setup: 'const cond = false;', group: 'describe.skipIf(cond)',
+      title: `${FALLBACK} streams`, prefix: 'streams' },
+    { label: 'describe.for', setup: "const table = ['claude'];", group: 'describe.for(table)',
+      title: `${FALLBACK} streams from %s`, prefix: 'streams from claude' },
+    { label: 'user-defined group', setup: `function group(title: string, fn: () => void) { describe('${FALLBACK} ' + title, fn); }`,
+      group: 'group', title: 'streams', prefix: 'streams' },
+  ]) {
+    vitestStage.put(FALLBACK_FILE, `import { describe, expect, it } from 'vitest';\n${setup}\n${group}('${title}', ${inner});\n`);
+    const name = `${FALLBACK} ${prefix} emits tokens`;
+    const otherNames = names(vitestStage.root, ['PRV-002']).filter((testName) => !testName.startsWith(FALLBACK + ' '));
+    const proof = jest(fileResult(FALLBACK_FILE, name));
+    accepted(await vitestStage.check(proof, { stageBody: jest(fileResult(FALLBACK_FILE, name, ...otherNames)) }), label);
+  }
+
   const file = 'test/fallback_test.Dart';
   const fullName = 'PRV-002 S1 retries Fallback enabled';
   const declaration = (group: string, assertion: string) =>
