@@ -548,7 +548,7 @@ Kind: error · Status: active
 
 ### pipeline.NoTestResults
 Kind: error · Status: active
-The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). `spec test` prints "spec test: <reason>" on stderr and exits 1.
+The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). The same error applies when a run never starts the test command because three newly taken turns fail its launch ownership check (PIP-039/R2). In text mode, `spec test` prints "spec test: <reason>" on stderr and exits 1. For three rejected turns the reason is "could not verify the test turn after 3 attempts". In that case `spec test --format json` exits 1 and stdout parses to an object with exactly these members: `exitCode` null, `tests` an empty array, `error` the reason above, `elapsedSeconds` 0, `limitSeconds` the effective test limit in seconds, `startLoad` and `endLoad` null, and `loadWaitSeconds` the seconds already spent waiting for load for this invocation. Time waiting for a turn or backing off never contributes to `elapsedSeconds` or `loadWaitSeconds`.
 
 ### pipeline.MissingTestCommand
 Kind: error · Status: active

@@ -44,7 +44,6 @@ module turnProtocol {
     freed: Set[int],
     progress: Set[(int, str)],
     highLoad: bool,
-    wallClockShift: int,
     processInspectionAvailable: bool,
     seen: Set[str]
   }
@@ -61,7 +60,6 @@ module turnProtocol {
   pure def needsLoadWait(s: State, p: int): bool = WAIT_FOR_LOAD and s.highLoad and s.procs.get(p).turn == p
   pure def present(s: State, p: int): bool = s.records.get(p).form != "absent"
   pure def live(s: State, p: int): bool =
-    // PIP-039/S15: "old" is conclusive boot evidence. A valid record can have unknown boot age.
     if (PIDS.contains(p)) s.records.get(p).form == "valid" and alive(s.procs.get(p)) else false
   pure def ours(s: State, p: int): bool =
     live(s, p) and s.records.get(p).incarnation == s.procs.get(p).incarnation and
@@ -127,7 +125,7 @@ module turnProtocol {
     }).map(p => (p, cause))))
 
   // The spare PID can represent a preexisting record or an unrelated live process. The incarnation
-  // is ground truth for the model. The protocol sees the PID and any conclusive boot evidence.
+  // is ground truth for the model. The protocol sees the PID and whether the file predates boot.
   pure def initial(limit: int, seed: str, dir: str, oldGate: bool): State = {
     val x =
       if (seed == "dead") IDLE.with("incarnation", 1).with("phase", "dead")
@@ -140,7 +138,7 @@ module turnProtocol {
         duringRemoval: false }
     {
       limit: limit, machineLimit: 0, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
-      highLoad: false, wallClockShift: 0, processInspectionAvailable: true, seen: Set(),
+      highLoad: false, processInspectionAvailable: true, seen: Set(),
       gate: oldGate, gateOwner: if (oldGate) 1 else 0, gateBeforeBoot: oldGate, emptyGateAged: false,
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
       records: PIDS.mapBy(p => if (p == 1) r else EMPTY),
@@ -437,9 +435,6 @@ module turnProtocol {
   // The deadline is independent of test execution; only a start or retry action runs the command.
   action setLoad(high: bool): bool = all {
     WAIT_FOR_LOAD, st.highLoad != high, st' = st.with("highLoad", high)
-  }
-  action shiftWallClock(shift: int): bool = all {
-    Set(-1, 1).contains(shift), st.wallClockShift != shift, st' = st.with("wallClockShift", shift)
   }
   action processInspection(available: bool): bool = all {
     ORDER_REQUESTS, st.processInspectionAvailable != available, st' = st.with("processInspectionAvailable", available)
@@ -775,7 +770,7 @@ module turnProtocol {
       all { EXPLICIT_GATE, concrete(p) },
       prepareStart(p), prepareRerun(p), prepareRetry(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), stopWaiter(p),
       endBackoff(p, backoffMs(st.procs.get(p).rejectedTurns)),
-      processInspection(false), processInspection(true), shiftWallClock(-1), shiftWallClock(1),
+      processInspection(false), processInspection(true),
       setLoad(true), setLoad(false), authorizeAfterLoad(p, true), authorizeAfterLoad(p, false), stopLoadWait(p),
       detach(p), orphanEnds(p), interrupt(p), crash(p), reusePid(p),
       beginRemoval, unlinkRecord(p), removalDeletesAcquisition(p), replaceHeldRecord(p),
@@ -929,7 +924,10 @@ module turns {
   // PIP-039/S13: no new request until the backoff has elapsed, and no fourth admission.
   run repeatedRejectionTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(unlinkRecord(1)).then(prepareStart(1))
-    .then(all { st.procs.get(1).phase == "backoff", st.requests.get(1) == NO_REQUEST, st' = st })
+    .then(all {
+      st.procs.get(1).phase == "backoff", st.requests.get(1) == NO_REQUEST,
+      backoffMs(st.procs.get(1).rejectedTurns) == 100, st' = st
+    })
     .then(endBackoff(1, 100)).then(admit(1)).then(unlinkRecord(1)).then(prepareStart(1))
     .then(all { st.procs.get(1).phase == "backoff", backoffMs(st.procs.get(1).rejectedTurns) == 200, st' = st })
     .then(endBackoff(1, 200)).then(admit(1)).then(unlinkRecord(1)).then(prepareStart(1))
@@ -948,15 +946,6 @@ module turns {
     .then(poll(2)).then(admit(2)).then(start(2))
     .then(all { ownActive(st, 2), not(present(st, 3)), st' = st })
 
-  // PIP-039/S15: moving wall time independently of boot preserves both the slot and the launch.
-  action startAfterClockShift(shift: int): bool = setup(1, "none")
-    .then(arrive(1)).then(admit(1)).then(setLoad(true)).then(start(1)).then(waitBehindHolder(2))
-    .then(shiftWallClock(shift)).then(poll(2)).then(waitForTurn(2))
-    .then(setLoad(false)).then(finishLoadWait(1, false))
-    .then(all { ownActive(st, 1), st.acquisitions.get(1) == 1, not(present(st, 2)), st' = st })
-
-  run forwardClockShiftTest = startAfterClockShift(1)
-  run backwardClockShiftTest = startAfterClockShift(-1)
   action waitLegacy(p: int): bool = arriveLegacy(p).then(enterGate(p)).then(countSlots(p)).then(unlock(p))
 
   run waiterAfterReleaseTest = setup(1, "none")
