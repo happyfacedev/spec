@@ -8,7 +8,7 @@ import { parseSpec } from '../core/parse/spec';
 import { activeMergeFailures } from '../core/pipeline';
 import { inScopeScenarios } from '../core/report';
 import type { Config } from '../core/schemas';
-import { failedFileDiagnostic, scenarioOfTest, singleLineDiagnostic } from '../core/test-report';
+import { failedFileDiagnostic, scenarioOfTest, singleLineDiagnostic, type FullRunReason } from '../core/test-report';
 import { buildIndex } from '../core/units';
 import { realPath, toPosix } from './fs';
 import { filesAt, git, gitProcessEnvironment, resolveCommit } from './git';
@@ -42,6 +42,8 @@ interface SelectionBase {
   readonly ref: string;
 }
 
+const unavailable = 'unavailable evidence';
+
 export function selectionBase(
   root: string, specRoot: string, baseBranch: string, ticket: string, tip: string,
 ): SelectionBase | { error: string } {
@@ -73,10 +75,10 @@ const diffPaths = (cwd: string, from: string, to: string) =>
   gitPaths(cwd, ['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-commit-id', from, to]);
 
 export function selectionContext(
-  ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, tip: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
+  ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, baseTip: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
 ): StageRunContext | { error: string } | null {
   const root = ws.projectRoot;
-  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id, tip);
+  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id, baseTip);
   const legacy = context.role === 'spec-writer' ? undefined : config.stageTestCommand;
   const scenarioCommand = config.scenarioTestCommand;
   if ('error' in revision) {
@@ -90,8 +92,12 @@ export function selectionContext(
     ...context, mergeBase: base, ...(scenarioCommand === undefined ? {} : { retainFull: true }),
   }, ticketsDir);
   const command = scenarioCommand ?? legacy;
-  if (command === undefined) return snapshot;
   const paths = snapshot && diffPaths(cwd, base, snapshot.checkedTree);
+  const configPath = Buffer.from(revision.path);
+  if (command === undefined) {
+    return snapshot && paths && splitPaths(paths).some((path) => path.equals(configPath))
+      ? { ...snapshot, fullRunReason: 'config edit' } : snapshot;
+  }
   if (!paths) return { error: `${scenarioCommand === undefined ? 'stageTestCommand' : 'scenarioTestCommand'} could not determine changed paths` };
   const all = splitPaths(paths);
   const prefixBytes = Buffer.from(prefix);
@@ -99,14 +105,19 @@ export function selectionContext(
   const selection = {
     command, base, paths: paths.toString('base64'), prefix, mode: 'full' as const,
   };
-  const full = { ...snapshot, selection };
-  if (all.some((p) => p.equals(Buffer.from(revision.path))) || !all.every(inside)) return full;
-  if (scenarioCommand === undefined) return all.length === 0 ? full : { ...snapshot, selection: { ...selection, mode: 'selected' } };
-  const changedPaths = projectPaths(paths, prefixBytes);
-  if (!changedPaths) return full;
-  if (changedPaths.some((path) => matchesAny(path, config.fullSuiteGlobs ?? []))) return full;
-  const scenario = scenarioFiles(ws, ticket, revision, config, snapshot.checkedTree, changedPaths);
-  if (!scenario) return full;
+  const full = (fullRunReason: FullRunReason) => ({ ...snapshot, selection, fullRunReason });
+  if (all.some((path) => path.equals(configPath))) return full('config edit');
+  if (scenarioCommand === undefined) {
+    return all.length === 0 || !all.every(inside) ? full(unavailable) : { ...snapshot, selection: { ...selection, mode: 'selected' } };
+  }
+  const changedPaths = all.filter(inside).map((path) => decodePath(path.subarray(prefixBytes.length)));
+  if (changedPaths.some((path) => path !== null && matchesAny(path, config.fullSuiteGlobs ?? []))) return full('fullSuiteGlobs match');
+  const ticketTip = resolveCommit(root, revision.ref);
+  const retained = ticketTip === null ? null : latestFullReport(root, ticketTip);
+  if (!retained?.report) return full(retained?.foundEligible ? unavailable : 'no retained report');
+  if (changedPaths.length !== all.length || !changedPaths.every((path) => path !== null)) return full(unavailable);
+  const scenario = scenarioFiles(ws, ticket, revision, config, snapshot.checkedTree, changedPaths, retained.report);
+  if (typeof scenario === 'string') return full(scenario);
   return {
     ...snapshot,
     fullRun: ticket.data.type === 'task' && all.length > 0 ? 'if-empty' : undefined,
@@ -117,18 +128,16 @@ export function selectionContext(
 function scenarioFiles(
   ws: Workspace, ticket: Ticket, revision: SelectionBase,
   config: Config, tree: string, changedPaths: readonly string[],
-): StageSelection['scenario'] {
+  report: NonNullable<ReturnType<typeof latestFullReport>['report']>,
+): NonNullable<StageSelection['scenario']> | FullRunReason {
   const root = ws.projectRoot;
-  const tip = resolveCommit(root, revision.ref);
-  const report = tip === null ? null : latestFullReport(root, tip);
-  if (!report) return undefined;
   const historic = diffPaths(revision.cwd, report.commit, tree);
   const before = filesAt(revision.cwd, revision.base, revision.spec);
-  if (!historic || !before) return undefined;
+  if (!historic || !before) return unavailable;
   const index = buildIndex(ws.spec);
   const delta = specDelta(revision.base, buildIndex(parseSpec(before)), index);
   const impact = computeImpact(ws.spec, index, ticket.id, ticket);
-  if (impact.mustChange.some((entry) => entry.scenarios.length === 0)) return undefined;
+  if (impact.mustChange.some((entry) => entry.scenarios.length === 0)) return unavailable;
   const scope = inScopeScenarios(ws.spec, ticket);
   const ids = new Set([...scope, ...deltaScenarios(delta), ...removedScenarios(delta),
     ...delta.reworded.filter((id) => classifyId(id) === 'scenario'), ...impact.mustChange.flatMap((entry) => entry.scenarios)]);
@@ -137,7 +146,7 @@ function scenarioFiles(
   const changed = new Set<string>();
   const prefix = Buffer.from(revision.prefix);
   const historicalPaths = projectPaths(historic, prefix);
-  if (!historicalPaths) return undefined;
+  if (!historicalPaths) return unavailable;
   for (const name of [...changedPaths, ...historicalPaths]) {
     if (!matchesAny(name, config.testGlobs)) continue;
     const file = currentFile(name);
@@ -172,23 +181,23 @@ function scenarioFiles(
     matchFailure(path, path, identity.name, ...(entry.messages ?? []).flatMap((message) =>
       [path, identity.name].map((name) => failedFileDiagnostic({ name, message }))));
   }
-  if ([...recovery].some((name) => !recovered.has(name)) || (changed.size === 0 && scope.some((id) => !mapped.has(id)))) return undefined;
+  if ([...recovery].some((name) => !recovered.has(name)) || (changed.size === 0 && scope.some((id) => !mapped.has(id)))) return unavailable;
   if (config.alwaysRunTestGlobs?.length) {
     // Include extant files explicitly covered by an always-run glob, even if ignored by Git.
     const current = gitPaths(revision.cwd, ['--literal-pathspecs', 'ls-files', '--cached', '--others', '-z', '--', revision.prefix || '.']);
-    if (!current) return undefined;
+    if (!current) return unavailable;
     const candidates = projectPaths(current, prefix);
-    if (!candidates) return undefined;
+    if (!candidates) return unavailable;
     for (const path of candidates) {
       if (!matchesAny(path, config.alwaysRunTestGlobs)) continue;
       const file = currentFile(path);
       if (file) files.add(file);
     }
   }
+  if (files.size === 0) return unavailable;
   const seconds = [...files].reduce((sum, path) => sum + (report.times.get(path) ?? 0), 0);
-  return files.size > 0 && seconds <= report.total / 2
-    ? { files: [...files].sort(), changed: [...changed].sort(), scope: [...scope].sort(), mapped: [...mapped].sort() }
-    : undefined;
+  if (seconds > report.total / 2) return 'selection above half the file time';
+  return { files: [...files].sort(), changed: [...changed].sort(), scope: [...scope].sort(), mapped: [...mapped].sort() };
 }
 
 function splitPaths(bytes: Buffer): Buffer[] {
@@ -203,13 +212,17 @@ function projectPaths(bytes: Buffer, prefix: Buffer): string[] | null {
   const files: string[] = [];
   for (const raw of splitPaths(bytes)) {
     if (!raw.subarray(0, prefix.length).equals(prefix)) continue;
-    const relative = raw.subarray(prefix.length);
-    const file = relative.toString();
-    // A JSON test report and POSIX globs cannot identify a non-UTF-8 Git path unambiguously.
-    if (!Buffer.from(file).equals(relative)) return null;
+    const file = decodePath(raw.subarray(prefix.length));
+    if (file === null) return null;
     files.push(file);
   }
   return files;
+}
+
+function decodePath(path: Buffer): string | null {
+  const name = path.toString();
+  // A JSON test report and POSIX globs cannot identify a non-UTF-8 Git path unambiguously.
+  return Buffer.from(name).equals(path) ? name : null;
 }
 
 export function selectionPaths(selection: StageSelection, proofRoot?: string): Buffer[] {

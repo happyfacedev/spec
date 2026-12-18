@@ -869,6 +869,10 @@
       "symbol": "TestRun",
       "file": "src/core/test-report.ts"
     },
+    "pipeline.TestRun.fullRunReason": {
+      "symbol": "TestRun.fullRunReason",
+      "file": "src/core/test-report.ts"
+    },
     "pipeline.TestRunSettings": {
       "symbol": "runTestCommandWithTurn",
       "file": "src/io/test-run-turn.ts"

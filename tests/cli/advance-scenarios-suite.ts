@@ -199,11 +199,14 @@ describe('spec ticket advance, refusals and sources', () => {
     const out = await f.spec(implReport('TASK-101', 'x'), 'ticket', 'advance', 'TASK-101');
     expect(out.code).toBe(1);
     // PIP-034/R3: run timing is separate from the rejection heading and problems.
+    // PIP-026/R8: the running notice and full-run reason are also separate from the rejection.
     // PIP-037/R1: the protected-file problem is about the stage's work, so the tests ran and their failure is listed with it.
     const timing = /^ran \d+(?:\.\d{0,2}[1-9])?s of a 600s limit$/;
     const lines = out.stderr.split('\n');
     expect(lines.filter((line) => timing.test(line))).toHaveLength(1);
-    expect(lines.filter((line) => !timing.test(line)).join('\n')).toMatch(/^report rejected:\n- protected files may not change: revert tests\/SET-002\.test\.ts\n(?:- [^\n]+\n)+/);
+    const rejection = lines.filter((line) =>
+      !timing.test(line) && line !== 'tests: running the test command' && !line.startsWith('tests: full run on ')).join('\n');
+    expect(rejection).toMatch(/^report rejected:\n- protected files may not change: revert tests\/SET-002\.test\.ts\n(?:- [^\n]+\n)+/);
     expect(out.stderr).toContain('TASK-101 is blocked; nothing was committed.');
     expect(f.git('rev-parse', 'HEAD').stdout).toBe(head);
     // The stage's change is kept in a stash, not left in the tree (PIP-008/R4).
