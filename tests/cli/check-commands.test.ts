@@ -144,16 +144,21 @@ describe('PIP-037 stage check command reuse', () => {
       expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
       if (change === 'base') expect(fx.git('branch', '-f', 'main', 'HEAD').code).toBe(0);
       if (change === 'tree') writeFileSync(join(fx.repo, 'untracked.txt'), 'new\n');
-      const config = join(fx.repo, 'spec/config.json');
       if (change === 'config') {
         const before = treeKey(fx.repo);
         writeFileSync(join(fx.repo, 'spec/config.local.json'), '{"delegation":{"claude-code":{"implementer":"opus"}}}');
         expect(treeKey(fx.repo)).toBe(before);
       }
       if (change === 'command') {
+        const before = treeKey(fx.repo);
+        const mergeBase = fx.git('merge-base', 'main', 'HEAD').stdout.trim();
+        const config = join(fx.repo, 'spec/config.json');
+        expect(fx.git('switch', 'main').code).toBe(0);
         writeFileSync(config, readFileSync(config, 'utf8').replace('check-count', 'check-count-new'));
-        expect(fx.git('add', 'spec/config.json').code).toBe(0);
-        expect(fx.git('commit', '-qm', 'change command').code).toBe(0);
+        expect(fx.git('commit', '-qm', 'change base command', '--', 'spec/config.json').code).toBe(0);
+        expect(fx.git('switch', '-').code).toBe(0);
+        expect(fx.git('merge-base', 'main', 'HEAD').stdout.trim()).toBe(mergeBase);
+        expect(treeKey(fx.repo)).toBe(before);
       }
       if (change === 'unreadable entry') {
         const dir = join(fx.repo, '.git/spec/check-runs');
@@ -172,8 +177,14 @@ describe('PIP-037 stage check command reuse', () => {
       }
       const out = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
       expect(out.code, out.stderr).toBe(0);
-      if (change === 'command') expect(existsSync(join(fx.repo, '.git/check-count-new'))).toBe(true);
-      else expect(counted(fx)).toHaveLength(change === 'failed run' ? 3 : 2);
+      if (change === 'command') {
+        const updatedCount = join(fx.repo, '.git/check-count-new');
+        expect(existsSync(updatedCount), 'the command from the base tip ran').toBe(true);
+        expect(counted(fx)).toHaveLength(1);
+        expect(readFileSync(updatedCount, 'utf8').trimEnd().split('\n')).toEqual(counted(fx));
+      } else {
+        expect(counted(fx)).toHaveLength(change === 'failed run' ? 3 : 2);
+      }
       if (change === 'base') expect(new Set(counted(fx)).size).toBe(2);
     }, 120_000);
 });

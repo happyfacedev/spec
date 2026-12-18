@@ -1,6 +1,7 @@
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { config } from './next-waits-fixture';
 import {
   DEFINITION, EVENT_LOG, NEXT_STAGE, STAGE, eventLog, expectRefusal, expectUsageError, holdLock, lockOwner,
   storageProject, ticketDefinition,
@@ -31,6 +32,26 @@ it('TKT-014/S3 Archive runs from the base branch', async () => {
   const before = project.snapshot();
   expectRefusal(await project.spec('ticket', 'archive', '--format', 'json'), 'run spec ticket archive from main');
   expect(project.snapshot()).toEqual(before);
+
+  const remote = storageProject({ git: true, files: {
+    'tickets/TASK-101.md': ticketDefinition('TASK-101', 'absorbed', 'absorbed_into: TASK-102\n'),
+    'tickets/TASK-102.md': ticketDefinition('TASK-102'),
+  } });
+  config(remote.repo, { baseBranch: 'origin/main' });
+  remote.git('add', '--', 'spec/config.json');
+  remote.git('commit', '-qm', 'Configure the remote-tracking base');
+  remote.git('update-ref', 'refs/remotes/origin/main', 'refs/heads/main');
+  const initial = remote.snapshot();
+  const tips = remote.git('for-each-ref', '--format=%(refname) %(objectname)');
+  const index = remote.git('ls-files', '--stage');
+  const refused = await remote.spec('ticket', 'archive', '--format', 'json');
+  expect.soft(refused).toEqual({
+    code: 1, stdout: '',
+    stderr: 'base ref origin/main is outside the local branch namespace. Configure a local branch and check it out\n',
+  });
+  expect.soft(remote.snapshot()).toEqual(initial);
+  expect.soft(remote.git('for-each-ref', '--format=%(refname) %(objectname)')).toBe(tips);
+  expect.soft(remote.git('ls-files', '--stage')).toBe(index);
 });
 
 it('TKT-014/S4 The merge lock is already held', async () => {

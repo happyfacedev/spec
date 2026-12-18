@@ -1,7 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { matchesAny } from '../src/core/glob';
+import { ConfigSchema } from '../src/core/schemas';
+import { terminalLine } from '../src/core/test-report';
+import protocolControls from './completeness/protocol-controls.json' with { type: 'json' };
 import type { Example, explore } from './explore';
 import { quintGates } from './quint';
 
@@ -16,6 +20,18 @@ interface Row {
 }
 
 const protocolManifests = ['concurrency', 'merge-order', 'turns'].map((name) => `models/workspace/${name}.gate.json`);
+const protocolCommand = 'npm run --silent models -- --guard "$SPEC_CHECK_BASE" --protocols';
+
+function checkProtocolGlobs(): void {
+  const path = 'spec/config.json';
+  if (!existsSync(path)) return;
+  const { checkCommands } = ConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  for (const check of checkCommands ?? []) {
+    if (typeof check === 'string' || check.stages !== 'protocol' || check.command !== protocolCommand) continue;
+    const uncovered = protocolControls.filter((control) => !matchesAny(control, check.protocolGlobs));
+    if (uncovered.length) throw new Error(`protocolGlobs do not cover protocol controls: ${uncovered.join(', ')}`);
+  }
+}
 
 function mutate() {
   let failed = false;
@@ -136,10 +152,10 @@ async function runModels(args: ReadonlySet<string>, skipQuint = false) {
 }
 
 function printQuintAccounting(gate: Awaited<ReturnType<typeof quintGates>>): void {
-  console.log(gate.accounting.join('\n'));
+  console.log(gate.accounting.map(terminalLine).join('\n'));
   const stale = gate.rows.filter(({ result }) => result === 'KNOWN-NOW-HOLDS');
   console.log(stale.length
-    ? `WARNING ${stale.length} known invariant${stale.length === 1 ? '' : 's'} no longer violated (${stale.map(({ model, property }) => `${model.replace(/ \(.*$/, '')} ${property}`).join(', ')}): ` +
+    ? `WARNING ${stale.length} known invariant${stale.length === 1 ? '' : 's'} no longer violated (${stale.map(({ model, property }) => terminalLine(`${model.replace(/ \(.*$/, '')} ${property}`)).join(', ')}): ` +
       'KNOWN-NOW-HOLDS, move each from "known" into a gated run (not a failure)'
     : `Known-invariant staleness: ${gate.knownCompleted} completed, none stale`);
 }
@@ -158,6 +174,7 @@ async function main(args: readonly string[]): Promise<boolean> {
       throw new Error('usage: npm run models -- --guard <base-ref> [--all] | --diff <base-ref> [<head-ref>]');
     }
     const { compareIntent, protocolEvidence, readIntent, revision } = await import('./guard');
+    if (protocols) checkProtocolGlobs();
     const cwd = process.cwd();
     const base = revision(baseRef, cwd);
     const head = mode === '--diff' ? revision(headRef ?? 'HEAD', cwd) : undefined;
@@ -167,8 +184,8 @@ async function main(args: readonly string[]): Promise<boolean> {
     const intent = compareIntent(before, after);
     console.log(`Model intent · ${base.slice(0, 8)} → ${head?.slice(0, 8) ?? 'working tree'}`);
     // Review items come first and never fail; the weakenings follow, each with its digest.
-    if (intent.review.length) console.log(['Review (no approval needed):', ...intent.review.map((line) => '  ' + line)].join('\n'));
-    if (intent.lines.length) console.log(['Weakenings (approved by an accepted ADR that lists the digest):', ...intent.lines.map((line) => '  ' + line)].join('\n'));
+    if (intent.review.length) console.log(['Review (no approval needed):', ...intent.review.map((line) => '  ' + terminalLine(line))].join('\n'));
+    if (intent.lines.length) console.log(['Weakenings (approved by an accepted ADR that lists the digest):', ...intent.lines.map((line) => '  ' + terminalLine(line))].join('\n'));
     if (!intent.review.length && !intent.lines.length) console.log('No model intent changes.');
     if (mode === '--guard') {
       // An unapproved weakening still runs the models and prints the whole table (with its KNOWN-NOW-HOLDS warnings), then fails.
@@ -192,11 +209,13 @@ async function runProtocols(
   const gate = await quintGates(protocolManifests);
   console.log('Model | Property | Result | States | Depth | Time (ms) | Shortest example');
   console.log('--- | --- | --- | ---: | ---: | ---: | ---');
-  for (const row of gate.rows) console.log(Object.values(row).join(' | '));
+  for (const row of gate.rows) console.log(terminalLine(Object.values(row).join(' | ')));
   printQuintAccounting(gate);
   const unverified = gate.incomplete || gate.rows.some(({ result }) => ['FAIL', 'ERROR', 'TIMEOUT'].includes(result));
   if (!unverified && !intentFailed && gate.failures.length > 0) {
-    console.log(`SPEC_MODEL_FAILURES ${JSON.stringify(evidenceFor(cwd, base, files, gate.failures))}`);
+    const evidence = JSON.stringify(evidenceFor(cwd, base, files, gate.failures))
+      .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    console.log(`SPEC_MODEL_FAILURES ${evidence}`);
   }
   return unverified || gate.failures.length > 0;
 }
@@ -204,6 +223,6 @@ async function runProtocols(
 try {
   process.exitCode = Number(await main(process.argv.slice(2)));
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
+  console.error(`Model check: ${terminalLine(error instanceof Error ? error.message : String(error))}`);
   process.exitCode = 1;
 }

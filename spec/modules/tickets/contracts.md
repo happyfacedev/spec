@@ -532,7 +532,7 @@ The store did not save the ticket. Possible causes include a taken ID, a refused
 
 ### tickets.NotOnBaseBranch
 Kind: error · Status: active
-`spec ticket new`, `spec ticket combine` or `spec ticket close` with the files store ran in a tree whose current branch is not format.Config.baseBranch, such as a ticket's worktree. Prints `file tickets from <base>: run spec ticket <new, combine or close> in <the tree that has it checked out>; nothing was saved` (or `check out <base> first` when no tree has), exits 1 and writes nothing.
+`spec ticket new`, `spec ticket combine` or `spec ticket close` with the files store requires the resolved local base branch to be checked out here. If the base does not resolve to a local branch, use the message from WSP-004/R2. If another branch is checked out, print `file tickets from <base>: run spec ticket <new, combine or close> in <the tree that has it checked out>; nothing was saved` (or `check out <base> first` when no tree has), using the resolved local branch's short name. These refusals exit 1 and write nothing.
 
 ### tickets.CommitRefused
 Kind: error · Status: active
