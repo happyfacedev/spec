@@ -251,10 +251,10 @@ Overrides format.Config.delegation role by role. Type: map<string, map<format.St
 Claude Code aliases (sonnet, opus, haiku, fable) this machine cannot use, each mapped to true; false or left out means usable. Type: map<string, bool>?
 
 #### format.LocalConfig.maxTestRuns
-Optional local ceiling on simultaneous test runs of this repository, applied with format.Config.maxTestRuns (PIP-048/R2). Type: int?
+Optional local ceiling on simultaneous test runs of this repository, a whole number of 1 or more, applied with format.Config.maxTestRuns (PIP-048/R2). Type: int?
 
 #### format.LocalConfig.maxWorkers
-Optional local ceiling on workers within one test invocation (PIP-048/R2). Type: int?
+Optional local ceiling on workers within one test invocation, a whole number of 1 or more (PIP-048/R2). Type: int?
 
 #### format.LocalConfig.testLoad
 Optional replacement for the project's whole load wait policy (PIP-048/R2). Type: format.TestLoadConfig?

@@ -45,11 +45,11 @@ Given another stage run has published a request for the only turn and the holder
 When a person removes the first run's pipeline.TestRunTurn record while the load remains high and before the retry or rerun's last ownership check
 Then the waiting stage run takes the freed turn first, and the first run's retry or rerun starts only after it takes a new turn in queue order (R1, R2)
 And the wait does not clear a failure, count as an extra invocation or use a report attempt, and the resumed invocation gets its full test time (PIP-009/R2, R2, INV-015, INV-016)
-And when the shared config allows two turns but format.LocalConfig.maxTestRuns supplies the cap of one, the waiting request records pipeline.TestRunTurn.maxTestRuns 1 and stays ineligible until the held turn is freed (R1, PIP-048/R2)
 
 ### S6: A request can use capacity its predecessor cannot use
 Given a running test command holds one turn and a stage check has published a pipeline.TestRunTurn request with format.Config.maxTestRuns set to 1
-When a later `spec test` through pipeline.RunTests requests a turn from a worktree where format.Config.maxTestRuns is 2
+And the primary checkout sets format.LocalConfig.maxTestRuns to 2
+When a later `spec test` through pipeline.RunTests requests a turn from a worktree where format.Config.maxTestRuns is omitted
 Then the later run takes the second turn while the earlier run keeps its place and waits until no turns are held (PIP-009/R5, R1)
 And if the earlier request is from `spec merge` with that limit of 1, the later request with limit 2 can still take the second turn (PIP-009/R5, R1)
 But when both requests have limit 2 and the same priority, and both are present behind two holders before either holder is released, the earlier requester takes the first freed turn and the later requester takes the next one (PIP-009/R5, R1)

@@ -480,24 +480,8 @@ The same pair sampled when the test command ends or fails to start. Null if unav
 #### pipeline.TestRun.loadWaitSeconds
 Nonnegative seconds spent waiting for load for this invocation, excluding waits for a turn or merge lock. At merge, attribute any pre-lock load wait only to the first test invocation for that ticket (WSP-011/R8). Zero if there was no load wait; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: number?
 
-#### pipeline.TestRun.machinePolicy
-Policy values for this test invocation's timing line (PIP-048/R4). Omitted when no local test settings apply or on results that predate this field. Type: pipeline.TestMachinePolicy?
-
 #### pipeline.TestRun.fullRunReason
 The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Present on each such result in a new kept stage check. May be absent from older kept runs. Omitted on selected runs, standalone test results and merge runs. Type: ("config edit" | "fullSuiteGlobs match" | "no retained report" | "selection above half the file time" | "unavailable evidence")?
-
-### pipeline.TestMachinePolicy
-Kind: type · Status: active
-Applied values for the test invocation's timing display (PIP-048/R4).
-
-#### pipeline.TestMachinePolicy.maxTestRuns
-The effective turn limit (PIP-048/R2). Type: int
-
-#### pipeline.TestMachinePolicy.maxWorkers
-The worker limit passed by spec, omitted when none was passed (PIP-048/R2). Type: int?
-
-#### pipeline.TestMachinePolicy.testLoad
-The effective load policy, omitted when neither config supplies one (PIP-048/R2). Type: format.TestLoadConfig?
 
 ### pipeline.Brief
 Kind: operation · Status: active

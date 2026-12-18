@@ -46,7 +46,6 @@ And the ticket copy changes those values to "tickets-excluded", 2 and a zero loa
 When a done report is checked while another invocation holds the one test turn, and the machine remains above the base load threshold until after the turn is free
 Then the stage waits for the turn and, on a direct check, applies the base load wait before starting the command (R2, INV-016, PIP-009/R6)
 And when only a ticket file changes after the stage keeps a finished run, the next advance runs the required test command again under the strict policy (R2, PIP-008/R12, PIP-037/R2)
-And with format.LocalConfig.maxWorkers set in the primary checkout, that same required command receives the cap and the strict reuse policy still applies (R2, PIP-048/R2)
 
 ### S6: A base that cannot be resolved gives no stage evidence
 Given a running ticket's recorded base branch "release" is now missing, and its own valid config points at another branch with a working test command
@@ -63,8 +62,9 @@ And a legacy check through pipeline.AdvanceTicket keeps the stage running withou
 ### S7: A nested project reads its own committed base policy
 Given the spec root is "apps/example/spec", its project root is "apps/example", and the same repository has a different config at "spec/config.json"
 And the fork and ticket have one full test command for the nested project, while the base tip now gives that project a different full command
+And in the primary checkout the nested project's format.LocalConfig.maxWorkers is 2 and the repository-root project's is 6
 When a valid done report that requires an unfiltered run is checked from a relative, absolute or symlinked path to the nested spec root
-Then the only test command used is the nested project's committed base command, run in the nested project on the ticket tree (R1, R2)
+Then the only test command used is the nested project's committed base command, run in the nested project on the ticket tree with pipeline.TestRunSettings.SPEC_TEST_MAX_WORKERS set to "2" (R1, R2, PIP-048/R1)
 
 ### S8: A config edit cannot remove a required generated-files check
 Given the base revision configures a generated-files command, its declared output and a code path changed by the stage
