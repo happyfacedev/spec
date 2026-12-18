@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect } from 'vitest';
 import { run } from '../../src/cli/run';
@@ -11,6 +11,12 @@ export const IGNORE = 'spec/.gitignore';
 export const OPENED_AT = '2026-10-27T12:00:00.000Z';
 export const EXPIRES_AT = '2026-10-27T13:00:00.000Z';
 export const CONFIG_LOCK = 'spec/config.lock';
+
+export function writeLocalConfig(repo: string, value: Record<string, unknown>, path = LOCAL) {
+  const exclude = join(repo, '.git/info/exclude');
+  if (!readFileSync(exclude, 'utf8').split('\n').includes('/' + path)) appendFileSync(exclude, '\n/' + path + '\n');
+  writeFileSync(join(repo, path), JSON.stringify(value) + '\n');
+}
 
 export function holdConfigLock(repo: string, pid: number | string = process.pid) {
   const path = join(repo, '.git', CONFIG_LOCK);

@@ -673,6 +673,7 @@ describe('PIP-009: test-command turns', () => {
     const defaults = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     delete defaults.maxTestRuns;
     writeFileSync(file, JSON.stringify(defaults));
+    expect(existsSync(join(fx.repo, 'spec/config.local.json'))).toBe(false);
     const holder = startSpecWithEnv(fx, fx.repo, host.env, 'test');
     let waiting: Running | undefined;
     try {
@@ -695,7 +696,9 @@ describe('PIP-009: test-command turns', () => {
       cfg['maxTestRuns'] = value;
       writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
       const lint = await invoke(fx, fx.repo, 'lint', '--format', 'json');
-      expect(`${lint.stdout}\n${lint.stderr}`).toContain('maxTestRuns');
+      expect(lint.code, lint.stdout + lint.stderr).toBe(1);
+      const { findings } = JSON.parse(lint.stdout) as { findings: { rule: string; file: string; message: string }[] };
+      expect(findings.some(({ rule, file, message }) => rule === 'L001' && file === 'config.json' && message.includes('maxTestRuns'))).toBe(true);
     }
   }, TEST_TIMEOUT_MS);
 

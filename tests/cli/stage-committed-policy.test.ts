@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import * as gitAdapter from '../../src/io/git';
 import { REPO, report, tempDir, trackChild, validSpecWriterChecklist } from '../helpers';
 import { safeJson } from './build-lane-fixture';
+import { writeLocalConfig } from './config-set-helpers';
 import { testGitEnv } from '../git-environment';
 import { g, merge, otherCommit, project, ticketTree } from './merge-candidate-fixture';
 import { tree } from './next-waits-fixture';
@@ -166,6 +167,8 @@ it('PIP-046/S7 A nested project reads its own committed base policy', async () =
   config(f.root, (cfg) => { cfg.testCommand = f.tests.replace(' tests ', ' tests-nested-base '); });
   g(f.repo, 'add', nested + '/spec/config.json');
   g(f.repo, 'commit', '-qm', 'The nested base command changes after the fork');
+  writeLocalConfig(f.repo, { maxWorkers: 6 });
+  writeLocalConfig(f.repo, { maxWorkers: 2 }, nested + '/spec/config.local.json');
   const symlink = join(tempDir('spec-nested-policy-alias-'), 'checkout');
   symlinkSync(wt, symlink, 'dir');
 
@@ -174,7 +177,7 @@ it('PIP-046/S7 A nested project reads its own committed base policy', async () =
     expect.soft(out.code, output(out)).toBe(0);
   }
   expect(f.events()).toMatchObject(Array.from({ length: 3 }, () => ({
-    label: 'tests-nested-base', cwd: realpathSync(projectRoot), app: 'base app\n\n// Ticket work\n',
+    label: 'tests-nested-base', cwd: realpathSync(projectRoot), app: 'base app\n\n// Ticket work\n', workers: '2',
   })));
 }, TIMEOUT);
 

@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { REPO, tempDir, trackChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
 import { preSettingsBundle } from '../pinned-cli';
+import { writeLocalConfig } from './config-set-helpers';
 import { cli, config, gitOk, selectionFixture, setTicket, TIMEOUT, waitFor } from './stage-selection-fixture';
 import { childLoad, loadClock, loadLines, loadNotice, loadPoll, testTimingLines, virtualLoad } from './test-load-fixture';
 
@@ -68,9 +69,13 @@ it('FMT-002/S28 Load wait settings are optional and nonnegative', async () => {
 }, TIMEOUT);
 
 it('PIP-009/S31 Wait for load while holding the test turn', async () => {
-  {
-    const f = selectionFixture({ select: false, configure(cfg) { cfg.testLoad = { max1m: 3.5, max5m: 4.5 }; } });
+  for (const local of [false, true]) {
+    const thresholds = { max1m: 3.5, max5m: 4.5 };
+    const f = selectionFixture({ select: false, configure(cfg) {
+      cfg.testLoad = local ? { max1m: 3.5, max5m: 6 } : thresholds;
+    } });
     const repo = f.fx.repo;
+    if (local) writeLocalConfig(repo, { testLoad: thresholds });
     const second = tempDir('spec-load-turn-waiter-');
     gitOk(f.fx, 'worktree', 'add', '-q', '--detach', second, 'HEAD');
     config(second, (cfg) => { delete cfg.testLoad; });
@@ -111,6 +116,7 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
       expect(out.code, stderr + out.stderr).toBe(0);
       expect(out.stdout).toBe(`PASS ${PASS}\n1 passed, 0 failed, 0 skipped (exit 0)\n`);
       expect(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual(['2000']);
+      if (local) expect(testTimingLines(stderr + out.stderr)[0]).toContain('; maxTestRuns=1 maxWorkers=off testLoad=3.5/4.5');
       await vi.advanceTimersByTimeAsync(100);
       const next = await waiter;
       expect(next.code, secondErr + next.stderr).toBe(0);
