@@ -139,7 +139,7 @@ it('WSP-010/S1 Passing selected tests cannot land a failed full suite', async ()
 }, TIMEOUT);
 
 it('WSP-010/S3 Risky recovery across two features checks the full suite before returning to review', async () => {
-  const f = await proposal('implementer', { history: [testsDone, implemented, reviewed, reopened()] });
+  const f = await proposal('implementer', { history: [testsDone, implemented, reviewed, reopened()], handoffCode: true });
   const covered = [passed(PRV), passed(SET)];
   const path = 'tests/PRV-001.test.ts';
   f.results('selected', [passed(PRV)], { code: 1, files: [{ name: path, status: 'passed', message: '', assertionResults: [failed(DRAFT)] }] });
@@ -349,21 +349,25 @@ it('PIP-044/S7 Reopened legacy docs need a recorded base at approval', async () 
 
   const writerStarted = await cli(worktree, 'spec', '', ['ticket', 'start', id, 'spec-writer']);
   expect(writerStarted.code, writerStarted.stdout + writerStarted.stderr).toBe(0);
-  config(worktree, (cfg) => { cfg.baseBranch = branch(id); });
   const written = await cli(worktree, 'spec', stageReport('spec-writer', id), ['ticket', 'advance', id, '--format', 'json']);
   expect(written.code, written.stdout + written.stderr).toBe(0);
   expect(safeJson(written.stdout)).toMatchObject({ next: 'spec-review' });
-  const committedConfig = JSON.parse(g(worktree, 'show', 'HEAD:spec/config.json')) as Record<string, unknown>;
-  expect(committedConfig.baseBranch).toBe(branch(id));
 
   const reviewStarted = await cli(worktree, 'spec', '', ['ticket', 'start', id, 'spec-review']);
   expect(reviewStarted.code, reviewStarted.stdout + reviewStarted.stderr).toBe(0);
+  config(f.fx.repo, (cfg) => { cfg.baseBranch = branch(id); });
+  commit(f.fx, 'The primary checkout now names a ticket branch as its base');
   const before = readMergeTicket(f.fx.repo, id, worktree);
+  const attempts = loadReportRefusals(worktree, id, 'spec-review');
+  const runs = f.calls().length;
   const out = await cli(worktree, 'spec', stageReport('spec-review', id, 'verdict: approve'),
     ['ticket', 'advance', id, '--format', 'json']);
   expect.soft(out.code, out.stdout + out.stderr).toBe(3);
-  expect.soft(out.stdout + out.stderr).toContain('no recorded base for this ticket');
+  expect.soft(safeJson<{ problems: string[] }>(out.stdout)?.problems[0], out.stdout + out.stderr)
+    .toBe(`routing base ref ${branch(id)} names a ticket branch`);
   expect.soft(readMergeTicket(f.fx.repo, id, worktree)).toEqual(before);
+  expect.soft(loadReportRefusals(worktree, id, 'spec-review')).toBe(attempts);
+  expect.soft(f.calls()).toHaveLength(runs);
 }, TIMEOUT);
 
 for (const scenario of ['PIP-044/S6', 'WSP-010/S7', 'PIP-012/S26']) {

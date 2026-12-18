@@ -22,7 +22,7 @@ import { tmpdir, uptime } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
 import type { TestLoadConfig } from '../core/schemas';
-import { slowFileNotices, testTimingLine, type TestRun } from '../core/test-report';
+import { slowFileNotices, testTimingLine, type FullRunReason, type TestRun } from '../core/test-report';
 import { commonDir } from './git';
 import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, testTimeoutReason } from './test-command';
 import { signalGroup, stopTimedOutTree } from './test-process-tree';
@@ -82,6 +82,7 @@ export interface TestRunTurnOptions {
   readonly location: 'main' | 'worktree' | 'ticket';
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
+  readonly fullRun?: FullStageInvocation;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
   readonly captureIdentity?: true | 'proof' | 'selection';
   /** Name selection for the first invocation, using the same shell-safe expansion as a rerun. */
@@ -98,6 +99,15 @@ export interface TestRunTurnOptions {
   readonly repositoryRoot?: string;
   /** Called when the run has ended, also when it is interrupted, before the process ends by the signal. */
   readonly onEnd?: (signal: NodeJS.Signals | null) => void;
+}
+
+export interface FullStageInvocation {
+  readonly tree: 'stage tree' | 'proof tree';
+  readonly reason: FullRunReason;
+}
+
+export function fullRunNotice({ tree, reason }: FullStageInvocation): string {
+  return `tests: full run on ${tree}: ${reason}\n`;
 }
 
 export interface TestRunTurnResult {
@@ -858,6 +868,7 @@ export async function runTestCommandWithTurn(
           heldTurn = await acquire(true);
           if (heldTurn === null) return { run: makeTestRun('test run interrupted') };
         }
+        if (retry === undefined && options.fullRun) write(fullRunNotice(options.fullRun));
         const childProcess = process.getBuiltinModule('node:child_process');
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
         const outcome = selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
@@ -888,8 +899,9 @@ export async function runTestCommandWithTurn(
     const retry = !wasInterrupted() && !first.outcome?.timedOut && (parent !== null || heldTurn !== null)
       ? options.retry?.(first.run) : undefined;
     const rerun = retry && options.beforeRetry?.() !== false ? await execute(retry) : undefined;
+    const run = options.fullRun ? { ...first.run, fullRunReason: options.fullRun.reason } : first.run;
     return {
-      run: rerun ? { ...first.run, rerun: rerun.run, ...(retry?.targets === undefined ? {} : { retryTargets: retry.targets }) } : first.run,
+      run: rerun ? { ...run, rerun: rerun.run, ...(retry?.targets === undefined ? {} : { retryTargets: retry.targets }) } : run,
       stderr: notices,
     };
   } finally {

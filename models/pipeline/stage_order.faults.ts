@@ -77,6 +77,7 @@ export interface Intake {
   /** What the caller says of a check that could not run: 'real' asks couldNotRun itself; the hook has no such operation. */
   readonly couldNotRun: boolean | 'real' | 'none';
   readonly hasTestCommand?: boolean;
+  readonly unavailablePolicy?: true;
   /** A check that refuses without naming a problem. */
   readonly unsaid?: boolean;
 }
@@ -688,6 +689,10 @@ export function* intakes(state: State): Iterable<Action<Input>> {
   yield make('refused-4-unbound', { problems: ['a problem'], attempt: 4, bound: null });
   yield make('could-not-run', { problems: [noResults], couldNotRun: 'real' });
   yield make('could-not-run-no-command', { problems: [noResults], couldNotRun: 'real', hasTestCommand: false });
+  yield make('could-not-run-base-policy', {
+    problems: ['cannot read stage policy from committed config spec/config.json on main'],
+    couldNotRun: 'real', hasTestCommand: false, unavailablePolicy: true,
+  });
   yield make('could-not-run-hook', { problems: [noResults], couldNotRun: 'none' });
   yield make('could-not-run-all-of-them', { problems: [noResults, noResults + ' again'], couldNotRun: 'real' });
   yield make('could-not-run-the-other-way', { problems: ['a problem', noResults], couldNotRun: 'real' });

@@ -29,7 +29,7 @@ import {
 } from './build-lane-fixture';
 import { report } from '../helpers';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { append, failed } from './stage-selection-fixture';
+import { append, commit, config, failed, gitOk, quote } from './stage-selection-fixture';
 
 afterAll(cleanupAll);
 
@@ -45,14 +45,23 @@ const stage = (): Promise<Case> => (shared ??= buildStage('proof-shared'));
 
 describe('PIP-024 a build stage is held to test first', () => {
   it('PIP-024/S1 Tests that fail first and then pass are accepted', async () => {
-    const c = await stage();
+    const c = await buildStage('proof-committed-policy');
+    const base = join(c.scratch, 'base');
+    const commandLog = join(c.scratch, 'base-command-dirs');
+    const setupLog = join(c.scratch, 'base-setup-dirs');
+    gitOk(c.fx, 'worktree', 'add', '-q', base, 'main');
+    config(base, (cfg) => {
+      cfg.testCommand = `pwd -P >> ${quote(commandLog)} && ${String(cfg.testCommand)}`;
+      cfg.worktreeSetup = `pwd -P >> ${quote(setupLog)}`;
+    });
+    commit(c.fx, 'Set new base proof setup and test command', base);
     c.setProof();
     resetRuns(c);
     const before = snapshot(c.fx);
     const out = await c.check();
     expect(out.problems).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(lines(out.stderr, 'tests: ')).toEqual([WHOLE, PROOF]);
+    expect(lines(out.stderr, 'tests: running ')).toEqual([WHOLE, PROOF]);
     // The proof run held the stage's test files and spec folder, and the code and package.json as they were before the stage.
     const runs = c.runs();
     expect(runs).toHaveLength(2);
@@ -68,6 +77,8 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect(found(proof, 'package.json')).toBe(0);
     // The proof tree is a folder of its own, removed when the check ends; the stage's tree and git are as they were.
     expect(proof?.dir).not.toBe(c.fx.repo);
+    expect(existsSync(commandLog) ? readFileSync(commandLog, 'utf8').trimEnd().split('\n') : []).toEqual([whole?.dir, proof?.dir]);
+    expect(existsSync(setupLog) ? readFileSync(setupLog, 'utf8').trimEnd().split('\n') : []).toEqual([proof?.dir]);
     expect(existsSync(proof?.dir ?? c.fx.repo)).toBe(false);
     expect(snapshot(c.fx)).toEqual(before);
   }, 180_000);
@@ -331,7 +342,7 @@ describe('PIP-024 a build stage is held to test first', () => {
     const out = await c.advance();
     expect(out.code, out.stderr).toBe(0);
     expect(c.runCount(), 'neither run is made again').toBe(2);
-    const reused = lines(out.stderr, 'tests: ');
+    const reused = lines(out.stderr, 'tests: reused ');
     expect(reused).toHaveLength(2);
     expect(reused[0]).toMatch(/^tests: reused the test run made at \S+ on this tree$/);
     expect(reused[1]).toMatch(/^tests: reused the proof run made at \S+ on this tree$/);

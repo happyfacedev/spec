@@ -15,7 +15,6 @@ import type { Ticket } from '../core/model';
 import type { ShownNext } from '../core/show';
 import { realPath, replaceFileSync } from '../io/fs';
 import { currentBranch, git } from '../io/git';
-import { selectionBase } from '../io/stage-selection';
 import { rebasingWorktree, ticketBranch, worktreeBranches } from '../io/ticket-git';
 import { loadStageStartRecord, rememberedModel, setupUnfinished } from '../io/ticket-state';
 import { busyCommand, lockOwner, startLockPath } from '../io/lock';
@@ -23,7 +22,7 @@ import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/works
 import { type Args, USAGE } from './args';
 import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
-import { stageBaseBranch } from './ticket-comparison';
+import { resolveTicketPolicy, stageBaseBranch, type TicketPolicy } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
 import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
@@ -91,7 +90,7 @@ function markedWait(ticket: string, models: Workspace, role: StageRole, selectio
 /** The one sentence the review prompts ask for a class with (PIP-017/S13). */
 const CLASS_SENTENCE = `Give each finding a class, as class: <class>: ${Object.entries(FINDING_CLASS_LABELS).map(([id, label]) => `${id} ${label}`).join(', ')}, or other.`;
 
-function rolePrompt(ws: Workspace, role: StageRole, ticket: string): string | null {
+function rolePrompt(ws: Workspace, role: StageRole, policy: TicketPolicy | null): string | null {
   const path = join(ws.specRoot, 'roles', `${role}.md`);
   // A project installed before the spec review has no prompt for it: this version's own is used, and not written (PIP-017/R8).
   const bundled = !existsSync(path) && role === 'spec-review';
@@ -104,9 +103,7 @@ function rolePrompt(ws: Workspace, role: StageRole, ticket: string): string | nu
   if (!parsed) return null;
   let body = parsed.body;
   if ((role === 'tester' || role === 'implementer') && body.includes('<!-- scenario-test-command')) {
-    const current = ws.tickets.tickets.find((t) => t.id === ticket);
-    const revision = selectionBase(ws.projectRoot, ws.specRoot, current === undefined ? ws.config?.baseBranch ?? 'main' : stageBaseBranch(ws, current, role), ticket);
-    const scoped = !('error' in revision) && revision.config?.scenarioTestCommand !== undefined;
+    const scoped = policy?.config.scenarioTestCommand !== undefined;
     body = body.replace(/^(- [^\r\n]+)\r?\n<!-- scenario-test-command\r?\n(- [^\r\n]+)\r?\n-->/gm,
       (_block, legacy: string, selected: string) => scoped ? selected : legacy);
   }
@@ -196,13 +193,15 @@ export const taskFilePath = (checkout: string, ticket: string, role: StageRole):
 const reportFilePath = (ws: Workspace, worktree: string, ticket: string, role: StageRole): string =>
   join(dirname(worktreeCheckout(ws, worktree)), `${ticket}-${role}-report.md`);
 
-function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null): { task: string; brief: BriefMeasure | undefined } | null {
-  const prompt = rolePrompt(ws, role, ticket);
-  if (prompt === null) return null;
+function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null, pinned?: TicketPolicy): { task: string; brief: BriefMeasure | undefined } | null {
   const current = ws.tickets.tickets.find((t) => t.id === ticket);
+  const resolved = pinned ?? (current === undefined ? null : resolveTicketPolicy(ws, current));
+  const policy = resolved && 'config' in resolved ? resolved : null;
+  const prompt = rolePrompt(ws, role, policy);
+  if (prompt === null) return null;
   const data = current?.data;
-  const edits = current && data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role))
-    ? ticketSpecEdits(ws, stageBaseBranch(ws, current, role)) : undefined;
+  const edits = policy && data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role))
+    ? ticketSpecEdits(ws, policy.base) : undefined;
   const report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
   let roleText = prompt
     .replace(/\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/, '')
@@ -243,16 +242,16 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   return { task, brief: brief.measure };
 }
 
-function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null) {
+function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null, policy?: TicketPolicy) {
   const local = localRoleText(ws, role);
   if (local !== null && typeof local === 'object') return fail(local.error);
-  return taskFor(ws, role, ticket, worktree, local, planned, taskFile) ?? fail(`no valid spec/roles/${role}.md prompt`);
+  return taskFor(ws, role, ticket, worktree, local, planned, taskFile, policy) ?? fail(`no valid spec/roles/${role}.md prompt`);
 }
 
 /** `gate` is null for a summary, which shows no effort, so `claude` is not run for it (CLI-007/R19). */
-function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree: string, harness: string | null, models: Workspace, gate: EffortGate | null, planned = false): { entry: DelegateEntry; brief: BriefMeasure | undefined } | Out {
+function delegateEntry(ws: Workspace, ticket: string, role: StageRole, worktree: string, harness: string | null, models: Workspace, gate: EffortGate | null, planned = false, policy?: TicketPolicy): { entry: DelegateEntry; brief: BriefMeasure | undefined } | Out {
   const taskFile = !planned && harness === 'claude-code' ? taskFilePath(worktreeCheckout(ws, worktree), ticket, role) : null;
-  const prepared = delegateTask(ws, ticket, role, worktree, planned, taskFile);
+  const prepared = delegateTask(ws, ticket, role, worktree, planned, taskFile, policy);
   if ('code' in prepared) return prepared;
   const { task, brief } = prepared;
   if (taskFile !== null) {
@@ -342,8 +341,8 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     const options = {
       selectedSpec: mode === 'wave',
       deferScope,
-      prepare: (fresh: Workspace, branch: string) => {
-        const prepared = delegateEntry(fresh, ticket, role, project, harness, models, gate);
+      prepare: (fresh: Workspace, branch: string, policy: TicketPolicy) => {
+        const prepared = delegateEntry(fresh, ticket, role, project, harness, models, gate, false, policy);
         return 'code' in prepared ? { error: prepared.stderr.trim() } : { ...prepared, entry: { ...prepared.entry, branch } };
       },
     };
@@ -532,7 +531,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       const checkout = stageCheckout(ws, id);
       if ('error' in checkout) return { failure: checkout.error, code: 1 };
       const target = checkout.project === null ? { ...ws, spec } : await workspaceAt(ws, realPath(checkout.project));
-      const base = stageBaseBranch(ws, ticket, role);
+      const base = stageBaseBranch(ws, ticket);
       if (checkout.project !== null) {
         const stopped = manualSync(target, id, base);
         if (stopped !== null) {

@@ -1,16 +1,17 @@
+import { createHash } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { specDelta } from '../core/delta';
 import { isSpecPath, matchesAny } from '../core/glob';
 import type { Ticket } from '../core/model';
 import { parseConfig } from '../core/parse/tickets';
 import { routingBase } from '../core/pipeline';
-import type { Config, Role } from '../core/schemas';
+import { FORMAT_VERSION, type Config, type Role } from '../core/schemas';
 import { owningFeature } from '../core/scope';
 import { statusOf } from '../core/units';
-import { toPosix } from '../io/fs';
-import { currentBranch, git, mergeBase, projectRelative, resolveCommit } from '../io/git';
+import { realPath, toPosix } from '../io/fs';
+import { catFiles, checkedOutLocalBranch, currentBranch, git, isRepo, mergeBase, projectRelative, resolveBaseRef, resolveCommit } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
-import { loadSetupPaths, loadStageStartRecord } from '../io/ticket-state';
+import { loadSetupPaths, loadStageStartRecord, readStageRouting } from '../io/ticket-state';
 import { treeKey } from '../io/test-run-store';
 import type { Workspace } from '../io/workspace';
 import { committedSpec, specFolder } from './committed-spec';
@@ -23,21 +24,26 @@ export function firstRoutingBase(ws: Workspace, ticket: Ticket, role: Role): str
   return loadStageStartRecord(ws.projectRoot, ticket.id, role)?.routingBase;
 }
 
-/** Read the shared configuration from an immutable Git revision. */
-export function configAt(ws: Workspace, commit: string): Config | null {
-  const path = toPosix(join(specFolder(ws), 'config.json'));
-  const blob = git(ws.projectRoot, ['cat-file', 'blob', `${commit}:./${path}`]);
-  return blob.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
+/** Read the shared configuration and its content identity from an immutable Git revision. */
+export function configAt(ws: Workspace, commit: string) {
+  const [blob] = catFiles(ws.specRoot, [`${commit}:./config.json`]);
+  if (!blob) return { config: null, newer: false } as const;
+  const { config, findings } = parseConfig('config.json', Buffer.from(blob).toString('utf8'));
+  const newer = (config?.formatVersion ?? FORMAT_VERSION) > FORMAT_VERSION
+    || findings.some((f) => f.message.includes('Unrecognized key'));
+  if (!config || newer || (config.formatVersion ?? 0) < 2) return { config: null, newer } as const;
+  return { config, digest: createHash('sha256').update(blob).digest('hex') };
 }
 
-/** Legacy stages can still sync and run their existing checks using the project base. */
-export function projectBaseBranch(ws: Workspace, readConfig = (branch: string) => configAt(ws, `refs/heads/${branch}`)): string {
+function primaryCheckout(root: string): string {
+  return git(root, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0', 1)[0]?.match(/^worktree (.+)$/s)?.[1] ?? root;
+}
+
+export function projectBaseBranch(ws: Workspace): string {
   const root = ws.projectRoot;
-  const primary = ws.ticketGit.primaryWorktree
-    ?? git(root, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0', 1)[0]?.match(/^worktree (.+)$/s)?.[1];
-  const branch = currentBranch(primary ?? root);
+  const branch = currentBranch(ws.ticketGit.primaryWorktree ?? primaryCheckout(root));
   if (branch !== null && !branch.startsWith('ticket/')) {
-    const config = readConfig(branch);
+    const { config } = configAt(ws, `refs/heads/${branch}`);
     if (config && !config.baseBranch.startsWith('ticket/')) return config.baseBranch;
   }
   const remote = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).stdout.trim();
@@ -45,34 +51,77 @@ export function projectBaseBranch(ws: Workspace, readConfig = (branch: string) =
   return name !== undefined && !name.startsWith('ticket/') ? name : 'main';
 }
 
-export function stageBaseBranch(ws: Workspace, ticket: Ticket, role?: Role): string {
-  const { history } = ticket.data;
-  if (history.length > 0) return routingBase(history) ?? projectBaseBranch(ws);
-  return (role === undefined ? undefined : firstRoutingBase(ws, ticket, role)) ?? ws.config?.baseBranch ?? 'main';
+export function stageBaseBranch(ws: Workspace, ticket: Ticket): string {
+  return loadStageStartRecord(ws.projectRoot, ticket.id)?.routingBase ?? projectBaseBranch(ws);
 }
 
-/** Older stages can check path ownership using the project base. Routing decisions require a recorded base. */
-export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role, requireRecordedBase: boolean): TicketPolicy | TicketPolicyFailure {
-  const root = ws.projectRoot;
-  const recordedBase = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
-  if (recordedBase === undefined && requireRecordedBase) return { error: 'no recorded base for this ticket', baseBranch: null, base: null };
-  const revisions = new Map<string, { base: string | null; config: Config | null }>();
-  const readBranch = (branch: string) => {
-    const known = revisions.get(branch);
-    if (known) return known;
-    const base = resolveCommit(root, `refs/heads/${branch}`);
-    const revision = { base, config: base === null ? null : configAt(ws, base) };
-    revisions.set(branch, revision);
-    return revision;
-  };
-  const baseBranch = recordedBase ?? projectBaseBranch(ws, (branch) => readBranch(branch).config);
-  const { base, config } = readBranch(baseBranch);
-  if (!base) return { error: `could not resolve ${baseBranch}`, baseBranch, base };
-  if (!config) return { error: 'the committed config.json is missing or invalid', baseBranch, base };
+/** Resolve the admission ref, or derive it from the committed primary checkout for a legacy ticket. */
+export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, mode: 'check' | 'direct' | 'start' = 'check'): TicketPolicy | TicketPolicyFailure {
+  const root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot;
+  const routing = readStageRouting(root, ticket.id);
+  const start = 'error' in routing ? null : routing.start;
+  const recorded = start?.routingBase;
+  const fail = (error: string, baseBranch: string | null = null, base: string | null = null, restoreBranch?: string): TicketPolicyFailure =>
+    ({ error, baseBranch, base, recorded: recorded !== undefined, ...(restoreBranch === undefined ? {} : { restoreBranch }) });
+  if ('error' in routing) return fail(routing.error);
+  const copy = routingBase(ticket.data.history);
+  if (recorded !== undefined && (routing.recordedStage || ticket.data.history.length > 0) && copy !== recorded) {
+    return fail(copy === undefined ? `first history entry is missing routingBase ${recorded} recorded at stage start`
+      : `stage-start routingBase ${recorded} disagrees with first history routingBase ${copy}`);
+  }
+  const prefix = git(ws.specRoot, ['rev-parse', '--show-prefix']).stdout.replace(/\n$/, '');
+  const path = toPosix(join(prefix, 'config.json'));
+  const syncPin = ' (sync the ticket worktree with main to update its pinned CLI)';
+  const isTicketRef = (ref: string) => /^(?:refs\/heads\/|refs\/remotes\/[^/]+\/)?ticket\//.test(ref);
+  let baseBranch = recorded;
+  let source: { ref: string; tip: string; policy: ReturnType<typeof configAt>; direct: boolean } | undefined;
+  if (baseBranch === undefined) {
+    const checkout = git(root, ['rev-parse', '--show-toplevel']).stdout.replace(/\n$/, '');
+    const primary = realPath(checkout) === ws.ticketGit.repoTop && ws.ticketGit.primaryWorktree !== null
+      ? ws.ticketGit.primaryWorktree : primaryCheckout(root);
+    const checkedOut = checkedOutLocalBranch(primary);
+    const inPrimary = realPath(primary) === realPath(checkout);
+    const direct = mode === 'direct' && inPrimary && checkedOut !== `ticket/${ticket.id}`;
+    const switched = mode !== 'start' && inPrimary && checkedOut === `ticket/${ticket.id}`;
+    const previous = switched ? git(primary, ['rev-parse', '--symbolic-full-name', '@{-1}']).stdout.trim() : '';
+    const branch = previous.startsWith('refs/heads/') ? previous.slice('refs/heads/'.length) : checkedOut;
+    if (branch === null) return fail('the primary checkout is detached');
+    if (branch.startsWith('ticket/')) {
+      const refusal = fail(`the primary checkout is on ticket branch ${branch}`, null, null,
+        switched && previous.startsWith('refs/heads/') ? branch : undefined);
+      if (!direct) return refusal;
+      // The direct-start sync can be undone under PIP-002/R6. Its source cannot admit the stage.
+      const tip = resolveCommit(root, `refs/heads/${branch}`);
+      const syncBase = tip === null ? undefined : configAt(ws, tip).config?.baseBranch;
+      if (syncBase === undefined || isTicketRef(syncBase)) return { ...refusal, directTicketSwitch: true };
+      const ref = resolveBaseRef(root, syncBase);
+      return 'error' in ref || isTicketRef(ref.ref) ? { ...refusal, directTicketSwitch: true }
+        : { ...refusal, directTicketSwitch: true, provisional: { baseBranch: syncBase, base: ref.tip, syncRef: ref.ref } };
+    }
+    const ref = `refs/heads/${branch}`;
+    const tip = resolveCommit(root, ref);
+    const policy = tip === null ? null : configAt(ws, tip);
+    if (tip === null || !policy?.config) {
+      return fail(`cannot read committed config ${path} on primary checkout branch ${branch}${policy?.newer ? syncPin : ''}`);
+    }
+    source = { ref, tip, policy, direct: direct || switched };
+    baseBranch = policy.config.baseBranch;
+  }
+  if (isTicketRef(baseBranch)) return fail(`routing base ref ${baseBranch} names a ticket branch`);
+  const ref = resolveBaseRef(root, baseBranch, undefined, (name) => name === source?.ref ? source.tip : resolveCommit(root, name));
+  if ('error' in ref) return fail(ref.error, baseBranch);
+  if (isTicketRef(ref.ref)) return fail(`routing base ref ${baseBranch} names a ticket branch`);
+  const base = source?.direct ? source.tip : ref.tip;
+  const policy = base === source?.tip ? source.policy : configAt(ws, base);
+  if (!policy.config) return fail(`cannot read stage policy from committed config ${path} on ${baseBranch}${policy.newer ? syncPin : ''}`, baseBranch, base);
+  const { config, digest } = policy;
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
   const specPrefix = specFolder({ ...ws, projectRoot: project });
   const ticketsPrefix = config.tickets.adapter === 'files' ? toPosix(relative(project, resolve(project, config.tickets.dir))) || '.' : '';
-  return { baseBranch, base, config, project, specPrefix, ticketsPrefix };
+  return {
+    baseBranch, base, config, digest, project, specPrefix, ticketsPrefix, start,
+    syncRef: source?.direct ? source.ref : ref.ref,
+  };
 }
 
 export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolicy): TicketComparison | { error: string } {
@@ -116,6 +165,9 @@ export interface TicketPolicy {
   readonly base: string;
   readonly project: string;
   readonly config: Config;
+  readonly digest: string;
+  readonly start: NonNullable<ReturnType<typeof loadStageStartRecord>> | null;
+  readonly syncRef: string;
   readonly specPrefix: string;
   readonly ticketsPrefix: string;
 }
@@ -124,6 +176,10 @@ export interface TicketPolicyFailure {
   readonly baseBranch: string | null;
   readonly base: string | null;
   readonly error: string;
+  readonly recorded: boolean;
+  readonly restoreBranch?: string;
+  readonly directTicketSwitch?: true;
+  readonly provisional?: Pick<TicketPolicy, 'baseBranch' | 'base' | 'syncRef'>;
 }
 
 export interface TicketComparison extends TicketPolicy {

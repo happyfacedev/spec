@@ -236,6 +236,19 @@ The brief measurement captured for this run when it started, left out when unava
 #### pipeline.StageRecord.refusals
 How many of this stage's reports were refused at intake (PIP-018/R3), including a third refusal that blocked it; left out when none was. Type: int?
 
+#### pipeline.StageRecord.routingBase
+The history copy of pipeline.StageStartRecord.routingBase, written on the first stage record. PIP-046/R1 checks it for consistency with the authoritative value. A ticket's history cannot provide the authoritative ref. Type: string?
+
+### pipeline.StageStartRecord
+Kind: type · Status: active
+The CLI's shared start state for a ticket. The JSON record is "spec/stages/<ID>.json" in the repository's common Git directory (PIP-025/R2).
+
+#### pipeline.StageStartRecord.routingBase
+The ref used for the ticket's first stage admission. The CLI writes it at that start and retains it for later stages (PIP-046/R1). This record is outside the ticket branch. A same-user process with access to the common Git directory can write it (INV-017). Older records may omit the member. Type: string?
+
+#### pipeline.StageStartRecord.routingEvidence
+Retained first-write evidence for pipeline.StageStartRecord.routingBase. The CLI keeps it in `spec/stages/<ticket>.routing` in the repository's common Git directory, shared by all worktrees. The CLI creates an empty file at first admission and writes the UTF-8 text `recorded` followed by one line feed when it records the first stage. Later starts keep the recorded phase (PIP-046/R1). The file records the phase of the first write. The ref comes from pipeline.StageStartRecord.routingBase. Older pinned CLIs can replace the JSON start record without writing this file. As with other shared start state under INV-017, a same-user process with write access to the common Git directory can alter the file. Protection from such writes is outside the branch-content guarantee. Type: string?
+
 ### pipeline.StartStage
 Kind: operation · Status: active
 `spec ticket start <TICKET> <role>`: checks that the stage may begin, switches to the ticket's branch and marks the stage running.
@@ -463,6 +476,9 @@ The same pair sampled when the test command ends or fails to start. Null if unav
 
 #### pipeline.TestRun.loadWaitSeconds
 Nonnegative seconds spent waiting for load for this invocation, excluding waits for a turn or merge lock. At merge, attribute any pre-lock load wait only to the first test invocation for that ticket (WSP-011/R8). Zero if there was no load wait; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: number?
+
+#### pipeline.TestRun.fullRunReason
+The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Present on each such result in a new kept stage check. May be absent from older kept runs. Omitted on selected runs, standalone test results and merge runs. Type: ("config edit" | "fullSuiteGlobs match" | "no retained report" | "selection above half the file time" | "unavailable evidence")?
 
 ### pipeline.Brief
 Kind: operation · Status: active

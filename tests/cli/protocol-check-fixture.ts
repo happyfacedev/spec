@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
-import { config, entry, failed, gitOk, passed, put, quote, setTicket, withHistory } from './stage-selection-fixture';
+import { config, entry, failed, gitOk, NOW, passed, put, quote, setTicket, withHistory } from './stage-selection-fixture';
 
 type Role = 'spec-writer' | 'spec-review' | 'tester' | 'implementer' | 'reviewer';
 type Lane = 'full' | 'tests' | 'build';
@@ -22,10 +22,11 @@ export function protocolStage(options: {
   role?: Role;
   lane?: Lane;
   afterImplementer?: boolean;
+  recordedBase?: string;
   checks: (marker: (label: string) => string) => unknown[];
   setup?: (dir: string) => void;
 }) {
-  const { role = 'tester', lane, afterImplementer = false } = options;
+  const { role = 'tester', lane, afterImplementer = false, recordedBase } = options;
   const ticket = role === 'reviewer' || (role === 'implementer' && !lane) ? 'TASK-101' : 'PROP-205';
   const scratch = tempDir('protocol-stage-');
   const log = join(scratch, 'checks');
@@ -55,8 +56,10 @@ export function protocolStage(options: {
         if (role !== 'spec-review' && ticket === 'PROP-205' && lane !== 'tests') history.push(entry('spec-review', { verdict: 'approve' }));
         if (role === 'implementer' && lane === 'full') history.push(entry('tester'));
         if (role === 'reviewer' || afterImplementer) history.push(entry('implementer'));
+        const [first, ...later] = history;
+        const routedHistory = first && recordedBase ? [{ ...first, routingBase: recordedBase }, ...later] : history;
         return withHistory(text.replace(/^status: open$/m, 'status: in_progress')
-          .replace(/^stage: null$/m, `stage: ${role}${lane ? `\nlane: ${lane}` : ''}`), history);
+          .replace(/^stage: null$/m, `stage: ${role}${lane ? `\nlane: ${lane}` : ''}`), routedHistory);
       });
       options.setup?.(dir);
     },
@@ -64,6 +67,11 @@ export function protocolStage(options: {
   gitOk(fx, 'switch', '-qc', 'ticket/' + ticket);
   const base = gitOk(fx, 'rev-parse', 'main');
   gitOk(fx, 'commit', '--allow-empty', '-qm', 'Distinct ticket tip');
+  if (recordedBase !== undefined) {
+    gitOk(fx, 'show', `${recordedBase}:spec/config.json`);
+    put(fx.repo, `.git/spec/stages/${ticket}.json`, JSON.stringify({ stage: role, started: NOW, routingBase: recordedBase }));
+    put(fx.repo, `.git/spec/stages/${ticket}.routing`, 'recorded\n');
+  }
 
   function message(ids?: string[], blocked = false) {
     return report([

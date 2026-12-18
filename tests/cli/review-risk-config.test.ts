@@ -1,7 +1,8 @@
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { gitFixture, LINT_BASE } from '../helpers';
 import { safeJson } from './build-lane-fixture';
-import { config, TIMEOUT } from './stage-selection-fixture';
+import { advance, commit, config, gitOk, put, selectionFixture, start, TIMEOUT } from './stage-selection-fixture';
 
 const RISK = ['src/gate/**', 'src/cli/next.ts'];
 const WARNING = {
@@ -34,6 +35,16 @@ it('FMT-002/S31 Final review path patterns are an optional shared setting', asyn
       expect.soft(result.findings?.filter(({ rule }) => rule === 'L041')).toEqual([]);
     }
   }
+  const stage = selectionFixture({ select: false, configure(cfg) { cfg.reviewRiskGlobs = []; } });
+  await start(stage, 'implementer');
+  const base = join(stage.scratch, 'base');
+  gitOk(stage.fx, 'worktree', 'add', '-q', base, 'main');
+  config(base, (cfg) => { cfg.reviewRiskGlobs = RISK; cfg.codeGlobs = ['src/**']; });
+  commit(stage.fx, 'The resolved base begins requiring gate review', base);
+  put(stage.fx.repo, 'src/gate/check.ts', 'export const gate = true;\n');
+  const out = await advance(stage);
+  expect.soft(out.code, out.stdout + out.stderr).toBe(0);
+  expect(out.stdout).toContain('next: reviewer');
 }, TIMEOUT);
 
 it('LNT-004/S33 An empty list of final-review risk paths warns', async () => {

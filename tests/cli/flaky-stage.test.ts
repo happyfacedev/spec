@@ -1,8 +1,8 @@
-import { closeSync, cpSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { tempDir } from '../helpers';
+import { report, tempDir, validSpecWriterChecklist } from '../helpers';
 import { JEST_INTERRUPTED, withRunLimit } from './early-run-fixture';
 import { documentationStage, readCheck, SET_TITLE } from './documents-fixture';
 import {
@@ -61,7 +61,11 @@ const invocationCount = (f: Selection, after: number, count: number) => {
 
 it('PIP-032/S1 Several failing tests pass a single name-filtered rerun', async () => {
   for (const reuse of [false, true]) {
-    const f = await stage({ select: false });
+    const f = await stage({ select: false, configure(cfg) { cfg.flakyRerun = false; } });
+    const base = join(f.scratch, 'base');
+    gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+    config(base, (cfg) => { delete cfg.flakyRerun; });
+    commit(f.fx, 'The base tip enables the default rerun policy', base);
     f.sequence('full', result(1, failed(OPEN), failed(SAVE), passed(LIST)), result(0, passed(OPEN), passed(SAVE)));
     if (reuse) {
       // The finish hook checks the report-file form before advance reads the kept evidence.
@@ -295,21 +299,16 @@ it('PIP-032/S7 Disabling the policy leaves the first result in force', async () 
     select: false,
     configure(cfg, _selected, full) { cfg.testCommand = full.replace(" '{filter}'", ''); },
   });
-  // The ticket starts with a symlink so changing its target preserves the cache's Git tree.
-  gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
-  const file = join(f.fx.repo, 'spec/config.json');
-  const target = join(tempDir('spec-rerun-policy-'), 'config.json');
-  cpSync(file, target);
-  rmSync(file);
-  symlinkSync(target, file);
-  commit(f.fx, 'Set up the ticket config symlink');
   await start(f, 'implementer');
   append(f.fx.repo, 'src/app.ts', '\n// Save drafts\n');
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   checkAccepted(await check(f), [SAVE]);
   expect(f.modes()).toEqual(['full', 'full']);
   expect(existsSync(f.kept(TASK))).toBe(true);
-  config(f.fx.repo, (cfg) => { cfg.flakyRerun = false; });
+  const base = join(f.scratch, 'base');
+  gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+  config(base, (cfg) => { cfg.flakyRerun = false; });
+  commit(f.fx, 'Disable the rerun policy on the base tip', base);
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   const before = f.fx.ticket(TASK)?.history;
   const out = await advance(f);
@@ -534,4 +533,30 @@ it('PIP-022/S4 A run that gave results, or a report with another problem, is sti
   expect(out.stderr).toContain(testProblem(SAVE));
   expect(lines(out)).toEqual([]);
   expect(f.modes()).toEqual(['full', 'full']);
+
+  const missing = selectionFixture({ select: false });
+  const writer = report(`role: spec-writer\nticket: ${PROP}\nresult: done\nsummary: Finished\n${validSpecWriterChecklist()}`);
+  const started = await missing.fx.spec('', 'ticket', 'start', PROP, 'spec-writer');
+  expect(started.code, started.stderr).toBe(0);
+  rmSync(join(missing.fx.repo, 'spec/config.json'));
+  const lint = await missing.fx.spec(writer, 'ticket', 'advance', PROP, '--report', '-');
+  expect.soft(lint.code, lint.stdout + lint.stderr).toBe(1);
+  expect.soft(lint.stderr).toContain('report refused (attempt 1 of 3):');
+  expect.soft(lint.stderr).toMatch(/L001.*the spec has no config\.json/);
+  expect.soft(missing.calls()).toEqual([]);
+  expect.soft(missing.checkCount()).toBe(0);
+  expect.soft(loadReportRefusals(missing.fx.repo, PROP, 'spec-writer')).toBe(1);
+
+  const unavailable = await stage({ select: false });
+  const base = join(unavailable.scratch, 'base');
+  gitOk(unavailable.fx, 'worktree', 'add', '-q', base, 'main');
+  rmSync(join(base, 'spec/config.json'));
+  commit(unavailable.fx, 'Remove committed base policy', base);
+  const held = await advance(unavailable);
+  expect.soft(held.code, held.stdout + held.stderr).toBe(3);
+  expect.soft(held.stderr).toContain('cannot read stage policy from committed config spec/config.json on main');
+  expect.soft(unavailable.fx.ticket(TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+  expect.soft(loadReportRefusals(unavailable.fx.repo, TASK, 'implementer')).toBe(0);
+  expect.soft(unavailable.calls()).toEqual([]);
+  expect(unavailable.checkCount()).toBe(0);
 }, TIMEOUT);

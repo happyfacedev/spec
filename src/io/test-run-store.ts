@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { scenarioOfTest, testRunPassed, type TestRun } from '../core/test-report';
+import { isFullRunReason, scenarioOfTest, testRunPassed, type FullRunReason, type TestRun } from '../core/test-report';
 import type { StageSelection } from './stage-selection';
 import { toPosix } from './fs';
 import { commonDir, git, gitProcessEnvironment } from './git';
@@ -14,6 +14,8 @@ import { resolveTestGate } from './test-gate';
 import type { Config } from '../core/schemas';
 import { PATTERNS } from '../core/ids';
 
+export type ProofMode = 'selected' | 'full';
+
 /** What a kept run is valid for. */
 export interface RunContext {
   readonly specRoot: string;
@@ -21,7 +23,10 @@ export interface RunContext {
   readonly role: string;
   readonly testCommand: string;
   readonly flakyRerun: boolean;
+  /** Digest of the committed base config's bytes. */
   readonly configRevision?: string;
+  /** Common ancestor used to compare stage-tree selections. */
+  readonly mergeBase?: string;
   readonly tree: string;
   readonly excludedTickets?: string;
   readonly selection?: StageSelection;
@@ -32,6 +37,8 @@ export interface RunContext {
   readonly base?: string;
   readonly worktreeSetup?: string;
   readonly scopedProof?: true;
+  /** Actual mode of a scoped proof, which may have lost all of its selected files. */
+  readonly proofMode?: ProofMode;
 }
 
 interface TreeSnapshot {
@@ -42,7 +49,10 @@ interface TreeSnapshot {
   readonly checkedTree: string;
 }
 
-export type StageRunContext = RunContext & TreeSnapshot;
+export type StageRunContext = RunContext & TreeSnapshot & {
+  /** Diagnostic for a planned full stage run, outside the cache key. */
+  readonly fullRunReason?: FullRunReason;
+};
 
 /** The stage's whole-tree run, or a build stage's proof run. */
 export type KeptKind = 'whole' | 'proof';
@@ -135,7 +145,8 @@ export function keepTestRun(cwd: string, ticket: string, context: RunContext | n
     || (kind === 'whole' && needsFullRun(context, run) !== (full !== undefined))) return;
   try {
     mkdirSync(join(file, '..'), { recursive: true });
-    const kept: KeptRun = { finished: true, at, context, run, ...(full === undefined ? {} : { full }) };
+    const cachedContext = { ...context, fullRunReason: undefined };
+    const kept: KeptRun = { finished: true, at, context: cachedContext, run, ...(full === undefined ? {} : { full }) };
     writeFileSync(file, JSON.stringify(kept));
   } catch {
     // A run that cannot be kept is simply run again by advance.
@@ -229,13 +240,13 @@ export function sameRunContext(a: RunContext, b: RunContext): boolean {
   const x = a.selection;
   const y = b.selection;
   return a.specRoot === b.specRoot && a.ticket === b.ticket && a.role === b.role && a.testCommand === b.testCommand && a.tree === b.tree
-    && a.configRevision !== undefined && a.configRevision === b.configRevision
+    && a.configRevision !== undefined && a.configRevision === b.configRevision && a.mergeBase === b.mergeBase
     && a.excludedTickets === b.excludedTickets && a.flakyRerun === b.flakyRerun
     && a.namePattern === b.namePattern
     && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.scopedProof === b.scopedProof && a.fullRun === b.fullRun
     && a.retainFull === b.retainFull
     && (x === undefined ? y === undefined : y !== undefined && x.command === y.command && x.base === y.base
-      && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode && x.configUnavailable === y.configUnavailable
+      && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode
       && JSON.stringify(x.scenario?.files) === JSON.stringify(y.scenario?.files));
 }
 
@@ -258,10 +269,16 @@ export function needsFullRun(context: RunContext, selected: TestRun): boolean {
 }
 
 /** Reuse a complete, matching set. A proof run holds failing tests by design. */
-export function reusable(kept: KeptRun, now: RunContext): boolean {
+export function reusable(kept: KeptRun, now: RunContext, proofMode = kept.context.proofMode): boolean {
   if (!sameRunContext(kept.context, now)) return false;
-  if (now.base !== undefined) return true;
+  if (now.namePattern !== undefined) return true;
+  if (now.base !== undefined) {
+    if (!now.scopedProof || proofMode === 'full') return isFullRunReason(kept.run.fullRunReason);
+    return proofMode === 'selected';
+  }
   if (needsFullRun(now, kept.run) !== (kept.full !== undefined)) return false;
+  const full = now.selection?.mode === 'selected' ? kept.full : kept.run;
+  if (full && !isFullRunReason(full.fullRunReason)) return false;
   const evidence = kept.full && now.selection?.scenario ? [kept.full] : [kept.run, ...(kept.full ? [kept.full] : [])];
   return now.role !== 'implementer' || evidence
     .every((run) => testRunPassed(resolveTestGate(run).run));

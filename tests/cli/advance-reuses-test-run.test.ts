@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { FIXTURE, gitFixture, report, tempDir } from '../helpers';
+import { editBase } from './short-route-fixture';
+import { config } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 
@@ -194,21 +196,15 @@ describe('PIP-008 advance and the test run a check kept', () => {
     {
       name: 'the test command changed',
       change: (c) => {
-        const config = join(c.proj, 'spec/config.json');
-        const cfg = JSON.parse(readFileSync(config, 'utf8')) as { testCommand: string };
-        cfg.testCommand += ' # changed';
-        writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
-        expect(c.fx.git('commit', '-qm', 'change the test command', '--', 'spec/config.json').code).toBe(0);
+        editBase(c, (dir) => {
+          config(dir, (cfg) => { cfg.testCommand = String(cfg.testCommand) + ' # changed'; });
+        });
       },
     },
     {
       name: 'the effective rerun policy changed',
       change: (c) => {
-        const path = join(c.proj, 'spec/config.json');
-        const cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-        cfg.flakyRerun = false;
-        writeFileSync(path, JSON.stringify(cfg) + '\n');
-        expect(c.fx.git('commit', '-qm', 'change the retry policy', '--', 'spec/config.json').code).toBe(0);
+        editBase(c, (dir) => { config(dir, (cfg) => { cfg.flakyRerun = false; }); });
       },
     },
     {
