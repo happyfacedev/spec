@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { globSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, it } from 'vitest';
@@ -56,6 +56,37 @@ it('PIP-036/S3 Standalone diagnostics still select Quint by diff and support for
   gitOk(fx, 'restore', '--', feature);
   put(fx.repo, 'models/workspace/profiles.md', 'Untracked model input\n');
   expect(fx.run(guard).output).toContain('4/4 required checks completed');
+}, TIMEOUT);
+
+it('PIP-036/R2 Intent-only mode compares the working tree without starting the explorer or Quint', () => {
+  const intentPath = 'models/pipeline/stage_order.invariants.ts';
+  const fx = modelProject((dir) => {
+    put(dir, intentPath, "export const invariants = [check('order', 'CNV-001/S1', () => true)];\n");
+    put(dir, 'models/pipeline/stage_order.explore.ts', `
+import { appendFileSync } from 'node:fs';
+appendFileSync('.git/diagnostics-ran', 'explorer\\n');
+throw new Error('explorer must not run in intent-only mode');
+`);
+    rmSync(join(dir, 'node_modules'));
+    put(dir, 'node_modules/@informalsystems/quint/dist/src/cli.js', `
+require('node:fs').appendFileSync('.git/diagnostics-ran', 'Quint\\n');
+process.exitCode = 1;
+`);
+  });
+  const args = ['--guard', fx.base, '--intent-only'];
+  // A changed model input would normally select Quint, even if it leaves intent intact.
+  put(fx.repo, 'models/workspace/profiles.md', 'Working-tree model input.\n');
+  const passed = fx.run(args);
+  expect.soft(passed.status, passed.output).toBe(0);
+
+  put(fx.repo, intentPath, 'export const invariants = [];\n');
+  const weakened = fx.run(args);
+  expect.soft(weakened.status, weakened.output).toBe(1);
+  expect.soft(weakened.output).toMatch(/approval required|unapproved weaken\w*|weaken\w*[^\n]*need[^\n]*approval/i);
+
+  const unavailable = fx.run(['--guard', 'refs/heads/no-intent-base', '--intent-only']);
+  expect.soft(unavailable.status, unavailable.output).toBe(3);
+  expect(existsSync(join(fx.repo, '.git/diagnostics-ran'))).toBe(false);
 }, TIMEOUT);
 
 function manifest(main: string, props: { runs?: object[]; witnesses?: object[]; known?: Record<string, string> } = {}) {

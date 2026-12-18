@@ -295,7 +295,12 @@ describe('CLI-008 detect and config set', () => {
       alwaysRunTestGlobs: ['tests/smoke.test.ts'],
       fullSuiteGlobs: ['package*.json'],
       checkCache: 'strict',
-      checkCommands: ['true'],
+      checkCommands: [
+        'true',
+        { command: 'true', stages: 'all' },
+        { command: 'true', stages: 'protocol', protocolGlobs: ['locks/**'] },
+        { command: 'true', stages: 'intent', protocolGlobs: ['models/**/*.invariants.ts'] },
+      ],
       codeGlobs: ['src/**'],
       reviewRiskGlobs: ['src/gate/**'],
       specGlobs: ['intent/**'],
@@ -303,7 +308,8 @@ describe('CLI-008 detect and config set', () => {
       protectedGlobs: ['docs/**'],
       generatedGlobs: ['legacy-dist/**'],
       budgets: { 'size.feature': 250 },
-    } satisfies { [K in keyof Config]-?: NonNullable<Config[K]> } & { testLoad: unknown };
+    } satisfies Omit<{ [K in keyof Config]-?: NonNullable<Config[K]> }, 'checkCommands'>
+      & { checkCommands: readonly unknown[]; testLoad: unknown };
 
     const expected: Record<string, unknown> = { ...initial };
     for (const key of Object.keys(ConfigSchema.shape) as (keyof Config)[]) {

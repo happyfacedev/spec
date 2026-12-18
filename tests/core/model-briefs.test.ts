@@ -26,6 +26,32 @@ const groupsOf = (text: string) => text.split('\n').filter((l) => l.startsWith('
 const group = (text: string, name: string) => new RegExp(`(?:^|\\n)## ${name}\\n([\\s\\S]*?)(?=\\n## |$)`).exec(text)?.[1] ?? '';
 const LINE = '- models/workspace/lock.qnt (gate models/workspace/lock.gate.json): PRV-001/S1, S2; SET-001';
 
+it('PIP-036/S26 A tester sends a manifest weakening back for approval', async () => {
+  const manifest = 'models/workspace/scenarios.gate.json';
+  const project = gitFixture('manifest-approval-brief', {
+    setup(dir) {
+      put(dir, 'models/workspace/scenarios.qnt', '// PRV-001/S1\nmodule scenarios {}\n');
+      put(dir, manifest, '{}\n');
+    },
+  });
+  const out = await project.spec('', 'brief', 'tester', 'PROP-201');
+  expect(out.code, out.stdout + out.stderr).toBe(0);
+  const models = group(out.stdout, 'Executable models');
+  expect(models).toContain(`models/workspace/scenarios.qnt (gate ${manifest}): PRV-001/S1`);
+  const guidance = models.split('\n').filter((line) => !line.startsWith('- ')).join(' ');
+  expect.soft(guidance).toMatch(/intent(?:-only)? (?:check|guard)/i);
+  expect.soft(guidance).toMatch(/(?:refus|reject|fail)\w*/i);
+  expect.soft(guidance).toMatch(/unapproved weaken\w*|weaken\w*[^.]*without approval/i);
+  expect.soft(guidance).toMatch(/(?:report|raise|send)\w*[^.]*blocker[^.]*spec-writer/i);
+  expect.soft(guidance).toMatch(/(?:nam|identif)\w*[^.]*manifest[^.]*weaken\w*|(?:nam|identif)\w*[^.]*weaken\w*[^.]*manifest/i);
+  const approvalOwner = [
+    /spec-writer[\s,*`]+(?:who )?(?:owns?|grants?|handles?) (?:the |manifest )?approvals?\b/i,
+    /spec-writer[\s,*`]+(?:(?:may|can|must) )?approves?\b|spec-writer[\s,*`]+for approval/i,
+    /approval (?:belongs to|comes from|is (?:owned|granted|handled) by) (?:the )?[*`]*spec-writer/i,
+  ];
+  expect(approvalOwner.some((pattern) => pattern.test(guidance)), guidance).toBe(true);
+});
+
 describe('PIP-036 executable models in a brief', () => {
   it('PIP-036/S1 A ticket that touches a modelled feature is told which models to update, in the words of each role', async () => {
     const project = gitFixture('model-brief-roles', {
