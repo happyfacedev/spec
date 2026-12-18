@@ -2,7 +2,8 @@
 id: PROP-266
 type: proposal
 title: Split the hub features that sit at their line budget
-status: open
+status: absorbed
+absorbed_into: PROP-278
 stage: null
 touches: [PIP-006, PIP-002, PIP-008, TKT-011]
 violates: []
