@@ -17,7 +17,7 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 
 /** A finished success is useful only for the same stage inputs. Missing or unreadable cache data is a miss. */
 export function withKeptCheck<Result extends { status: number | null; error?: Error }>(
-  root: string, slot: number, command: string, scope: 'legacy' | 'all' | 'protocol', base: string | null, cache: StageCheckCache | undefined, run: () => Result,
+  root: string, slot: number, command: string, scope: 'legacy' | 'all' | 'protocol' | 'intent', base: string | null, cache: StageCheckCache | undefined, run: () => Result,
 ): Result | null {
   if (!cache) return run();
   const dir = commonDir(root);

@@ -477,7 +477,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
       ? refuseWith(pure, 'tests', [noResults('config.json has no testCommand')], true) : pure;
   }
   if (handoff && pure.ok && use?.mode === 'advance') {
-    use.handoffProblems = handoffBlocks(stage, ticket, use, policy);
+    const { problems, unavailable } = handoffBlocks(stage, ticket, use, policy);
+    if (problems.length === 0 && unavailable.length > 0) return withUnavailableChecks(pure, unavailable);
+    use.handoffProblems = [...problems, ...unavailable];
   }
   const noConfig = done && needsTests(role) && config === null;
   if (noConfig) pure = checkReportEvidence(pure, { ...facts, tests: failedToRun('config.json has no testCommand') });
@@ -494,7 +496,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const testPolicy = effectiveTestPolicy(config, local ?? {});
   if (use) use.testPolicy = testPolicy;
   if (approval && policy) {
-    const checked = checkReportEvidence(pure, { ...facts, checkProblems: stageCheckCommands(stage, ticket, role, use, policy).problems });
+    const checks = stageCheckCommands(stage, ticket, role, use, policy);
+    const checked = withUnavailableChecks(checkReportEvidence(pure, { ...facts, checkProblems: checks.problems }), checks.unavailable);
     const compared = compareTicket(stage, ticket, policy);
     if ('error' in compared) return refuseWith(checked, 'unavailableEvidence', [NO_BASE_COVERAGE], true);
     const decision = docsApproval(compared);
@@ -528,15 +531,16 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const checks = stageCheckCommands(stage, ticket, role, use, policy, parsed, facts.index);
   const checkProblems = checks.problems;
+  const checkDiagnostics = [...checkProblems, ...checks.unavailable];
   const documentationChanged = () => documentation !== undefined && policy !== null &&
     (documentation.tree !== treeKey(stage.projectRoot) || documentation.base !== mergeBase(stage.projectRoot, policy.base, 'HEAD'));
   const changedBeforeTests = documentationChanged();
   if (sourceProblems.length > 0 || changedBeforeTests) {
     if (use) {
       dropTestRun(ws.projectRoot, ticket.id);
-      for (const problem of checkProblems) say(use, `checks: ${terminalLine(problem)}\n`);
+      for (const problem of checkDiagnostics) say(use, `checks: ${terminalLine(problem)}\n`);
     }
-    const checked = refuseWith(pure, 'checkCommands', checkProblems, true);
+    const checked = withUnavailableChecks(refuseWith(pure, 'checkCommands', checkProblems, true), checks.unavailable);
     return changedBeforeTests
       ? refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true)
       : refuseWith(checked, 'proof', sourceProblems, true);
@@ -544,9 +548,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
   const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
-  const runs = needsTests(role) ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkProblems, selection }, policy ?? undefined) : null;
+  const runs = needsTests(role) ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkDiagnostics, selection }, policy ?? undefined) : null;
   if (runs && 'selectionProblem' in runs) {
-    return checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: runs.selectionProblem });
+    return withUnavailableChecks(checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: runs.selectionProblem }), checks.unavailable);
   }
   if (runs) {
     // The test runner can leave changes. Apply the same pure rules to the tree it leaves.
@@ -585,6 +589,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (problems.length > 0) c = refuseWith(c, 'proof', problems);
     keepProof = keep;
   }
+  c = withUnavailableChecks(c, checks.unavailable);
   if (c.ok && role === 'tester' && c.report?.result === 'done') {
     const handoff = followsHandoff(ticket.data.history);
     const { type, lane, history } = ticket.data;
@@ -604,14 +609,14 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   runs?.publishFullReport?.();
   if (proofInputsChanged) {
     if (use) dropTestRun(ws.projectRoot, ticket.id);
-    const checked = refuseWith(pure, 'checkCommands', checkProblems, true);
+    const checked = withUnavailableChecks(refuseWith(pure, 'checkCommands', checkProblems, true), checks.unavailable);
     return refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true);
   }
   if (inputsChanged) {
     if (testsRefused || c.ok) sayStageStartLoad(use, testPolicy, first);
     if (use && needsProof) dropTestRun(ws.projectRoot, ticket.id);
     if (runs.run.error !== null && (runs.full === undefined || runs.full.error !== null)) return c;
-    return checkReportEvidence(pure, { ...ctx, tests: failedToRun('stage test selection inputs changed during the check; run it again') });
+    return withUnavailableChecks(checkReportEvidence(pure, { ...ctx, tests: failedToRun('stage test selection inputs changed during the check; run it again') }), checks.unavailable);
   }
   if (use?.reusedTiming && !c.ok && !couldNotRun(c, ws.config !== null)) say(use, use.reusedTiming);
   if (testsRefused) {
@@ -660,8 +665,9 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   }
   const checks = stageCheckCommands(stage, ticket, 'tester', use, comparison, undefined, undefined, fork);
   let result = checks.passed ? check : refuseWith(check, 'checkCommands', checks.problems, true);
+  const withChecks = (report: ReportCheck) => withUnavailableChecks(report, checks.unavailable);
   if (!config.testCommand.includes('{filter}')) {
-    return refuseWith(result, 'unavailableEvidence', [noResults('the base testCommand has no {filter} for docs lane selection')], true);
+    return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the base testCommand has no {filter} for docs lane selection')], true));
   }
   const namePattern = docsTestPattern(uncovered);
   const context: StageRunContext = {
@@ -693,9 +699,9 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     if (use && !use.stderr) use.notices = `${use.notices ?? ''}${execution.stderr}`;
     run = execution.run;
   }
-  if (run.error !== null) return refuseWith(result, 'unavailableEvidence', [noResults(run.error)], true);
+  if (run.error !== null) return withChecks(refuseWith(result, 'unavailableEvidence', [noResults(run.error)], true));
   if (run.tests.some((test) => test.status !== 'skipped' && !uncovered.some((id) => coversScenario(test.name, id)))) {
-    return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane test command did not honor name selection')], true);
+    return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane test command did not honor name selection')], true));
   }
   const proof = proofTests(project, fork, tree, config.testGlobs);
   const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
@@ -715,9 +721,9 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     if (reused) sayReuse(proofUse, keptProof, true);
     const prior = reused ? keptProof.run
       : await proofRun({ ...stage, specRoot: resolve(project, specPrefix) }, ticket, tree, fork, testPolicy, proofUse, { namePattern: proofContext.namePattern });
-    if (prior.error !== null) return refuseWith(result, 'unavailableEvidence', [noResults(BEFORE_BUILD + prior.error)], true);
+    if (prior.error !== null) return withChecks(refuseWith(result, 'unavailableEvidence', [noResults(BEFORE_BUILD + prior.error)], true));
     if (prior.tests.some((test) => test.status !== 'skipped' && !needsProof.some((id) => coversScenario(test.name, id)))) {
-      return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true);
+      return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true));
     }
     const claims = new Map(needsProof.map((id) => [id, 'tester' as const]));
     const proofProblemsFound = proofProblems([], claims, needsProof, prior, proof, false);
@@ -726,19 +732,19 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   }
   if (treeKey(project) !== tree) {
     dropTestRun(project, ticket.id);
-    return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane stage tree changed during the check')], true);
+    return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane stage tree changed during the check')], true));
   }
   if (use) keepTestRun(project, ticket.id, context, at, run);
-  return result;
+  return withChecks(result);
 }
 
-/** PIP-008/R13: what stops a blocked implementer report from handing its work to the tester; empty when nothing does. */
-export function handoffBlocks(ws: Workspace, ticket: Ticket, use: TestRunUse, policy: TicketPolicy | null): string[] {
+/** PIP-008/R13: what stops a blocked implementer report from handing its work to the tester. */
+export function handoffBlocks(ws: Workspace, ticket: Ticket, use: TestRunUse, policy: TicketPolicy | null): { problems: string[]; unavailable: string[] } {
   const ctx = stageContext(ws, ticket, 'implementer', true, [], ws.config, policy?.base);
   const problems = handoffProblems(ctx);
-  if (problems.length > 0) return problems;
+  if (problems.length > 0) return { problems, unavailable: [] };
   const generated = stageGeneratedProblem(ws, ctx);
-  return generated === null ? stageCheckCommands(ws, ticket, 'implementer', use, policy).problems : [generated];
+  return generated === null ? stageCheckCommands(ws, ticket, 'implementer', use, policy) : { problems: [generated], unavailable: [] };
 }
 
 /**
@@ -870,7 +876,7 @@ function stageContext(
   };
 }
 
-function protocolPaths(root: string, base: string | null): string[] | null {
+function changedCheckPaths(root: string, base: string | null): string[] | null {
   if (base === null) return null;
   const tree = snapshotTree(root);
   if (tree === null) return null;
@@ -879,10 +885,14 @@ function protocolPaths(root: string, base: string | null): string[] | null {
   return diff.code === 0 ? diff.stdout.split('\0').filter(Boolean) : null;
 }
 
+function withUnavailableChecks(check: ReportCheck, unavailable: readonly string[]): ReportCheck {
+  return unavailable.length === 0 ? check : refuseWith(check, 'unavailableEvidence', unavailable, true);
+}
+
 function stageCheckCommands(
   ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined,
   policy: TicketPolicy | null, report?: Report, index?: StageContext['index'], fork?: string,
-): { problems: string[]; passed: boolean } {
+): ReturnType<typeof runCheckCommands> {
   const root = ws.projectRoot;
   if (policy === null) return runCheckCommands(root, ws.config?.checkCommands ?? [], role, ws.config?.testGlobs ?? []);
   const { base: baseTip, baseBranch, config, project } = policy;
@@ -890,9 +900,10 @@ function stageCheckCommands(
   const commands = config.checkCommands ?? [];
   const base = commands.some((check) => typeof check !== 'string') ? fork ?? mergeBase(root, baseTip, 'HEAD') : null;
   const hasProtocols = commands.some((check) => typeof check !== 'string' && check.stages === 'protocol');
-  const paths = (role === 'tester' || role === 'implementer') && hasProtocols ? protocolPaths(root, base) : null;
+  const hasIntent = commands.some((check) => typeof check !== 'string' && check.stages === 'intent');
+  const paths = hasIntent || (hasProtocols && (role === 'tester' || role === 'implementer')) ? changedCheckPaths(root, base) : null;
   let citesInScope: ((id: string) => boolean) | undefined;
-  if (paths !== null && index && role === 'tester' && !implementerRan(ticket.data.type, ticket.data.history)) {
+  if (hasProtocols && paths !== null && index && role === 'tester' && !implementerRan(ticket.data.type, ticket.data.history)) {
     const delta = ticket.data.type === 'proposal' ? ticketDelta(ws, baseTip) : null;
     const units = delta === null ? [] : [...delta.added, ...delta.changed, ...delta.reworded, ...delta.removed];
     const features = new Set(ticketScope(units.length ? { ...ticket.data, changed: units } : ticket.data).features);

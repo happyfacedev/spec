@@ -72,7 +72,7 @@ Where tickets live. Default: the `files` store in `tickets`. Type: format.Ticket
 The configured Git base name. Only the readers listed in PIP-045/R2 use its shared resolution rule. Merge publication and commands that commit ticket changes on the base require a local branch (WSP-007/R6, WSP-004/R2). Default: "main". Type: string?
 
 #### format.Config.checkCommands
-Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand runs at tester and implementer checks when a changed path matches its globs, and on every merge candidate (PIP-036/R4). `spec merge` uses the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?
+Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand uses changed paths at stages. A "protocol" entry is eligible at tester and implementer checks and runs on every merge candidate (PIP-036/R4). An "intent" entry is eligible at every done stage and runs only at stages (PIP-036/R9). `spec merge` uses the merge-eligible commands from the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?
 
 #### format.Config.checkCache
 Stage cache tree policy. Use "strict" if check or test commands read the ticket directory. See PIP-008/R12 and PIP-037/R2. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
@@ -565,13 +565,13 @@ The roles that run the command. Type: "all"
 
 ### format.ProtocolCheckCommand
 Kind: type · Status: active
-A configured shell check for concurrent protocols, selected by changed paths at stages and run at every merge (PIP-036/R4).
+A configured shell check selected by changed paths at stages (PIP-036/R4, PIP-036/R9).
 
 #### format.ProtocolCheckCommand.command
 The shell command to run from the project root. Type: string
 
 #### format.ProtocolCheckCommand.stages
-Applies path selection at tester and implementer checks and runs once on every merge candidate (PIP-036/R4). Type: "protocol"
+"protocol" applies path selection at tester and implementer checks and runs once on every merge candidate (PIP-036/R4). "intent" applies path selection at every done stage and runs only at stages (PIP-036/R9). Type: "protocol" | "intent"
 
 #### format.ProtocolCheckCommand.protocolGlobs
-One or more project-relative Git paths or globs selecting the protocol's inputs at stage checks (PIP-036/R4). Type: string[]
+One or more project-relative Git paths or globs selecting the check's inputs at stage checks (PIP-036/R4, PIP-036/R9). Type: string[]

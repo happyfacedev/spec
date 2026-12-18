@@ -21,7 +21,7 @@ const failureEvidence = z.array(z.strictObject({
   cites: z.array(z.string().refine((id) => PATTERNS.scenario.test(id) || PATTERNS.rule.test(id))),
 })).min(1);
 
-interface ProtocolChecks {
+interface PathChecks {
   readonly paths: readonly string[] | null;
   readonly configPath: string;
   readonly expected: readonly string[];
@@ -67,39 +67,47 @@ function projectRelative(token: string, roots: readonly string[]): string | unde
 }
 
 /**
- * Runs each command in order over the project. The implementer is refused when any exits non-zero;
- * the tester only for a failure that names a file under `testGlobs`. An all-stage command must
- * pass for every role and receives the ticket's merge base in SPEC_CHECK_BASE.
+ * Runs eligible commands in config order. String checks can refuse a tester only when they name
+ * a file under `testGlobs`. Object checks receive the stage comparison base in SPEC_CHECK_BASE.
  */
 export function runCheckCommands(
   projectRoot: string, commands: NonNullable<Config['checkCommands']>, role: Role, testGlobs: readonly string[], base: string | null = null,
-  cache?: StageCheckCache, protocol?: ProtocolChecks, testRoot = projectRoot,
-): { problems: string[]; passed: boolean } {
+  cache?: StageCheckCache, selection?: PathChecks, testRoot = projectRoot,
+): { problems: string[]; unavailable: string[]; passed: boolean } {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   const problems: string[] = [];
+  const unavailable: string[] = [];
   const verified = new Set<string>();
   let duplicate = false;
   let protocolRefused = false;
-  const citesInScope = protocol?.paths?.some((path) => path === protocol.configPath || matchesAny(path, protocolControls))
-    ? undefined : protocol?.citesInScope;
+  const citesInScope = selection?.paths?.some((path) => path === selection.configPath || matchesAny(path, protocolControls))
+    ? undefined : selection?.citesInScope;
   let passed = true;
   for (const [slot, check] of commands.entries()) {
     const scope = typeof check === 'string' ? 'legacy' : check.stages;
-    if (scope !== 'all' && role !== 'implementer' && role !== 'tester') continue;
+    if ((scope === 'legacy' || scope === 'protocol') && role !== 'implementer' && role !== 'tester') continue;
     const cmd = typeof check === 'string' ? check : check.command;
-    if (typeof check !== 'string' && check.stages === 'protocol') {
-      if (base === null || !protocol?.paths) {
-        problems.push(`${cmd} cannot select protocol changes: no usable base or diff`);
-        protocolRefused = true;
-        passed = false;
+    const intentUnavailable = `${cmd} cannot compare model intent: no usable base or diff`;
+    if (typeof check !== 'string' && check.stages !== 'all') {
+      if (base === null || !selection?.paths) {
+        if (scope === 'intent') unavailable.push(intentUnavailable);
+        else {
+          problems.push(`${cmd} cannot select protocol changes: no usable base or diff`);
+          protocolRefused = true;
+          passed = false;
+        }
         continue;
       }
-      if (!protocol.paths.some((path) => matchesAny(path, check.protocolGlobs))) continue;
+      if (!selection.paths.some((path) => matchesAny(path, check.protocolGlobs))) continue;
     }
     const env = scope === 'legacy' ? process.env : { ...process.env, SPEC_CHECK_BASE: base ?? '' };
     const r = withKeptCheck(projectRoot, slot, cmd, scope, base, cache,
       () => spawnSync('/bin/sh', ['-c', cmd], { cwd: projectRoot, env: gitEnvironment('target', env), encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }));
     if (r === null || (r.error === undefined && r.status === 0)) continue;
+    if (scope === 'intent' && r.error === undefined && r.status === 3) {
+      unavailable.push(intentUnavailable);
+      continue;
+    }
     passed = false;
     if (scope === 'protocol') {
       const failures = citesInScope && r.status === 1 && r.error === undefined && r.signal === null
@@ -135,8 +143,8 @@ export function runCheckCommands(
     const about = lines.filter((l) => files.some((f) => l.includes(f)));
     problems.push(`${cmd} fails on ${files.join(', ')}: ${about.slice(0, FIRST_LINES).join('; ')}; fix it before the implementer starts`);
   }
-  const expected = new Set(protocol?.expected);
-  if (duplicate || (!protocolRefused && (expected.size !== (protocol?.expected.length ?? 0)
+  const expected = new Set(selection?.expected);
+  if (duplicate || (!protocolRefused && (expected.size !== (selection?.expected.length ?? 0)
     || expected.size !== verified.size || [...expected].some((id) => !verified.has(id))))) problems.push(REPORT_MISMATCH);
-  return { problems, passed };
+  return { problems, unavailable, passed };
 }
