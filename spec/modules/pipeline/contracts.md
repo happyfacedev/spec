@@ -379,6 +379,9 @@ A caller-supplied ceiling in milliseconds for one invocation of the test command
 #### pipeline.TestRunSettings.SPEC_TEST_TIMEOUT_MS
 The effective limit in milliseconds, set by spec for the test command as decimal digits, replacing any value inherited from the caller. A runner can use it for its own cutoff; spec does not read it as an override. Type: string
 
+#### pipeline.TestRunSettings.SPEC_TEST_MAX_WORKERS
+The local worker ceiling as decimal digits, set by spec for the test command when format.LocalConfig.maxWorkers is present. Spec passes the same ceiling as VITEST_MAX_WORKERS and does not read either value from the caller as an override (PIP-048/R2). Type: string?
+
 #### pipeline.TestRunSettings.SPEC_TEST_RUN_NOTICE_INTERVAL_MS
 How often, in milliseconds, a waiting run repeats its waiting line. Default: 60000. Type: string?
 
@@ -414,7 +417,7 @@ Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "workt
 The whole millisecond on the machine's shared monotonic clock when the waiting request becomes visible. It stays fixed for that request. Required for requests and omitted for held turns. Type: int?
 
 #### pipeline.TestRunTurn.maxTestRuns
-The requesting run's effective limit from format.Config.maxTestRuns, including its default (PIP-009/R5). Required for requests and omitted for held turns. Type: int?
+The requesting run's effective turn limit (PIP-048/R2). Required for requests and omitted for held turns. Type: int?
 
 #### pipeline.TestRunTurn.requestId
 A fresh identifier for each request, including when the same process asks again. Required for requests and omitted for held turns. Type: string?
@@ -477,8 +480,24 @@ The same pair sampled when the test command ends or fails to start. Null if unav
 #### pipeline.TestRun.loadWaitSeconds
 Nonnegative seconds spent waiting for load for this invocation, excluding waits for a turn or merge lock. At merge, attribute any pre-lock load wait only to the first test invocation for that ticket (WSP-011/R8). Zero if there was no load wait; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: number?
 
+#### pipeline.TestRun.machinePolicy
+Policy values for this test invocation's timing line (PIP-048/R4). Omitted when no local test settings apply or on results that predate this field. Type: pipeline.TestMachinePolicy?
+
 #### pipeline.TestRun.fullRunReason
 The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Present on each such result in a new kept stage check. May be absent from older kept runs. Omitted on selected runs, standalone test results and merge runs. Type: ("config edit" | "fullSuiteGlobs match" | "no retained report" | "selection above half the file time" | "unavailable evidence")?
+
+### pipeline.TestMachinePolicy
+Kind: type · Status: active
+Applied values for the test invocation's timing display (PIP-048/R4).
+
+#### pipeline.TestMachinePolicy.maxTestRuns
+The effective turn limit (PIP-048/R2). Type: int
+
+#### pipeline.TestMachinePolicy.maxWorkers
+The worker limit passed by spec, omitted when none was passed (PIP-048/R2). Type: int?
+
+#### pipeline.TestMachinePolicy.testLoad
+The effective load policy, omitted when neither config supplies one (PIP-048/R2). Type: format.TestLoadConfig?
 
 ### pipeline.Brief
 Kind: operation · Status: active

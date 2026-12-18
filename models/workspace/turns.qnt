@@ -1,4 +1,4 @@
-// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5 and INV-016.
+// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5, PIP-048/R2 and INV-016.
 // Admission publishes the held record before its acquisition file. Release unlinks the record
 // first, and reaping under the gate unlinks the acquisition file first. Operations on these two
 // files are separate actions so a crash can leave one without the other.
@@ -21,6 +21,7 @@ module turnProtocol {
     orphan: bool, registered: Request, ordered: bool, merge: bool, invocation: str, acquisition: int, replacing: bool }
   type State = {
     limit: int,
+    machineLimit: int,
     overrides: int -> int,
     dir: str,
     removing: bool,
@@ -61,9 +62,16 @@ module turnProtocol {
     (not(s.procs.get(p).ordered) or
       (s.acquisitions.get(p) > 0 and s.acquisitions.get(p) == s.procs.get(p).acquisition))
   pure def ownActive(s: State, p: int): bool = active(s.procs.get(p)) and s.procs.get(p).turn == p
-  // Effective policy comes from the caller. A stage caller supplies the committed base limit (PIP-046/R2).
-  pure def configuredLimit(s: State, p: int): int =
-    if (s.overrides.get(p) == 0) s.limit else s.overrides.get(p)
+  // The caller supplies the applicable project limit. Zero represents an omitted limit.
+  // A stage caller supplies the committed base limit (PIP-046/R2). The primary machine
+  // limit bounds every current caller regardless of which worktree supplies the test tree.
+  pure def configuredLimit(s: State, p: int): int = {
+    val projectLimit = if (s.overrides.get(p) == 0) s.limit else s.overrides.get(p)
+    if (s.machineLimit == 0) {
+      if (projectLimit == 0) 1 else projectLimit
+    } else if (projectLimit == 0 or s.machineLimit < projectLimit) s.machineLimit
+    else projectLimit
+  }
   pure def liveCount(s: State): int = PIDS.filter(p => live(s, p)).size()
   // The registration is independent of the queue file, and a reused PID has a different incarnation.
   pure def verified(s: State, p: int): bool = {
@@ -119,7 +127,7 @@ module turnProtocol {
         form: if (seed == "preboot") "old" else if (seed == "malformed") "bad" else "valid",
         duringRemoval: false }
     {
-      limit: limit, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
+      limit: limit, machineLimit: 0, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
       highLoad: false, seen: Set(),
       gate: oldGate, gateOwner: if (oldGate) 1 else 0, gateBeforeBoot: oldGate, emptyGateAged: false,
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
@@ -190,6 +198,14 @@ module turnProtocol {
     val dir = if (setup == 5) "readonly" else if (setup == 6) "unreadable" else "normal"
     val s = initial(if (setup >= 7) 1 else limit, seed, dir, EXPLICIT_GATE and setup == 7)
     st' = if (pick == 14) priorityPrefix(s) else racePrefix(s, setup)
+  }
+
+  // Use one stable machine policy across all participants in this profile.
+  action initMachine = {
+    nondet projectLimit = Set(0, 1, 2).oneOf()
+    nondet machineLimit = Set(1, 2).oneOf()
+    nondet dir = Set("normal", "readonly").oneOf()
+    st' = initial(projectLimit, "none", dir, false).with("machineLimit", machineLimit)
   }
 
   action requestWith(p: int, parent: int, ordered: bool, merge: bool): bool = {
@@ -305,10 +321,12 @@ module turnProtocol {
       startReady(x),
       not(x.replacing),
       st.dir == "absent" and x.degraded or st.dir == "unreadable" or
-        ((st.dir == "readonly" or x.degraded) and liveCount(st) < configuredLimit(st, p)),
+        ((st.dir == "readonly" or x.degraded) and (st.machineLimit > 0 or liveCount(st) < configuredLimit(st, p))),
       x.parent == 0 or not(live(st, x.parent)),
       val fallback = if (x.degraded) say(st, "fallback-after-removal") else st
-      st' = proc(dequeue(fallback, p), p, x.with("phase", "admitted").with("registered", NO_REQUEST))
+      st' = if (st.machineLimit > 0)
+        proc(dequeue(say(st, "machine-limit-refused-turnless-start"), p), p, x.with("phase", "done").with("registered", NO_REQUEST))
+      else proc(dequeue(fallback, p), p, x.with("phase", "admitted").with("registered", NO_REQUEST))
     }
   }
 
@@ -721,6 +739,10 @@ module turnProtocol {
   val activeTurnRuns = PIDS.filter(p => ownActive(st, p)).size()
   val inv_capacity = PIDS.filter(p => ownActive(st, p) and not(st.freed.contains(p))).size() <= st.limit
   val inv_recordCapacity = PIDS.filter(p => ours(st, p)).size() <= st.limit
+  // The witness fixes one machine policy for the participating current callers.
+  val inv_machineRecordCapacity = st.machineLimit > 0 implies PIDS.filter(p => ours(st, p)).size() <= st.machineLimit
+  val inv_machineLimitRequiresTurn = st.machineLimit > 0 implies
+    PIDS.forall(p => active(st.procs.get(p)) implies st.procs.get(p).turn != 0)
   val inv_gateExcludes = PIDS.filter(p => inGate(st.procs.get(p))).size() <= 1
   val inv_noRecordWithoutFolder = st.dir == "absent" implies PIDS.forall(p => not(present(st, p)))
   val inv_noAcquisitionWithoutFolder = st.dir == "absent" implies PIDS.forall(p => st.acquisitions.get(p) == 0)
@@ -788,6 +810,13 @@ module turnProtocol {
   val w_loadWaitHoldsTurn = not(PIDS.exists(p => waitingForLoad(st.procs.get(p)) and ours(st, p)))
   val w_interruptedLoadWait = not(st.seen.contains("interrupted-load-wait"))
   val w_laterMergeTakesReleasedTurn = not(st.seen.contains("later-merge-took-turn"))
+  val w_machineLimitWaits = not(PIDS.exists(p => {
+    val x = st.procs.get(p)
+    val projectLimit = if (st.overrides.get(p) == 0) st.limit else st.overrides.get(p)
+    st.machineLimit > 0 and st.machineLimit < projectLimit and x.phase == "waiting" and
+      verified(st, p) and x.registered.limit == st.machineLimit and liveCount(st) == st.machineLimit
+  }))
+  val w_machineLimitRefusesTurnlessStart = not(st.seen.contains("machine-limit-refused-turnless-start"))
   val w_reapPreboot = not(st.seen.contains("reaped-preboot"))
   val w_reapMalformed = not(st.seen.contains("reaped-malformed"))
   val w_reusedPidWaits = not(PIDS.exists(p => live(st, p) and not(ours(st, p))) and
