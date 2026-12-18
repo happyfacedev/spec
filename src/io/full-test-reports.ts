@@ -136,10 +136,18 @@ function fileTimes(root: string, run: TestRun): Map<string, number> | null {
 
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
-/** The last complete and usable report whose tested commit the ticket branch contains. */
-export function latestFullReport(root: string, tip: string) {
+interface TimedReport {
+  readonly commit: string;
+  readonly run: TestRun;
+  readonly times: Map<string, number>;
+  readonly total: number;
+}
+
+/** Find the newest usable report and distinguish missing records from unusable file evidence. */
+export function latestFullReport(root: string, tip: string): { report?: TimedReport; foundEligible: boolean } {
   const store = location(root);
-  if (!store) return null;
+  if (!store) return { foundEligible: false };
+  let foundEligible = false;
   try {
     const candidates = readdirSync(store.dir).flatMap((name) => {
       if (!name.endsWith('.json')) return [];
@@ -162,6 +170,7 @@ export function latestFullReport(root: string, tip: string) {
         if (tied) group.push(tied);
       }
       if (git(root, ['merge-base', '--is-ancestor', next.commit, tip]).code !== 0) continue;
+      foundEligible = true;
       const usable = group.flatMap(({ run }) => {
         const times = fileTimes(root, run);
         const total = [...(times?.values() ?? [])].reduce((sum, seconds) => sum + seconds, 0);
@@ -169,10 +178,10 @@ export function latestFullReport(root: string, tip: string) {
       });
       const order = ({ run, times }: (typeof usable)[number]) => JSON.stringify([...times].sort(([a], [b]) => compare(a, b))
         .map(([file, time]) => [file, run.tests.filter((test) => test.identity?.path === file).map((test) => test.name).sort(), time]));
-      if (usable.length > 0) return usable.sort((a, b) => compare(order(a), order(b)))[0] ?? null;
+      if (usable.length > 0) return { report: usable.sort((a, b) => compare(order(a), order(b)))[0], foundEligible };
     }
   } catch {
     // Missing or unreadable stores cannot select tests.
   }
-  return null;
+  return { foundEligible };
 }

@@ -48,6 +48,16 @@ const failureFields = (kind: TestFailureKind | undefined, message: string | unde
 
 export type TestLoadSample = readonly [number, number];
 
+const FULL_RUN_REASONS = [
+  'config edit', 'fullSuiteGlobs match', 'no retained report', 'selection above half the file time', 'unavailable evidence',
+] as const;
+
+export type FullRunReason = (typeof FULL_RUN_REASONS)[number];
+
+export function isFullRunReason(value: unknown): value is FullRunReason {
+  return FULL_RUN_REASONS.some((reason) => reason === value);
+}
+
 export interface TestRun {
   /** Exit code of the test command; null when it could not run or was killed without one. */
   readonly exitCode: number | null;
@@ -61,6 +71,8 @@ export interface TestRun {
   readonly endLoad?: TestLoadSample | null;
   readonly loadWaitSeconds?: number;
   readonly fileDurations?: Readonly<Record<string, number>>;
+  /** Why a stage-tree or proof invocation used the unfiltered command. */
+  readonly fullRunReason?: FullRunReason;
   /** No usable result because the command or report ended early. */
   readonly endedEarly?: true;
   /** Failed files or suites with a diagnostic, including summaries of failed assertions. */
