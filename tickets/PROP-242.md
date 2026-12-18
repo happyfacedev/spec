@@ -2,7 +2,7 @@
 id: PROP-242
 type: proposal
 title: Decide where a launcher with the plugin marker ranks against the installed plugin registry
-status: open
+status: done
 stage: null
 touches: [INS-013]
 violates: []
