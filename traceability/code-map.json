@@ -1177,6 +1177,10 @@
       "symbol": "addLocked",
       "file": "src/cli/worktree.ts"
     },
+    "workspace.Land": {
+      "symbol": "cmdLand",
+      "file": "src/cli/merge.ts"
+    },
     "workspace.ListWorktrees": {
       "symbol": "cmdWorktree",
       "file": "src/cli/worktree.ts"

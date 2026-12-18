@@ -53,7 +53,14 @@ function bypassPath(root: string): string | null {
   return dir === null ? null : join(dir, BYPASS_FILE);
 }
 
-function readBypass(root: string, now: string | (() => string), pruneExpired = true): BypassState | null {
+/** The reserved linked checkout is disposable, including when a gate invokes the CLI there. */
+function isMergeCheckout(root: string): boolean {
+  const top = git(root, ['rev-parse', '--show-toplevel']);
+  return top.code === 0 && /^\.spec-merge-(?:TASK|BUG|PROP)-\d+-[1-9]\d*$/.test(basename(top.stdout.trimEnd()))
+    && currentBranch(root) === null && git(root, ['rev-parse', '--absolute-git-dir']).stdout.trimEnd() !== commonDir(root);
+}
+
+function readBypass(root: string, now: string | (() => string), prune = true, head = 'HEAD'): BypassState | null {
   const file = bypassPath(root);
   if (file === null || !existsSync(file)) return null;
   try {
@@ -63,12 +70,13 @@ function readBypass(root: string, now: string | (() => string), pruneExpired = t
     if (typeof state.id !== 'string' || typeof state.reason !== 'string' || typeof state.expiresAt !== 'string') return null;
     const expiresAt = Date.parse(state.expiresAt);
     const currentTime = Date.parse(typeof now === 'string' ? now : now());
+    const mayPrune = () => prune && !isMergeCheckout(root) && currentBranch(root)?.startsWith('ticket/') !== true;
     if (!Number.isFinite(expiresAt) || !Number.isFinite(currentTime) || expiresAt <= currentTime) {
-      if (pruneExpired && (!LOG_BYPASS_ID.test(state.id) || clearPendingBypassRecord(root, state.id))) unlinkSync(file);
+      if (mayPrune() && (!LOG_BYPASS_ID.test(state.id) || clearPendingBypassRecord(root, state.id))) unlinkSync(file);
       return null;
     }
-    if (LOG_BYPASS_ID.test(state.id) && loggedBypass(git(root, ['show', `HEAD:./${BYPASS_LOG}`]).stdout, state.id)) {
-      if (pruneExpired) unlinkSync(file);
+    if (LOG_BYPASS_ID.test(state.id) && loggedBypass(git(root, ['show', `${head}:./${BYPASS_LOG}`]).stdout, state.id)) {
+      if (mayPrune()) unlinkSync(file);
       return null;
     }
     return state as BypassState;
@@ -77,9 +85,16 @@ function readBypass(root: string, now: string | (() => string), pruneExpired = t
   }
 }
 
-export function bypassStatus(root: string, now = new Date().toISOString()): BypassStatus {
-  const value = readBypass(root, now);
+export function bypassStatus(root: string, now = new Date().toISOString(), baseRef?: string): BypassStatus {
+  const value = readBypass(root, now, baseRef === undefined, baseRef);
   return value ? { active: true, id: value.id, reason: value.reason, expiresAt: value.expiresAt } : { active: false };
+}
+
+/** Landing requires an active audit-log bypass with a person-approved actor. */
+export function activeLandingBypass(root: string): Omit<BypassRecord, 'scope'> | null {
+  const bypass = readBypass(root, new Date().toISOString(), false);
+  return bypass && LOG_BYPASS_ID.test(bypass.id) && bypass.who?.approvedByPerson && typeof bypass.createdAt === 'string'
+    ? { id: bypass.id, who: bypass.who, when: bypass.createdAt, reason: bypass.reason } : null;
 }
 
 export function cancelBypass(root: string, removeUncommittedAdr = false): boolean {
@@ -113,9 +128,10 @@ export function openBypass(ws: Workspace, reason: string, now: string, actor: { 
   const why = reason.trim();
   if (!why) return { ok: false, error: 'spec bypass needs a reason' };
   if (Array.from(why).length > BYPASS_REASON_LIMIT) return { ok: false, error: `the bypass reason must be at most ${BYPASS_REASON_LIMIT} characters` };
-  if (readBypass(ws.projectRoot, now) !== null) return { ok: false, error: 'a bypass is already active; use spec bypass --status or --cancel first' };
   if (!isRepo(ws.projectRoot)) return { ok: false, error: 'spec bypass requires a git repository' };
   if (inTicketWorktree(ws, ws.projectRoot)) return { ok: false, error: 'spec bypass cannot be opened from a ticket worktree' };
+  if (isMergeCheckout(ws.projectRoot)) return { ok: false, error: 'spec bypass cannot be opened from a temporary merge checkout; use the base checkout' };
+  if (readBypass(ws.projectRoot, now) !== null) return { ok: false, error: 'a bypass is already active; use spec bypass --status or --cancel first' };
   if (actor.agent !== null && ws.config?.enforce.bypass === 'person') return { ok: false, error: 'project policy is person-only; agents cannot open a bypass' };
   if (actor.agent !== null && !actor.approved) return { ok: false, error: `ask the person whether to open a bypass (\`.spec/bin/spec bypass "${why}"\`)` };
   const file = bypassPath(ws.projectRoot);
@@ -1542,6 +1558,7 @@ function ticketTrailerValidity(ws: Workspace, root: string, commit: string, path
     }
     return { valid: false, reason: `Spec-Ticket ${id} is not the ticket of a verified parent merge` };
   }
+  if (parents.length > 2) return { valid: false, reason: 'a merge with more than two parents requires a bypass record' };
   if (ticketOnly) return { valid: true, reason: '' };
   return { valid: false, reason: `Spec-Ticket ${id} must be a ticket-file-only commit, a completion merge, or its generated-only afterMerge child` };
 }
@@ -2029,10 +2046,28 @@ export function cmdVerifyHistory(ws: Workspace, args: Args): Out {
 export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string, string | undefined>>, now = new Date().toISOString()): Out {
   if (args.bypassStatus && args.bypassCancel) return usageError('use either --status or --cancel', USAGE);
   if (args.bypassStatus) {
-    const state = bypassStatus(ws.projectRoot, now);
+    const root = ws.projectRoot;
+    let base: string | undefined;
+    if (isMergeCheckout(root)) {
+      // The landing may change config.json too. During the gate its first parent still
+      // identifies which branch owns the approval. During setup HEAD is that parent.
+      const message = git(root, ['show', '-s', '--format=%B', 'HEAD']).stdout;
+      const parent = bypassTrailerIds(message).length > 0 && resolveCommit(root, 'HEAD^2') !== null ? 'HEAD^1' : 'HEAD';
+      const path = toPosix(relative(root, join(ws.specRoot, 'config.json')));
+      const blob = git(root, ['show', `${parent}:./${path}`]);
+      const config = blob.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
+      base = config?.baseBranch ?? ws.config?.baseBranch ?? 'main';
+    } else if (inTicketWorktree(ws, root)) {
+      base = ws.config?.baseBranch ?? 'main';
+    }
+    const baseRef = base === undefined || base.startsWith('refs/heads/') ? base : `refs/heads/${base}`;
+    const state = bypassStatus(root, now, baseRef);
     return args.format === 'json' ? json(state) : ok(state.active ? `bypass active: ${state.id} · ${state.reason} · expires ${state.expiresAt}\n` : 'no active bypass\n');
   }
   if (args.bypassCancel) {
+    if (isMergeCheckout(ws.projectRoot) || inTicketWorktree(ws, ws.projectRoot)) {
+      return { stdout: '', stderr: 'spec bypass cannot be cancelled from this worktree; use the base checkout\n', code: 1 };
+    }
     const cancelled = cancelBypass(ws.projectRoot, true);
     return args.format === 'json' ? json({ cancelled }) : ok(cancelled ? 'bypass cancelled\n' : 'no active bypass\n');
   }

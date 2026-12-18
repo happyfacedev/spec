@@ -10,6 +10,7 @@ Where tickets run and how they land: one git worktree and branch per ticket, lis
 - `spec worktree add|remove|list`
 - `spec next [<TICKET>] [--start]` prepares stage tasks for session delegation
 - `spec merge <TICKET>...`
+- `spec land <TICKET> [<TICKET>...]`
 - Worktree setup records under the repository's common git directory (`spec/setup/`)
 
 ## Non-goals

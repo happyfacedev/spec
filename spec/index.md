@@ -204,3 +204,4 @@ Where tickets run and how they land: one git worktree and branch per ticket, lis
 - WSP-009 Rebuild a project's own generated files when they conflict
 - WSP-010 Run the full suite at merge and return tickets with test failures to the pipeline
 - WSP-011 Check a merge before moving the base and show its progress
+- WSP-012 Land coordinator branches as one checked batch

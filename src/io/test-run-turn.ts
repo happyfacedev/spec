@@ -75,7 +75,9 @@ export interface TestRunTurnOptions {
   readonly command: TestRunCommand;
   readonly maxTestRuns: number;
   readonly maxWorkers?: number | undefined;
-  readonly requireTurn?: boolean;
+  readonly requireTurn?: boolean | 'repository';
+  /** Keep concurrent landing checks interruptible even if a caller intercepts synchronous Git calls. */
+  readonly asyncRunner?: boolean;
   readonly showTestPolicy?: boolean;
   readonly skipLoadWait?: boolean | undefined;
   readonly testTimeoutSeconds?: number | undefined;
@@ -701,6 +703,10 @@ export async function runTestCommandWithTurn(
     return { run: { exitCode: null, tests: [], error: `invalid filter ${filter}` }, stderr: '' };
   }
   const repository = canonicalRepository(options.repositoryRoot ?? projectRoot);
+  const requireRepository = options.requireTurn === 'repository';
+  if (requireRepository && repository === null) {
+    return { run: makeTestRun('could not verify the repository for the required test turn'), stderr: '' };
+  }
   const baseTimeoutMs = options.testTimeoutSeconds === undefined ? TEST_TIMEOUT_MS : options.testTimeoutSeconds * 1000;
   const testTimeoutMs = lowerMilliseconds(process.env, TIMEOUT_ENV, baseTimeoutMs);
   const retryTimeout = options.command === 'spec test' || options.command === 'spec check-report' || options.command === 'spec ticket advance';
@@ -866,7 +872,7 @@ export async function runTestCommandWithTurn(
       ? `; maxTestRuns=${limit} maxWorkers=${options.maxWorkers ?? 'off'} testLoad=${options.testLoad?.max1m ?? 'off'}/${options.testLoad?.max5m ?? 'off'}`
       : '';
     const parent = repository === null ? null : readParentMarker(environment, repository);
-    if (parent === null) heldTurn = await acquireForRun(options.requireTurn === true);
+    if (parent === null) heldTurn = await acquireForRun(requireRepository || options.requireTurn === true);
     if (wasInterrupted()) return { run: makeTestRun('test run interrupted'), stderr: notices };
     if (repository !== null && (parent !== null || heldTurn !== null)) {
       const marker = parent ?? { pid: ownerPid, repository };
@@ -912,7 +918,7 @@ export async function runTestCommandWithTurn(
         if (retry === undefined && options.fullRun) write(fullRunNotice(options.fullRun));
         const childProcess = process.getBuiltinModule('node:child_process');
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
-        const outcome = selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
+        const outcome = !options.asyncRunner && selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
         const endLoad = sampleTestLoad();
