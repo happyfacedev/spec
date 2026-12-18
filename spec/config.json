@@ -125,6 +125,8 @@
     "tests/pinned-cli.ts",
     "tests/run-cli.ts",
     "fixtures/**",
+    "evals/**",
+    "examples/ticket-adapters/**",
     "package.json",
     "package-lock.json",
     "**/tsconfig*.json",

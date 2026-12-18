@@ -174,6 +174,7 @@ And when the pin cannot read the config's version or keys, that problem ends wit
 Given the spec project's own format.Config.fullSuiteGlobs
 When the globs are matched against this project's paths
 Then they cover the shared test setup and helpers, the fixture inputs, the build scripts and the test and build configuration (R10)
+And every file under "evals/" and "examples/ticket-adapters/" matches as a shared test input (R10)
 And no product source path under "src/" matches, including generated product source (R10)
 
 ## Rules
@@ -194,7 +195,7 @@ And no product source path under "src/" matches, including generated product sou
 - R7: When a separate proof is required and the stage-tree check used scenario selection as evidence, use the same selection on the proof tree, omitting paths absent there. If the stage used the full command as evidence or no selected path remains on the proof tree, run the full command on the proof tree. Test results are read only as PIP-024 and PIP-033 specify. A stage-tree result cannot replace a proof or vice versa.
 - R8: At advance, recompute the mode and any selection. Reuse a selected run or full fallback only under PIP-026/R6 and PIP-008/R12.
 - R9: Use the retained usable report for the same repository and project root with the latest completion time among reports for commits the ticket tip contains, including the tip itself. A usable report has interpretable file identities for all reported tests and failed files or suites (PIP-010) and usable timing under R4. Skip malformed records and reports with a path escaping the project root. If completion times tie, use the lexicographically first tested commit ID, then the lexicographically first file paths, titles and durations in path order.
-- R10: The spec project's own format.Config.fullSuiteGlobs covers its test infrastructure: shared test setup and helpers, fixtures, build scripts and configuration. It excludes product source under "src/". Projects configure their own list under FMT-002/R18. Stage fallbacks identify their reason under PIP-026/R7. The merge gate still runs the full suite under WSP-010/R1.
+- R10: The spec project's own format.Config.fullSuiteGlobs covers its shared test setup and helpers, fixtures, build scripts, test and build configuration, and the shared test inputs under "evals/" and "examples/ticket-adapters/". It excludes product source under "src/". Projects configure their own list under FMT-002/R18. Stage fallbacks identify their reason under PIP-026/R7. The merge gate still runs the full suite under WSP-010/R1.
 
 ## Out of scope
 - Test report formats (PIP-010), test name matching (PIP-011) and the merge gate (WSP-010)
