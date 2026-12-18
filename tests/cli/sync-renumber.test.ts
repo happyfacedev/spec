@@ -620,6 +620,21 @@ it('PIP-035/S8 The spec-writer sees taken and free IDs', async () => {
     '- alpha.Widget members: alpha.Widget.limit (PROP-092); next free: alpha.Widget.limit3',
     '- ALP features: ALP-002 (PROP-092); next free: ALP-004',
   ].join('\n'));
+  const uncommitted = alp('ALP-098');
+  const draft = read(adviser, uncommitted);
+  rmSync(join(adviser, uncommitted));
+  const reserved = await invoke(adviser, ['reserve', 'alpha']);
+  write(adviser, uncommitted, draft);
+  expect(reserved.code, reserved.stderr).toBe(0);
+  expect(reserved.stdout).toBe('ALP-004\n');
+  const withReservation = await invoke(wt, ['brief', 'spec-writer', RIGHT]);
+  expect(withReservation.code, withReservation.stderr).toBe(0);
+  expect(group(withReservation.stdout, 'IDs in flight')).toBe([
+    '- ALP-001 scenarios: ALP-001/S3 (PROP-092); next free: ALP-001/S5',
+    '- ALP-001 rules: ALP-001/R2 (PROP-092); next free: ALP-001/R4',
+    '- alpha.Widget members: alpha.Widget.limit (PROP-092); next free: alpha.Widget.limit3',
+    '- ALP features: ALP-002 (PROP-092), ALP-004 (PROP-092); next free: ALP-005',
+  ].join('\n'));
   for (const role of ['spec-review', 'tester', 'implementer', 'reviewer']) {
     expect((await invoke(wt, ['brief', role, RIGHT])).stdout).not.toContain('## IDs in flight');
   }
