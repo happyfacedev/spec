@@ -944,14 +944,13 @@ function trailerFooter(message: string): string {
   return message.trimEnd().split(/\n\s*\n/).at(-1) ?? '';
 }
 
-function appendTicketTrailer(ws: Workspace, msgPath: string, ticket: string): Out {
+function appendTicketTrailer(ws: Workspace, msgPath: string, message: string, ticket: string): Out {
   const root = ws.projectRoot;
   const tickets = toPosix(relative(root, ws.ticketsDir));
   const path = `${tickets}/${ticket}.md`;
   if (!PATTERNS.ticket.test(ticket) || git(root, ['cat-file', '-e', `HEAD:./${path}`]).code !== 0) return ok('');
   const staged = stagePaths(root);
   if (!staged.some(treeGovernor(ws))) return ok('');
-  const message = readFileSync(msgPath, 'utf8');
   if (!new RegExp(`^Spec-Ticket: ${ticket.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}\\s*$`, 'm').test(trailerFooter(message))) {
     const trimmed = message.replace(/\s*$/, '');
     writeFileSync(msgPath, `${trimmed}${trimmed ? '\n\n' : ''}Spec-Ticket: ${ticket}\n`);
@@ -959,10 +958,10 @@ function appendTicketTrailer(ws: Workspace, msgPath: string, ticket: string): Ou
   return ok('');
 }
 
-function appendBypassTrailer(ws: Workspace, msgPath: string, now: string): Out {
+function appendBypassTrailer(ws: Workspace, msgPath: string, message: string, now: string): Out {
   const root = ws.projectRoot;
   const branch = currentBranch(root);
-  if (branch?.startsWith('ticket/')) return appendTicketTrailer(ws, msgPath, branch.slice('ticket/'.length));
+  if (branch?.startsWith('ticket/')) return appendTicketTrailer(ws, msgPath, message, branch.slice('ticket/'.length));
   if (ws.config?.enforce.commits === false || branch !== (ws.config?.baseBranch ?? 'main')) return ok('');
   const staged = stagePaths(root);
   if (!staged.some(treeGovernor(ws))) return ok('');
@@ -975,7 +974,6 @@ function appendBypassTrailer(ws: Workspace, msgPath: string, now: string): Out {
     const issue = bypassRecordIssue(prior, next, state.id, resolveCommit(root, 'HEAD'), staged);
     if (issue !== null) return { stdout: '', stderr: issue + '\n', code: 1 };
   } else if (!staged.includes(bypassAdrPath(ws, state.id))) return ok('');
-  const message = readFileSync(msgPath, 'utf8');
   if (!new RegExp(`^Spec-Bypass: ${state.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(trailerFooter(message))) {
     const trimmed = message.replace(/\s*$/, '');
     writeFileSync(msgPath, `${trimmed}${trimmed ? '\n\n' : ''}Spec-Bypass: ${state.id}\n`);
@@ -987,7 +985,15 @@ function appendBypassTrailer(ws: Workspace, msgPath: string, now: string): Out {
 export function cmdGitHook(ws: Workspace, args: Args, now = new Date().toISOString()): Out {
   const [name, messagePath] = args.positionals;
   if ((name === 'pre-commit' || name === 'pre-merge-commit') && args.positionals.length === 1) return preCommit(ws, now, name === 'pre-commit');
-  if (name === 'commit-msg' && messagePath) return appendBypassTrailer(ws, messagePath, now);
+  if (name === 'commit-msg' && args.positionals.length === 2 && messagePath !== undefined) {
+    let message: string;
+    try {
+      message = readFileSync(messagePath, 'utf8');
+    } catch {
+      return { stdout: '', stderr: 'spec hook git commit-msg: cannot read the commit message file\n', code: 1 };
+    }
+    return appendBypassTrailer(ws, messagePath, message, now);
+  }
   return usageError('usage: spec hook git <pre-commit|pre-merge-commit|commit-msg> [<message-file>]', USAGE);
 }
 

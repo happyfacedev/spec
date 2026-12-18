@@ -128,3 +128,47 @@ it('INS-007/S17 Commit-msg writes the message file supplied by Git', async () =>
   });
   expect(readFileSync(msg, 'utf8')).toBe(message);
 });
+
+it('INS-007/S18 Commit-msg refuses extra positional arguments', async () => {
+  const fx = hookFixture();
+  fx.git('checkout', '-qb', 'ticket/TASK-101');
+  const msg = join(fx.repo, 'commit-message');
+  const missing = join(fx.repo, 'missing-commit-message');
+  writeFileSync(msg, message);
+
+  const { stderr } = await fx.spec('', 'hook', 'git', 'pre-commit', 'extra');
+  const usage = { code: 2, stdout: '', stderr };
+  for (const file of [msg, missing]) {
+    await expect.soft(fx.spec('', 'hook', 'git', 'commit-msg', file, 'extra'), file).resolves.toEqual(usage);
+  }
+  expect(readFileSync(msg, 'utf8')).toBe(message);
+});
+
+it('INS-007/S19 Commit-msg refuses a missing or unreadable message file', async () => {
+  const fx = hookFixture();
+  const missing = join(fx.repo, 'missing-commit-message');
+  const unreadable = join(fx.repo, 'unreadable-commit-message');
+  // Root can read a mode-000 file. A directory at the message path still cannot be read as a file.
+  if (process.getuid?.() === 0) mkdirSync(unreadable);
+  else writeFileSync(unreadable, message, { mode: 0o000 });
+
+  const refusal = {
+    code: 1, stdout: '', stderr: 'spec hook git commit-msg: cannot read the commit message file\n',
+  };
+  const checkPaths = async (state: string) => {
+    for (const file of [missing, unreadable]) {
+      await expect.soft(fx.spec('', 'hook', 'git', 'commit-msg', file), `${state}: ${file}`).resolves.toEqual(refusal);
+    }
+  };
+
+  expect(await fx.spec('', 'bypass', '--approved-by-person', 'a base repair', '--format', 'json')).toMatchObject({ code: 0, stderr: '' });
+  expect(await fx.spec('', 'hook', 'git', 'pre-commit')).toEqual(silent);
+  await checkPaths('base branch with a staged bypass');
+  fx.git('reset', '-q', 'HEAD', '--', path, bypassLog);
+  await checkPaths('base branch without a staged governed change');
+
+  fx.git('checkout', '-qb', 'ticket/TASK-101');
+  await checkPaths('ticket branch without a staged governed change');
+  fx.git('add', '--', path);
+  await checkPaths('ticket branch with a staged governed change');
+});
