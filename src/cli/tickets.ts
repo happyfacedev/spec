@@ -650,6 +650,9 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
     const ticketGit = ticketGitState(root, null, ws.config?.baseBranch ?? 'main');
     const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role, policy);
     if (refusal) return refusal;
+    const review = role === 'reviewer' || role === 'spec-review';
+    const ticketTip = review ? resolveCommit(root, `refs/heads/${branch}`) : null;
+    if (review && ticketTip === null) return no(`cannot resolve the tip of ${branch} before marking its stage running`);
     const entries = live.data.history.length;
     try {
       beginReportRefusals(root, id, role, entries);
@@ -662,7 +665,7 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
     const previousStart = policy.start;
     const newRouting = previousStart?.routingBase === undefined && entries === 0 && live.data.status !== 'in_progress';
     const route = newRouting ? base : previousStart?.routingBase;
-    saveStageStart(root, id, role, now(), task?.entry.model, entries, route, task?.brief);
+    saveStageStart(root, id, role, now(), task?.entry.model, entries, route, task?.brief, ticketTip ?? undefined);
     return { ...updated, previous: { status: live.data.status, stage: live.data.stage }, previousStart, newRouting };
   } catch (error) {
     // Admission has already published the running ticket. A start record error cannot undo its sync.

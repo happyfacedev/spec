@@ -163,6 +163,7 @@ export interface StageStartRecord {
   readonly brief?: unknown;
   readonly entries?: unknown;
   readonly routingBase?: string | undefined;
+  readonly ticketTip?: string | undefined;
 }
 
 /** Writes a start record whole while the caller holds the ticket's start lock. */
@@ -174,7 +175,7 @@ export function writeStageStartRecord(cwd: string, ticket: string, record: Stage
 }
 
 /** Remembers the stage start and the measures available from its task (PIP-025/R2, PIP-047/R2). */
-export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number, routingBase?: string, brief?: BriefMeasure): void {
+export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number, routingBase?: string, brief?: BriefMeasure, ticketTip?: string): void {
   const savedModel = isRecordedModel(model) ? model : undefined;
   const measure = readBriefMeasure(brief);
   const remembered = entries !== undefined && Number.isInteger(entries) && entries >= 0 && (savedModel !== undefined || measure !== undefined)
@@ -186,7 +187,7 @@ export function saveStageStart(cwd: string, ticket: string, stage: string, start
     if (entries !== undefined && entries > 0) rememberRecordedRouting(cwd, ticket);
     else if (!existsSync(marker)) replaceFileSync(marker, '');
   }
-  writeStageStartRecord(cwd, ticket, { stage, started, ...remembered, routingBase });
+  writeStageStartRecord(cwd, ticket, { stage, started, ...remembered, routingBase, ticketTip });
 }
 
 /** Withdraws the start record while the caller still holds the ticket's start lock. */
@@ -239,8 +240,13 @@ function readStageStart(dir: string, ticket: string): StageStartRecord | null | 
   const file = join(dir, `${ticket}.json`);
   const error = { error: `cannot read the stage-start record for ${ticket}` };
   try {
-    const r = z.object({ stage: z.string(), started: z.string(), model: z.unknown().optional(), brief: z.unknown().optional(), entries: z.unknown().optional(), routingBase: z.string().min(1).optional() }).safeParse(JSON.parse(readFileSync(file, 'utf8')));
-    return r.success ? r.data : error;
+    const r = z.object({
+      stage: z.string(), started: z.string(), model: z.unknown().optional(), brief: z.unknown().optional(),
+      entries: z.unknown().optional(), routingBase: z.string().min(1).optional(), ticketTip: z.unknown().optional(),
+    }).safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    if (!r.success) return error;
+    const { ticketTip, ...record } = r.data;
+    return typeof ticketTip === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ticketTip) ? { ...record, ticketTip } : record;
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : error;
   }
@@ -265,7 +271,8 @@ export function forgetStageStartMeasures(cwd: string, ticket: string, record: St
   const file = join(dir, `${ticket}.json`);
   try {
     const expected = JSON.stringify(record);
-    replaceFileSync(file, `${JSON.stringify({ stage: record.stage, started: record.started, routingBase: record.routingBase })}\n`, undefined, () =>
+    const { stage, started, routingBase, ticketTip } = record;
+    replaceFileSync(file, `${JSON.stringify({ stage, started, routingBase, ticketTip })}\n`, undefined, () =>
       JSON.stringify(loadStageStartRecord(cwd, ticket)) === expected ? null : 'stage start changed');
   } catch {
     // The consumed history entry keeps stale start measures from being used again.

@@ -13,7 +13,7 @@ import { parseTicket } from '../../src/core/parse/tickets';
 import { realPath } from '../../src/io/fs';
 import * as locks from '../../src/io/lock';
 import { loadReport, loadReportRefusals } from '../../src/io/report-store';
-import { FIXTURE_SPEC, REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
+import { FIXTURE_SPEC, REPO, gitFixture, report, tempDir, trackChild, writeFixtureReport } from '../helpers';
 import { VERSION_OK, cli, fakeClaude } from './model-lists-helpers';
 import { testGitEnv } from '../git-environment';
 import { config, quote, waitFor } from './stage-selection-fixture';
@@ -571,7 +571,7 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     const entry = await startStage(e.fx, 'TASK-101');
     const path = reportPathOf(entry);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, VALID);
+    writeFixtureReport(path, VALID);
     const relayed = await e.fx.spec('', 'ticket', 'advance', 'TASK-101', '--report-file', path);
     expect(relayed.code, relayed.stderr).toBe(0);
     const before = wtTicket(e.fx, 'TASK-101');

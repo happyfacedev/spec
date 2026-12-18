@@ -37,6 +37,9 @@ module concurrency {
     rec: int,         // stages recorded on the branch (TKT-011/R8: "in flight" while unmerged)
     ord: int,         // order of the first stage start, 0 = none (PIP-002/R2)
     startRec: bool,   // spec/stages/<ID>.json exists (PIP-025/R2); PIP-047/R2 adds only display data
+    stageStarted: int, // PIP-053/R3: ordered start times; file clock skew is outside this model
+    ticketTip: int,    // PIP-053/R4: ticket revision, independent of the base tip
+    reviewStartTip: int, // ticket tip saved at review admission, -1 if unavailable
     merged: bool,
     mseq: int,        // order in which merges landed
     reopened: bool,   // WSP-010 reopened it at least once
@@ -69,7 +72,8 @@ module concurrency {
   type R = { en: bool, s2: S }
 
   pure val FREE: Own = { p: 0, inc: 0 }
-  pure val TK0: Tk = { status: "open", next: 0, rec: 0, ord: 0, startRec: false, merged: false, mseq: 0, reopened: false,
+  pure val TK0: Tk = { status: "open", next: 0, rec: 0, ord: 0, startRec: false, stageStarted: 0,
+                       ticketTip: 0, reviewStartTip: -1, merged: false, mseq: 0, reopened: false,
                        wt: "none", dirty: false, saved: false, sy: 0, cand: false, ag: "none" }
   // What an add (or a start) leaves once git has made the worktree and the setup outcome is not recorded yet: with the pending marker (WSP-001/R7)
   // the marker is durable before the directory, so the two are one step here (a kill between them leaves a marker and no directory, which is ignored).
@@ -84,6 +88,10 @@ module concurrency {
   pure def note(s: S, e: str, n: int): S = { ...s, seen: s.seen.union(Set((e, n))) }
   pure def bad(s: S, v: str): S = { ...s, viol: s.viol.union(Set(v)) }
   pure def setTk(s: S, t: int, f: Tk => Tk): S = { ...s, tk: s.tk.setBy(t, f) }
+  pure def startedStage(t: Tk): Tk = {
+    ...t, startRec: true, stageStarted: t.stageStarted + 2,
+    reviewStartTip: if (t.next == 1) t.ticketTip else -1
+  }
   pure def recordSetupChoice(s: S, t: int, retry: bool): S = {
     val w = s.tk.get(t).wt
     if (w == "pending" and retry) note(s, "setup:rerun-pending", t)
@@ -226,7 +234,7 @@ module concurrency {
   pure def undoStartSync(s: S, p: int, t: int): S = {
     val x = s.pr.get(p)
     if (x.syncTip == -1) s
-    else if (canUndoStartSync(s, p, t)) setTk(s, t, y => { ...y, sy: x.pre })
+    else if (canUndoStartSync(s, p, t)) setTk(s, t, y => { ...y, sy: x.pre, ticketTip: y.ticketTip - 1 })
     else note(s, if (SPLIT_GATE) "undo-unsafe" else "undo-skipped", t)
   }
   pure def observeSyncUndo(before: S, after: S, p: int, t: int): S = {
@@ -242,7 +250,7 @@ module concurrency {
       val refused = note(s1, "rep:sync-conflict", t)
       yes(if (splitGate) refuseStart(refused, p, t) else refuseDirect(refused, p, t))
     } else {
-      val synced = if (need) setTk(s1, t, y => { ...y, sy: s.baseTip }) else s1
+      val synced = if (need) setTk(s1, t, y => { ...y, sy: s.baseTip, ticketTip: y.ticketTip + 1 }) else s1
       yes(goto(synced, p, if (splitGate) gatePc else lockPc))
     }
   }
@@ -330,7 +338,7 @@ module concurrency {
         yes(if (restored and x.syncTip != -1 and s4.tk.get(t).sy == x.pre) note(s4, "admit:stale-checkout-restored", t) else s4)
       }
     }
-    else if (x.pc == 10) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 11))   // durable write: start record
+    else if (x.pc == 10) yes(goto(setTk(s, t, startedStage), p, 11))   // durable write: start record
     else if (x.pc == 11) yes(goto(relRepo(s, p), p, 12))
     else if (x.pc == 12) {
       val s1 = if (tt.ag == "alive") bad(s, "twoAgentsOnTicket") else s
@@ -341,18 +349,32 @@ module concurrency {
   }
 
   // ---------------- advance: record a stage (PIP-008, TKT-013/R6: takes the start lock) ----------------
-  // pc: 1 lock  2 record  3 release
+  // pc: 1 lock  2 intake  -1 wait for test turn and retake lock  4 publish  3 release
+  pure def fileAdvance(x: Pr): bool = x.mode == "file" or x.mode == "file-wait"
+  // In an advance process prev is the selected file's modification time (PIP-053/R3).
+  pure def bindingProblem(t: Tk, x: Pr): str =
+    if (not(fileAdvance(x))) ""
+    else if (not(t.startRec) or x.prev <= t.stageStarted) "advance:file-time"
+    else if (t.next == 1 and (t.reviewStartTip < 0 or t.ticketTip != t.reviewStartTip)) "advance:tip-moved"
+    else ""
+
   pure def advP(s: S, p: int, c1: bool, c2: bool): R = {
     val x = s.pr.get(p)
     val t = x.t
     val tt = s.tk.get(t)
     if (not(x.alive) or x.kind != "adv") no(s)
     else if (x.pc == 1) { if (lockOpen(s, s.lkStart.get(t))) yes(goto(acqStart(s, p, t), p, 2)) else no(s) }
-    else if (x.pc == 2) {
-      if (tt.status == "absorbed" or (tt.ag != "fin_done" and tt.ag != "fin_blocked")) yes(refuseStart(s, p, t))
+    else if (x.pc == -1) { if (lockOpen(s, s.lkStart.get(t))) yes(goto(acqStart(s, p, t), p, 4)) else no(s) }
+    else if (x.pc == 2 or x.pc == 4) {
+      val problem = bindingProblem(tt, x)
+      if (tt.status != "in_progress") yes(refuseStart(s, p, t))
+      else if (problem != "") yes(refuseStart(note(s, problem, t), p, t))
+      else if (tt.ag != "fin_done" and tt.ag != "fin_blocked") yes(refuseStart(s, p, t))
+      else if (x.pc == 2 and x.mode == "file-wait") yes(goto(relStart(s, p, t), p, -1))
+      else if (x.pc == 2 and fileAdvance(x)) yes(goto(s, p, 4))
       else if (tt.ag == "fin_done") {
         val done = tt.next + 1 >= K
-        yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, next: y.next + 1, status: if (done) "done" else "open",
+        yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, ticketTip: y.ticketTip + 1, next: y.next + 1, status: if (done) "done" else "open",
                                           ag: "none", dirty: false }), p, 3))            // durable write: the stage's commit
       } else yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, status: "blocked", ag: "none", dirty: false }), p, 3))
     }
@@ -374,7 +396,7 @@ module concurrency {
     }
     else if (x.pc == 2) {
       if (tt.status != "in_progress" or (tt.ag != "dead" and tt.ag != "none")) yes(refuseStart(s, p, t))
-      else if (not(splitGate)) yes(goto(setTk(s, t, y => { ...y, startRec: true }), p, 3))
+      else if (not(splitGate)) yes(goto(setTk(s, t, startedStage), p, 3))
       else if (c2 or dependencyHolders(s, t).size() > 0) yes(refuseStart(note(s, "rep:preflight", t), p, t))
       else {
         val s1 = if (tt.wt == "none" and s.mainBr != t) setTk(s, t, y => { ...y, wt: "ready" }) else s
@@ -392,7 +414,7 @@ module concurrency {
     else if (x.pc == 5) deferredStartGate(s, p, t, c1, c2, 6)
     else if (x.pc == 6) { if (lockOpen(s, s.lkRepo)) yes(goto(acqRepo(s, p), p, 7)) else no(s) }
     else if (x.pc == 7) {
-      if (hasStartCheckout(s, p, t) and tt.sy == s.baseTip and admitted(s, t)) yes(goto(relRepo(setTk(s, t, y => { ...y, startRec: true }), p), p, 3))
+      if (hasStartCheckout(s, p, t) and tt.sy == s.baseTip and admitted(s, t)) yes(goto(relRepo(setTk(s, t, startedStage), p), p, 3))
       else {
         val undone = observeSyncUndo(s, undoStartSync(s, p, t), p, t)
         val outcome = if (tt.sy == s.baseTip) "rep:overlap" else "rep:stale-base"
@@ -581,7 +603,8 @@ module concurrency {
   // The session or a person starts a command in a free process slot.
   pure def spawn(s: S, p: int, kind: str, t: int, mode: str): S =
     setPr(note(s, kind, t), p, x => { ...x, kind: kind, t: t, pc: if (MERGE_LOAD and kind == "mrg") -2 else 1,
-      mode: mode, tries: 0, snap: s.tk.get(t).rec, pre: 0, syncTip: -1, prev: 0 })
+      mode: mode, tries: 0, snap: s.tk.get(t).rec,
+      pre: 0, syncTip: -1, prev: if (kind == "adv") s.tk.get(t).stageStarted + 1 else 0 })
 
   pure def idle(s: S, p: int): bool = s.pr.get(p).alive and s.pr.get(p).kind == "idle"
 
@@ -719,6 +742,35 @@ module concurrency {
     all { result.en, st' = result.s2 }
   }
 
+  // PIP-053/S4: restart during a turn wait, then change the admitted tip or file time during checks.
+  action stepReportBinding = {
+    val ticket = st.tk.get(1)
+    val advance = st.pr.get(1)
+    val restart = st.pr.get(2)
+    if (not(ticket.startRec)) {
+      val waiting = startedStage({ ...TK0, status: "in_progress", next: 2, rec: 2, wt: "ready", ag: "fin_done" })
+      st' = spawn(setTk(st, 1, _ => waiting), 1, "adv", 1, "file-wait")
+    } else if (advance.pc == -1 and not(saw(st, "rst"))) {
+      st' = spawn(setTk(st, 1, t => { ...t, ag: "dead" }), 2, "rst", 1, "")
+    } else if (restart.kind == "rst") {
+      val result = runProc(st, 2, true, false)
+      all { result.en, st' = result.s2 }
+    } else if (advance.kind == "idle" and st.seen.contains(("advance:file-time", 1)) and not(st.seen.contains(("adv", 2)))) {
+      val review = startedStage({ ...TK0, status: "in_progress", next: 1, rec: 1, ticketTip: 1, wt: "ready", ag: "fin_done" })
+      st' = spawn(setTk(st, 2, _ => review), 1, "adv", 2, "file")
+    } else if (advance.kind == "idle" and st.seen.contains(("advance:tip-moved", 2)) and not(st.seen.contains(("adv", 3)))) {
+      val running = startedStage({ ...TK0, status: "in_progress", next: 2, rec: 2, wt: "ready", ag: "fin_done" })
+      st' = spawn(setTk(st, 3, _ => running), 1, "adv", 3, "file")
+    } else if (advance.pc == 4 and advance.t == 2 and st.tk.get(2).ticketTip == 1) {
+      st' = setTk(st, 2, t => { ...t, ticketTip: 2 })
+    } else if (advance.pc == 4 and advance.t == 3 and advance.prev > st.tk.get(3).stageStarted) {
+      st' = setPr(st, 1, p => { ...p, prev: st.tk.get(3).stageStarted })
+    } else {
+      val result = runProc(st, 1, false, false)
+      all { result.en, st' = result.s2 }
+    }
+  }
+
   // WSP-011/S23: begin with two completed tickets ready to merge, then interleave their load and lock waits.
   action stepMergeLoad = any {
     all {
@@ -766,6 +818,10 @@ module concurrency {
     (a < b and conflicts(st, a, b) and running(st, a) and running(st, b)) implies not(writes(st, a) and writes(st, b))))
   // PIP-002/R7, CLI-009/S6: one start per ticket, one subagent per ticket.
   val inv_noDoubleAgent = not(st.viol.contains("twoAgentsOnTicket"))
+  val inv_staleReportKeepsStage = Set(1, 3).forall(t =>
+    st.seen.contains(("advance:file-time", t)) implies (st.tk.get(t).rec == 2 and st.tk.get(t).status == "in_progress"))
+  val inv_movedReviewKeepsStage = st.seen.contains(("advance:tip-moved", 2)) implies
+    (st.tk.get(2).rec == 1 and st.tk.get(2).status == "in_progress" and st.tk.get(2).ticketTip == 2)
   // CLI-009/R1: a racing `spec next` reports "running" only if the ticket runs, or its lock holder is a start (concurrently starting).
   val inv_startsOnlyWhatItRead = not(st.viol.contains("startedStaleStage"))
   // PROP-136 round 15 finding 2: a request that waited for the lock never answers "running" for a ticket that is not running.
@@ -808,6 +864,9 @@ module concurrency {
   val w_restartGateKeepsWork = not(saw(st, "gate:restart-work-kept")) // CLI-007/S26
   val w_directGateKeepsCheckout = not(saw(st, "gate:direct-checkout-kept")) // CLI-009/S27
   val w_staleAdmissionRestoresCheckout = not(saw(st, "admit:stale-checkout-restored")) // CLI-009/S27
+  val w_staleStageReport = not(saw(st, "rep:restart") and st.seen.contains(("advance:file-time", 1))) // PIP-053/S4
+  val w_reportTimeChangesDuringAdvance = not(st.seen.contains(("advance:file-time", 3))) // PIP-053/S4
+  val w_reviewTipMovesDuringAdvance = not(st.seen.contains(("advance:tip-moved", 2))) // PIP-053/S4
 
   // ---- waits between tickets: a start held back, a merge held back (BUG-005 class) ----
   // waitsFor: whom the ticket's next command waits for. A running ticket waits for no one (its subagent ends or `--restart` follows).

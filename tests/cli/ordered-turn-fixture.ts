@@ -53,7 +53,7 @@ interface Start {
 
 export type Cli = ReturnType<typeof launch>;
 
-function launch(cwd: string, entry: string[], args: string[], more: NodeJS.ProcessEnv, specRoot: string) {
+export function launch(cwd: string, entry: string[], args: string[], more: NodeJS.ProcessEnv, specRoot: string) {
   const env = testGitEnv({ ...process.env, ...more });
   delete env.SPEC_ROOT;
   delete env.CLAUDE_PROJECT_DIR;

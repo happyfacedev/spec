@@ -10,7 +10,7 @@ const it = partitionedIt(5);
 import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { detectHarness } from '../../src/cli/next';
-import { FIXTURE, REPO, gitFixture, report, tempDir } from '../helpers';
+import { FIXTURE, REPO, gitFixture, report, tempDir, writeFixtureReport } from '../helpers';
 import { finishReport, type FinishReportOps } from '../../src/core/finish-report';
 import { bumpReportRefusal, loadReport, saveReport } from '../../src/io/report-store';
 import { writeLocal } from './model-lists-helpers';
@@ -122,9 +122,10 @@ async function advanceFromRoot(fx: ReturnType<typeof gitFixture>, entry: Delegat
   const path = advanceReportPath(entry, cli);
   const text = report(`role: implementer\nticket: ${entry.ticket}\nresult: blocked\nsummary: Needs a meta field\nblockers: [{ text: Needs a meta field, cites: [conversation.Message.meta], external: false }]`);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+  const now = '2026-10-30T12:00:00.000Z';
+  writeFixtureReport(path, text, now);
   try {
-    const out = await run({ argv: shellWords(entry.advance).slice(1), env: {}, cwd: fx.repo, scriptPath: undefined, now: () => '2026-10-30T12:00:00.000Z' });
+    const out = await run({ argv: shellWords(entry.advance).slice(1), env: {}, cwd: fx.repo, scriptPath: undefined, now: () => now });
     expect(out.code, out.stderr).toBe(0);
   } finally {
     rmSync(path, { force: true });
@@ -313,7 +314,7 @@ describe('spec next', () => {
   const recordNextEntry = async (fx: ReturnType<typeof gitFixture>, entry: Delegate, message: string, now = '2026-10-30T12:00:00.000Z') => {
     const path = advanceReportPath(entry, '.spec/bin/spec');
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, message);
+    writeFixtureReport(path, message, now);
     try {
       const out = await run({ argv: shellWords(entry.advance).slice(1), env: {}, cwd: fx.repo, scriptPath: undefined, now: () => now });
       expect(out.code, out.stderr).toBe(0);

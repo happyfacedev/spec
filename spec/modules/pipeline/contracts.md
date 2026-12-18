@@ -243,6 +243,13 @@ The history copy of pipeline.StageStartRecord.routingBase, written on the first 
 Kind: type · Status: active
 The CLI's shared start state for a ticket. The JSON record is "spec/stages/<ID>.json" in the repository's common Git directory (PIP-025/R2).
 
+#### pipeline.StageStartRecord.reportRun
+Status: removed
+Formerly proposed for report annotations. Type: string?
+
+#### pipeline.StageStartRecord.ticketTip
+The full Git object ID of the ticket branch at the start of a reviewer or spec-review stage (PIP-053/R4). Older start records can omit it. Type: string?
+
 #### pipeline.StageStartRecord.routingBase
 The ref used for the ticket's first stage admission. The CLI writes it at that start and retains it for later stages (PIP-046/R1). This record is outside the ticket branch. A same-user process with access to the common Git directory can write it (INV-017). Older records may omit the member. Type: string?
 
@@ -525,7 +532,7 @@ No report reached `spec ticket advance`: nothing is recorded and the stage keeps
 
 ### pipeline.CheckCouldNotRun
 Kind: error · Status: active
-`spec ticket advance` could not establish the evidence for a required check under PIP-022/R1, and there is no independent reason to refuse the report: nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last line tells the driver to run the same command again; exit 3.
+`spec ticket advance` could not establish the evidence for a required check under PIP-022/R1 or PIP-053/R5, and no independent reason to refuse the report takes precedence. Nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, text stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last text stderr line gives the remedy in PIP-053/R5 for a report-file binding problem, or says "Run the same command again." otherwise. Exit code 3.
 
 ### pipeline.NoStageRunning
 Kind: error · Status: active

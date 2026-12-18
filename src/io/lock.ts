@@ -160,13 +160,13 @@ export function tryLock(path: string, { keepUnknownOwner = false, details = pend
 }
 
 /** Waits for the lock, polling, up to `timeoutMs`. */
-export async function waitForLock(path: string, timeoutMs: number): Promise<Lock> {
+export async function waitForLock(path: string, timeoutMs: number, signal?: AbortSignal): Promise<Lock> {
   const until = Date.now() + timeoutMs;
   const details = pendingDetails; // every attempt names the caller, not only the first (withLockDetails ends before the second)
   for (;;) {
     const l = tryLock(path, { details });
     const remaining = until - Date.now();
-    if (l.ok || remaining <= 0) return l;
+    if (l.ok || remaining <= 0 || signal?.aborted) return l;
     await new Promise((done) => setTimeout(done, Math.min(100, remaining)));
   }
 }

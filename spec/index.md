@@ -167,6 +167,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-047 Measure the brief each recorded stage started with
 - PIP-048 Check documentation claims before running tests
 - PIP-052 Reserve new spec IDs before authoring
+- PIP-053 Check report-file freshness and the review's starting tip
 - PIP-054 Limit test load on this machine
 
 ### tickets · TKT

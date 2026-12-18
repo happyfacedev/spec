@@ -27,7 +27,7 @@ import {
   type Case,
   type Fx,
 } from './build-lane-fixture';
-import { report } from '../helpers';
+import { report, writeFixtureReport } from '../helpers';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { append, commit, config, failed, gitOk, quote } from './stage-selection-fixture';
 
@@ -260,7 +260,7 @@ describe('PIP-024 a build stage is held to test first', () => {
       };
       const reportFile = join(c.scratch, 'report.md');
       const message = c.implementer();
-      writeFileSync(reportFile, message);
+      writeFixtureReport(reportFile, message);
       expect(readFileSync(reportFile, 'utf8')).toBe(message);
       const earlyReports = join(c.scratch, 'early-reports');
       if (output === undefined) c.flag(mode, true);
