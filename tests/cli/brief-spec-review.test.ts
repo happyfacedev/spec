@@ -411,6 +411,24 @@ describe('PIP-007 re-verify exceptions', () => {
       expect.soft(review.evidence, missing).toContain(WITHHOLD);
     }
   }, 60_000);
+
+  it('PIP-007/S30 A body edit with no flagged scenario change leaves the review checklist unchanged', async () => {
+    const id = 'PROP-202';
+    const plain = reverifyFixture();
+    must(plain.git('checkout', '-q', '-b', `ticket/${id}`));
+    recordWriter(plain, id, null);
+    const before = await reviewException(plain, id);
+
+    const edited = reverifyFixture();
+    must(edited.git('checkout', '-q', '-b', `ticket/${id}`));
+    append(edited, ticketFile(id), `\n${REQUEST}\n`);
+    recordWriter(edited, id, null);
+    const after = await reviewException(edited, id);
+
+    expect.soft(after.evidence).not.toContain('The proposal body changed on the ticket branch.');
+    expect.soft(fencedTicketBodies(after.evidence)).toEqual([]);
+    expect.soft(after.evidence).toBe(before.evidence);
+  }, 60_000);
 });
 
 /** A change on "main" after the branch forked, merged into the ticket branch. */
