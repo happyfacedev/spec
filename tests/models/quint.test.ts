@@ -21,7 +21,7 @@ const gate = {
   witnesses: [{ ...profile, name: 'w_once' }],
 };
 
-function fixture() {
+function fixture(quintCli?: string) {
   const cwd = tempDir('quint-gates-');
   const put = (path: string, text: string) => {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
@@ -35,7 +35,8 @@ function fixture() {
   };
   put('.gitignore', `/node_modules\n${impactPath}\n`);
   put('package.json', '{"type":"module"}\n');
-  symlinkSync(join(repo, 'node_modules'), join(cwd, 'node_modules'), 'dir');
+  if (quintCli === undefined) symlinkSync(join(repo, 'node_modules'), join(cwd, 'node_modules'), 'dir');
+  else put('node_modules/@informalsystems/quint/dist/src/cli.js', quintCli);
   put(modelled, 'Modelled feature\n');
   put(uncited, 'Uncited feature\n');
   put('models/MUTATION.md', '');
@@ -145,8 +146,8 @@ it('PIP-036/S4 accounts for a mixed manifest and fails when required Quint check
   const violated = models([]);
   expect(violated.status, violated.output).toBe(1);
   expect(violated.output).toContain('2 invariants, step | VIOLATED');
-  expect(violated.output).toContain('4/5 required checks completed');
-  expect(violated.output).toMatch(/^MISSING .*: inv_holds$/m);
+  expect(violated.output).toContain('5/5 required checks completed');
+  expect(violated.output).not.toMatch(/^MISSING /m);
 }, 120_000);
 
 it('PIP-036/S4 reports a Quint timeout separately from a violation', () => {
@@ -158,3 +159,32 @@ it('PIP-036/S4 reports a Quint timeout separately from a violation', () => {
   expect(timed.output.match(/^MISSING /gm)).toHaveLength(4);
   expect(timed.output).not.toContain(' | VIOLATED | ');
 }, 120_000);
+
+it.each(['reached', 'stderr verdict', 'stderr property', 'late tool error'] as const)(
+  'PIP-036/S4 accounts for a witness after a large Quint trace (%s)',
+  (outcome) => {
+    const { put, models } = fixture(`
+const outcome = ${JSON.stringify(outcome)};
+const trace = ('  state: ' + '.'.repeat(160) + '\\n').repeat(8000);
+process.stdout.write(trace);
+process.stderr.write(trace);
+const verdict = outcome === 'stderr verdict' ? process.stderr : process.stdout;
+verdict.write('  [violation] Found ');
+verdict.write('an issue\\r\\n');
+const property = outcome === 'stderr property' ? process.stderr : process.stdout;
+const name = Buffer.from('  ❌ w_once\\n');
+property.write(name.subarray(0, 3));
+property.write(name.subarray(3));
+console.error(outcome === 'late tool error' ? 'error: fixture error after the trace' : 'error: Invariant violated');
+process.exit(1);
+`);
+    put(manifest, JSON.stringify({ main: 'demo', runs: [], known: {}, witnesses: gate.witnesses }));
+    const result = models([]);
+    const reached = outcome === 'reached';
+    expect(result.status, result.output).toBe(reached ? 0 : 1);
+    expect(result.output).toContain(`w_once | ${reached ? 'REACHED' : 'ERROR'}`);
+    expect(result.output).toContain(`${reached ? 1 : 0}/1 required checks completed`);
+    if (outcome === 'late tool error') expect(result.output).toContain('error: fixture error after the trace');
+  },
+  120_000,
+);

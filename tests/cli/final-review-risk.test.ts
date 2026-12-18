@@ -285,12 +285,19 @@ it.each(['missing config', 'malformed globs', 'missing base', 'missing compariso
     const before = f.fx.ticket(TASK);
     const attempts = loadReportRefusals(f.fx.repo, TASK, 'implementer');
     const checked = await inspect(f, TASK, 'implementer');
-    const problem = /^final review: cannot determine ticket changes: .+/m;
+    const finalReviewProblem = /^final review: cannot determine ticket changes: .+/;
+    const stageBaseProblem = variant === 'missing base'
+      ? 'could not resolve main'
+      : 'cannot read stage check commands from the committed config on main';
+    const problems: unknown = expect.arrayContaining([
+      expect.stringMatching(finalReviewProblem),
+      ...(variant === 'missing comparison' ? [] : [stageBaseProblem]),
+    ]);
     expect.soft(checked.code).toBe(1);
-    expect.soft(safeJson(checked.stdout)).toMatchObject({ ok: false, problems: [expect.stringMatching(problem)] });
+    expect.soft(safeJson(checked.stdout)).toMatchObject({ ok: false, problems });
     const out = await record(f, TASK, 'implementer');
     expect.soft(out.code, out.stdout + out.stderr).toBe(3);
-    expect.soft(out.stdout + out.stderr).toContain('final review: cannot determine ticket changes: ');
+    expect.soft(safeJson(out.stdout)).toMatchObject({ problems });
     expect.soft(f.fx.ticket(TASK)).toEqual(before);
     expect.soft(loadReportRefusals(f.fx.repo, TASK, 'implementer')).toBe(attempts);
   }, TIMEOUT);
