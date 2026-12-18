@@ -128,6 +128,8 @@ export interface StageContext {
   readonly deltaUnknown?: boolean;
   /** Units the ticket's branch removed from the spec (see delta.ts); empty when none. */
   readonly removed: readonly string[];
+  /** Scenarios live at the merge base whose numbers this branch retired (PIP-007/R12). */
+  readonly retiredScenarios?: readonly string[];
   /** Retired numbers the ticket's branch took off a feature's `retired` list (see delta.ts). */
   readonly unretired: readonly string[];
   /** Spec-writer stages: units the ticket's branch added or changed (see delta.ts). */
@@ -302,7 +304,8 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   };
   const resolves = (id: string) => ctx.index.byId.has(id) || ctx.spec.terms.some((t) => t.term === id) || id === ticket.id
     || (id.startsWith(`${ticket.id}#`) && (findQuestion(id, ctx) !== null || raisedByThisReport(id)));
-  for (const id of report.changed) if (!resolves(id)) add('cites', `changed lists ${id}, which does not exist`);
+  const retired = new Set(role === 'spec-writer' && ticket.data.type === 'proposal' && report.result === 'done' ? ctx.retiredScenarios : []);
+  for (const id of report.changed) if (!resolves(id) && !retired.has(id)) add('cites', `changed lists ${id}, which does not exist`);
   for (const b of report.blockers) for (const id of b.cites) if (!resolves(id)) add('cites', `a blocker cites ${id}, which does not exist`);
   if (role !== 'spec-review') for (const f of report.findings) for (const id of f.cites) if (!resolves(id)) add('cites', `a finding cites ${id}, which does not exist`);
   const prefs = new Set(scopeQuestions(ctx.index, ticket).filter((q) => q.kind === 'preference').map((q) => `${q.owner}#${q.id}`));
@@ -366,7 +369,7 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
       add('ruleShown', ...ruleProblems(ctx));
       add('takenNumbers', ...(ctx.takenNumbers ?? []));
     }
-    if (role === 'spec-writer' && ticket.data.type !== 'task') add('checklist', ...checklistProblems(report.checklist ?? [], ctx));
+    if (role === 'spec-writer' && ticket.data.type !== 'task') add('checklist', ...checklistProblems(report.checklist ?? [], ctx, retired));
     if (role === 'spec-writer' && ticket.data.type === 'proposal' && ctx.specEdited !== undefined) {
       add('ledger', ...ledgerProblem(unbackedChanges(report.changed, ctx.specEdited, ctx.index)));
       add('neighbours', ...neighbourProblem((report.checklist ?? []).find((c) => c.item === 'C1')?.outcome, reachedFeatures(ctx.spec, ctx.index, ticket, ctx.specEdited)));
@@ -478,7 +481,7 @@ function findQuestion(id: string, ctx: StageContext) {
 
 const unitOrQuestionExists = (id: string, ctx: StageContext): boolean => ctx.index.byId.has(id) || findQuestion(id, ctx) !== null;
 
-function checklistProblems(checklist: readonly ChecklistItem[], ctx: StageContext): string[] {
+function checklistProblems(checklist: readonly ChecklistItem[], ctx: StageContext, retired: ReadonlySet<string>): string[] {
   const out: string[] = [];
   const counts = new Map<string, number>();
   for (const entry of checklist) counts.set(entry.item, (counts.get(entry.item) ?? 0) + 1);
@@ -498,6 +501,7 @@ function checklistProblems(checklist: readonly ChecklistItem[], ctx: StageContex
       continue;
     }
     for (const id of entry.ids) {
+      if (entry.item === 'C1' && entry.outcome === 'scenarios' && retired.has(id)) continue;
       const question = findQuestion(id, ctx);
       const unit = ctx.index.byId.get(id);
       if (!unit && !question) {

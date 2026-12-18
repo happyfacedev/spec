@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type Measured, planAdvance, planInvalid } from '../core/advance';
 import { finishReport, MAX_BOUNCES } from '../core/finish-report';
 import { isRecordedCost, isRecordedModel, type StageUsage, readUsage } from '../core/transcript';
-import { deltaScenarios, deltaUnits } from '../core/delta';
+import { deltaScenarios, deltaUnits, retiredScenarios } from '../core/delta';
 import { PATTERNS, classifyId } from '../core/ids';
 import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
@@ -840,8 +840,9 @@ function stageContext(
   // A proposal's tester answers for the scenarios its branch added or changed: they must start red.
   // The spec-writer answers for what its branch removed: retired, or kept as a tombstone.
   // The implementer answers for them too: each needs a test in its run (PIP-023/R1).
-  const delta = done && base !== undefined && (role === 'tester' || role === 'spec-writer' || role === 'implementer') && ticket.data.type === 'proposal'
-    ? ticketDelta(ws, base) : null;
+  const edits = done && base !== undefined && (role === 'tester' || role === 'spec-writer' || role === 'implementer') && ticket.data.type === 'proposal'
+    ? ticketSpecEdits(ws, base) : null;
+  const delta = edits?.delta ?? null;
   const repo = isRepo(ws.projectRoot);
   const paths = repo ? stageChangedPaths(ws.projectRoot, ticket.id) : [];
   const codeGlobs = pathPolicy?.codeGlobs ?? [];
@@ -872,6 +873,10 @@ function stageContext(
     newScenarios: delta && (role === 'tester' || role === 'implementer') ? deltaScenarios(delta) : [],
     deltaUnknown: done && delta === null && isBuildStage(ticket.data, role),
     removed: delta && role === 'spec-writer' ? delta.removed : [],
+    retiredScenarios: edits && role === 'spec-writer' ? retiredScenarios(edits.delta, edits.after).filter((id) => {
+      const old = edits.before.byId.get(id);
+      return old?.type === 'scenario' && isLive(statusOf(old, edits.before.byId));
+    }) : [],
     unretired: delta && role === 'spec-writer' ? delta.unretired : [],
     specChanged: delta && role === 'spec-writer' ? [...delta.added, ...delta.changed] : [],
     ...(delta && role === 'spec-writer' ? { specEdited: [...delta.added, ...delta.changed, ...delta.reworded, ...delta.removed] } : {}),

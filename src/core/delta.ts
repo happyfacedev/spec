@@ -101,6 +101,15 @@ export function removedScenarios(d: SpecDelta): string[] {
   return d.removed.filter((id) => classifyId(id) === 'scenario');
 }
 
+/** Scenarios removed from their feature and recorded in its retired list. */
+export function retiredScenarios(d: SpecDelta, after: UnitIndex): string[] {
+  return removedScenarios(d).filter((id) => {
+    const [featureId = '', number] = id.split('/');
+    const feature = after.byId.get(featureId);
+    return feature?.type === 'feature' && feature.retired.some((entry) => entry.id === number);
+  });
+}
+
 /** Added, changed and reworded units except features and modules, whose text changes with any part. */
 export function deltaUnits(d: SpecDelta): string[] {
   return sortIds([...d.added, ...d.changed, ...d.reworded].filter((id) => !['feature', 'module'].includes(classifyId(id) ?? '')));
