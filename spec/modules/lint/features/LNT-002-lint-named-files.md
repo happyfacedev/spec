@@ -30,6 +30,7 @@ Then lint.Report.findings is, in this order:
 Given the spec of S1
 When the developer runs lint.Lint from the project root with lint.Lint.files "spec/core/glossary.md"
 Then lint.Report.findings is only the "L016" error in "core/invariants.md" (R1)
+And in the proposal fixture of PIP-052/S3, a selection containing just one of the four unreserved definitions retains just that definition's "L042" warning (R1)
 
 ### S3: Several files, space-separated
 Given the spec of S1
@@ -57,7 +58,7 @@ When the developer runs lint.Lint from the project root with "--files spec/core/
 Then lint.Report.findings is empty and cli.CommandResult.exitCode is 0 (R1)
 
 ## Rules
-- R1: With --files, a finding of L001, L002, L006, L007, L008, L010, L011 or L020 is kept only when its file is one of the named files; every other rule's findings are always kept
+- R1: With --files, a finding of L001, L002, L006, L007, L008, L010, L011, L020 or L042 is kept only when its file is one of the named files. Cross-file findings are kept regardless of the selection.
 - R2: Each path is resolved from the working directory and matched as the finding names it; a path that is neither under the spec root nor in the ticket store matches no finding
 
 ## Out of scope

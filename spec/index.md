@@ -164,6 +164,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-044 Finish a spec-only proposal in the docs lane
 - PIP-045 Require committed path evidence for overlap decisions
 - PIP-047 Measure the brief each recorded stage started with
+- PIP-052 Reserve new spec IDs before authoring
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.
