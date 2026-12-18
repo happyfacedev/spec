@@ -2,7 +2,7 @@
 id: PROP-236
 type: proposal
 title: An implementer whose code change breaks the type check or lint of a test file can hand the stage to the tester
-status: open
+status: done
 stage: null
 touches: [PIP-008]
 violates: []
