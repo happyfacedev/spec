@@ -38,7 +38,7 @@ import { gateReason, syncConflict, type NextReason, type SyncConflict } from './
 import type { DelegateEntry } from './next';
 import { branchEditsFor, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
-import { commitWithToken, offBase } from './enforcement';
+import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
 import { stageBaseBranch } from './ticket-comparison';
 
@@ -889,8 +889,10 @@ async function ticketCombine(ws: Workspace, args: Args): Promise<Out> {
   if (problems.length > 0) return { stdout: '', stderr: `${problems.join('\n')}\n`, code: 1 };
 
   const repo = ws.ticketsInRepo && isRepo(ws.projectRoot);
-  const off = repo ? offBase(ws, 'combine') : null;
-  if (off !== null) return fail(off);
+  if (repo) {
+    const base = ticketBaseCheckout(ws, 'combine');
+    if ('error' in base) return fail(base.error);
+  }
   const plan = planCombine(into, named.filter((t) => t.id !== into.id));
 
   // Where each ticket's live copy is: a file in this tree is committed here; one on a branch or in
@@ -965,8 +967,8 @@ export async function cmdTicketClose(specRoot: string, root: string, config: Wor
   const start = tryLock(path, { details: CLOSE_LOCK_COMMAND });
   if (!start.ok) return fail(`${id} is already busy; run the close again when the start lock is released`);
   try {
-    const off = offBase({ projectRoot: root, config }, 'close');
-    if (off !== null) return fail(off);
+    const base = ticketBaseCheckout({ projectRoot: root, config }, 'close');
+    if ('error' in base) return fail(base.error);
     const merge = tryLock(mergePath);
     if (!merge.ok) return fail('a merge is running; run the close again when it ends');
     try {
@@ -981,10 +983,9 @@ export async function cmdTicketClose(specRoot: string, root: string, config: Wor
 
 function closeLocked(ws: Workspace, format: Args['format'], id: string, by: string | null, resolvedBy: string | null): Out {
   const { projectRoot: root, ticketsRel } = ws;
-  const off = offBase(ws, 'close');
-  if (off !== null) return fail(off);
-  const base = ws.config?.baseBranch ?? 'main';
-  const parent = resolveCommit(root, `refs/heads/${base}`);
+  const checkout = ticketBaseCheckout(ws, 'close');
+  if ('error' in checkout) return fail(checkout.error);
+  const { branch: base, tip: parent } = checkout;
   const ticket = ws.tickets.tickets.find((t) => t.id === id);
   if (!ticket) return unknownTicket(ws, id);
   if (parent === null) return fail(`${id} has no valid file on ${base}`);
@@ -1045,8 +1046,8 @@ function closeLocked(ws: Workspace, format: Args['format'], id: string, by: stri
     // Revalidate the checked parent and the clean checkout after the stash, just before the commit.
     const clean = git(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--untracked-files=all', '--', file, eventPath(file)]);
     const entry = lstatSync(abs, { throwIfNoEntry: false });
-    const off = offBase(ws, 'close');
-    if (off !== null) refused = off;
+    const checkout = ticketBaseCheckout(ws, 'close');
+    if ('error' in checkout) refused = checkout.error;
     else if (resolveCommit(root, 'HEAD') !== parent) refused = branchMoved(base);
     else if (clean.code !== 0 || clean.stdout !== '' || !entry?.isFile()) {
       refused = `${base} or ${file} changed during the close; run the close again; nothing was saved`;
@@ -1122,8 +1123,10 @@ async function ticketNew(ws: Workspace, args: Args, stdin: string, cwd: string):
     return ok(`${id} would be created (dry run; nothing saved)\n\n${renderGate(gate, null)}`);
   }
   const repo = ws.ticketsInRepo && isRepo(ws.projectRoot);
-  const off = repo ? offBase(ws, 'new') : null;
-  if (off !== null) return fail(off);
+  if (repo) {
+    const base = ticketBaseCheckout(ws, 'new');
+    if ('error' in base) return fail(base.error);
+  }
   const saved = await ws.store.create(id, r.text);
   if (!saved.ok) return fail(saved.error);
   if (saved.file && repo) {

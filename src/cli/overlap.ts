@@ -5,20 +5,19 @@ import { type MemberOnlyFor, dependencies } from '../core/gate';
 import { isSpecPath, matchesAny } from '../core/glob';
 import { type BranchEdits, type Admission, mergeOrder } from '../core/merge-order';
 import type { Spec, Ticket } from '../core/model';
-import { type RecordedScope, conflict, directFootprint } from '../core/plan';
+import { type PathEvidence, type RecordedScope, conflict, directFootprint } from '../core/plan';
 import { memberOnlyContracts, specDelta } from '../core/delta';
 import { parseConfig } from '../core/parse/tickets';
 import type { UnitIndex } from '../core/units';
 import { classifyId } from '../core/ids';
 import { toPosix } from '../io/fs';
-import { commonDir, git, gitContext, resolveCommit, catFiles } from '../io/git';
+import { commonDir, git, gitContext, resolveBaseRef, resolveCommit, catFiles } from '../io/git';
 import { occupiedIds } from '../core/spec-additions';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 import { ticketGitState } from '../io/ticket-git';
 import { loadStageStart } from '../io/ticket-state';
 import type { Workspace } from '../io/workspace';
 import { isGenerated } from './generated';
-import { stageBaseBranch } from './ticket-comparison';
 
 const timestamp = z.iso.datetime({ offset: true, local: true });
 const millis = (value: string | null): number =>
@@ -56,9 +55,7 @@ interface ScopeCache {
 }
 
 const scopeCache = new AsyncLocalStorage<ScopeCache>();
-const baseCommit = (ws: Workspace, base = ws.config?.baseBranch ?? 'main') => {
-  return (base.startsWith('refs/') ? null : resolveCommit(ws.projectRoot, `refs/heads/${base}`)) ?? resolveCommit(ws.projectRoot, base);
-};
+const configuredBase = (ws: Workspace) => resolveBaseRef(ws.projectRoot, ws.config?.baseBranch ?? 'main');
 
 export function withRecordedScopeCache<T>(command: () => T): T {
   return scopeCache.run({ bases: new Map(), scopes: new Map() }, command);
@@ -68,10 +65,10 @@ export function withRecordedScopeCache<T>(command: () => T): T {
 export function recordedScope(ws: Workspace, ticket: Ticket): RecordedScope | null {
   if (ticket.data.type !== 'proposal' || !ticket.data.history.some((h) => h.role === 'spec-writer')) return null;
   // Resolve mutable refs again for the admission recheck, and compare the exact commits resolved.
-  const base = baseCommit(ws, stageBaseBranch(ws, ticket));
+  const base = configuredBase(ws);
+  if ('error' in base) return null;
   const tip = resolveCommit(ws.projectRoot, `refs/heads/ticket/${ticket.id}`);
-  if (base === null || tip === null) return null;
-  return committedScope(ws, base, tip);
+  return tip === null ? null : committedScope(ws, base.tip, tip);
 }
 
 function committedScope(ws: Workspace, base: string, tip: string, ancestors?: readonly string[]): RecordedScope | null {
@@ -150,19 +147,23 @@ function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: str
 
 /** Committed branch edits classified using the base revision's path configuration. */
 export function branchEditsFor(ws: Workspace, state = mergeGitState(ws)) {
-  const baseName = ws.config?.baseBranch ?? 'main';
-  const base = configuredBaseCommit(ws);
+  const resolved = configuredBase(ws);
+  const base = 'error' in resolved ? null : resolved.tip;
   const folder = specFolder(ws);
   const noGit = state.repoTop === null && gitContext(ws.projectRoot) === 'none';
   let eligible: ReturnType<typeof basePathPolicy> | undefined;
-  const edits = new Map<string, BranchEdits | 'absent' | null>();
-  const readEdits = (ticket: Ticket): BranchEdits | 'absent' | null => {
+  type Evidence = BranchEdits | 'absent' | { error: string } | null;
+  const edits = new Map<string, Evidence>();
+  const readEdits = (ticket: Ticket): Evidence => {
+    if (base === null) return null;
     const ref = `refs/heads/ticket/${ticket.id}`;
     const tip = resolveCommit(ws.projectRoot, ref);
-    if (base === null) return null;
     if (tip === null) {
       // Unlike rev-parse, show-ref --exists distinguishes an absent ref from a read failure.
-      return git(ws.projectRoot, ['show-ref', '--exists', ref]).code === 2 ? 'absent' : null;
+      const { code } = git(ws.projectRoot, ['show-ref', '--exists', ref]);
+      if (code === 2) return 'absent';
+      if (code === 129) return { error: 'Git 2.43 or later is required to check branch refs' };
+      return null;
     }
     const top = state.repoTop;
     if (top === null) return null;
@@ -196,29 +197,19 @@ export function branchEditsFor(ws: Workspace, state = mergeGitState(ws)) {
   };
   const emptyPaths: ReadonlySet<string> = new Set();
   return {
-    baseError: base === null && !noGit ? missingBaseMessage(baseName) : undefined,
-    pathsFor: (ticket: Ticket) => {
+    baseError: 'error' in resolved && !noGit ? resolved.error : undefined,
+    pathsFor: (ticket: Ticket): PathEvidence => {
       // Even a branch created at the base tip can still declare work or run a stage.
       if (noGit || state.mergedIntoBase.has(ticket.id)) return emptyPaths;
       const evidence = read(ticket);
-      return evidence === 'absent' ? emptyPaths : evidence?.paths ?? null;
+      if (evidence === null || evidence === 'absent') return evidence === 'absent' ? emptyPaths : null;
+      return 'error' in evidence ? evidence : evidence.paths;
     },
     editsFor: (ticket: Ticket) => {
       const evidence = read(ticket);
-      return evidence === 'absent' ? null : evidence;
+      return evidence !== null && evidence !== 'absent' && !('error' in evidence) ? evidence : null;
     },
   };
-}
-
-function configuredBaseCommit(ws: Workspace) {
-  const base = ws.config?.baseBranch ?? 'main';
-  return resolveCommit(ws.projectRoot, base.startsWith('refs/') ? base : `refs/heads/${base}`);
-}
-
-const missingBaseMessage = (base: string) => `base ref ${base} does not exist`;
-
-export function missingOverlapBase(ws: Workspace): string | undefined {
-  return configuredBaseCommit(ws) === null ? missingBaseMessage(ws.config?.baseBranch ?? 'main') : undefined;
 }
 
 export function mergeOrderFor(ws: Workspace, admission: (ticket: Ticket) => Admission, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {

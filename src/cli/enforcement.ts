@@ -17,7 +17,7 @@ import {
 } from '../io/bypass-log';
 import { closeResolution } from '../io/close-resolution';
 import { realPath, relativeInside, toPosix } from '../io/fs';
-import { catFileBatch, commonDir, currentBranch, git, gitContext, gitWithInput, isRepo, resolveCommit } from '../io/git';
+import { catFileBatch, checkedOutLocalBranch, commonDir, currentBranch, git, gitContext, gitWithInput, isRepo, resolveCommit, resolveLocalBase } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
 import { branchMoved, worktreeBranches } from '../io/ticket-git';
 import type { Workspace } from '../io/workspace';
@@ -751,27 +751,28 @@ function consumeCommitToken(ws: Workspace, staged: readonly string[], now: strin
 
 /**
  * TKT-005/R8, TKT-012/R5: a ticket file committed on a ticket branch would reach the base only with
- * that ticket's merge, and every other tree would miss it until then. Returns why this tree may not
- * file tickets, or null on the base branch.
+ * that ticket's merge, and every other tree would miss it until then.
  */
-export function offBase(ws: Pick<CommitContext, 'config' | 'projectRoot'>, command: 'new' | 'combine' | 'close' | 'archive', branch = currentBranch(ws.projectRoot)): string | null {
-  const base = ws.config?.baseBranch ?? 'main';
-  if (branch === base) return null;
+export function ticketBaseCheckout(ws: Pick<CommitContext, 'config' | 'projectRoot'>, command: 'new' | 'combine' | 'close' | 'archive') {
+  const resolved = resolveLocalBase(ws.projectRoot, ws.config?.baseBranch ?? 'main', { allowUnborn: true });
+  if ('error' in resolved) return resolved;
+  const base = resolved.branch;
+  if (checkedOutLocalBranch(ws.projectRoot) === base) return resolved;
+  if (command === 'archive') return { error: `run spec ticket archive from ${base}` };
   const tree = worktreeBranches(ws.projectRoot).get(base);
   const prefix = git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.trim();
-  return `file tickets from ${base}: ${tree === undefined ? `check out ${base} first` : `run spec ticket ${command} in ${join(tree, prefix)}`}; nothing was saved`;
+  return { error: `file tickets from ${base}: ${tree === undefined ? `check out ${base} first` : `run spec ticket ${command} in ${join(tree, prefix)}`}; nothing was saved` };
 }
 
 /** Run a spec-owned base commit with a short-lived, staged-set-bound hook token. */
 export function commitWithToken(ws: CommitContext, purpose: CommitPurpose, args: readonly string[], parent?: string): ReturnType<typeof git> {
   const root = ws.projectRoot;
-  const base = ws.config?.baseBranch ?? 'main';
+  const kind = purpose.kind;
+  const command = kind === 'ticket' ? 'new' : kind;
+  const ticketWrite = command === 'new' || command === 'combine' || command === 'close' || command === 'archive';
   const branch = currentBranch(root);
-  const detachedMerge = purpose.kind === 'merge' && branch === null;
-  if (!detachedMerge && branch !== base) {
-    const refusal = parent === undefined ? null : offBase(ws, 'close', branch);
-    return refusal === null ? git(root, args) : { code: 1, stdout: '', stderr: refusal };
-  }
+  const detachedMerge = kind === 'merge' && branch === null;
+  if (!ticketWrite && !detachedMerge && branch !== (ws.config?.baseBranch ?? 'main')) return git(root, args);
   const file = commitTokenPath(root);
   if (file === null) return { code: 1, stdout: '', stderr: 'could not resolve the common git directory' };
   const separator = args.indexOf('--');
@@ -809,9 +810,10 @@ export function commitWithToken(ws: CommitContext, purpose: CommitPurpose, args:
     return { code: 1, stdout: '', stderr: 'another spec commit token is active; wait for it to finish or remove the stale token' };
   }
   try {
-    if (parent !== undefined) {
-      const refusal = offBase(ws, purpose.kind === 'archive' ? 'archive' : 'close') ?? (resolveCommit(root, 'HEAD') === parent ? null : branchMoved(base));
-      if (refusal !== null) return { code: 1, stdout: '', stderr: refusal };
+    if (ticketWrite) {
+      const base = ticketBaseCheckout(ws, command === 'combine' && parent !== undefined ? 'close' : command);
+      if ('error' in base) return { code: 1, stdout: '', stderr: base.error };
+      if (parent !== undefined && resolveCommit(root, 'HEAD') !== parent) return { code: 1, stdout: '', stderr: branchMoved(base.branch) };
     }
     return git(root, args, detachedMerge ? { LC_ALL: 'C' } : undefined);
   } finally {

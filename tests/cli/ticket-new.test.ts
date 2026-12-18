@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture } from '../helpers';
+import { config, g } from './next-waits-fixture';
 
 type Fixture = ReturnType<typeof gitFixture>;
 type NewResult = { ticket: string; file: string | null; dryRun?: boolean; gate: { ready: boolean; blockers: { kind: string; id: string }[]; preferences: { id: string }[] } };
@@ -317,6 +318,34 @@ Under each reply, show how many tokens it used.
     expect(fx.git('-C', tree, 'rev-parse', 'HEAD').stdout).toBe(before);
     fx.git('worktree', 'remove', '--force', tree);
     rmSync(`${realpathSync(fx.repo)}.worktrees`, { recursive: true, force: true });
+
+    for (const [baseBranch, reason, ambiguous] of [
+      ['origin/main', 'base ref origin/main is outside the local branch namespace. Configure a local branch and check it out', false],
+      ['missing', 'base ref missing does not exist', false],
+      ['release', 'format.Config.baseBranch names a tag (release). Configure a branch instead', false],
+      ['origin/main', 'base ref origin/main is ambiguous (refs/heads/origin/main, refs/remotes/origin/main); set baseBranch to the full ref', true],
+    ] as const) {
+      const base = mk('tkt-s21-base-ref', (dir) => { config(dir, { baseBranch }); });
+      g(base.repo, 'update-ref', 'refs/remotes/origin/main', 'refs/heads/main');
+      g(base.repo, 'tag', 'release', 'refs/heads/main');
+      if (ambiguous) g(base.repo, 'branch', 'origin/main', 'refs/heads/main');
+      const state = () => ({
+        ...filingState(base),
+        index: g(base.repo, 'ls-files', '--stage'),
+        refs: g(base.repo, 'for-each-ref', '--format=%(refname) %(objectname)'),
+      });
+      const initial = state();
+
+      if (baseBranch === 'origin/main' && !ambiguous) {
+        const dry = await createJson(base, TASK, '--dry-run');
+        expect.soft(dry.code, dry.stderr || dry.stdout).toBe(0);
+        expect.soft(JSON.parse(dry.stdout)).toMatchObject({ ticket: 'TASK-104', dryRun: true });
+        expect.soft(state()).toEqual(initial);
+      }
+
+      expect.soft(await create(base, TASK)).toEqual({ code: 1, stdout: '', stderr: reason + '\n' });
+      expect.soft(state()).toEqual(initial);
+    }
   });
 
   it('TKT-005/S22 A commit git refuses saves nothing', async () => {

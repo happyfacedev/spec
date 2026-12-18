@@ -129,9 +129,26 @@ When "spec worktree list" runs in "/work/app" through workspace.ListWorktrees
 Then stdout includes "PROP-051 done /work/app.worktrees/PROP-051 (merged into main; spec worktree remove PROP-051 removes it)" (R1, WSP-003/R1)
 And "/work/app.worktrees/PROP-051" still exists, and its file still says status in_progress
 
+### S19: The resolved base determines the live ticket copy
+Given "PROP-051" is the only done ticket at "refs/remotes/origin/main" and "ticket/PROP-051" is merged into that ref, while local "main" has neither the merge nor the done ticket
+And a leftover ticket worktree still has an uncommitted in-progress copy at the implementer stage
+And format.Config.baseBranch names "origin/main" and no local branch has that name
+When "spec queue" runs from local "main"
+Then it prints "Done: 1" and lists "PROP-051" in no group, using the remote-tracking tip (R1, PIP-045/R2)
+But when a local branch named "origin/main" also points to that done tip, configuring "origin/main" exits 0 with empty stderr and lists the ticket under In progress at implementer, as for the missing base in S14 (R1, PIP-045/R2)
+And configuring "refs/remotes/origin/main" still gives the done result with both matching refs present (R1, PIP-045/R2)
+And when "release" is a tag at the done tip with no branch of that name, configuring "release" or "refs/tags/release" lists the ticket under In progress at implementer, as for the missing base (R1, PIP-045/R2)
+
+### S20: A ticket read from a remote-tracking base has no writable base copy
+Given the remote-tracking-only base and done ticket from S19, with an open question "Q1" at the remote-tracking tip
+And the file store is inside the Git repository and local "main" is checked out
+When the developer runs `spec ticket answer PROP-051 Q1 yes` through tickets.TicketAnswer
+Then the command exits 1 with empty stdout and "base ref origin/main is outside the local branch namespace. Configure a local branch and check it out" on stderr (R2, WSP-007/R6)
+And the files, index and refs keep their previous contents, and "Q1" remains unanswered in the live copy and on the remote-tracking tip (R2)
+
 ## Rules
-- R1: A ticket is read from format.Config.baseBranch, wherever else a copy is, when its file at that branch's tip says absorbed (TKT-012/R10), or when its file there says done and its branch "ticket/<ID>" exists and is merged into that branch; it is read there from the file of the tree that has that branch checked out, committed or not, else from the tip. Any other ticket is read from the worktree that has its branch checked out (its file there, committed or not); else, when its branch is not merged into this tree's HEAD, from the branch tip; else from this tree's file. A base branch that does not exist holds no ticket
-- R2: A ticket is written where it is read from: the other worktree's file, uncommitted, or a new commit on its branch that touches no working tree and no index and whose message ends in exactly one trailer line "Spec-Ticket: <ID>" (INS-016/R12). A ticket read from the tip of format.Config.baseBranch is written in the file of the tree that has that branch checked out, uncommitted, or, when no tree has it checked out, as such a commit on that branch
+- R1: Resolve format.Config.baseBranch under PIP-045/R2. Wherever else a copy is, the base supplies a ticket when the file at the resolved tip says absorbed (TKT-012/R10), or says done and "ticket/<ID>" exists and is merged into that tip. For a local base checked out in a worktree, use that tree's file, including uncommitted changes. Otherwise use the file at the resolved tip (S9, S19). An unusable base supplies no ticket, and the queue continues with the ordinary fallback (S14, S19). For other tickets, use the file in the worktree that has the ticket branch checked out, including uncommitted changes. Without that worktree, use the branch tip if it is not merged into this tree's HEAD. Otherwise use this tree's file.
+- R2: A ticket is written where it is read from: the other worktree's file, uncommitted, or a new commit on its branch that touches no working tree and no index and whose message ends in exactly one trailer line "Spec-Ticket: <ID>" (INS-016/R12). An update to a ticket read from the base requires a resolved local base branch and writes to its checkout, or makes such a commit on it when no tree has it checked out. Commands that commit ticket changes on the base in a files store, including filing, combining, closing and archiving, likewise require a local base branch. If the base is unusable, use the reason from PIP-045/R2. If the base resolves outside the local branch namespace, use the configuration message from WSP-007/R6. In either case exit 1, print the reason on stderr with empty stdout, and change no ticket, checkout, index or ref (S20). In a repository with no commits, the checked-out initial local branch may satisfy the ticket write's branch requirement when named by its short or full ref; each command still applies its own first-commit checks (TKT-014/S5).
 
 ## Out of scope
 - Tickets in a tracker: the tracker holds their one live copy
