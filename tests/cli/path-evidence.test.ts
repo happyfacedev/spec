@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { invariants, witnesses } from '../../models/workspace/scenarios.invariants';
+import type { Role } from '../../src/core/schemas';
 import { git } from '../../src/io/git';
 import {
   CONTRACT, CONTRACTS, FIRST, LIMIT, SAME, SIBLING, approved, limitEdit, memberRepo,
@@ -13,6 +14,9 @@ const TIMEOUT = 120_000;
 const unavailable = (id: string) => id + ': committed branch edits are unavailable';
 const unitReason = 'both change ' + PROVIDER_ID;
 const pathReason = 'both change ' + APP;
+const REMOTE_BASE = 'refs/remotes/origin/main';
+const AMBIGUOUS_BASE = 'base ref origin/main is ambiguous (refs/heads/origin/main, refs/remotes/origin/main); set baseBranch to the full ref';
+const tagBase = (base: string) => `format.Config.baseBranch names a tag (${base}). Configure a branch instead`;
 const openStage = { status: 'open', stage: null };
 const running = { status: 'in_progress', stage: 'implementer' } as const;
 const edit = { [APP]: 'export const updated = 1;\n' };
@@ -56,16 +60,31 @@ function sectionsFor(stdout: string, id: string) {
   return stdout.split(/^## /m).filter((part) => part.split('\n').some((line) => line.startsWith('- ' + id + ' ') || line.startsWith('- ' + id + ':')));
 }
 
-type Fault = { kind: 'paths' | 'ancestor'; tip: string } | { kind: 'ref'; ref: string };
+type Fault = { kind: 'paths' | 'ancestor'; tip: string } | { kind: 'ref' | 'tip'; ref: string };
 
 // Inject a Git read error at the evidence boundary while keeping the live ticket and its recorded stage readable.
-async function withGitErrors<T>(faults: readonly Fault[], run: () => Promise<T>): Promise<T> {
+async function withGitErrors<T>(
+  faults: readonly Fault[],
+  run: () => Promise<T>,
+  exists?: { code: 129 | 2; checked: string[]; ref?: string },
+): Promise<T> {
   const child = process.getBuiltinModule('node:child_process');
   const realSpawn = child.spawnSync;
   const mock = vi.spyOn(child, 'spawnSync').mockImplementation((...args) => {
     const [command, argv] = args;
+    if (command !== 'git' || !Array.isArray(argv)) return realSpawn(...args);
+    const existsAt = argv.indexOf('--exists');
+    if (exists !== undefined && argv.includes('show-ref') && existsAt >= 0) {
+      const ref = String(argv[existsAt + 1]);
+      exists.checked.push(ref);
+      if (exists.ref === undefined || exists.ref === ref) {
+        return {
+          pid: 0, output: [], signal: null, status: exists.code, stdout: '',
+          stderr: exists.code === 129 ? "error: unknown option `exists'\n" : '',
+        };
+      }
+    }
     const result = realSpawn(...args);
-    if (command !== 'git' || !Array.isArray(argv)) return result;
     const failed = faults.some((fault) => {
       switch (fault.kind) {
         case 'paths':
@@ -76,6 +95,8 @@ async function withGitErrors<T>(faults: readonly Fault[], run: () => Promise<T>)
         case 'ref':
           return (argv.includes('rev-parse') || argv.includes('show-ref'))
             && argv.some((arg: unknown) => arg === fault.ref || arg === fault.ref + '^{commit}');
+        case 'tip':
+          return argv.includes('rev-parse') && argv.includes(fault.ref + '^{commit}');
       }
     });
     return failed ? { ...result, status: 128, stdout: '', stderr: 'fatal: unable to read Git evidence\n' } : result;
@@ -101,42 +122,111 @@ function sharedTasks({ active = false, third = false }: { active?: boolean; thir
   return { ...r, older, younger, other };
 }
 
-async function refusal(repo: ReturnType<typeof memberRepo>, dir: string, id: string, diagnostic: string) {
-  const { out, result } = await plan(repo.fx.repo, id);
-  expect.soft(out.code, out.stderr).toBe(0);
-  expectBlocked(result, id, diagnostic);
-  const text = await invoke(repo.fx.repo, ['plan', id]);
-  expect.soft(text.code, text.stderr).toBe(0);
-  const sections = sectionsFor(text.stdout, id);
-  expect.soft(sections).toHaveLength(1);
-  expect.soft(sections[0]).toMatch(/^Needs a person/);
-  expect.soft(sections[0]).toContain('- ' + id + ': ' + diagnostic);
-  expect.soft((await wave(repo.fx.repo)).result.map(({ ticket }) => ticket)).not.toContain(id);
-  const planRefused = result.blocked.some(({ id: blocked, reason }) => blocked === id && reason === diagnostic);
+type AdmissionFixture = { fx: ReturnType<typeof memberRepo>['fx']; dir: string; id: string };
+type Wait = { ticket: string; reason: string };
+
+function stageTicket({ fx, dir, id }: AdmissionFixture) {
+  const checkout = g(fx.repo, 'worktree', 'list', '--porcelain').split('\n\n')
+    .find((record) => record.split('\n').includes('branch refs/heads/ticket/' + id))?.split('\n')[0]?.slice('worktree '.length);
+  return ticket(checkout ?? dir, id);
+}
+
+async function refusal(
+  repo: ReturnType<typeof memberRepo>,
+  dir: string,
+  id: string,
+  diagnostic: string,
+  waitingFor?: Wait,
+) {
   const remainsOpen = () => {
-    const state = ticket(dir, id);
+    const state = stageTicket({ fx: repo.fx, dir, id });
     expect.soft(state).toMatchObject(openStage);
     return state?.status === 'open' && state.stage === null;
   };
-
+  const { out, result } = await plan(repo.fx.repo, id);
+  expect.soft(out.code, out.stderr).toBe(0);
+  remainsOpen();
+  const text = await invoke(repo.fx.repo, ['plan', id]);
+  expect.soft(text.code, text.stderr).toBe(0);
+  remainsOpen();
+  const sections = sectionsFor(text.stdout, id);
+  expect.soft(sections).toHaveLength(1);
+  if (waitingFor === undefined) {
+    expectBlocked(result, id, diagnostic);
+    expect.soft(sections[0]).toMatch(/^Needs a person/);
+    expect.soft(sections[0]).toContain('- ' + id + ': ' + diagnostic);
+  } else {
+    expect.soft(result.later.find((row) => row.id === id)?.after).toEqual([{ id: waitingFor.ticket, reason: waitingFor.reason }]);
+    expect.soft(containsTicket([...result.running, ...result.now, ...result.blocked], id)).toBe(false);
+    expect.soft(sections[0]).toMatch(/^Later/);
+    expect.soft(sections[0]).toContain(waitingFor.reason);
+  }
+  const offered = await wave(repo.fx.repo);
+  expect.soft(offered.out.code, offered.out.stderr).toBe(0);
+  expect.soft(offered.result.map(({ ticket }) => ticket)).not.toContain(id);
+  remainsOpen();
+  const planRefused = waitingFor === undefined
+    ? result.blocked.some(({ id: blocked, reason }) => blocked === id && reason === diagnostic)
+    : result.later.some((row) => row.id === id && row.after.some(({ reason }) => reason === diagnostic));
   const direct = await start(dir, id, 'implementer');
   expect.soft(direct.code, direct.stderr).toBe(1);
   expect.soft(direct.stderr).toContain(diagnostic);
+  if (waitingFor) expect.soft(direct.stderr).toContain(waitingFor.ticket);
   if (!remainsOpen()) return { planRefused, admissionRefused: false };
 
   const named = await next(repo.fx.repo, id);
   const response = entry(named);
   expect.soft(named.code, named.stderr || named.stdout).toBe(1);
-  expect.soft(response.action).toBe('error');
-  expect.soft(response.blockers).toContainEqual(expect.objectContaining({ text: diagnostic }));
-  const admissionRefused = response.action === 'error' && textOf(response.blockers).includes(diagnostic);
+  expect.soft(response.action).toBe(waitingFor ? 'waiting' : 'error');
+  if (waitingFor === undefined) {
+    expect.soft(response.blockers ?? []).toContainEqual(expect.objectContaining({ text: diagnostic }));
+  } else {
+    expect.soft(response.reason?.kind).toBe('overlap');
+    expect.soft(textOf(response.blockers)).toContain(waitingFor.reason);
+  }
+  const admissionRefused = (waitingFor ? response.reason?.kind === 'overlap' : response.action === 'error')
+    && textOf(response.blockers).includes(diagnostic);
   if (!remainsOpen()) return { planRefused, admissionRefused };
 
   const agent = await hook(repo.fx, id);
   expect.soft(agent.decision, agent.reason).toBe('deny');
-  expect.soft(agent.reason).toContain(diagnostic);
+  expect.soft(agent.reason).toContain(waitingFor?.ticket ?? diagnostic);
   remainsOpen();
   return { planRefused, admissionRefused };
+}
+
+async function offersStage(make: () => AdmissionFixture, role: Role) {
+  const { fx, dir, id } = make();
+  const { out, result } = await plan(fx.repo, id);
+  expect.soft(out.code, out.stderr).toBe(0);
+  expect.soft(result.now).toContainEqual(expect.objectContaining({ id, stage: role, after: [] }));
+  const text = await invoke(fx.repo, ['plan', id]);
+  expect.soft(text.code, text.stderr).toBe(0);
+  expect.soft(sectionsFor(text.stdout, id)).toHaveLength(1);
+  expect.soft(sectionsFor(text.stdout, id)[0]).toMatch(/^Start now/);
+  const offered = await wave(fx.repo);
+  expect.soft(offered.out.code, offered.out.stderr).toBe(0);
+  expect.soft(offered.result).toContainEqual(expect.objectContaining({ ticket: id, role }));
+
+  const stage = { status: 'in_progress', stage: role };
+  const direct = await start(dir, id, role);
+  expect.soft(direct.code, direct.stderr || direct.stdout).toBe(0);
+  expect.soft(direct.stderr).not.toContain('base ref');
+  expect.soft(ticket(dir, id)).toMatchObject(stage);
+
+  const named = make();
+  const reply = await next(named.fx.repo, id);
+  expect.soft(reply.code, reply.stderr || reply.stdout).toBe(0);
+  const response = entry(reply);
+  expect.soft(response).toMatchObject({ action: 'delegate', ticket: id, role });
+  expect.soft(reply.stderr).not.toContain('base ref');
+  expect.soft(ticket(response.worktree ?? named.dir, id)).toMatchObject(stage);
+
+  const agent = make();
+  const decision = await hook(agent.fx, id);
+  expect.soft(decision.decision, decision.reason).toBe('allow');
+  expect.soft(decision.reason).not.toContain('base ref');
+  expect.soft(stageTicket(agent)).toMatchObject(stage);
 }
 
 it('PIP-045/S1 Unreadable committed paths hold a file-changing start', async () => {
@@ -279,7 +369,34 @@ it('PIP-045/S3 A decisive unit overlap gives a wait even with unreadable paths',
   }
 }, TIMEOUT);
 
-it('PIP-045/S4 A missing configured base holds the stage', async () => {
+const appLines = (first: number, last: number) =>
+  `export const first = ${first};\n\nexport const middle = 0;\n\nexport const last = ${last};\n`;
+const pathWait = { ticket: SIBLING, reason: pathReason };
+
+function basePathRepo(baseBranch: string) {
+  const r = memberRepo({ [SIBLING]: { touches: ['OPT-002'] }, [SAME]: { touches: ['OPT-003'] } }, (dir) => {
+    config(dir, { baseBranch, codeGlobs: ['src/**'] });
+    write(dir, APP, appLines(0, 0));
+  });
+  const older = r.checkout(SIBLING, { ...running, history: taskHistory('PROP-201') }, { [APP]: appLines(1, 0) });
+  const dir = r.checkout(SAME, { history: taskHistory(SAME) }, { [APP]: appLines(0, 2) });
+  return { ...r, older, dir, id: SAME };
+}
+
+function remotePathRepo(baseBranch: string, options: { tag?: boolean; local?: boolean; landedRemotely?: boolean; absent?: boolean } = {}) {
+  const r = basePathRepo(baseBranch);
+  const repo = r.fx.repo;
+  const fork = head(repo);
+  if (!options.landedRemotely) g(repo, 'merge', '--ff-only', 'refs/heads/ticket/' + SIBLING);
+  const remoteTip = options.landedRemotely ? head(r.older) : fork;
+  if (!options.absent) g(repo, 'update-ref', REMOTE_BASE, remoteTip);
+  g(repo, 'update-ref', 'refs/spec/base', fork);
+  if (options.tag) g(repo, 'tag', 'origin/main', 'refs/heads/main');
+  if (options.local) g(repo, 'branch', 'origin/main', 'refs/heads/main');
+  return r;
+}
+
+it('PIP-045/S4 The configured ref determines the base for overlap', async () => {
   for (const namesContract of [false, true]) {
     const r = memberRepo({ [FIRST]: { touches: [LIMIT] }, [SIBLING]: { touches: ['OPT-002', ...(namesContract ? [CONTRACT] : [])] } }, app);
     const older = r.checkout(FIRST, { status: 'in_progress', stage: 'tester', history: approved(FIRST) }, {
@@ -290,6 +407,7 @@ it('PIP-045/S4 A missing configured base holds the stage', async () => {
       const base = g(dir, 'merge-base', 'main', 'HEAD');
       expect(g(dir, 'diff-tree', '-r', '--name-only', '--no-commit-id', base, 'HEAD')).toContain('src/');
     }
+    const mainTip = head(r.fx.repo);
     g(r.fx.repo, 'branch', '-m', 'not-main');
     expect(git(r.fx.repo, ['show-ref', '--verify', '--quiet', 'refs/heads/main']).code).toBe(1);
     const refused = await refusal(r, younger, SIBLING, 'base ref main does not exist');
@@ -298,5 +416,112 @@ it('PIP-045/S4 A missing configured base holds the stage', async () => {
       outcome: refusedForBase ? 'refused-naming-base' : 'other',
     });
     assertPathModel({ baseMissing: true, plan: decision(refused.planRefused), admission: decision(refused.admissionRefused) });
+    g(r.fx.repo, 'update-ref', REMOTE_BASE, mainTip);
+    await refusal(r, younger, SIBLING, 'base ref main does not exist');
   }
+
+  for (const [base, options] of [
+    ['origin/main', {}],
+    [REMOTE_BASE, {}],
+    ['refs/spec/base', {}],
+    ['origin/main', { tag: true }],
+    [REMOTE_BASE, { tag: true, local: true }],
+  ] as const) {
+    const r = remotePathRepo(base, options);
+    await refusal(r, r.dir, SAME, pathReason, pathWait);
+  }
+  const ambiguous = remotePathRepo('origin/main', { tag: true, local: true });
+  await refusal(ambiguous, ambiguous.dir, SAME, AMBIGUOUS_BASE);
+  for (const base of ['refs/heads/origin/main', 'main']) {
+    await offersStage(() => remotePathRepo(base, { tag: true, local: true }), 'implementer');
+  }
+  await offersStage(() => remotePathRepo('origin/main', { landedRemotely: true }), 'implementer');
+
+  const missing = remotePathRepo('origin/main', { absent: true });
+  await refusal(missing, missing.dir, SAME, 'base ref origin/main does not exist');
+}, TIMEOUT);
+
+it('PIP-045/S5 A tag or revision expression cannot supply the configured base', async () => {
+  for (const local of [false, true]) {
+    for (const base of ['release', 'refs/tags/release']) {
+      const r = basePathRepo(base);
+      g(r.fx.repo, 'tag', 'release', 'refs/heads/main');
+      if (local) g(r.fx.repo, 'branch', 'release', 'refs/heads/main');
+      if (local && base === 'release') {
+        await refusal(r, r.dir, SAME, pathReason, pathWait);
+      } else {
+        await refusal(r, r.dir, SAME, tagBase(base));
+      }
+    }
+  }
+  const revision = basePathRepo('main~1');
+  const fork = head(revision.fx.repo);
+  g(revision.fx.repo, 'commit', '--allow-empty', '-qm', 'Advance main by one commit');
+  expect(g(revision.fx.repo, 'rev-parse', 'main~1')).toBe(fork);
+  await refusal(revision, revision.dir, SAME, 'base ref main~1 does not exist');
+}, TIMEOUT);
+
+it('PIP-045/S6 An unsupported Git ref check gives a version refusal', async () => {
+  const version = 'Git 2.43 or later is required to check branch refs';
+  const oldGit = { code: 129, checked: [] as string[] } as const;
+  const contenderRef = 'refs/heads/ticket/' + SIBLING;
+  const candidateRef = 'refs/heads/ticket/' + SAME;
+  const unreadableContender = [{ kind: 'tip', ref: contenderRef }] as const;
+  const absent = (baseBranch = 'main') => {
+    const r = memberRepo({
+      [SIBLING]: { touches: ['OPT-002'] }, [SAME]: { touches: ['OPT-003'], history: taskHistory(SAME) },
+    }, (dir) => {
+      app(dir);
+      config(dir, { baseBranch });
+    });
+    r.checkout(SIBLING, { ...running, history: taskHistory('PROP-201') }, edit);
+    return { ...r, dir: r.fx.repo, id: SAME };
+  };
+  const r = absent();
+  await withGitErrors([], () => refusal(r, r.dir, SAME, version), oldGit);
+  expect.soft(oldGit.checked).toContain(candidateRef);
+
+  const present = basePathRepo('main');
+  const contenderProbe = { code: 129, checked: [] as string[] } as const;
+  await withGitErrors(unreadableContender, () => refusal(present, present.dir, SAME, version), contenderProbe);
+  expect.soft(contenderProbe.checked).toContain(contenderRef);
+
+  const supported = { code: 2, checked: [] as string[], ref: candidateRef } as const;
+  await withGitErrors([], () => offersStage(absent, 'implementer'), supported);
+  expect.soft(supported.checked).toContain(candidateRef);
+
+  const unit = memberRepo({
+    [FIRST]: { touches: [PROVIDER_ID] }, [SAME]: { touches: [PROVIDER_ID], history: taskHistory(SAME) },
+  }, app);
+  unit.checkout(FIRST, { ...running, history: history('PROP-201', 'spec-writer', 'spec-review', 'tester') }, {
+    ...edit,
+    [PROVIDER_CONTRACTS]: read(unit.fx.repo, PROVIDER_CONTRACTS).replace('Names one fake provider.', 'Identifies one fake provider.'),
+  });
+  await withGitErrors([], () => refusal(unit, unit.fx.repo, SAME, unitReason, { ticket: FIRST, reason: unitReason }), oldGit);
+
+  for (const [id, role, records] of [
+    [FIRST, 'spec-review', history(FIRST, 'spec-writer')],
+    [SAME, 'reviewer', history(SAME, 'implementer')],
+  ] as const) {
+    const review = () => {
+      const r = memberRepo({ [SIBLING]: { touches: ['OPT-002'] }, [id]: { touches: ['OPT-003'] } }, app);
+      r.checkout(SIBLING, { ...running, history: taskHistory('PROP-201') }, edit);
+      const dir = r.checkout(id, { history: records }, edit);
+      return { ...r, dir, id };
+    };
+    await withGitErrors(unreadableContender, () => offersStage(review, role), oldGit);
+  }
+
+  const readable = basePathRepo('main');
+  const checked = { code: 129, checked: [] as string[] } as const;
+  await withGitErrors([], () => refusal(readable, readable.dir, SAME, pathReason, pathWait), checked);
+  expect.soft(checked.checked).not.toContain(candidateRef);
+  expect.soft(checked.checked).not.toContain(contenderRef);
+
+  const missing = absent();
+  g(missing.fx.repo, 'branch', '-m', 'not-main');
+  await withGitErrors([], () => refusal(missing, missing.dir, SAME, 'base ref main does not exist'), oldGit);
+  const tag = absent('release');
+  g(tag.fx.repo, 'tag', 'release');
+  await withGitErrors([], () => refusal(tag, tag.dir, SAME, tagBase('release')), oldGit);
 }, TIMEOUT);

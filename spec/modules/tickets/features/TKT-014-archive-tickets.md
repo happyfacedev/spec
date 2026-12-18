@@ -24,6 +24,7 @@ Given the file ticket folder is inside its Git repository, the configured base b
 When the developer runs `spec ticket archive --format json`
 Then stderr is "run spec ticket archive from main" followed by a newline, stdout is empty and the exit code is 1 (R2)
 And no ticket files move
+But with "main" checked out, an eligible absorbed ticket and format.Config.baseBranch naming "origin/main", with only the remote-tracking ref of that name at the "main" tip, stderr is the configuration diagnostic from WSP-007/R6 for "origin/main" followed by a newline, stdout is empty and the exit code is 1. No file, index or ref changes (R2, WSP-004/R2)
 
 ### S4: The merge lock is already held
 Given the file ticket folder is inside its Git repository, the project is on its base branch, and "TASK-101" is eligible to archive
@@ -78,7 +79,7 @@ And both definitions stay unchanged at their original paths (R8)
 
 ## Rules
 - R1: `spec ticket archive [--before YYYY-MM-DD|--all-done]` selects all eligible tickets by default or with `--all-done`, and only eligible tickets before the supplied day with `--before` (TKT-003/R8). An extra positional argument, the two options together, or a supplied value that fails calendar-day validation gives the first stderr line "usage: spec ticket archive [--before YYYY-MM-DD|--all-done]". A bare `--before` gives "--before needs a value". Both forms have empty stdout and exit 2 (CLI-005/R2).
-- R2: Archive requires a file store, else it refuses with "ticket archive requires a file ticket store". When the ticket folder is inside a Git repository, archive requires the configured base branch (default "main"), else it refuses with "run spec ticket archive from <base branch>". Each refusal writes its line on stderr with empty stdout and exit 1, including in JSON mode.
+- R2: Archive requires a file store, else it refuses with "ticket archive requires a file ticket store". When the ticket folder is inside a Git repository, archive requires a local base branch under WSP-004/R2. If another branch is checked out, archive refuses with "run spec ticket archive from <base branch>", using the resolved local branch's short name. Each refusal writes its line on stderr with empty stdout and exit 1, including in JSON mode (S3, WSP-004/S20).
 - R3: Standalone archive for a ticket folder inside its Git repository uses the repository-wide merge lock (WSP-006/R7). If it cannot take that lock, it writes "another merge or ticket archive is running" on stderr with empty stdout and exits 1 without waiting. Archive after a completion merge uses the lock the merge already holds (TKT-003/R9).
 - R4: For a Git archive with moves to make, refuse without moving files if Git has no HEAD commit ("archive requires committed tickets") or if Git cannot confirm that every planned source and destination path is clean ("commit changes to the tickets being archived first"). Print the refusal on stderr with empty stdout and exit 1.
 - R5: If Git cannot stage or commit the archive moves, restore the moved files and reset the affected index paths to their pre-archive state. Report Git's stderr, or "git could not commit the archive" if Git supplied no message, on stderr with empty stdout and exit 1.

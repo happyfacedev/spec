@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import { parseTicket } from '../core/parse/tickets';
 import { eventPath } from '../core/ticket-events';
 import { realPath } from './fs';
-import { catFiles, git, gitProcessEnvironment, resolveCommit } from './git';
+import { catFiles, git, gitProcessEnvironment, resolveBaseRef, resolveCommit } from './git';
 import { readRebaseState, worktreeGitDir } from './git-operation';
 
 export const ticketBranch = (id: string): string => `ticket/${id}`;
@@ -74,7 +74,8 @@ export function rebasingWorktree(root: string, branch: string): string | undefin
 }
 
 export interface LiveTicket {
-  readonly branch: string;
+  /** The writable local branch, or null for a read-only base ref. */
+  readonly branch: string | null;
   /** The worktree that has the branch checked out, or null when the copy is the branch tip. */
   readonly worktree: string | null;
   readonly text: string;
@@ -111,29 +112,22 @@ export const NO_TICKET_GIT: TicketGitState = { live: new Map(), worktrees: new M
  * only when the base tip establishes that state; other tickets retain their ticket-branch source.
  */
 export function ticketGitState(projectRoot: string, ticketsRel: string | null, base: string, readErrors?: Map<string, string>): TicketGitState {
-  const baseRefs = base === '' ? [] : base.startsWith('refs/') ? [base] : ['refs/heads/' + base, 'refs/remotes/' + base, 'refs/tags/' + base];
-  const listedRefs = git(projectRoot, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/ticket/', ...baseRefs]);
+  const listedRefs = git(projectRoot, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/ticket/']);
   if (listedRefs.code !== 0) return NO_TICKET_GIT;
-  const refs = lines(listedRefs.stdout)
+  const ticketRefs = lines(listedRefs.stdout)
     .map((line) => {
       const split = line.lastIndexOf(' ');
       if (split < 0) return null;
-      const refname = line.slice(0, split);
-      return { refname, branch: refname.startsWith('refs/heads/') ? refname.slice('refs/heads/'.length) : refname, tip: line.slice(split + 1) };
+      return { branch: line.slice('refs/heads/'.length, split), tip: line.slice(split + 1) };
     })
-    .filter((ref): ref is { refname: string; branch: string; tip: string } => ref !== null);
-  const ticketRefs = refs.filter(({ refname }) => refname.startsWith('refs/heads/ticket/'));
+    .filter((ref) => ref !== null);
   const branchTips = new Map(ticketRefs.map(({ branch, tip }) => [branch, tip]));
   const branchNames = ticketRefs.map((ref) => ref.branch);
   const branchIds = new Set(ticketRefs.map(({ branch }) => idOfBranch(branch)).filter((id): id is string => id !== null));
-  const baseRef = base.startsWith('refs/')
-    ? refs.find((ref) => ref.refname === base) ?? null
-    : refs.find((ref) => ref.refname === 'refs/heads/' + base)
-      ?? refs.find((ref) => ref.refname === 'refs/remotes/' + base)
-      ?? refs.find((ref) => ref.refname === 'refs/tags/' + base)
-      ?? null;
-  const baseTip = baseRef?.tip ?? resolveCommit(projectRoot, base);
-  const baseBranch = baseRef?.refname.startsWith('refs/heads/') ? baseRef.branch : null;
+  const resolved = resolveBaseRef(projectRoot, base);
+  const baseRef = 'error' in resolved ? null : resolved;
+  const baseTip = baseRef?.tip ?? null;
+  const baseBranch = baseRef?.branch ?? null;
   const prefix = git(projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1);
   const top = git(projectRoot, ['rev-parse', '--show-toplevel']);
   const repoTop = realPath(top.stdout.slice(0, -1));
@@ -153,9 +147,9 @@ export function ticketGitState(projectRoot: string, ticketsRel: string | null, b
 
   const merged = (into: string) => new Set(lines(git(projectRoot, ['branch', '--merged', into, '--format=%(refname)', '--list', 'ticket/*']).stdout)
     .map((refname) => refname.startsWith('refs/heads/') ? refname.slice('refs/heads/'.length) : refname));
-  const mergedBase = baseTip === null ? new Set<string>() : merged(baseRef?.refname ?? base);
+  const mergedBase = baseTip === null ? new Set<string>() : merged(baseTip);
   // A detached checkout can already hold the branch tip without that ticket having landed.
-  const detachedTip = ticketsRel !== null && currentBranch === null && baseRef?.refname.startsWith('refs/remotes/')
+  const detachedTip = ticketsRel !== null && currentBranch === null && baseRef?.ref.startsWith('refs/remotes/')
     ? resolveCommit(projectRoot, 'HEAD') : null;
   const baseTree = baseBranch === null ? null : trees.get(baseBranch) ?? null;
   const baseTreeIsHere = baseTree !== null && realPath(baseTree) === here;
@@ -212,17 +206,14 @@ export function ticketGitState(projectRoot: string, ticketsRel: string | null, b
     if (text !== undefined) live.set(t.id, { branch: t.branch, worktree: null, text, events: decode(blobs[2 * i + 1]), tip: t.tip });
   });
 
-  if (ticketsRel !== null && baseBranch !== null && baseTip !== null && (!baseTreeIsHere || live.size > 0 || (readErrors?.size ?? 0) > 0)) {
+  if (ticketsRel !== null && baseTip !== null && (!baseTreeIsHere || live.size > 0 || (readErrors?.size ?? 0) > 0)) {
     const absorbed = git(projectRoot, ['-c', 'submodule.recurse=false', 'grep', '-l', '-z', '--full-name', '-F', 'absorbed', baseTip, '--', `${ticketsRel}/*.md`]);
     const basePathPrefix = `${baseTip}:`;
     const absorbedPaths = absorbed.code === 0
       ? absorbed.stdout.split('\0').filter((line) => line.startsWith(basePathPrefix)).map((line) => line.slice(basePathPrefix.length))
       : [];
     const absorbedIds = absorbedPaths.map((path) => basename(path, '.md'));
-    const mergedIds = [...mergedBase].map(idOfBranch).filter((id): id is string =>
-      id !== null && branchIds.has(id)
-      && (trees.has(ticketBranch(id)) || existsSync(join(here, prefix, ticketsRel, `${id}.md`))),
-    );
+    const mergedIds = [...mergedBase].map(idOfBranch).filter((id): id is string => id !== null && branchIds.has(id));
     const candidateIds = [...new Set([...absorbedIds, ...mergedIds])];
     const baseFiles = catFiles(projectRoot, candidateIds.flatMap((id) => {
       const path = `${baseTip}:./${ticketsRel}/${id}.md`;
@@ -238,7 +229,7 @@ export function ticketGitState(projectRoot: string, ticketsRel: string | null, b
       live.delete(id);
       readErrors?.delete(path);
       if (baseTreeIsHere) return;
-      if (baseTree !== null) readLive(id, baseTree, baseBranch, baseTip, path);
+      if (baseTree !== null && baseBranch !== null) readLive(id, baseTree, baseBranch, baseTip, path);
       else live.set(id, { branch: baseBranch, worktree: null, text, events: decode(baseFiles[2 * i + 1]), tip: baseTip });
     });
   }
