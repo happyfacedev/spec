@@ -5,6 +5,7 @@ import type { Ticket } from '../core/model';
 import type { StageRole } from '../core/schemas';
 import { buildStats, renderStats } from '../core/stats';
 import { pendingReportRefusals } from '../io/report-store';
+import { completionMergeTimes } from '../io/stats-history';
 import { ticketGitState } from '../io/ticket-git';
 import type { Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
@@ -38,11 +39,25 @@ function dayOf(at: string): string {
   return Number.isNaN(ms) ? at.slice(0, 10) : new Date(ms).toISOString().slice(0, 10);
 }
 
+function measureMerge(ticket: Ticket, mergedAt: number | undefined) {
+  if (mergedAt === undefined) return undefined;
+  const first = ticket.data.history[0];
+  const start = first?.duration_s === undefined ? NaN : Date.parse(first.at) - first.duration_s * 1000;
+  const elapsed = mergedAt - start;
+  return {
+    day: new Date(mergedAt).toISOString().slice(0, 10),
+    leadTime: Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed / 1000) : null,
+  };
+}
+
 export function cmdStats(ws: Workspace, args: Args): Out {
   const { tickets } = ws.allTickets();
   for (const id of args.positionals) if (!PATTERNS.ticket.test(id) || !tickets.some((t) => t.id === id)) return unknownTicket(ws, id);
   const since = args.since;
   if (since !== null && !isRealDay(since)) return usageError(`--since is a date as YYYY-MM-DD, not ${since}`, USAGE);
-  const result = buildStats(ws.spec.version, tickets, args.positionals, since === null ? null : (firstAt) => dayOf(firstAt) >= since, pendingAttempts(ws));
+  const merges = completionMergeTimes(ws.projectRoot, ws.config?.baseBranch ?? 'main');
+  const result = buildStats(ws.spec.version, tickets, args.positionals,
+    since === null ? null : (firstAt) => dayOf(firstAt) >= since, pendingAttempts(ws),
+    (ticket) => measureMerge(ticket, merges.get(ticket.id)));
   return args.format === 'json' ? json(result) : ok(renderStats(result));
 }
