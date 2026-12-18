@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { openBypass, ticketPath } from './landing-fixture';
+import { baseline, openBypass, ticketPath } from './landing-fixture';
 import { g } from './merge-candidate-fixture';
-import { limit, notice, observed, passed, suspended, turnFixture, turnWait, waiting, type Cli } from './ordered-turn-fixture';
+import { limit, notice, passed, suspended, turnFixture, turnWait, waiting, type Cli } from './ordered-turn-fixture';
 
 const ticket = 'TASK-101';
 const landArgs = ['land', ticket];
@@ -17,6 +17,7 @@ async function expectNotice(cli: Cli, line: string) {
   }
 }
 const prepare = (f: ReturnType<typeof turnFixture>) => {
+  g(f.repo, 'tag', baseline, 'main');
   const tree = f.worktree(ticket, ticket);
   writeFileSync(join(tree, 'coordinator-work.md'), 'work to land\n');
   g(tree, 'add', 'coordinator-work.md');
@@ -25,7 +26,7 @@ const prepare = (f: ReturnType<typeof turnFixture>) => {
 };
 
 it('WSP-012/S5 Landing shares the merge lock and the test turn', async () => {
-  const f = turnFixture({ flakyRerun: false, enforce: { history: true } });
+  const f = turnFixture({ flakyRerun: false, enforceSince: baseline, enforce: { history: true } });
   try {
     const tree = prepare(f);
     f.candidate();
@@ -77,24 +78,24 @@ it('WSP-012/S5 Landing shares the merge lock and the test turn', async () => {
     await Promise.all([passed(earlier), passed(old)]);
   } finally { await f.clean(); }
 
-  const unavailable = turnFixture({ flakyRerun: false, enforce: { history: true } });
+  const unavailable = turnFixture({ flakyRerun: false, enforceSince: baseline, enforce: { history: true } });
   try {
     prepare(unavailable);
     await openBypass(unavailable.repo);
     const base = g(unavailable.repo, 'rev-parse', 'main');
     // A regular file in place of the held-turn directory makes admission unverifiable.
     writeFileSync(unavailable.turns, 'no readable turn directory\n');
-    const landing = unavailable.start('landing', landArgs, { stop: 'waiting for a test turn' });
-    await observed(() => landing.closed || landing.stderr.includes('waiting for a test turn') || unavailable.names().length > 0 ? true : undefined,
-      'landing should refuse or wait when no turn can be verified');
+    const accessNotice = `spec merge: cannot keep a required test turn in ${unavailable.turns}; waiting for access`;
+    const landing = unavailable.start('landing', landArgs, { stop: accessNotice });
+    await notice(landing, accessNotice);
+    await suspended(landing);
     expect(unavailable.names()).toEqual([]);
-    if (!landing.closed) await suspended(landing);
     expect(g(unavailable.repo, 'rev-parse', 'main')).toBe(base);
   } finally { await unavailable.clean(); }
 }, limit);
 
 it('PIP-009/S15 The turn is shared by the main checkout and every worktree', async () => {
-  const f = turnFixture({ enforce: { history: true } });
+  const f = turnFixture({ enforceSince: baseline, enforce: { history: true } });
   try {
     const tree = prepare(f);
     await openBypass(f.repo);

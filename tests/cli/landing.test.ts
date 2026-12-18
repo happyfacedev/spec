@@ -226,7 +226,7 @@ it('WSP-012/S3 A failed step never lands a subset', async () => {
     ['close', /clos(?:e|ure|ing)/i, []],
     ['lint', /lint/i, []],
     ['check', /check-first|check refused by fixture/i, ['check-first']],
-    ['tests', /tests fail|test.*fail|suite refused by fixture/i, ['check-first', 'check-last', 'tests']],
+    ['tests', /tests fail|test.*fail|suite refused by fixture/i, ['check-first', 'check-last', 'tests', 'tests']],
   ] as const) {
     const f = landingProject({ configure(cfg) { if (step === 'test command missing') delete cfg.testCommand; } });
     config(f.repo, (cfg) => { cfg.checkCommands = [f.command('check-first'), f.command('check-last')]; });
@@ -325,7 +325,7 @@ it('WSP-012/S6 A moved base gets a fresh candidate and bypass record', async () 
     const f = landingProject();
     const base = head(f);
     const tip = coordinatorBranch(f, FIRST, () => { f.write(APP, 'initial change\n'); });
-    const tree = ticketTree(f);
+    const tree = ticketTree(f, FIRST);
     const bypass = await openBypass(f.repo);
     const ticketBefore = read(f.repo, ticketPath(FIRST));
     f.state('hold-1');
