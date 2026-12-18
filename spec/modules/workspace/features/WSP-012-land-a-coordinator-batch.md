@@ -5,7 +5,7 @@ module: workspace
 status: active
 provides: [workspace.Land]
 writes: [tickets.Ticket.status, tickets.Ticket.stage, tickets.Ticket.resolved_by]
-invariants: [INV-016, INV-024]
+invariants: [INV-012, INV-016, INV-024]
 ---
 ## Intent
 Land ticket-backed work done outside the stage pipeline under one approved bypass and one gate for the combined result.
@@ -14,47 +14,62 @@ Land ticket-backed work done outside the stage pipeline under one approved bypas
 ### S1: One gate and one publication for the batch
 Given the configured base is "release", two open coordinator tickets were filed before their branches diverged, and a person-approved bypass is active
 And each branch contributes a change the full suite checks, while one branch edits the configured checks or test command to skip that work
-When the coordinator runs `spec land <FIRST> <SECOND>` through workspace.Land
-Then the first full run sees both branch changes in one merge commit whose first parent is the starting "release" tip and whose other parents are the two branch tips (R2)
+And a check configured on the base runs `spec bypass --status` from the candidate checkout during the gate
+And one remaining ticket lists the first ticket in tickets.Ticket.depends_on, another lists both, and a third lists neither
+When the coordinator runs `spec land <FIRST> <SECOND>` through workspace.Land and the second branch gains a commit while the gate is running
+Then the first full run sees both original branch changes in one merge commit with the starting "release" tip as first parent and the two captured branch tips as later parents in argument order (R2)
 And lint, each check and the unfiltered first test command run once on that candidate under the attempt's base gate policy; the command reports the result of each (R2)
-And the exact candidate checked by the gate and history becomes the "release" tip, with the matching single-use bypass record and trailer in the merge commit; the bypass is no longer active (R3)
-And both tickets have tickets.Ticket.status "absorbed", tickets.Ticket.stage null or absent, and tickets.Ticket.resolved_by equal to their own landed branch tip's complete object ID in that commit, with their histories preserved (R3)
-And the command identifies both tickets and the published commit and exits 0 (R4)
+And from the base checkout the bypass still reads as active after the gate and before publication, and reads as inactive because it is used once "release" advances to the candidate (R3, INS-015/R2, INS-015/R9)
+And the exact candidate checked by the gate and history becomes the "release" tip, with its matching single-use bypass record and "Spec-Bypass" trailer and no "Spec-Ticket" trailer (R2, R3, INS-015/R13, INS-016/R1, INS-016/R5, WSP-011/R1)
+And both tickets have tickets.Ticket.status "absorbed", tickets.Ticket.stage null or absent, and tickets.Ticket.resolved_by equal to their own landed branch tip's complete object ID in that commit, with their histories preserved (R3, TKT-013/R1, TKT-013/R7, INS-021/R1)
+And the new commit on the second branch is absent from the published history and remains on the kept branch (R3, INV-012)
+And the command identifies both landed tickets and the published commit, names exactly the two dependent tickets with a note that the coordinator updates their dependencies, leaves their files unchanged, and exits 0 (R4)
+And a later standalone `spec verify-history` on the published tip reports clean history and exits 0 (R3, INS-023/R2)
 
 ### S2: Reject the whole request before gating
 Given the first ticket and its branch qualify and an approved bypass is active
 When the coordinator runs `spec land <FIRST> <SECOND>` through workspace.Land and the second ticket is unknown, its branch is missing or already landed, or its common history with the base lacks the ticket
 Then the command names the ticket and failed input check, starts no gate, and leaves the base tip and the first ticket unchanged (R1, R4)
+And it also refuses before gating for a duplicate ticket ID, for one named tip that is an ancestor of another, or for a live stage in the base copy even when the branch copy has no live stage (R1, R2, R4)
 But when both inputs qualify and there is no active bypass, it names the missing bypass and makes no candidate or gate attempt, even if a branch supplies a bypass record (R1, R4)
 And when there are no ticket arguments or an argument is a raw ref that is not a ticket ID, the command reports cli.UsageError (R1)
 
 ### S3: A failed step never lands a subset
 Given both branches qualify and the base and both open tickets are recorded before the attempt
-When the coordinator runs `spec land <FIRST> <SECOND>` through workspace.Land and the landing lacks a configured full test command, the combined candidate has an unresolved conflict or cannot close one of the tickets, or the gate fails lint, a configured check or the full test step
-Then the command exits 1 and names the failed step, with results for the gate steps it ran (R2, R4)
-And the base tip, both live ticket states and the committed bypass log are unchanged; the unexpired bypass remains active, and no later step or publication starts (R3, R4)
+And each branch merges cleanly with the starting base on its own but the branches have an unresolved conflict when combined
+When the coordinator runs `spec land <FIRST> <SECOND>` through workspace.Land
+Then the command exits 1 and names the conflict, both colliding tickets and the colliding paths without starting the gate (R2, R4)
+But when the branches combine cleanly and the full test command is missing, a ticket cannot be closed in the candidate, or lint, a configured check or the full test step fails, the command exits 1 and names the failed step with results for the gate steps it ran (R2, R4)
+And in every refusal the base tip, both live ticket states and the committed bypass log are unchanged, the unexpired bypass is still active, no later step or publication starts, and no temporary merge ref, checkout or worktree from the attempt remains (R2, R3, R4, WSP-011/R1)
 
 ### S4: History must actually verify the candidate
-Given both branches qualify and their changes would produce a history violation on the otherwise clean base
+Given both branches qualify, history enforcement is on with no local Git enforcement hooks installed, and one branch adds a governed symlink outside the spec and tickets directories that points outside the project
 When the coordinator runs `spec land <FIRST> <SECOND>` through workspace.Land and lint, every check and the full test gate pass
-Then history is checked through the candidate commit while the base still names its old tip; the command exits 1 and names history verification and the violation without publishing or closing either ticket (R3, R4)
-And it also refuses at history verification when the verifier cannot check the candidate or history enforcement in the base policy is disabled (R3, R4)
-And if the bypass is canceled while the gate is running, the command refuses at the bypass recheck with both tickets still open, even when candidate history is clean (R3, R4)
+Then history is checked through the candidate commit while the base still names its old tip; the command exits 1 and names history verification and the symlink violation without publishing or closing either ticket (R3, R4, INS-016/R14)
+And with an otherwise clean candidate it also refuses at history verification when the verifier cannot check the candidate or the base policy disables history enforcement (R3, R4)
+And if a person cancels the bypass from the base checkout while the gate is running, the command refuses at the bypass recheck in the base checkout with both tickets still open, even when candidate history is clean (R3, R4, INS-015/R9)
 
 ### S5: Landing shares the merge lock and the test turn
 Given a standalone `spec test` in a linked worktree holds the repository's only test turn and both the coordinator ticket and a separate done ticket qualify for their respective commands
-When the coordinator runs `spec land <TICKET>` through workspace.Land from the base checkout and a second invocation of `spec merge` starts while the landing waits for the turn
-Then the landing has not started the test command or moved the base; the other merge cannot begin its candidate gate while the landing owns the merge lock (R2, INV-016, INV-024)
-And a stage start for the named ticket cannot change its state while the landing holds that ticket's start lock (R1)
-And when the turn is free the landing takes it, gates and verifies its candidate, and publishes before the second merge prepares its candidate on the new base (R2, R3)
-And a standalone `spec test` from another worktree using a pin with test-turn support waits while the landing holds the turn (R2, PIP-009/R3)
+And another standalone `spec test` using an ordering-aware pin is already waiting
+When the coordinator runs `spec land <TICKET>` through workspace.Land and a `spec merge` and a stage start for the named ticket each begin while the landing waits for the turn
+Then the merge cannot prepare its candidate while the landing owns the merge lock, and the stage start cannot change the named ticket's state (R1, R2, INV-024)
+And when the turn is free the landing takes it ahead of the waiting standalone run, whose notice names the landing holder "spec merge" (R2, PIP-009/R3, PIP-009/R4)
+And a standalone run using an older turn-aware pin also waits if it requests a turn while the landing holds it (R2, PIP-009/R3)
 But if the landing cannot obtain a verifiable turn, it does not start the test command without one (R2, INV-016)
 
+### S6: A moved base gets a fresh candidate and bypass record
+Given a qualifying ticket and an active bypass on the base checkout
+When the coordinator runs `spec land <TICKET>` through workspace.Land and during its first gate the base and ticket branch each gain a commit while the bypass stays active
+Then the command discards the first candidate and fully gates and verifies a fresh candidate with the new base tip as first parent and the new ticket tip as second parent and resolution (R1, R2, R3, WSP-011/R3)
+And the published candidate contains a matching bypass record bound to the new first parent and changed paths (R3, INS-015/R7)
+But when the base advance records the same bypass, the command refuses without building a fresh candidate, advancing the base further or closing the ticket (R3, R4)
+
 ## Rules
-- R1: Validate the entire list before gating. Missing arguments and arguments that are not ticket IDs are usage errors. Each distinct ID must name a closable ticket in the repository's committed base ticket files and its existing workspace.Worktree.branch. The branch and base must share history that already contains the ticket. An unavailable ticket or branch, duplicate ID, already-landed branch, or live stage refuses the batch. Use TKT-012/R9 and R14 for close eligibility and ticket storage. Hold each named ticket's start lock as in TKT-012/R13 through the publication decision. Use the existing active bypass from the base checkout under INS-015/R2, R8 and R9; without one, refuse and direct the caller to `spec bypass`.
-- R2: Use WSP-011/R1, R2, R4, R5 and R8 for candidate preparation, gate and coordination. The batch supplies one candidate for all named branch tips and uses the bypass and closure in R3 in place of ordinary ticket completion. A missing full test command refuses the batch (WSP-007/S17). Keep the existing merge test-turn admission and record format (PIP-009/R3, PIP-039/R1); wait for access under PIP-009/R4 if a turn cannot be obtained. Report each gate step's outcome, with its diagnostic on failure. A failed gate does not reopen any ticket.
-- R3: Apply the resolved close transition of TKT-012/R10 and TKT-013/R5 for every named ticket in the candidate itself, using that ticket's incoming tip as its resolution. Append the active bypass record in the same commit, with its matching trailer as in INS-015/R7, preserving earlier records. Before publishing, require a clean, enabled `spec verify-history` result for that exact candidate under the attempt's base history policy (INS-023/R1 and R2), and recheck that the bypass is still active. Use WSP-011/R3 for publication, including on a moved base, when a fresh candidate also needs fresh history verification. Only publication consumes the bypass. There is no separate ticket-close commit or afterMerge step.
-- R4: A refusal exits 1, names the failing step and leaves the batch unpublished and its tickets unclosed. A successful publication exits 0 and identifies the commit and all closed tickets. An indeterminate publication follows the recovery outcome of WSP-011/R3.
+- R1: Validate the entire list before gating. Missing arguments and arguments that are not ticket IDs are usage errors. Refuse a duplicate ID. Each ID must name a closable ticket in the repository's committed base ticket files and its existing workspace.Worktree.branch. For each candidate, read each named branch tip once and use that object to check that the branch has not already landed and that its common history with the base contains the ticket. Refuse an unavailable ticket or branch, an already-landed branch, or a live stage as determined from the base copy of the ticket. Use TKT-012/R9 and R14 for close eligibility and ticket storage. Hold each named ticket's start lock as in TKT-012/R13 through the publication decision. Require an existing active bypass in the base checkout under INS-015/R2, R8 and R9, and on absence direct the caller to `spec bypass`.
+- R2: Use WSP-011/R1, R2, R4, R5 and R8 for candidate preparation, gate and coordination, with R1 here supplying batch eligibility. Make one merge commit with the starting base tip as first parent and the captured named tips as remaining parents in argument order. Refuse when one named tip is an ancestor of another. Refuse an unresolved combined conflict and identify the colliding tickets and paths. The gate uses that commit. It carries the `Spec-Bypass` trailer and closures in R3 with no `Spec-Ticket` trailer. A missing full test command refuses the batch (WSP-007/S17). Keep merge test-turn admission and the existing record format (PIP-009/R3, PIP-039/R1), waiting for access under PIP-009/R4 if a turn cannot be obtained. Report each gate step's outcome, including its diagnostic on failure. A failed gate does not reopen any ticket.
+- R3: Before gating, include the resolved close transition of TKT-012/R10 in the candidate for every named ticket, with its captured tip as tickets.Ticket.resolved_by and the resolved outcome of TKT-013/R5. The bypass-authorized landing replaces the standalone close checks in TKT-013/R1 and R7 and INS-021/R1. Judge reachability against the candidate. A branch advance during the gate stays on its kept branch, and the ticket closes with the captured tip as resolution (INV-012). Append the active bypass record and its matching trailer to the same commit, preserving earlier records (INS-015/R7). Require a clean, enabled `spec verify-history` result for that exact candidate under the attempt's base history policy (INS-023/R1 and R2). Before publication recheck from the base checkout that the same bypass is still active. The temporary checkout never retires it. For an otherwise active bypass, the landing registers it as used only when the base reaches the commit recording it (INS-015/R2 and R9). Use WSP-011/R3 for publication. On a moved base, refuse if the bypass is no longer active there. Otherwise read the branch tips again, rebuild the bypass record for the new first parent and changed paths, and gate and verify the fresh candidate. There is no separate ticket-close commit or afterMerge step.
+- R4: A refusal exits 1, names the failing step and leaves the batch unpublished and its tickets unclosed. A successful publication exits 0, identifies the commit and all closed tickets, and names each ticket whose tickets.Ticket.depends_on lists any landed ticket, with a note that the coordinator updates those dependencies (TKT-013/R5). The command leaves the dependency lists unchanged. An indeterminate publication follows the recovery outcome of WSP-011/R3.
 
 ## Out of scope
 - Remote publication, CI, choosing which tickets to batch, and partial landing.
