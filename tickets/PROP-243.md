@@ -2,7 +2,7 @@
 id: PROP-243
 type: proposal
 title: spec hook git commit-msg refuses extra arguments and an unreadable message file with a plain message
-status: open
+status: done
 stage: null
 touches: [INS-007]
 violates: []
