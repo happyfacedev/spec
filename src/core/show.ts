@@ -11,6 +11,7 @@ export interface ShownUnit {
   file: string;
   line: number;
   status: string | null;
+  supersededBy?: string;
   text: string;
   usedBy: { id: string; kind: string; title: string }[];
   citedBy: { id: string; title: string }[];
@@ -113,7 +114,11 @@ export function showUnit(spec: Spec, index: UnitIndex, id: string): ShownUnit | 
     const citedBy = [...new Map(into.filter((l) => l.kind === 'cites').map((l) => [l.from, { id: l.from, title: titled(l.from) }])).values()];
     usedBy.sort((a, b) => compareIds(a.id, b.id) || compareStrings(a.kind, b.kind));
     citedBy.sort((a, b) => compareIds(a.id, b.id));
-    return { id, type: u.type, file: u.file, line: u.line, status: statusOf(u, index.byId), text: storedText(u), usedBy, citedBy };
+    return {
+      id, type: u.type, file: u.file, line: u.line, status: statusOf(u, index.byId),
+      ...(u.type === 'field' && u.supersededBy ? { supersededBy: u.supersededBy.id } : {}),
+      text: storedText(u), usedBy, citedBy,
+    };
   }
   const t = findTerm(spec, id);
   if (t) return { id: t.term, type: 'term', file: t.file, line: t.line, status: null, text: t.text, usedBy: [], citedBy: [] };

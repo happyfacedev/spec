@@ -51,7 +51,7 @@ And format.Contract.decisions of "alpha.Widget" is the one ID
 Given the member "alpha.Widget.size" starts with "Status: deprecated · Superseded by: alpha.Widget.name"
 When `spec show "alpha.Widget.size" --format json` runs
 Then format.Member.status is "deprecated" (R8)
-And format.Member.supersededBy is "alpha.Widget.name"
+And graph.ShownUnit.supersededBy is the format.Member.supersededBy value "alpha.Widget.name"
 
 ## Rules
 - R1: A contract is a "### <module>.<Name>" heading whose next line is "Kind: <kind> · Status: <status>", optionally followed by "· Superseded by: <ID>" and "· Draft: <sources>". The kinds are entity, event, operation, type and error.
