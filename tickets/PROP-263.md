@@ -2,7 +2,7 @@
 id: PROP-263
 type: proposal
 title: spec stats shows lead time per ticket, merges per day and stage medians, to measure the 2x budget
-status: open
+status: done
 stage: null
 touches: [PIP-020]
 violates: []
