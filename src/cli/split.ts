@@ -6,14 +6,27 @@ import { realPath, relativeInside, replaceFileSync } from '../io/fs';
 import type { Workspace } from '../io/workspace';
 import { featureAllocationIndexes } from './lint-base';
 import { type Out, ok } from './output';
+import { proposalBranch, releaseReservations, reserveSplitIds } from './reservations';
 
 export function cmdSplit(ws: Workspace, feature: string, units: readonly string[], title: string): Out {
-  const plan = planSplit(ws.spec, buildIndex(ws.spec), { feature, units, title }, () => featureAllocationIndexes(ws));
-  if ('refusal' in plan) return { stdout: '', stderr: `spec split: ${plan.refusal}; nothing written\n`, code: 1 };
-
-  const create = join(ws.specRoot, plan.create.file);
+  const index = buildIndex(ws.spec);
+  const branch = proposalBranch(ws);
   const rollback: (() => void)[] = [];
   try {
+    const plan = planSplit(ws.spec, index, { feature, units, title }, () => featureAllocationIndexes(ws),
+      branch === null ? undefined : (seed, scenarios) => {
+        try {
+          const id = reserveSplitIds(ws, branch, index, seed, scenarios);
+          const issued = [id, ...Array.from({ length: scenarios }, (_, n) => `${id}/S${n + 1}`)];
+          rollback.push(() => { releaseReservations(ws, branch, issued); });
+          return id;
+        } catch (error) {
+          return { refusal: error instanceof Error ? error.message : String(error) };
+        }
+      });
+    if ('refusal' in plan) return { stdout: '', stderr: `spec split: ${plan.refusal}; nothing written\n`, code: 1 };
+
+    const create = join(ws.specRoot, plan.create.file);
     if (relativeInside(dirname(create), ws.specRoot) === null) throw new Error(`${plan.create.file} is outside the spec root`);
     const exists = replaceFileSync(create, plan.create.text, undefined, () =>
       lstatSync(create, { throwIfNoEntry: false }) ? `${plan.create.file} already exists` : null,
@@ -31,6 +44,7 @@ export function cmdSplit(ws: Workspace, feature: string, units: readonly string[
       replaceFileSync(path, (before.startsWith('\uFEFF') ? '\uFEFF' : '') + after, mode);
       rollback.push(() => { replaceFileSync(path, before, mode); });
     }
+    return ok([...plan.moved].map(([old, replacement]) => `${old} -> ${replacement}\n`).join(''));
   } catch (error) {
     const failures: string[] = [];
     for (const undo of rollback.reverse()) {
@@ -39,5 +53,4 @@ export function cmdSplit(ws: Workspace, feature: string, units: readonly string[
     if (failures.length > 0) throw new Error(`${String(error)}; split rollback failed: ${failures.join('; ')}`, { cause: error });
     throw error;
   }
-  return ok([...plan.moved].map(([old, replacement]) => `${old} -> ${replacement}\n`).join(''));
 }

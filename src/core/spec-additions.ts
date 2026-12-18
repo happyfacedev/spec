@@ -15,6 +15,11 @@ export interface AllocationScope {
 export const allocationKinds = kinds;
 export const allocationLabel = { scenario: 'scenarios', rule: 'rules', field: 'members', feature: 'features', invariant: 'invariants', decision: 'decisions' };
 
+export function isReservableId(id: string): boolean {
+  const kind = classifyId(id);
+  return kind === 'scenario' || kind === 'feature' || kind === 'invariant' || kind === 'decision';
+}
+
 export function allocationScope(id: string): AllocationScope | null {
   const kind = classifyId(id);
   if (kind === 'field') {

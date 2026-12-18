@@ -40,6 +40,7 @@ import { branchEditsFor, memberOnlyFor, mergeGitState, mergeOrderFor as decideMe
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
+import { releaseReservations } from './reservations';
 import { resolveTicketPolicy, stageBaseBranch, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
@@ -672,7 +673,10 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
   }
 }
 
-type Synced = { ok: true; synced: false } | { ok: true; synced: true; tip: string; rebuilt: boolean; undo: (refusal: StartRefusal) => StartRefusal };
+type Synced = { ok: true; synced: false } | {
+  ok: true; synced: true; tip: string; rebuilt: boolean;
+  undo: (refusal: StartRefusal) => StartRefusal; releaseReplacements: () => void;
+};
 type SyncMode = 'next' | 'merge' | { role: Role; data: Ticket['data'] };
 
 async function pauseBeforeRenumber(): Promise<void> {
@@ -697,7 +701,7 @@ function stagedSyncRefusal(root: string, id: string, branch: string, base: strin
 
 /** Sync the base tip, blocking direct starts and returning recovery data to next. */
 export async function syncWithBase(ws: Workspace, id: string, branch: string, base: string, mode: SyncMode,
-  pinned?: { baseTip: string; before?: string; plan?: RenumberPlan; baseRef?: string; provisional?: boolean },
+  pinned?: { baseTip: string; before?: string; baseRef?: string; provisional?: boolean },
   policy?: Workspace['config'],
 ): Promise<Synced | StartRefusal> {
   const root = ws.projectRoot;
@@ -712,18 +716,12 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
   if (top.code !== 0) return no(`cannot find the checkout for ${id}: ${top.stderr.trim()}`);
   const worktree = realPath(top.stdout.slice(0, -1));
   const prefix = toPosix(relative(worktree, realPath(root)));
-  const inProject = (path: string): string => prefix === '' ? path : path.slice(prefix.length + 1);
   const staged = stagedSyncRefusal(worktree, id, branch, base);
   if (staged !== null) return staged;
   const before = resolveCommit(root, 'HEAD');
   if (before === null) return no(`cannot read the tip of ${branch} before syncing with ${base}`);
   if (pinned?.before !== undefined && pinned.before !== before) return no(branchMoved(branch));
   const checkedOut = currentBranch(root);
-  const undo = (tip: string, refusal: StartRefusal, restore = before): StartRefusal => {
-    if (currentBranch(root) === checkedOut && resolveCommit(root, 'HEAD') === tip && git(root, ['reset', '--keep', restore]).code === 0) return refusal;
-    const undoWarning = `Could not undo the sync of ${branch}; its work was kept.`;
-    return { ...refusal, error: `${refusal.error} ${undoWarning}`, undoWarning };
-  };
   const blockSync = async (message: string): Promise<StartRefusal> => {
     if (typeof mode === 'string') return no(message);
     const updated = await ws.store.update(id, { status: 'blocked', stage: null, questions: withBlocker(mode.data.questions, message, mode.role) },
@@ -733,8 +731,49 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
   const renumberRefusal = (issue: RenumberIssue) => mode === 'next'
     ? no(issue.error, { sync: { worktree, paths: issue.paths, renumber: true } })
     : blockSync(issue.error);
-  const plan = pinned?.plan ?? prepareRenumber(ws, id, before, baseTip);
+  const plan = prepareRenumber(ws, id, before, baseTip, true);
   if (plan && 'error' in plan) return renumberRefusal(plan);
+  const progress = { committed: false };
+  const releaseReplacements = () => { releaseReservations(ws, branch, plan?.claimed ?? []); };
+  const undo = (tip: string, refusal: StartRefusal, restore = before): StartRefusal => {
+    if (currentBranch(root) === checkedOut && resolveCommit(root, 'HEAD') === tip && git(root, ['reset', '--keep', restore]).code === 0) {
+      releaseReplacements();
+      return refusal;
+    }
+    const undoWarning = `Could not undo the sync of ${branch}; its work was kept.`;
+    return { ...refusal, error: `${refusal.error} ${undoWarning}`, undoWarning };
+  };
+  try {
+    return await applySync(ws, id, branch, base, mode, plan, {
+      before, baseTip, baseRef, checkedOut, worktree, prefix, provisional: pinned?.provisional === true,
+      blockSync, renumberRefusal, undo, releaseReplacements, recordCommit: () => { progress.committed = true; },
+    }, policy);
+  } finally {
+    if (!progress.committed) releaseReplacements();
+  }
+}
+
+interface SyncAttempt {
+  readonly before: string;
+  readonly baseTip: string;
+  readonly baseRef: string;
+  readonly checkedOut: string | null;
+  readonly worktree: string;
+  readonly prefix: string;
+  readonly provisional: boolean;
+  readonly blockSync: (message: string) => Promise<StartRefusal>;
+  readonly renumberRefusal: (issue: RenumberIssue) => StartRefusal | Promise<StartRefusal>;
+  readonly undo: (tip: string, refusal: StartRefusal, restore?: string) => StartRefusal;
+  readonly releaseReplacements: () => void;
+  readonly recordCommit: () => void;
+}
+
+async function applySync(ws: Workspace, id: string, branch: string, base: string, mode: SyncMode,
+  plan: RenumberPlan | null, attempt: SyncAttempt, policy?: Workspace['config'],
+): Promise<Synced | StartRefusal> {
+  const root = ws.projectRoot;
+  const { before, baseTip, baseRef, checkedOut, worktree, prefix, provisional, blockSync, renumberRefusal, undo } = attempt;
+  const inProject = (path: string): string => prefix === '' ? path : path.slice(prefix.length + 1);
   if (currentBranch(root) !== checkedOut || resolveCommit(root, 'HEAD') !== before) return no(branchMoved(branch));
   const m = git(root, ['merge', '--no-ff', '--no-commit', '-q', baseTip]);
   let conflicted: string[] = [];
@@ -755,7 +794,7 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
       abort();
       return no(`git could not sync ${branch} with ${base}: ${(m.stderr.trim() || m.stdout.trim()).split('\n').slice(0, 3).join(' ')}`);
     }
-    if (policy === undefined && !pinned?.provisional) eff = await mergedWorkspace(ws, root);
+    if (policy === undefined && !provisional) eff = await mergedWorkspace(ws, root);
     const inScope = (path: string) => prefix === '' || path.startsWith(prefix + '/');
     const generated = conflicted.filter((p) => inScope(p) && isGenerated(eff, inProject(p)));
     const resolutions = new Map<string, () => boolean>();
@@ -784,7 +823,7 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
     }
     conflicted = generated;
   }
-  const gen = await rebuildGenerated(eff, root, conflicted.map(inProject), undefined, plan !== null || pinned?.provisional === true);
+  const gen = await rebuildGenerated(eff, root, conflicted.map(inProject), undefined, plan !== null || provisional);
   if (!gen.ok) return abort() ?? no(`syncing ${branch} with ${base}: ${gen.error}`);
   const outputs = git(root, ['--literal-pathspecs', 'ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...specGenerated(ws)]);
   if (outputs.code !== 0) return abort() ?? no(`git could not list generated outputs for the sync of ${branch} with ${base}: ${outputs.stderr.trim()}`);
@@ -797,7 +836,10 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
   if (c.code !== 0) return abort() ?? no(`git could not commit the sync of ${branch} with ${base}: ${c.stderr.trim() || c.stdout.trim()}`);
   const tip = resolveCommit(root, 'HEAD');
   if (tip === null) return no(`cannot read the tip of ${branch} after syncing with ${base}`);
-  const completed = (last: string): Synced => ({ ok: true, synced: true, tip: last, rebuilt: conflicted.length > 0, undo: (refusal) => undo(last, refusal) });
+  const completed = (last: string): Synced => ({
+    ok: true, synced: true, tip: last, rebuilt: conflicted.length > 0,
+    undo: (refusal) => undo(last, refusal), releaseReplacements: attempt.releaseReplacements,
+  });
   if (!plan) return completed(tip);
 
   const unsafe = async (issue: RenumberIssue): Promise<StartRefusal> => {
@@ -826,7 +868,7 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
   };
   if (writeTree() !== stagedRewrite.tree) return abandon(changedIndex());
   let expectedTree = stagedRewrite.tree;
-  const rebuilt = pinned?.provisional ? { ok: true as const, ran: false } : await rebuildProjectGenerated(eff, root, conflicted.map(inProject));
+  const rebuilt = provisional ? { ok: true as const, ran: false } : await rebuildProjectGenerated(eff, root, conflicted.map(inProject));
   if (!rebuilt.ok) return abandon(no(rebuilt.error));
   if (rebuilt.ran) {
     const delta = git(root, ['diff', '--name-only', '--relative', '--no-renames', '-z', '--cached', expectedTree]);
@@ -852,6 +894,7 @@ export async function syncWithBase(ws: Workspace, id: string, branch: string, ba
   const message = `${id}: renumber IDs colliding with ${base}\n\n${trailers}\nSpec-Ticket: ${id}`;
   const commit = git(root, ['commit', '-q', '-m', message]);
   if (commit.code !== 0) return abandon(no(`git could not commit the renumbering of ${branch}: ${commit.stderr.trim() || commit.stdout.trim()}`));
+  attempt.recordCommit();
   const last = resolveCommit(root, 'HEAD');
   if (last === null) return no(`cannot read the tip of ${branch} after renumbering`);
   const parent = resolveCommit(root, `${last}^1`);
