@@ -2,7 +2,7 @@
 id: PROP-276
 type: proposal
 title: A stage report is bound to its stage start and the revision it reviewed
-status: open
+status: done
 stage: null
 touches: [PIP-008, PIP-017, PIP-054]
 violates: []
