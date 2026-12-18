@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { USAGE } from '../../src/cli/args';
 import { run } from '../../src/cli/run';
 import type { ShownUnit } from '../../src/core/show';
-import { FIXTURE_SPEC, fixtureFile, gitFixture } from '../helpers';
+import { FIXTURE_SPEC, fixtureFile, gitFixture, tempDir } from '../helpers';
 import { backlinks } from './citation-fixture';
 
 const spec = (...argv: string[]) => run({ argv: [...argv, '--root', FIXTURE_SPEC], env: {}, cwd: process.cwd(), scriptPath: undefined });
@@ -14,10 +14,43 @@ const SET_KEYS = 'modules/settings/features/SET-002-manage-api-keys.md';
 const BACKLINKS = '## Backlinks (generated)';
 
 describe('spec CLI', () => {
-  it('--version', async () => {
+  it('CLI-004/S2 Run from source, the version is 0.0.0-dev', async () => {
     const out = await run({ argv: ['--version'], env: {}, cwd: process.cwd(), scriptPath: undefined });
     expect(out.code).toBe(0);
-    expect(out.stdout).toMatch(/^spec \S+\n$/);
+    expect(out.stdout).toBe('spec 0.0.0-dev\n');
+  });
+
+  it('CLI-004/S3 -v is the same as --version', async () => {
+    const cwd = tempDir('spec-version-no-root-');
+    const out = await run({ argv: ['-v'], env: {}, cwd, scriptPath: undefined });
+    expect(out.stdout).toBe('spec 0.0.0-dev\n');
+    expect(out.code).toBe(0);
+  });
+
+  it('CLI-004/S4 --version needs no spec root', async () => {
+    const cwd = tempDir('spec-version-no-root-');
+    const out = await run({ argv: ['--version'], env: {}, cwd, scriptPath: undefined });
+    expect(out.code).toBe(0);
+    expect(out.stderr).toBe('');
+  });
+
+  it('CLI-004/S5 --version wins over a command', async () => {
+    const out = await spec('lint', '--version');
+    expect(out.stdout).toBe('spec 0.0.0-dev\n');
+    expect(out.stderr).toBe('');
+  });
+
+  it('CLI-004/S6 --version wins over --help', async () => {
+    const cwd = tempDir('spec-version-no-root-');
+    const out = await run({ argv: ['--help', '--version'], env: {}, cwd, scriptPath: undefined });
+    expect(out.stdout).toBe('spec 0.0.0-dev\n');
+  });
+
+  it('CLI-004/S7 --version wins over a malformed command line', async () => {
+    const cwd = tempDir('spec-version-no-root-');
+    const out = await run({ argv: ['--version', '--bogus'], env: {}, cwd, scriptPath: undefined });
+    expect(out.stdout).toBe('spec 0.0.0-dev\n');
+    expect(out.code).toBe(0);
   });
 
   it('lint exits 0 on the clean fixture, and json carries the spec version', async () => {
@@ -212,6 +245,7 @@ commands:
   show <ID>                           one unit as stored, plus its backlinks
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  reserve <scope>                     reserve a spec ID for this ticket branch
   split <feature> <scenario or rule IDs...> --into <new feature title>  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit

@@ -9,6 +9,8 @@ import { listFiles } from '../io/fs';
 import { git } from '../io/git';
 import { buildIndex, draftOf } from '../core/units';
 import { runTestCommandWithTurn, testRunLocation, testRunTicket } from '../io/test-run-turn';
+import { localConfigDiagnostic } from '../io/local-config';
+import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
 import { reloadWorkspaceSpec, type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
 import { writeGenerated } from './commands';
@@ -43,10 +45,13 @@ function candidatePaths(projectRoot: string): string[] {
 
 /** spec gaps [--no-tests]: drafts, open questions, empty modules, unused contracts, untested scenarios, stale Code: lines. */
 export async function cmdGaps(ws: Workspace, args: Args, write?: (text: string) => void): Promise<Out> {
+  const local = args.noTests || !ws.config ? null : readLocalTestConfig(ws);
+  const localProblem = localConfigDiagnostic(local?.findings ?? []);
+  if (localProblem !== '') return { stdout: '', stderr: `${localProblem}\n`, code: 1 };
   const execution = args.noTests || !ws.config ? null : await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, '', {
     command: 'spec gaps',
     testTimeoutSeconds: ws.config.testTimeout,
-    maxTestRuns: ws.config.maxTestRuns ?? 1,
+    ...effectiveTestPolicy(ws.config, local ?? {}),
     ticket: testRunTicket(ws.ticketGit.current),
     location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
     ...(write ? { stderr: write } : {}),

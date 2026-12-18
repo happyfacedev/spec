@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { filesAddingStubs } from '../../src/core/stubs';
 import { gitFixture, report } from '../helpers';
+import { commit, config, gitOk } from './stage-selection-fixture';
 
 const NOTE = '// Stubs are marked SPEC-STUB.\n';
 const fx = gitFixture('spec-stubs-branch', {
@@ -34,6 +35,10 @@ describe('stubs are counted on the ticket branch only', () => {
   it('PIP-006/S15 The implementer replaces every stub', async () => {
     appendFileSync(join(fx.repo, 'src/app.ts'), "// SPEC-STUB TASK-101: throw new Error('not yet')\n");
     fx.git('commit', '-qam', 'TASK-101 tester: a stub');
+    expect((await check()).problems).toEqual(['SPEC-STUB is still in src/app.ts; replace every stub with the real code']);
+    gitOk(fx, 'branch', 'side');
+    config(fx.repo, (cfg) => { cfg.baseBranch = 'side'; });
+    commit(fx, 'Ticket names another base that already contains the stub');
     expect((await check()).problems).toEqual(['SPEC-STUB is still in src/app.ts; replace every stub with the real code']);
     writeFileSync(join(fx.repo, 'src/extra.ts'), '// SPEC-STUB TASK-101\n');
     expect((await check()).problems).toEqual(['SPEC-STUB is still in src/app.ts, src/extra.ts; replace every stub with the real code']);

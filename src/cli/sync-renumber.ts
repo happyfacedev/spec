@@ -13,12 +13,13 @@ import type { Unit } from '../core/model';
 import { parseSpec, placeOf } from '../core/parse/spec';
 import { additionBlocks, collidingAdditions, replacement, rewriteCitations, splitLines, type AdditionBlock } from '../core/renumber';
 import { ROLES } from '../core/schemas';
-import { occupiedIds } from '../core/spec-additions';
+import { isReservableId, occupiedIds } from '../core/spec-additions';
 import { buildIndex, type UnitIndex } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFiles, filesAt, git, gitWithInput } from '../io/git';
 import type { Workspace } from '../io/workspace';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
+import { addIssuedIds, reserveReplacements } from './reservations';
 
 interface BlobEntry {
   readonly mode: string;
@@ -48,6 +49,7 @@ export interface RenumberPlan {
   readonly conflicts: ReadonlyMap<string, ConflictResolution>;
   readonly issues: ReadonlyMap<string, ReadonlySet<string>>;
   readonly required: readonly { readonly old: string; readonly next: string; readonly baseUnit?: Unit }[];
+  readonly claimed: readonly string[];
 }
 
 const regular = (entry?: BlobEntry) => entry?.mode === '100644' || entry?.mode === '100755';
@@ -191,7 +193,7 @@ function referenceIssue(issues: ReadonlyMap<string, ReadonlySet<string>>): Renum
   return issueFor(ids, paths, 'references cannot be attributed or verified in ' + paths.join(', '));
 }
 
-export function prepareRenumber(ws: Workspace, id: string, tip: string, base: string): RenumberPlan | RenumberIssue | null {
+export function prepareRenumber(ws: Workspace, id: string, tip: string, base: string, publish = false): RenumberPlan | RenumberIssue | null {
   if (tip === base) return null;
   const root = realPath(ws.projectRoot);
   const folder = specFolder(ws);
@@ -202,13 +204,41 @@ export function prepareRenumber(ws: Workspace, id: string, tip: string, base: st
   const theirs = committedSpec(root, folder, base);
   if (!mine || !theirs || !previous.every((p) => p !== null)) return null;
 
-  const mapping = collidingAdditions(mine.index, theirs.index, previous.map((p) => p.index));
+  const indexes = previous.map((p) => p.index);
+  const mapping = collidingAdditions(mine.index, theirs.index, indexes);
   if (mapping.size === 0) return null;
   if (forks.length > 1) return issueFor(mapping.keys(), [], 'there is more than one merge base');
   const fork = forks[0];
   const prior = previous[0];
   if (!fork || !prior) return null;
+  const rewrite = (mapping: ReadonlyMap<string, string>) => planRewrites(ws, id, tip, base, fork, prior, mine, theirs, mapping);
+  if (![...mapping.keys()].some(isReservableId)) return rewrite(mapping);
+  try {
+    return reserveReplacements<RenumberPlan | RenumberIssue>(ws, id, tip, base, publish, (issued) => {
+      const taken = new Set<string>();
+      addIssuedIds(taken, issued);
+      const replacements = collidingAdditions(mine.index, theirs.index, indexes, taken);
+      for (const [old, next] of replacements) {
+        if (isReservableId(old) && !isReservableId(next)) throw new Error(`no valid replacement ID after ${old}`);
+      }
+      const result = rewrite(replacements);
+      if ('error' in result) return { result, ids: [] };
+      const ids = result.required.map(({ next }) => next).filter(isReservableId);
+      return { result: { ...result, claimed: publish ? ids : [] }, ids };
+    });
+  } catch (error) {
+    return issueFor(mapping.keys(), [], error instanceof Error ? error.message : String(error));
+  }
+}
 
+type CommittedSpec = NonNullable<ReturnType<typeof committedSpec>>;
+
+function planRewrites(
+  ws: Workspace, id: string, tip: string, base: string, fork: string, prior: CommittedSpec, mine: CommittedSpec,
+  theirs: CommittedSpec, mapping: ReadonlyMap<string, string>,
+): RenumberPlan | RenumberIssue {
+  const root = realPath(ws.projectRoot);
+  const folder = specFolder(ws);
   const top = git(root, ['rev-parse', '--show-toplevel']);
   const prefix = git(root, ['rev-parse', '--show-prefix']);
   if (top.code !== 0 || prefix.code !== 0) return issueFor(mapping.keys(), [], 'could not locate the committed files');
@@ -348,7 +378,7 @@ export function prepareRenumber(ws: Workspace, id: string, tip: string, base: st
     rmSync(scratch, { recursive: true, force: true });
   }
   if (outside.size > 0) return referenceIssue(outside);
-  return { mapping, files: edits, conflicts, required, issues };
+  return { mapping, files: edits, conflicts, required, issues, claimed: [] };
 }
 
 function objectFor(root: string, edit: BlobEdit): string | null {

@@ -11,7 +11,7 @@ import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role } from './schemas';
 import { classifyId, sortIds } from './ids';
 import { owningFeature, ticketScope } from './scope';
-import { type TestCase, type TestRun, claimedScenario, coversScenario, failedFileDiagnostic, terminalLine, testRunPassed } from './test-report';
+import { type TestCase, type TestIdentity, type TestRun, claimedScenario, coversScenario, failedFileDiagnostic, terminalLine, testRunPassed } from './test-report';
 import { scenariosShowing } from './impact';
 import { ledgerProblem, neighbourProblem, reachedFeatures, unbackedChanges } from './stage-claims';
 import { type UnitIndex, statusOf } from './units';
@@ -28,6 +28,9 @@ export interface ReportCheck {
   /** Set by `ticket advance` for a done tester stage that follows a hand-off (PIP-008/R14). */
   passed?: boolean;
   flakyTests?: string[];
+  reviewRequired?: boolean;
+  uncoveredScenarios?: readonly string[];
+  widensLane?: boolean;
 }
 
 /**
@@ -104,6 +107,8 @@ export interface StageContext {
   readonly codeGlobs: readonly string[];
   readonly testGlobs: readonly string[];
   readonly protectedGlobs: readonly string[];
+  /** The caller could not establish the committed role globs. */
+  readonly pathPolicyUnavailable?: boolean;
   /** Lint findings on the working tree (spec and tickets). */
   readonly lint: readonly Finding[];
   /** The test command's results; required for implementer and tester stages that finish. */
@@ -213,6 +218,7 @@ export const PROBLEM_CLASSES = {
   checkCommands: 'work',
   generated: 'work',
   proof: 'work',
+  unavailableEvidence: 'work',
 } as const satisfies Record<string, 'structural' | 'work'>;
 
 export type ProblemKind = keyof typeof PROBLEM_CLASSES;
@@ -258,6 +264,9 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   if (report.ticket !== ticket.id) add('identity', `the report is for ${report.ticket}, but this stage is for ${ticket.id}`);
   if (ticket.data.stage !== role || ticket.data.status !== 'in_progress') {
     add('identity', `${ticket.id} is not in stage ${role} (status ${ticket.data.status}, stage ${ticket.data.stage ?? 'none'}); stages begin with spec ticket start`);
+  }
+  if (report.expectedModelFailures?.length && (role !== 'tester' || report.result !== 'done' || implementerRan(ticket.data.type, ticket.data.history))) {
+    add('fieldOwner', 'only a done tester before the first implementer may list expectedModelFailures');
   }
 
   // Ticket files are written by ticket start and advance, so path checks ignore them.
@@ -331,17 +340,17 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
     // A spec review that left files changed is refused for them alone (PIP-007/S21); on a clean tree lint must be clean (PIP-004/R4).
     const errors = role === 'spec-review' && paths.length > 0 ? [] : ctx.lint.filter((f) => f.severity === 'error');
     if (countErrors(errors) > 0) add('lint', `lint is not clean: ${errors.slice(0, 5).map((f) => `${f.file}:${f.line} ${f.rule} ${f.message}`).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
-    const spec = paths.filter((x) => isSpecPath(x, ctx.specPrefix, ctx.specGlobs));
+    const spec = paths.filter((path) => isStageSpecPath(ctx, path));
     if (role === 'implementer') add('paths', ...implementerPathProblems(ctx, paths));
-    if (role === 'spec-writer') {
+    if (role === 'spec-writer' && !ctx.pathPolicyUnavailable) {
       const other = paths.filter((x) => !spec.includes(x));
       if (other.length > 0) add('paths', `the spec-writer changes spec files only; revert ${other.join(', ')}`);
     }
-    if (role === 'tester') {
+    if (role === 'tester' && !ctx.pathPolicyUnavailable) {
       // On a proposal, code may change only by stubs, so tests against new code can compile.
       const stubbable = ticket.data.type === 'proposal';
-      const tests = paths.filter((x) => !spec.includes(x) && matchesAny(x, ctx.testGlobs));
-      const code = stubbable ? paths.filter((x) => !spec.includes(x) && !tests.includes(x) && matchesAny(x, ctx.codeGlobs)) : [];
+      const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
+      const code = stubbable ? paths.filter((x) => !spec.includes(x) && !tests.includes(x) && matchesStageGlobs(x, ctx.codeGlobs)) : [];
       const other = paths.filter((x) => !tests.includes(x) && !code.includes(x));
       if (other.length > 0) add('paths', `the tester changes test files only${stubbable ? `, and code only to add stubs marked ${STUB_MARKER}` : ''}; revert ${other.join(', ')}`);
       for (const u of unmarkedChanges(ctx.codeChanges.filter((f) => code.includes(f.path)))) {
@@ -398,8 +407,8 @@ export function checkReportEvidence(check: ReportCheck, ctx: StageContext): Repo
 /** The paths of a done implementer stage that break PIP-005's rules: spec files, tests on a ticket with a tester, and a SPEC-STUB left in code. */
 function implementerPathProblems(ctx: StageContext, paths: readonly string[]): string[] {
   const out: string[] = [];
-  const spec = paths.filter((x) => isSpecPath(x, ctx.specPrefix, ctx.specGlobs));
-  const tests = paths.filter((x) => !spec.includes(x) && matchesAny(x, ctx.testGlobs));
+  const spec = paths.filter((path) => isStageSpecPath(ctx, path));
+  const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
   if (spec.length > 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
   if (testerOwnsTests(ctx.ticket.data.type) && !isBuildStage(ctx.ticket.data, 'implementer') && tests.length > 0) {
     out.push(`on a ${ctx.ticket.data.type} the tests are the tester's and the implementer changes code only; revert ${tests.join(', ')}, or report a blocker that cites the scenario whose test is wrong`);
@@ -409,8 +418,16 @@ function implementerPathProblems(ctx: StageContext, paths: readonly string[]): s
 }
 
 function protectedProblems(ctx: StageContext, paths: readonly string[]): string[] {
-  const guarded = paths.filter((x) => matchesAny(x, ctx.protectedGlobs));
+  const guarded = paths.filter((x) => matchesStageGlobs(x, ctx.protectedGlobs));
   return guarded.length > 0 ? [`protected files may not change: revert ${guarded.join(', ')}`] : [];
+}
+
+function matchesStageGlobs(path: string, globs: readonly string[]): boolean {
+  return path !== '..' && !path.startsWith('../') && matchesAny(path, globs);
+}
+
+function isStageSpecPath(ctx: StageContext, path: string): boolean {
+  return isSpecPath(path, ctx.specPrefix) || matchesStageGlobs(path, ctx.specGlobs ?? []);
 }
 
 /** Ticket files are written by the CLI, so path checks ignore them. */
@@ -562,7 +579,8 @@ const NO_RESULTS = 'the test command gave no results: ';
  * only if no other problem would refuse it and the project set a test command.
  */
 export function couldNotRun(check: ReportCheck, hasTestCommand: boolean): boolean {
-  return !check.ok && hasTestCommand && check.problems.length > 0 && check.problems.every((problem) => problem.startsWith(NO_RESULTS));
+  return !check.ok && check.problems.length > 0 && check.problems.every((text, index) =>
+    check.found?.[index]?.kind === 'unavailableEvidence' || (hasTestCommand && text.startsWith(NO_RESULTS)));
 }
 
 export const uncheckedDiagnostic = (problems: readonly string[]): string =>
@@ -618,32 +636,136 @@ function testNameProblems(ctx: StageContext, run: TestRun): string[] {
 /** The problem of a check that has no test results: a check that could not run (PIP-022/R1) when it is the only one. */
 export const noResults = (reason: string): string => `${NO_RESULTS}${reason}`;
 
+export type ProofMatch =
+  | { kind: 'qualified' | 'unchanged' | 'unmatched' | 'ambiguous-proof' | 'ambiguous-base' | 'unverifiable-proof' }
+  | { kind: 'identifier'; name: string }
+  | { kind: 'expected-failure'; name: string }
+  | { kind: 'unverifiable-base'; paths: readonly string[]; unreadable: boolean };
+
+export interface ProofTests {
+  match(test: TestCase, changed: boolean, unloaded: ReadonlySet<string>): ProofMatch | ProofMatch['kind'];
+  isExpectedFailure(test: TestCase): boolean;
+  fileCovers(identity: TestIdentity, scenario: string): boolean;
+}
+
+/** PIP-048/R2: describe why none of a claim's source candidates can supply proof. */
+export function documentationSourceProblem(scenario: string, changed: boolean, matches: readonly ProofMatch[]): string | null {
+  if (matches.some(({ kind }) => kind === 'qualified')) return null;
+  const expected = matches.find((match) => match.kind === 'expected-failure');
+  const identifier = matches.find((match) => match.kind === 'identifier');
+  const simple = expected ?? identifier;
+  if (simple && matches.every(({ kind }) =>
+    kind === 'expected-failure' || kind === 'identifier' || kind === 'unchanged' || kind === 'unmatched')) {
+    return namedSourceProblem(simple);
+  }
+  const causes = new Set<string>();
+  const basePaths = new Set<string>();
+  for (const match of matches.length ? matches : [{ kind: 'unmatched' } as const]) {
+    switch (match.kind) {
+      case 'unchanged': causes.add('the test definition is unchanged from the base'); break;
+      case 'unmatched': causes.add('no matching complete literal test title was found'); break;
+      case 'ambiguous-proof': causes.add('the matching literal test title is ambiguous in the proof source'); break;
+      case 'ambiguous-base': causes.add('the matching literal test title is ambiguous in the base'); break;
+      case 'unverifiable-proof': causes.add('the source comparison is unverifiable in the proof source'); break;
+      case 'unverifiable-base':
+        for (const path of match.paths) basePaths.add(path);
+        break;
+      case 'identifier': case 'expected-failure': causes.add(namedSourceProblem(match)); break;
+    }
+  }
+  if (basePaths.size) {
+    const paths = [...basePaths].sort().map(terminalLine).join(', ');
+    causes.add(`the source comparison is unverifiable because of the base ${basePaths.size === 1 ? 'file' : 'files'} ${paths}`);
+  } else if (matches.some(({ kind }) => kind === 'unverifiable-base')) {
+    causes.add('the source comparison is unverifiable in the base source');
+  }
+  return `${needsDocumentationTest(scenario, changed)}; ${[...causes].join('; ')}`;
+}
+
+function namedSourceProblem(match: { kind: 'identifier' | 'expected-failure'; name: string }): string {
+  const test = `the test "${terminalLine(match.name)}"`;
+  return match.kind === 'identifier' ? `${test} needs a literal title to document an existing behaviour claim`
+    : `${test} is declared to fail and cannot prove an existing behaviour claim`;
+}
+
+function needsDocumentationTest(scenario: string, changed: boolean): string {
+  const required = changed ? 'a passing test on the code before the build that the branch added or changed'
+    : 'a passing test with a unique literal title on the code before the build';
+  return `the documentation claim for ${scenario} needs ${required}`;
+}
+
+/** The existing proof-only checks keep their wording for matches the tester's early check did not consider. */
+function proofSourceProblem(scenario: string, changed: boolean, matches: readonly ProofMatch[], prechecked: boolean): string | null {
+  if (prechecked || matches.some((match) => match.kind === 'unverifiable-base' && match.unreadable)) {
+    return documentationSourceProblem(scenario, changed, matches);
+  }
+  if (matches.some(({ kind }) => kind === 'qualified')) return null;
+  const named = matches.find((match) => match.kind === 'expected-failure') ?? (matches.length === 1 ? matches.find((match) => match.kind === 'identifier') : undefined);
+  if (named) return namedSourceProblem(named);
+  const uncertain = matches.some(({ kind }) => kind === 'unverifiable-proof' || kind === 'unverifiable-base');
+  return needsDocumentationTest(scenario, changed) + (uncertain ? '; the source comparison is unverifiable' : '');
+}
+
 /**
  * PIP-024/R3: what a build stage's proof run, its test files on the code before the build, does not show: each scenario the
  * branch added or changed fails there, on an assertion alone, and each documented one passes. No other test's result counts.
  */
-export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, changedTest: (test: TestCase) => boolean): string[] {
+export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, proof: ProofTests, build: boolean, prechecked = false): string[] {
   const out: string[] = [];
+  const loadFailures = (run.entries ?? []).flatMap(({ identity, independent, messages }) =>
+    identity?.kind === 'file' && independent ? [{ identity, messages: messages ?? [] }] : []);
+  const unloaded = new Set(loadFailures.flatMap(({ identity }) => identity.path ? [identity.path] : []));
+  const loadName = (identity: TestIdentity) => terminalLine(identity.path ?? identity.name);
+  const missingBuildTest = (scenario: string, where: string) =>
+    `no test of ${scenario} ran on the code before the build${where}; write one that fails there on what it asserts, or report with lane: full`;
   const files = (run.failedFiles ?? []).slice(0, 5).map((f) => `${f.name}: ${f.message}`).join('; ');
   const where = files === '' ? '' : ` (${files})`;
   for (const s of sortIds(new Set([...newScenarios, ...claims.keys()]))) {
     const own = run.tests.filter((t) => coversScenario(t.name, s));
     const failed = own.filter((t) => t.status === 'failed');
     const claimant = claims.get(s);
+    const outside = (claimant ? own : failed).find((t) => t.identity?.outside)?.identity;
+    if (outside) {
+      out.push(`the proof test path "${terminalLine(outside.name)}" is outside the proof tree`);
+      continue;
+    }
     if (claimant) {
       const passing = own.filter((t) => t.status === 'passed');
       for (const t of failed) {
         out.push(`the test "${t.name}" fails on the code before the build, but the ${claimant} listed ${s} under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites ${s}`);
       }
-      if (failed.length === 0 && passing.length === 0) {
-        out.push(`no test of ${s} passes on the code before the build${own.length === 0 ? where : ''}, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass`);
-      } else if (failed.length === 0 && changedScenarios.includes(s) && !passing.some(changedTest)) {
-        out.push(`the documentation claim for ${s} needs a passing test on the code before the build that the branch added or changed`);
+      if (failed.length > 0) continue;
+      if (passing.length === 0) {
+        const loads = own.length === 0 ? loadFailures.filter(({ identity }) => proof.fileCovers(identity, s)) : [];
+        const diagnostics = loads.flatMap(({ identity, messages }) => {
+          const name = loadName(identity);
+          return messages.length ? messages.map((message) => failedFileDiagnostic({ name, message: terminalLine(message) })) : [name];
+        });
+        const loadWhere = diagnostics.length ? ` (${diagnostics.join('; ')})` : '';
+        if (build && loads.length > 0) out.push(missingBuildTest(s, loadWhere));
+        else {
+          const advice = loads.some(({ messages }) => messages.some((message) => message.includes(STUB_MARKER)))
+            ? `; make the file load without the ${STUB_MARKER}, which is absent on the proof tree` : '';
+          out.push(`no test of ${s} passes on the code before the build${loadWhere}, but the ${claimant} listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass${advice}`);
+        }
+        continue;
       }
+      const changed = changedScenarios.includes(s);
+      const matches = passing.map((test): ProofMatch => {
+        const match = proof.match(test, changed, unloaded);
+        if (typeof match !== 'string') return match;
+        if (match === 'identifier' || match === 'expected-failure') return { kind: match, name: test.name };
+        if (match === 'unverifiable-base') return { kind: match, paths: [], unreadable: false };
+        return { kind: match };
+      });
+      const problem = proofSourceProblem(s, changed, matches, prechecked);
+      if (problem !== null) out.push(problem);
       continue;
     }
-    if (own.length === 0) out.push(`no test of ${s} ran on the code before the build${where}; write one that fails there on what it asserts, or report with lane: full`);
-    else if (failed.length === 0) out.push(`no test of ${s} fails on the code before the build; write one that fails there on what it asserts`);
+    if (own.length === 0) out.push(missingBuildTest(s, where));
+    else if (!failed.some((test) => !proof.isExpectedFailure(test))) {
+      out.push(`no test of ${s} fails on the code before the build; write one that fails there on what it asserts`);
+    }
     for (const t of failed) {
       if (t.failureKind === 'error') {
         out.push(`on the code before the build, the test "${t.name}" fails with an error, not an assertion: ${t.firstErrorLine ?? ''}; make it fail on what it asserts, or report with lane: full`);

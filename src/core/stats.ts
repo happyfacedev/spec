@@ -2,9 +2,9 @@
 import { MAX_BOUNCES } from './finish-report';
 import { compareIds } from './ids';
 import type { Ticket } from './model';
-import { LIGHT_PIPELINES, laneOf } from './pipeline';
+import { laneOf, uncoveredForDocs } from './pipeline';
 import { terminalLine } from './test-report';
-import { FINDING_CLASSES, ROLES, type Role, type TicketType } from './schemas';
+import { FINDING_CLASSES, readBriefMeasure, ROLES, type Role, type TicketType } from './schemas';
 
 type Verdict = 'approve' | 'changes';
 
@@ -63,11 +63,26 @@ export interface StatsTotals {
   readonly findings: Readonly<Record<string, number>>;
 }
 
+export interface BriefStatsRow {
+  readonly ticket: string;
+  readonly entry: number;
+  readonly role: Role;
+  readonly tokens: number;
+  readonly budget: number;
+}
+
+export interface BriefStats {
+  readonly stages: readonly BriefStatsRow[];
+  readonly overByTicket: Readonly<Record<string, number>>;
+  readonly overByRole: Readonly<Partial<Record<Role, number>>>;
+}
+
 export interface StatsResult {
   readonly spec: string;
   readonly tickets: readonly TicketStats[];
   readonly totals: StatsTotals;
   readonly roles: readonly RoleStats[];
+  readonly briefs?: BriefStats;
   readonly flakyTests: Readonly<Record<string, number>>;
 }
 
@@ -97,12 +112,15 @@ function sumCounts(parts: readonly Readonly<Record<string, number>>[]): Record<s
 function minimumOf(ticket: Ticket): number {
   const { type, history, lane } = ticket.data;
   const running = laneOf(type, lane, history);
-  if (running !== 'full') return LIGHT_PIPELINES[running].length;
+  const review = history.findLast((h) => h.reviewRequired !== undefined)?.reviewRequired === false ? 0 : 1;
+  if (running === 'docs') return ticket.data.status === 'done' && uncoveredForDocs(ticket.data)?.length === 0 ? 2 : 3;
+  if (running === 'tests') return ticket.data.status === 'done' && history.at(-1)?.role === 'tester' ? 2 : 3;
+  if (running === 'build') return 3 + review;
   // A proposal that left its light lane runs the full order, whatever its tester stage did first; the rule of 4 is for legacy histories only.
-  if (type === 'proposal' && history.some((h) => h.lane === 'full')) return MINIMUM[type];
+  if (type === 'proposal' && history.some((h) => h.lane === 'full')) return MINIMUM[type] - 1 + review;
   const ran = (role: Role) => history.some((h) => h.role === role && h.result !== 'reopened');
-  if (type === 'proposal' && history.some((h) => h.role === 'tester' && h.result === 'done') && !ran('spec-review')) return 4;
-  return MINIMUM[type];
+  if (type === 'proposal' && history.some((h) => h.role === 'tester' && h.result === 'done') && !ran('spec-review')) return 3 + review;
+  return MINIMUM[type] - 1 + review;
 }
 
 type PendingRefusals = (ticket: Ticket, role: Role) => number | null;
@@ -204,6 +222,26 @@ function roleStatsOf(tickets: readonly Ticket[]): RoleStats[] {
   });
 }
 
+function briefStatsOf(tickets: readonly Ticket[]): BriefStats | undefined {
+  const stages: BriefStatsRow[] = [];
+  const overByTicket: Record<string, number> = {};
+  const overByRole: Partial<Record<Role, number>> = {};
+  for (const ticket of tickets) {
+    for (const [index, stage] of ticket.data.history.entries()) {
+      if (stage.result === 'reopened') continue;
+      const brief = readBriefMeasure(stage.brief);
+      if (brief === undefined) continue;
+      stages.push({ ticket: ticket.id, entry: index + 1, role: stage.role, ...brief });
+      const over = brief.tokens > brief.budget ? 1 : 0;
+      overByTicket[ticket.id] = (overByTicket[ticket.id] ?? 0) + over;
+      overByRole[stage.role] = (overByRole[stage.role] ?? 0) + over;
+    }
+  }
+  if (stages.length === 0) return undefined;
+  stages.sort((a, b) => b.tokens - a.tokens || compareIds(a.ticket, b.ticket) || a.entry - b.entry);
+  return { stages, overByTicket, overByRole };
+}
+
 /**
  * The tickets to measure: `ids` (even with an empty history), else every ticket with history or a running stage;
  * then, with `since`, only those whose first entry's `at` it accepts (the caller reads the clock-free
@@ -219,7 +257,9 @@ export function buildStats(spec: string, tickets: readonly Ticket[], ids: readon
   const rows = orderedTickets.map((ticket) => ticketStats(ticket, pending));
   const flaky = new Map<string, number>();
   for (const ticket of orderedTickets) for (const name of flakyNames(ticket)) flaky.set(name, (flaky.get(name) ?? 0) + 1);
-  return { spec, tickets: rows, totals: totalsOf(rows), roles: roleStatsOf(orderedTickets), flakyTests: Object.fromEntries(flaky) };
+  const briefs = briefStatsOf(orderedTickets);
+  return { spec, tickets: rows, totals: totalsOf(rows), roles: roleStatsOf(orderedTickets),
+    ...(briefs === undefined ? {} : { briefs }), flakyTests: Object.fromEntries(flaky) };
 }
 
 const cell = (n: number) => String(n);
@@ -238,6 +278,8 @@ const COLUMNS = ['ticket', 'stages', 'time', 'timed', 'blocked', 'reopened', 're
 const NUMERIC = new Set(['stages', 'timed', 'blocked', 'reopened', 'refused', 'flaky', 'answered']);
 const ROLE_COLUMNS = ['role', 'stages', 'time', 'median', 'timed', 'cost', 'costed'] as const;
 const ROLE_NUMERIC = new Set(['stages', 'timed', 'costed', 'cost']);
+const BRIEF_COLUMNS = ['ticket', 'entry', 'role', 'tokens', 'budget'] as const;
+const BRIEF_NUMERIC = new Set(['entry', 'tokens', 'budget']);
 
 function durationText(seconds: number | null): string {
   if (seconds === null) return '-';
@@ -289,6 +331,20 @@ function roleRows(roles: readonly RoleStats[]): string {
   return renderTable(ROLE_COLUMNS, rows, ROLE_NUMERIC);
 }
 
+function renderBriefStats({ stages, overByTicket, overByRole }: BriefStats): string {
+  const ticketCounts = new Map<string, number>();
+  const roleCounts = new Map<Role, number>();
+  const rows = stages.map(({ ticket, entry, role, tokens, budget }) => {
+    ticketCounts.set(ticket, (ticketCounts.get(ticket) ?? 0) + 1);
+    roleCounts.set(role, (roleCounts.get(role) ?? 0) + 1);
+    return [ticket, cell(entry), role, cell(tokens), cell(budget)];
+  });
+  const tickets = [...ticketCounts.keys()].sort(compareIds);
+  const byTicket = tickets.map((ticket) => `${ticket} ${overByTicket[ticket]}/${ticketCounts.get(ticket)}`).join(', ');
+  const byRole = ROLES.filter((role) => roleCounts.has(role)).map((role) => `${role} ${overByRole[role]}/${roleCounts.get(role)}`).join(', ');
+  return `\nbriefs:\n${renderTable(BRIEF_COLUMNS, rows, BRIEF_NUMERIC)}\nover budget by ticket: ${byTicket}\nover budget by role: ${byRole}\n`;
+}
+
 function runningText(running: RunningStageStats | null): string {
   return running === null ? '-' : `${running.role} ${running.attempts ?? '?'}/${running.limit}`;
 }
@@ -318,5 +374,6 @@ export function renderStats(result: StatsResult): string {
   ];
   const flakes = Object.entries(result.flakyTests).sort(([a, x], [b, y]) => y - x || codePointOrder(a, b));
   return `${table}\n\n${totals.join('\n')}${result.roles.length === 0 ? '' : `\n\n${roleRows(result.roles)}`}\n`
+    + (result.briefs === undefined ? '' : renderBriefStats(result.briefs))
     + (flakes.length === 0 ? '' : '\nflaky tests:\n' + flakes.map(([name, count]) => `${count} ${terminalLine(name)}\n`).join(''));
 }

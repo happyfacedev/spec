@@ -10,38 +10,44 @@ import { PATTERNS, classifyId } from '../core/ids';
 import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
-import { activeMergeFailures, implementerRan, isBuildStage, laneOf } from '../core/pipeline';
-import { parseConfig } from '../core/parse/tickets';
-import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
+import { activeMergeFailures, implementerRan, isBuildStage, laneOf, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
+import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
-import { type TestCase, type TestRun, coversScenario, flakyNotices, terminalLine, testRunPassed, testTimingLine } from '../core/test-report';
+import { type FullRunReason, type TestCase, type TestRun, coversScenario, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { scopeGaps, ticketScope } from '../core/scope';
-import { buildIndex } from '../core/units';
+import { buildIndex, isLive, statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
 import { isSpecPath, matchesAny } from '../core/glob';
 import { filesAddingStubs } from '../core/stubs';
-import { addedLinesSince, changedPaths, git, isRepo, mergeBase, projectRelative, uncommittedHunks } from '../io/git';
-import { changedProofTests } from '../io/proof-tests';
+import { addedLinesSince, changedPaths, currentBranch, git, gitContext, isRepo, mergeBase, projectRelative, resolveCommit, uncommittedHunks } from '../io/git';
+import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
-import { forgetStageStartModel, loadSetupPaths, loadStageStartRecord, rememberedModel } from '../io/ticket-state';
+import { forgetStageStartMeasures, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel, rememberRecordedRouting } from '../io/ticket-state';
 import { runCheckCommands } from '../io/check-commands';
 import { blockedStashName, closeStashName, findStash, restoreStashAdvice, stageExcludes, stashStage } from '../io/stash';
 import { projectGlobs, stageGeneratedProblem } from './generated';
 import { withTicketTrailer } from '../io/ticket-git';
-import { runTestCommandWithTurn, testRunLocation, testRunTicket, withInterruptCleanup } from '../io/test-run-turn';
+import { fullRunNotice, runTestCommandWithTurn, testRunLocation, testRunTicket, withInterruptCleanup, type TestRunTurnOptions } from '../io/test-run-turn';
 import { resolveTestGate, runTestGate } from '../io/test-gate';
-import { type KeptRun, type StageRunContext, dropTestRun, keepTestRun, needsFullRun, readTestRun, reusable, runContext, sameRunContext, treeKey } from '../io/test-run-store';
+import { collectFullReport } from '../io/full-test-reports';
+import { hasLoadThreshold } from '../io/test-load';
+import { localConfigDiagnostic } from '../io/local-config';
+import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
+import { type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
 import { selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
-import { resolveProjectRoot } from '../io/root';
-import { ADVANCE_COMMAND, startLockPath, waitForLock, withLockDetails } from '../io/lock';
-import { loadWorkspace, reloadWorkspace, type Workspace } from '../io/workspace';
+import { ADVANCE_COMMAND, startLockPath, tryLock, waitForLock, withLockDetails } from '../io/lock';
+import { loadWorkspace, reloadWorkspace, reloadWorkspaceSpec, type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
 import { writeGenerated } from './commands';
 import { type Out, json, ok, usageError } from './output';
 import { takenNumberProblems } from './lint-base';
 import { ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
+import { specFolder } from './committed-spec';
+import { docsApproval, docsTestPattern, NO_BASE_COVERAGE } from './docs-coverage';
+import { reportBinding, type ReportBindingRefusal } from './report-binding';
+import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 
@@ -71,13 +77,21 @@ export interface TestRunUse {
   saysReuse?: boolean;
   /** Called just before a fresh test run starts (PIP-004/R12). */
   beforeRun?: () => void;
+  /** The built-in finish hook already has a deadline outside the test command. */
+  skipLoadWait?: boolean;
   command: 'spec check-report' | 'spec ticket advance';
   stderr?: (text: string) => void;
   notices?: string;
   reusedTiming?: string;
   /** Advance only: a tests-lane tester's full-run shortcut decision. */
   testerWidens?: boolean;
+  /** Advance only: the checks that prevent a blocked report from handing off its work. */
+  handoffProblems?: string[];
   flakyTests?: string[];
+  policy?: TicketPolicy;
+  testPolicy?: TestPolicy;
+  turnWait?: TestRunTurnOptions['turnWait'];
+  fileReport?: { readonly binding: ReportBindingRefusal | null; refusal?: ReportBindingRefusal };
 }
 
 /** Puts a line on stderr at once, or with the notices that lead the result's stderr when there is no live one. */
@@ -86,11 +100,27 @@ function say(use: TestRunUse, text: string): void {
   else use.notices = `${use.notices ?? ''}${text}`;
 }
 
-function sayReuse(use: TestRunUse, kept: KeptRun, proof = false): void {
+function stageTurnOptions(use?: TestRunUse): Pick<TestRunTurnOptions, 'stderr' | 'turnWait'> {
+  if (use?.turnWait) return { turnWait: use.turnWait, stderr: (text) => { say(use, text); } };
+  return use?.stderr ? { stderr: use.stderr } : {};
+}
+
+function sayReuse(use: TestRunUse, kept: KeptRun, proof = false, full?: TestRun): void {
   if (use.saysReuse !== true) return;
   say(use, `tests: reused the ${proof ? 'proof' : 'test'} run made at ${kept.at} on this tree\n`);
+  if (isFullRunReason(full?.fullRunReason)) {
+    say(use, fullRunNotice({ tree: proof ? 'proof tree' : 'stage tree', reason: full.fullRunReason }));
+  }
   use.reusedTiming = (use.reusedTiming ?? '') + [kept.run, kept.run.rerun, kept.full, kept.full?.rerun]
     .map((run) => run === undefined ? '' : testTimingLine(run)).join('');
+}
+
+type TestPolicy = ReturnType<typeof effectiveTestPolicy>;
+
+function sayStageStartLoad(use: TestRunUse | undefined, policy: TestPolicy, run: TestRun | null): void {
+  if (!use || !run || !hasLoadThreshold(policy.testLoad)) return;
+  const line = testStartLoadLine(run);
+  if (line !== '') say(use, line);
 }
 
 interface StageRun {
@@ -100,6 +130,7 @@ interface StageRun {
   readonly timeoutRetried?: boolean;
   readonly context: StageRunContext | null;
   readonly at: string;
+  readonly publishFullReport?: () => void;
 }
 
 type StageRunResult = StageRun | { readonly selectionProblem: string };
@@ -116,40 +147,35 @@ function cacheTicketsDir(ws: Workspace, config: Config): string | undefined {
   return spec === '..' || spec.startsWith(`..${sep}`) || isAbsolute(spec) ? dir : undefined;
 }
 
-function stageRunContext(ws: Workspace, ticket: Ticket, role: Role, config: Config): StageRunContext | { error: string } | null {
+function stageRunContext(ws: Workspace, ticket: Ticket, role: Role, policy: TicketPolicy): StageRunContext | { error: string } | null {
+  const { config, baseBranch, base, digest } = policy;
   const context = {
-    specRoot: resolve(ws.specRoot), ticket: ticket.id, role, testCommand: config.testCommand, flakyRerun: config.flakyRerun ?? true,
+    specRoot: resolve(ws.specRoot), ticket: ticket.id, role, testCommand: config.testCommand, flakyRerun: config.flakyRerun ?? true, configRevision: digest,
   };
   const ticketsDir = cacheTicketsDir(ws, config);
-  if (config.stageTestCommand === undefined || !needsTests(role)) {
-    return isRepo(ws.projectRoot) ? runContext(ws.projectRoot, context, ticketsDir) : null;
-  }
   const fullRun = role === 'tester' || isBuildStage(ticket.data, role) || activeMergeFailures(ticket.data.history) !== undefined
     ? 'required' : ticket.data.type === 'task' ? 'if-empty' : undefined;
-  return selectionContext(ws.projectRoot, config.baseBranch, config.stageTestCommand, {
+  return selectionContext(ws, ticket, config, baseBranch, base, {
     ...context,
     ...(fullRun === undefined ? {} : { fullRun }),
   }, ticketsDir);
 }
 
-/** Re-read config as well as Git: either can change the runner or its inputs while the check waits. */
-function selectionStillMatches(ws: Workspace, ticket: Ticket, role: Role, before: StageRunContext): boolean {
+/** Recheck selection on the live tree using the same committed policy. */
+function selectionStillMatches(ws: Workspace, ticket: Ticket, role: Role, before: StageRunContext, policy: TicketPolicy): boolean {
   try {
-    const config = parseConfig('config.json', readFileSync(join(ws.specRoot, 'config.json'), 'utf8')).config;
-    if (!config?.stageTestCommand || resolveProjectRoot(ws.specRoot, config.projectRoot) !== ws.projectRoot) return false;
-    const after = stageRunContext(ws, ticket, role, config);
-    return after !== null && !('error' in after) && before.checkedTree === after.checkedTree && sameRunContext(before, after);
+    const after = stageRunContext(reloadWorkspaceSpec(ws), ticket, role, policy);
+    if (after === null || 'error' in after || before.checkedTree !== after.checkedTree) return false;
+    return sameRunContext(before, after);
   } catch {
     return false;
   }
 }
 
 /** The full run can serve two gates, but its required red evidence never becomes a retry target. */
-function testerRetryPolicy(ws: Workspace, ticket: Ticket, report: Report) {
+function testerRetryPolicy(ticket: Ticket, report: Report, scenarios: readonly string[]) {
   const { type, lane, history, violates } = ticket.data;
   const testFirst = !implementerRan(type, history);
-  const delta = testFirst && type === 'proposal' ? ticketDelta(ws) : null;
-  const scenarios = delta ? deltaScenarios(delta) : [];
   const claims = testerClaims(ticket, report, scenarios);
   const documented = (test: TestCase) => [...claims.keys()].some((id) => coversScenario(test.name, id));
   const redScenarios = !testFirst ? [] : type === 'bug' ? violates : scenarios.filter((id) => !claims.has(id));
@@ -160,8 +186,9 @@ function testerRetryPolicy(ws: Workspace, ticket: Ticket, report: Report) {
 
 /** Run the stage's required tests, or reuse the whole set on an exact match (PIP-026/R6). */
 async function testsFor(
-  ws: Workspace, ticket: Ticket, role: Role, use?: TestRunUse, testerPolicy?: ReturnType<typeof testerRetryPolicy>,
+  ws: Workspace, ticket: Ticket, role: Role, testPolicy: TestPolicy, use?: TestRunUse, testerPolicy?: ReturnType<typeof testerRetryPolicy>,
   checks?: { problems: readonly string[]; selection: StageRunContext | null | undefined },
+  policy?: TicketPolicy,
 ): Promise<StageRunResult> {
   const root = ws.projectRoot;
   const kept = use?.mode === 'advance' ? readTestRun(root, ticket.id) : null;
@@ -169,10 +196,10 @@ async function testsFor(
   const at = use?.at ?? '';
   const config = ws.config;
   if (!config) return { run: failedToRun('config.json has no testCommand'), context: null, at };
-  const context = checks?.selection ?? stageRunContext(ws, ticket, role, config);
+  const context = checks === undefined && policy ? stageRunContext(ws, ticket, role, policy) : checks?.selection ?? null;
   if (context && 'error' in context) return { selectionProblem: context.error };
   if (kept && context && reusable(kept, context)) {
-    if (use) sayReuse(use, kept);
+    if (use) sayReuse(use, kept, false, context.selection?.mode === 'selected' ? kept.full : kept.run);
     return { ...kept, context };
   }
 
@@ -180,42 +207,85 @@ async function testsFor(
   let announced = false;
   let timeoutRetried = false;
   let timeoutRetryInputsChanged = false;
-  const execute = async (selection?: StageSelection) => {
-    const retry = config.flakyRerun !== false && (role === 'implementer' || (testerPolicy !== undefined && !selection));
+  const retained = context?.retainFull ? collectFullReport(root) : undefined;
+  const execute = async (selection?: StageSelection, reason?: FullRunReason) => {
+    const scenario = selection?.scenario !== undefined;
+    const retry = config.flakyRerun !== false && (role === 'implementer' || (testerPolicy !== undefined && (!selection || scenario)));
     const execution = await runTestGate(root, selection?.command ?? config.testCommand, {
       command: use?.command ?? 'spec check-report',
       testTimeoutSeconds: config.testTimeout,
-      maxTestRuns: config.maxTestRuns ?? 1,
+      ...testPolicy,
+      skipLoadWait: use?.skipLoadWait,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(root, ws.ticketGit.current),
-      ...(selection ? { selection: { base: selection.base, files: selectionPaths(selection) } } : {}),
-      ...(use?.stderr ? { stderr: use.stderr } : {}),
+      ...(selection ? { selection: { base: selection.base, files: selectionPaths(selection), ...(scenario ? { scenario: true as const } : {}) } } : retained?.options),
+      ...(scenario ? { captureIdentity: 'selection' as const } : {}),
+      ...(reason === undefined ? {} : { fullRun: { tree: 'stage tree' as const, reason } }),
+      ...stageTurnOptions(use),
       beforeTimeoutRetry: () => {
         timeoutRetried = true;
-        if (context) timeoutRetryInputsChanged ||= context.selection
-          ? !selectionStillMatches(ws, ticket, role, context)
+        if (context) timeoutRetryInputsChanged ||= policy && (context.selection || context.retainFull)
+          ? !selectionStillMatches(ws, ticket, role, context, policy)
           : context.checkedTree !== treeKey(root);
       },
       beforeStart: () => {
         if (!use || announced) return;
         announced = true;
         if (use.beforeRun) use.beforeRun();
-        else if (context?.selection) say(use, runningTests);
+        else say(use, runningTests);
       },
-    }, retry ? 'enabled' : 'disabled', testerPolicy?.required);
+    }, retry ? 'enabled' : 'disabled', testerPolicy?.required,
+    (first) => !scenario || context === null || !needsFullRun(context, first));
     if (use && !use.stderr) use.notices = (use.notices ?? '') + execution.stderr;
     return execution.run;
   };
   const selection = context?.selection;
-  const run = await execute(selection?.mode === 'selected' ? selection : undefined);
-  const full = context !== null && needsFullRun(context, run) ? await execute() : undefined;
-  return { run, context, at, timeoutRetried, timeoutRetryInputsChanged, ...(full === undefined ? {} : { full }) };
+  const run = selection?.mode === 'selected' ? await execute(selection)
+    : await execute(undefined, context?.fullRunReason ?? 'unavailable evidence');
+  const full = context !== null && needsFullRun(context, run) ? await execute(undefined, 'unavailable evidence') : undefined;
+  return { run, context, at, timeoutRetried, timeoutRetryInputsChanged, publishFullReport: retained?.publish,
+    ...(full === undefined ? {} : { full }) };
 }
 
 /** The proof tree's own name for a check that could not run (PIP-024/R5). */
 const BEFORE_BUILD = 'on the code before the build: ';
 
 const noProof = (reason: string): TestRun => ({ exitCode: null, tests: [], error: reason });
+
+interface DocumentationProof {
+  readonly base: string;
+  readonly tree: string;
+  readonly setupPaths: readonly string[];
+  readonly source: ReturnType<typeof proofTests>;
+}
+
+function proofSetupPaths(root: string, ticket: string): string[] {
+  const setup = loadSetupPaths(root, ticket);
+  if (!setup.length) return [];
+  const tracked = new Set(git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD']).stdout.split('\0'));
+  return setup.filter((path) => !tracked.has(path));
+}
+
+function documentationProof(ws: Workspace, ticket: Ticket, policy: TicketPolicy | null, tree: string | null, globs: readonly string[]): DocumentationProof | { error: string } {
+  const base = policy && mergeBase(ws.projectRoot, policy.base, 'HEAD');
+  if (base === null) return { error: `the spec at the merge base of HEAD and ${policy?.baseBranch ?? 'base'} cannot be read` };
+  if (tree === null) return { error: "git could not write the stage's tree" };
+  const setupPaths = proofSetupPaths(ws.projectRoot, ticket.id);
+  const source = proofTests(ws.projectRoot, base, tree, globs, setupPaths.length ? projectRelative(ws.projectRoot, setupPaths) : []);
+  return source.readableTrees() ? { base, tree, setupPaths, source } : { error: 'git could not read the stage and base test trees' };
+}
+
+function documentationProblems(proof: DocumentationProof, claims: Iterable<string>, changed: readonly string[]): string[] {
+  return [...claims].sort().flatMap((id) => {
+    const needsChange = changed.includes(id);
+    const candidates = proof.source.candidates(id, needsChange);
+    if (candidates === null) return [];
+    const problem = documentationSourceProblem(id, needsChange, candidates);
+    return problem === null ? [] : [problem];
+  });
+}
+
+const documentationInputsChanged = 'stage or documentation proof inputs changed during the check; run it again';
 
 /** The project root in the repository's primary worktree, which a ticket's worktree is set up from (WSP-001/R2). */
 function mainProjectRoot(ws: Workspace): string {
@@ -225,8 +295,16 @@ function mainProjectRoot(ws: Workspace): string {
   return existsSync(main) ? resolve(main) : ws.projectRoot;
 }
 
+interface ProofRunOptions {
+  readonly selection?: StageSelection;
+  readonly namePattern?: string;
+  readonly fullRunReason?: FullRunReason;
+  readonly reuse?: (mode: ProofMode) => TestRun | undefined;
+  readonly setupPaths?: readonly string[];
+}
+
 /** PIP-024/R2, R4: the project's tests on the proof tree, a folder of its own that is removed however the run ends. */
-async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: string, use: TestRunUse): Promise<TestRun> {
+async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: string, testPolicy: TestPolicy, use: TestRunUse, options: ProofRunOptions): Promise<TestRun> {
   const config = ws.config;
   if (!config) return noProof('config.json has no testCommand');
   let dir: string;
@@ -246,7 +324,7 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
         specGlobs: config.specGlobs,
         specPrefix: toPosix(relative(ws.projectRoot, ws.specRoot)),
         ticketsPrefix: ws.ticketsRel,
-        setupPaths: loadSetupPaths(ws.projectRoot, ticket.id),
+        setupPaths: options.setupPaths ?? proofSetupPaths(ws.projectRoot, ticket.id),
       });
       if ('error' in written || !config.worktreeSetup) return written;
       const s = await shell(written.project, config.worktreeSetup, { ...process.env, SPEC_MAIN_ROOT: mainProjectRoot(ws), SPEC_TICKET: ticket.id });
@@ -255,15 +333,25 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
       return { error: `worktreeSetup failed: ${output.split('\n').slice(-3).join(' | ')}` };
     });
     if ('error' in set) return noProof(set.error);
-    const execution = await runTestCommandWithTurn(set.project, config.testCommand, '', {
+    const { selection, namePattern } = options;
+    const files = selection ? selectionPaths(selection, set.project) : [];
+    const scoped = selection && files.length ? selection : undefined;
+    const reused = options.reuse?.(scoped ? 'selected' : 'full');
+    if (reused) return reused;
+    const execution = await runTestCommandWithTurn(set.project, scoped?.command ?? config.testCommand, '', {
       command: use.command,
       testTimeoutSeconds: config.testTimeout,
-      maxTestRuns: config.maxTestRuns ?? 1,
+      ...testPolicy,
+      skipLoadWait: use.skipLoadWait,
       ticket: testRunTicket(ws.ticketGit.current),
       location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
       repositoryRoot: ws.projectRoot,
-      captureIdentity: true,
-      ...(use.stderr ? { stderr: use.stderr } : {}),
+      captureIdentity: 'proof',
+      ...(namePattern === undefined ? {} : { namePattern }),
+      ...(scoped ? { selection: { base: scoped.base, files, scenario: true } } : {}),
+      ...(!scoped && namePattern === undefined
+        ? { fullRun: { tree: 'proof tree' as const, reason: options.fullRunReason ?? 'unavailable evidence' } } : {}),
+      ...stageTurnOptions(use),
       beforeStart: () => { say(use, 'tests: running the proof run on the code before the build\n'); },
       onEnd: remove,
     });
@@ -278,24 +366,44 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
  * PIP-024 and PIP-033: what the proof run finds after the stage tree has passed its checks. `kept` is the proof run an earlier check kept, which
  * advance reuses on the same trees (R6). A run with no results is the problem of a check that could not run (R5).
  */
-async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims: ReturnType<typeof writerClaims>, build: boolean, context: StageRunContext | null, kept: KeptRun | null, use: TestRunUse): Promise<string[]> {
-  const base = mergeBase(ws.projectRoot, ws.config?.baseBranch ?? 'main', 'HEAD');
-  if (ctx.deltaUnknown === true || base === null) return [noResults(`${BEFORE_BUILD}the spec at the merge base of HEAD and ${ws.config?.baseBranch ?? 'main'} cannot be read`)];
-  if (build && ctx.newScenarios.length === 0) return [];
-  if (context === null) return [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)];
-  const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '' };
-  let run: TestRun;
+async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims: ReturnType<typeof writerClaims>, build: boolean, stages: StageRun | null, kept: KeptRun | null, testPolicy: TestPolicy, use: TestRunUse, policy: TicketPolicy | null, documentation?: DocumentationProof): Promise<{ problems: string[]; keep?: () => void }> {
+  const branch = policy?.baseBranch ?? 'base';
+  const base = documentation?.base ?? (policy === null ? null : stages?.context?.mergeBase ?? mergeBase(ws.projectRoot, policy.base, 'HEAD'));
+  if (ctx.deltaUnknown === true || base === null) return { problems: [noResults(`${BEFORE_BUILD}the spec at the merge base of HEAD and ${branch} cannot be read`)] };
+  if (build && ctx.newScenarios.length === 0) return { problems: [] };
+  const context = stages?.context;
+  if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
+  const scoped = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
+  const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', ...(scoped ? { scopedProof: true } : {}) };
   let at = use.at;
-  if (kept && reusable(kept, now)) {
-    run = kept.run;
+  let proofMode: ProofMode | undefined;
+  const reuse = (mode?: ProofMode) => {
+    if (!kept || !reusable(kept, now, mode)) return undefined;
     at = kept.at;
-    sayReuse(use, kept, true);
-  } else run = await proofRun(ws, ticket, context.checkedTree, base, use);
-  if (run.error !== null) return [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)];
-  const changedTest = changedProofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
-  const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, changedTest);
-  if (problems.length === 0) keepTestRun(ws.projectRoot, ticket.id, now, at, run, 'proof');
-  return problems;
+    proofMode = mode;
+    sayReuse(use, kept, true, mode === 'selected' ? undefined : kept.run);
+    return kept.run;
+  };
+  const stageReason = context.retainFull ? (stages.full ?? stages.run).fullRunReason : undefined;
+  const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, testPolicy, use, {
+    selection: scoped,
+    fullRunReason: scoped ? undefined : stageReason,
+    setupPaths: documentation?.setupPaths,
+    // Older scoped proof entries recorded the planned selection only. Check which files survived on the proof tree.
+    reuse: scoped && kept && kept.context.proofMode === undefined ? reuse : undefined,
+  });
+  if (scoped) proofMode ??= run.fullRunReason === undefined ? 'selected' : 'full';
+  if (run.error !== null) {
+    sayStageStartLoad(use, testPolicy, run);
+    return { problems: [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)] };
+  }
+  const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
+  const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, tests, build, documentation !== undefined);
+  if (problems.length > 0) {
+    sayStageStartLoad(use, testPolicy, run);
+    return { problems };
+  }
+  return { problems, keep: () => { keepTestRun(ws.projectRoot, ticket.id, { ...now, proofMode }, at, run, 'proof'); } };
 }
 
 /** Validates a stage's final message against the working tree, running the tests when needed. */
@@ -308,47 +416,146 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const build = isBuildStage(ticket.data, role);
   if (use) {
     delete use.testerWidens;
+    delete use.handoffProblems;
     delete use.flakyTests;
     delete use.reusedTiming;
+    delete use.policy;
+    delete use.testPolicy;
   }
-  const lint = done ? stageLint(ws, ticket.id, use) : [];
-  let facts = stageContext(ws, ticket, role, done, lint);
+  const { type, lane, history } = ticket.data;
+  const handoff = !done && handoffCandidate(ticket, parsed);
+  const resolved = (done || handoff) && (gitContext(ws.specRoot) !== 'none' || gitContext(ws.projectRoot) !== 'none')
+    ? resolveTicketPolicy(ws, ticket) : null;
+  const policy = resolved && 'config' in resolved ? resolved : null;
+  if (use && policy) use.policy = policy;
+  const shortRoute = usesShortRoutes(history) || policy?.start?.routingBase !== undefined || (resolved !== null && 'error' in resolved && resolved.recorded);
+  const docs = shortRoute && laneOf(type, lane, history) === 'docs' && parsed.lane !== 'full';
+  const uncovered = docs && role === 'tester' ? uncoveredForDocs(ticket.data) : undefined;
+  const approval = docs && role === 'spec-review' && parsed.verdict === 'approve';
+  const wantsRisk = shortRoute && (role === 'implementer' || (role === 'tester' && followsHandoff(history)));
+  const needsPathPolicy = handoff || (done && (role === 'spec-writer' || needsTests(role)));
+  const policyFailure = resolved && 'error' in resolved ? resolved : null;
+  const fileReport = use?.fileReport;
+  if (fileReport?.binding || policyFailure) {
+    const checked = checkReportStructure(extracted, stageContext(ws, ticket, role, false, [], null));
+    if (fileReport?.binding && !hasStructuralProblem(checked)) {
+      fileReport.refusal = fileReport.binding;
+      const policyProblems = policyFailure ? stagePolicyProblems(policyFailure, needsPathPolicy, done && wantsRisk, approval) : [];
+      return refuseWith(checked, 'unavailableEvidence', [fileReport.binding.problem, ...policyProblems]);
+    }
+    if (policyFailure) {
+      if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
+      if (hasStructuralProblem(checked)) return checked;
+      const unavailable = stagePolicyProblems(policyFailure, needsPathPolicy, done && wantsRisk, approval);
+      if (policyFailure.restoreBranch !== undefined && currentBranch(ws.projectRoot) === `ticket/${ticket.id}`) {
+        const restored = git(ws.projectRoot, ['switch', '--quiet', '--no-guess', policyFailure.restoreBranch]);
+        if (restored.code !== 0) unavailable.push(`cannot restore ${policyFailure.restoreBranch}: ${restored.stderr.trim()}`);
+      }
+      return refuseWith(checked, 'unavailableEvidence', unavailable);
+    }
+  }
+  const config = policy === null ? ws.config : policy.config;
+  const lint = (done || handoff) ? stageLint(ws, ticket.id, config, policy !== null, use) : [];
+  const stage = policy === null ? ws : {
+    ...ws, projectRoot: policy.project, config: policy.config,
+    ticketsRel: ws.ticketsRel === '' ? '' : toPosix(relative(policy.project, resolve(ws.projectRoot, ws.ticketsRel))) || '.',
+  };
+  const baseRef = policy?.base;
+  let facts = stageContext(stage, ticket, role, done, lint, config, baseRef);
+  const structure = () => checkReportStructure(extracted, facts);
   // PIP-037/R1: only a structural problem stops the check before the commands. A problem of the stage's work
   // waits in `pure`, so the commands still run and one refusal reports everything.
-  let pure = checkReportStructure(extracted, facts);
-  const noConfig = done && needsTests(role) && ws.config === null;
+  let pure = structure();
+  const configLint = policy !== null && lint.some((f) => f.severity === 'error' && f.rule === 'L001' && f.file === 'config.json');
+  if (configLint) {
+    if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
+    if (!pure.found?.some(({ kind }) => kind === 'lint')) {
+      pure = refuseWith(pure, 'lint', lint.filter((f) => f.severity === 'error' && f.rule === 'L001' && f.file === 'config.json')
+        .map((f) => `lint: ${f.rule} ${f.file}:${f.line}: ${f.message}`), true);
+    }
+    return done && needsTests(role) && !existsSync(join(ws.specRoot, 'config.json'))
+      ? refuseWith(pure, 'tests', [noResults('config.json has no testCommand')], true) : pure;
+  }
+  if (handoff && pure.ok && use?.mode === 'advance') {
+    use.handoffProblems = handoffBlocks(stage, ticket, use, policy);
+  }
+  const noConfig = done && needsTests(role) && config === null;
   if (noConfig) pure = checkReportEvidence(pure, { ...facts, tests: failedToRun('config.json has no testCommand') });
-  const generated = !hasStructuralProblem(pure) && !noConfig && done ? stageGeneratedProblem(ws, facts) : null;
+  const generated = !hasStructuralProblem(pure) && !noConfig && done ? stageGeneratedProblem(stage, facts) : null;
   if (hasStructuralProblem(pure) || !done || noConfig || generated !== null) {
     if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
     return generated === null ? pure : refuseWith(pure, 'generated', [generated], true);
   }
+  const legacyDocsProbe = use?.mode === 'advance' && role === 'spec-writer' && policy !== null && !shortRoute
+    && laneOf(type, lane, history) === 'docs';
+  const local = needsTests(role) || approval || legacyDocsProbe ? readLocalTestConfig(ws) : null;
+  const localProblem = localConfigDiagnostic(local?.findings ?? []);
+  if (localProblem !== '') return refuseWith(pure, 'unavailableEvidence', localProblem.split('\n'));
+  const testPolicy = effectiveTestPolicy(config, local ?? {});
+  if (use) use.testPolicy = testPolicy;
+  if (approval && policy) {
+    const checked = checkReportEvidence(pure, { ...facts, checkProblems: stageCheckCommands(stage, ticket, role, use, policy).problems });
+    const compared = compareTicket(stage, ticket, policy);
+    if ('error' in compared) return refuseWith(checked, 'unavailableEvidence', [NO_BASE_COVERAGE], true);
+    const decision = docsApproval(compared);
+    if ('unavailable' in decision) return refuseWith(checked, 'unavailableEvidence', [decision.unavailable], true);
+    if ('problems' in decision) return refuseWith(checked, 'tests', decision.problems, true);
+    return { ...checked, ...decision };
+  }
+  if (uncovered?.length && policy) {
+    const compared = compareTicket(stage, ticket, policy);
+    if ('error' in compared) return refuseWith(pure, 'unavailableEvidence', [noResults(compared.error)], true);
+    return checkDocsTester(stage, ticket, compared, uncovered, pure, testPolicy, use);
+  }
   // PIP-026/S7: validate selection inputs before either kind of command.
-  const config = ws.config;
-  const selection = needsTests(role) && config?.stageTestCommand !== undefined ? stageRunContext(ws, ticket, role, config) : undefined;
+  const selection = needsTests(role) && policy ? stageRunContext(stage, ticket, role, policy) : undefined;
   if (selection && 'error' in selection) {
     if (use) dropTestRun(ws.projectRoot, ticket.id);
     return checkReportEvidence(pure, { ...facts, selectionProblem: selection.error });
   }
-  const checks = stageCheckCommands(ws, ticket, role, use);
-  const checkProblems = checks.problems;
-  const testerPolicy = role === 'tester' ? testerRetryPolicy(ws, ticket, parsed) : undefined;
+  const testerPolicy = role === 'tester' ? testerRetryPolicy(ticket, parsed, facts.newScenarios) : undefined;
   const claims = build ? writerClaims(ticket) : testerPolicy?.claims ?? new Map();
+  let documentation: DocumentationProof | undefined;
+  let sourceProblems: string[] = [];
+  if (testerPolicy && claims.size > 0) {
+    const inputs = documentationProof(stage, ticket, policy, selection?.checkedTree ?? null, facts.testGlobs);
+    if ('error' in inputs) {
+      if (use) dropTestRun(ws.projectRoot, ticket.id);
+      return refuseWith(pure, 'unavailableEvidence', [noResults(BEFORE_BUILD + inputs.error)], true);
+    }
+    documentation = inputs;
+    sourceProblems = documentationProblems(inputs, claims.keys(), facts.changedScenarios ?? []);
+  }
+  const checks = stageCheckCommands(stage, ticket, role, use, policy, parsed, facts.index);
+  const checkProblems = checks.problems;
+  const documentationChanged = () => documentation !== undefined && policy !== null &&
+    (documentation.tree !== treeKey(stage.projectRoot) || documentation.base !== mergeBase(stage.projectRoot, policy.base, 'HEAD'));
+  const changedBeforeTests = documentationChanged();
+  if (sourceProblems.length > 0 || changedBeforeTests) {
+    if (use) {
+      dropTestRun(ws.projectRoot, ticket.id);
+      for (const problem of checkProblems) say(use, `checks: ${terminalLine(problem)}\n`);
+    }
+    const checked = refuseWith(pure, 'checkCommands', checkProblems, true);
+    return changedBeforeTests
+      ? refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true)
+      : refuseWith(checked, 'proof', sourceProblems, true);
+  }
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
   const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
-  const runs = needsTests(role) ? await testsFor(ws, ticket, role, use, testerPolicy, { problems: checkProblems, selection }) : null;
+  const runs = needsTests(role) ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkProblems, selection }, policy ?? undefined) : null;
   if (runs && 'selectionProblem' in runs) {
     return checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: runs.selectionProblem });
   }
   if (runs) {
     // The test runner can leave changes. Apply the same pure rules to the tree it leaves.
-    facts = stageContext(ws, ticket, role, done, lint);
-    pure = checkReportStructure(extracted, facts);
+    facts = stageContext(stage, ticket, role, done, lint, config, baseRef);
+    pure = structure();
   }
   const first = runs?.full ?? runs?.run ?? null;
   const fullResult = first && resolveTestGate(first, testerPolicy?.required);
-  const selectedResult = runs?.full === undefined ? null : resolveTestGate(runs.run);
+  const selectedResult = runs?.full === undefined || runs.context?.selection?.scenario ? null : resolveTestGate(runs.run);
   const tests = fullResult?.run ?? null;
   const ctx = { ...facts, tests: testerPolicy ? first : tests, checkProblems };
   const testerRetryProblems: string[] = [];
@@ -370,58 +577,183 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     ...(selectedResult ? { selectedTests: selectedResult.run } : {}),
     ...(testerPolicy && tests ? { testerPassingResult: tests, testerRetryProblems } : {}),
   });
-  if (needsProof && c.ok) {
-    const problems = await proofOf(ws, ticket, ctx, claims, build, runs?.context ?? null, keptProof, use ?? { mode: 'check', at: '', command: 'spec check-report' });
+  const testsRefused = c.found?.some(({ kind }) => kind === 'tests') === true;
+  const changedBeforeProof = documentationChanged();
+  let keepProof: (() => void) | undefined;
+  if (needsProof && c.ok && !changedBeforeProof) {
+    const { problems, keep } = await proofOf(stage, ticket, ctx, claims, build, runs, keptProof, testPolicy, use ?? { mode: 'check', at: '', command: 'spec check-report' }, policy, documentation);
     if (problems.length > 0) c = refuseWith(c, 'proof', problems);
+    keepProof = keep;
   }
-  if (use?.mode === 'advance' && c.ok && role === 'tester' && c.report?.result === 'done') {
+  if (c.ok && role === 'tester' && c.report?.result === 'done') {
     const handoff = followsHandoff(ticket.data.history);
     const { type, lane, history } = ticket.data;
     const testsLane = laneOf(type, lane, history) === 'tests';
     if (handoff || testsLane) {
-      const stubs = stubsLeftIn(ws, ticket);
+      const stubs = baseRef === undefined ? [] : stubsLeftIn(stage, ticket, baseRef, config);
       // A string check can fail outside the tester's files and still disqualify the shortcut.
       const passed = checks.passed && treePasses(tests, stubs, checkProblems);
       if (handoff) c = { ...c, passed };
-      if (testsLane) use.testerWidens = !passed;
+      if (testsLane && use?.mode === 'advance') use.testerWidens = !passed;
     }
   }
-  const inputsChanged = runs?.context && (runs.context.selection
-    ? runs.timeoutRetryInputsChanged || !selectionStillMatches(ws, ticket, role, runs.context)
-    : runs.timeoutRetried && runs.run.error === null && (runs.timeoutRetryInputsChanged || runs.context.checkedTree !== treeKey(ws.projectRoot)));
+  const proofInputsChanged = changedBeforeProof || documentationChanged();
+  const inputsChanged = runs?.context && (policy && (runs.context.selection || runs.context.retainFull)
+    ? runs.timeoutRetryInputsChanged || !selectionStillMatches(stage, ticket, role, runs.context, policy)
+    : runs.timeoutRetried && runs.run.error === null && (runs.timeoutRetryInputsChanged || runs.context.checkedTree !== treeKey(stage.projectRoot)));
+  runs?.publishFullReport?.();
+  if (proofInputsChanged) {
+    if (use) dropTestRun(ws.projectRoot, ticket.id);
+    const checked = refuseWith(pure, 'checkCommands', checkProblems, true);
+    return refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true);
+  }
   if (inputsChanged) {
+    if (testsRefused || c.ok) sayStageStartLoad(use, testPolicy, first);
     if (use && needsProof) dropTestRun(ws.projectRoot, ticket.id);
     if (runs.run.error !== null && (runs.full === undefined || runs.full.error !== null)) return c;
     return checkReportEvidence(pure, { ...ctx, tests: failedToRun('stage test selection inputs changed during the check; run it again') });
   }
   if (use?.reusedTiming && !c.ok && !couldNotRun(c, ws.config !== null)) say(use, use.reusedTiming);
+  if (testsRefused) {
+    const selected = selectedResult?.run;
+    if (selected && (selected.error !== null || (role === 'implementer' && !testRunPassed(selected)))) {
+      sayStageStartLoad(use, testPolicy, selected);
+    }
+    sayStageStartLoad(use, testPolicy, first);
+  }
+  keepProof?.();
   if (runs && use) keepTestRun(ws.projectRoot, ticket.id, runs.context, runs.at, runs.run, 'whole', runs.full);
+  if (c.ok && wantsRisk && policy && (role === 'implementer' || c.passed === true)) {
+    if (history.some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) {
+      c = { ...c, reviewRequired: true };
+    } else {
+      const compared = compareTicket(stage, ticket, policy);
+      if ('error' in compared) return refuseWith(c, 'unavailableEvidence', [reviewComparisonProblem(compared.error)], true);
+      c = { ...c, reviewRequired: requiresFinalReview(ticket, compared) };
+    }
+  }
   const flakyTests = [...(selectedResult?.cleared ?? []), ...(fullResult?.cleared ?? [])].map((test) => test.name);
   return flakyTests.length === 0 ? c : { ...c, flakyTests };
 }
 
+function reviewComparisonProblem(reason: string): string {
+  return `final review: cannot determine ticket changes: ${reason}`;
+}
+
+function stagePolicyProblems(failure: TicketPolicyFailure, needsPaths: boolean, wantsRisk: boolean, approval: boolean): string[] {
+  const { base, baseBranch, error } = failure;
+  const pathProblem = "could not establish the stage's path policy from the base";
+  const problems = [error];
+  if (baseBranch !== null && base !== null) problems.push(`cannot read stage check commands from the committed config on ${baseBranch}`);
+  if (baseBranch !== null && error === `base ref ${baseBranch} does not exist`) problems.push(`could not resolve ${baseBranch}`);
+  if (needsPaths) problems.push(`${pathProblem}: ${error}`);
+  if (wantsRisk) problems.push(reviewComparisonProblem(error));
+  if (approval) problems.push(`docs lane: ${error}`);
+  return problems;
+}
+
+async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: TicketComparison, uncovered: readonly string[], check: ReportCheck, testPolicy: TestPolicy, use?: TestRunUse): Promise<ReportCheck> {
+  const { config, fork, tree, delta, specPrefix, ticketsPrefix, isTest, project } = comparison;
+  const stage = { ...ws, projectRoot: project, ticketsRel: ticketsPrefix, config };
+  if (stubsLeftIn(stage, ticket, fork).length > 0) {
+    return refuseWith(check, 'stubs', ['the docs lane cannot add a SPEC-STUB; report lane: full if code must change'], true);
+  }
+  const checks = stageCheckCommands(stage, ticket, 'tester', use, comparison, undefined, undefined, fork);
+  let result = checks.passed ? check : refuseWith(check, 'checkCommands', checks.problems, true);
+  if (!config.testCommand.includes('{filter}')) {
+    return refuseWith(result, 'unavailableEvidence', [noResults('the base testCommand has no {filter} for docs lane selection')], true);
+  }
+  const namePattern = docsTestPattern(uncovered);
+  const context: StageRunContext = {
+    specRoot: ws.specRoot, ticket: ticket.id, role: 'tester', tree, checkedTree: tree,
+    testCommand: config.testCommand, flakyRerun: config.flakyRerun !== false, namePattern, base: fork, configRevision: comparison.digest,
+  };
+  const kept = use?.mode === 'advance' ? readTestRun(project, ticket.id) : null;
+  const keptProof = use?.mode === 'advance' ? readTestRun(project, ticket.id, 'proof') : null;
+  dropTestRun(project, ticket.id);
+  let at = use?.at ?? '';
+  let run: TestRun;
+  if (use && kept && reusable(kept, context)) {
+    sayReuse(use, kept);
+    at = kept.at;
+    run = kept.run;
+  } else {
+    const execution = await runTestCommandWithTurn(project, config.testCommand, '', {
+      command: use?.command ?? 'spec check-report',
+      testTimeoutSeconds: config.testTimeout,
+      ...testPolicy,
+      skipLoadWait: use?.skipLoadWait,
+      ticket: testRunTicket(ws.ticketGit.current),
+      location: testRunLocation(project, ws.ticketGit.current),
+      captureIdentity: true,
+      namePattern,
+      ...stageTurnOptions(use),
+      beforeStart: use?.beforeRun ?? (() => { if (use) say(use, runningTests); }),
+    });
+    if (use && !use.stderr) use.notices = `${use.notices ?? ''}${execution.stderr}`;
+    run = execution.run;
+  }
+  if (run.error !== null) return refuseWith(result, 'unavailableEvidence', [noResults(run.error)], true);
+  if (run.tests.some((test) => test.status !== 'skipped' && !uncovered.some((id) => coversScenario(test.name, id)))) {
+    return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane test command did not honor name selection')], true);
+  }
+  const proof = proofTests(project, fork, tree, config.testGlobs);
+  const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
+  const problems = failedRunProblem(run);
+  for (const id of uncovered) {
+    const hasPass = run.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id)
+      && !!test.identity?.path && isTest(test.identity.path) && proof.match(test, true, unloaded).kind === 'qualified');
+    if (!hasPass) problems.push(`docs lane: ${id} needs a passing test that the branch added or changed`);
+  }
+  if (problems.length > 0) result = refuseWith(result, 'tests', problems, true);
+
+  const needsProof = deltaScenarios(delta).filter((id) => uncovered.includes(id));
+  if (needsProof.length > 0 && result.ok) {
+    const proofUse = use ?? { mode: 'check', at: '', command: 'spec check-report' };
+    const proofContext = { ...context, namePattern: docsTestPattern(needsProof), worktreeSetup: config.worktreeSetup ?? '' };
+    const reused = keptProof !== null && reusable(keptProof, proofContext);
+    if (reused) sayReuse(proofUse, keptProof, true);
+    const prior = reused ? keptProof.run
+      : await proofRun({ ...stage, specRoot: resolve(project, specPrefix) }, ticket, tree, fork, testPolicy, proofUse, { namePattern: proofContext.namePattern });
+    if (prior.error !== null) return refuseWith(result, 'unavailableEvidence', [noResults(BEFORE_BUILD + prior.error)], true);
+    if (prior.tests.some((test) => test.status !== 'skipped' && !needsProof.some((id) => coversScenario(test.name, id)))) {
+      return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true);
+    }
+    const claims = new Map(needsProof.map((id) => [id, 'tester' as const]));
+    const proofProblemsFound = proofProblems([], claims, needsProof, prior, proof, false);
+    if (proofProblemsFound.length > 0) result = refuseWith(result, 'proof', proofProblemsFound, true);
+    else if (use) keepTestRun(project, ticket.id, proofContext, reused ? keptProof.at : use.at, prior, 'proof');
+  }
+  if (treeKey(project) !== tree) {
+    dropTestRun(project, ticket.id);
+    return refuseWith(result, 'unavailableEvidence', [noResults('the docs lane stage tree changed during the check')], true);
+  }
+  if (use) keepTestRun(project, ticket.id, context, at, run);
+  return result;
+}
+
 /** PIP-008/R13: what stops a blocked implementer report from handing its work to the tester; empty when nothing does. */
-export function handoffBlocks(ws: Workspace, ticket: Ticket, use?: TestRunUse): string[] {
-  const ctx = stageContext(ws, ticket, 'implementer', true);
+export function handoffBlocks(ws: Workspace, ticket: Ticket, use: TestRunUse, policy: TicketPolicy | null): string[] {
+  const ctx = stageContext(ws, ticket, 'implementer', true, [], ws.config, policy?.base);
   const problems = handoffProblems(ctx);
   if (problems.length > 0) return problems;
   const generated = stageGeneratedProblem(ws, ctx);
-  return generated === null ? stageCheckCommands(ws, ticket, 'implementer', use).problems : [generated];
+  return generated === null ? stageCheckCommands(ws, ticket, 'implementer', use, policy).problems : [generated];
 }
 
 /**
  * Code files where a SPEC-STUB marker the ticket's branch added is still there: counted only where this branch
  * added them, so the marker's own code and docs never count.
  */
-function stubsLeftIn(ws: Workspace, ticket: Ticket): string[] {
+function stubsLeftIn(ws: Workspace, ticket: Ticket, base: string, config = ws.config): string[] {
   const root = ws.projectRoot;
   if (!isRepo(root)) return [];
   const setup = new Set(projectRelative(root, loadSetupPaths(root, ticket.id)));
-  const testGlobs = ws.config?.testGlobs ?? [];
-  const added = addedLinesSince(root, ws.config?.baseBranch ?? 'main', ws.config?.codeGlobs ?? []);
+  const testGlobs = config?.testGlobs ?? [];
+  const added = addedLinesSince(root, base, config?.codeGlobs ?? []);
   const specPrefix = toPosix(relative(root, ws.specRoot));
   return filesAddingStubs(added.filter((f) =>
-    !isSpecPath(f.path, specPrefix, ws.config?.specGlobs) && !matchesAny(f.path, testGlobs) && !setup.has(f.path)));
+    !isSpecPath(f.path, specPrefix, config?.specGlobs) && !matchesAny(f.path, testGlobs) && !setup.has(f.path)));
 }
 
 /**
@@ -432,22 +764,28 @@ async function laneWidens(ws: Workspace, ticket: Ticket, role: Role, use: TestRu
   const d = ticket.data;
   const lane = laneOf(d.type, d.lane, d.history);
   if (lane === 'full' || !isRepo(ws.projectRoot)) return false;
+  const policy = use.policy;
   // The run is the CLI's own, on this tree; a reused one is said by the stage's own check only.
-  if (lane === 'docs' && role === 'spec-writer') {
+  if (lane === 'docs' && role === 'spec-writer' && policy && use.testPolicy && !usesShortRoutes(d.history) && policy.start?.routingBase === undefined) {
+    const stage = { ...ws, projectRoot: policy.project, config: policy.config };
     const probe: TestRunUse = { ...use, mode: 'advance', at: use.at, saysReuse: false };
-    const result = await testsFor(ws, ticket, role, probe);
+    const result = await testsFor(stage, ticket, role, use.testPolicy, probe, undefined, undefined, policy);
     use.notices = probe.notices;
     if ('selectionProblem' in result) return true;
-    const { run: tests } = result;
+    const inputsChanged = result.timeoutRetryInputsChanged || (result.context && (result.context.selection || result.context.retainFull)
+      && !selectionStillMatches(stage, ticket, role, result.context, policy));
+    result.publishFullReport?.();
+    if (inputsChanged) return true;
+    const tests = result.full ?? result.run;
     if (!testRunPassed(tests)) return true;
-    const delta = ticketDelta(ws);
+    const delta = ticketDelta(stage, policy.base);
     if (delta === null) return true;
     const scenarios = [...delta.added, ...delta.changed, ...delta.reworded].filter((id) => classifyId(id) === 'scenario');
     return scenarios.some((id) => !tests.tests.some((t) => t.status === 'passed' && coversScenario(t.name, id)));
   }
   if (lane === 'tests' && role === 'spec-writer') {
     const specPrefix = toPosix(relative(ws.projectRoot, ws.specRoot));
-    return stageChangedPaths(ws.projectRoot, ticket.id).some((p) => isSpecPath(p, specPrefix, ws.config?.specGlobs));
+    return stageChangedPaths(ws.projectRoot, ticket.id).some((p) => isSpecPath(p, specPrefix, policy?.config.specGlobs));
   }
   if (lane === 'tests' && role === 'tester') return use.testerWidens === true;
   return false;
@@ -464,7 +802,7 @@ function stageChangedPaths(root: string, ticketId: string): string[] {
 }
 
 /** PIP-030/R1: only built-in stage lint downgrades findings from other tickets' files. */
-function stageLint(ws: Workspace, id: string, use?: TestRunUse): StageContext['lint'] {
+function stageLint(ws: Workspace, id: string, policy: Config | null, requireConfig: boolean, use?: TestRunUse): StageContext['lint'] {
   const tickets = ws.lintTickets();
   const ownFiles = new Set([toPosix(join(ws.ticketsRel, `${id}.md`)), ...tickets.tickets.filter((t) => t.id === id).map((t) => t.file)]);
   const findings = lintTickets(tickets).map((f) => {
@@ -473,28 +811,37 @@ function stageLint(ws: Workspace, id: string, use?: TestRunUse): StageContext['l
     if (use) say(use, `warning: ${ticketId ?? f.file}: ${f.message} (another ticket; not this stage's problem)\n`);
     return { ...f, severity: 'warning' as const };
   });
-  return normalizeFindings([...lintSpec(ws.spec, { budgets: ws.config?.budgets ?? {} }), ...findings]);
+  const spec = lintSpec(ws.spec, { budgets: policy?.budgets ?? {} });
+  if (requireConfig && ws.config === null && !spec.some((f) => f.rule === 'L001' && f.file === 'config.json')) {
+    spec.push({ rule: 'L001', file: 'config.json', line: 1, id: null, severity: 'error', message: 'config.json is missing or unreadable', fix: 'restore a valid config.json' });
+  }
+  return normalizeFindings([...spec, ...findings]);
 }
 
 /**
  * The facts of the working tree a report is checked against. `done` gathers what only a finishing stage
  * needs: the spec delta, the code changes and the stubs left.
  */
-function stageContext(ws: Workspace, ticket: Ticket, role: Role, done: boolean, lint: StageContext['lint'] = []): StageContext {
+function stageContext(
+  ws: Workspace, ticket: Ticket, role: Role, done: boolean, lint: StageContext['lint'], pathPolicy: Config | null, base?: string,
+): StageContext {
   // A proposal's tester answers for the scenarios its branch added or changed: they must start red.
   // The spec-writer answers for what its branch removed: retired, or kept as a tombstone.
   // The implementer answers for them too: each needs a test in its run (PIP-023/R1).
-  const delta = done && (role === 'tester' || role === 'spec-writer' || role === 'implementer') && ticket.data.type === 'proposal' ? ticketDelta(ws) : null;
+  const delta = done && base !== undefined && (role === 'tester' || role === 'spec-writer' || role === 'implementer') && ticket.data.type === 'proposal'
+    ? ticketDelta(ws, base) : null;
   const repo = isRepo(ws.projectRoot);
   const paths = repo ? stageChangedPaths(ws.projectRoot, ticket.id) : [];
-  const codeGlobs = ws.config?.codeGlobs ?? [];
-  const testGlobs = ws.config?.testGlobs ?? [];
-  const specGlobs = ws.config?.specGlobs ?? [];
+  const codeGlobs = pathPolicy?.codeGlobs ?? [];
+  const testGlobs = pathPolicy?.testGlobs ?? [];
+  const specGlobs = pathPolicy?.specGlobs ?? [];
   const specPrefix = toPosix(relative(ws.projectRoot, ws.specRoot));
   // The tester's code changes, to check that each is a marked stub.
-  const codePaths = paths.filter((p) => matchesAny(p, codeGlobs) && !matchesAny(p, testGlobs) && !isSpecPath(p, specPrefix, specGlobs));
+  const codePaths = paths.filter((p) => p !== '..' && !p.startsWith('../')
+    && matchesAny(p, codeGlobs) && !matchesAny(p, testGlobs) && !isSpecPath(p, specPrefix, specGlobs));
   const codeChanges = repo && role === 'tester' && done ? uncommittedHunks(ws.projectRoot, codePaths) : [];
-  const stubsLeft = role === 'implementer' && done ? stubsLeftIn(ws, ticket) : [];
+  const stubsLeft = role === 'implementer' && done && pathPolicy !== null && base !== undefined
+    ? stubsLeftIn(ws, ticket, base, pathPolicy) : [];
   return {
     spec: ws.spec,
     index: buildIndex(ws.spec),
@@ -506,7 +853,8 @@ function stageContext(ws: Workspace, ticket: Ticket, role: Role, done: boolean, 
     ticketsPrefix: ws.ticketsRel,
     codeGlobs,
     testGlobs,
-    protectedGlobs: ws.config?.protectedGlobs ?? [],
+    protectedGlobs: pathPolicy?.protectedGlobs ?? [],
+    pathPolicyUnavailable: repo && pathPolicy === null,
     lint,
     tests: null,
     newScenarios: delta && (role === 'tester' || role === 'implementer') ? deltaScenarios(delta) : [],
@@ -516,23 +864,50 @@ function stageContext(ws: Workspace, ticket: Ticket, role: Role, done: boolean, 
     specChanged: delta && role === 'spec-writer' ? [...delta.added, ...delta.changed] : [],
     ...(delta && role === 'spec-writer' ? { specEdited: [...delta.added, ...delta.changed, ...delta.reworded, ...delta.removed] } : {}),
     changedScenarios: delta?.changed.filter((id) => classifyId(id) === 'scenario') ?? [],
-    takenNumbers: delta && role === 'spec-writer' && repo ? takenNumberProblems(ws, ticket.id) : [],
+    takenNumbers: delta && role === 'spec-writer' && base !== undefined ? takenNumberProblems(ws, ticket.id, base) : [],
     codeChanges,
     stubsLeft,
   };
 }
 
-function stageCheckCommands(ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined) {
-  const config = ws.config;
-  if (!config?.checkCommands?.length) return { problems: [], passed: true };
-  const commands = config.checkCommands;
-  const base = commands.some((command) => typeof command !== 'string')
-    ? mergeBase(ws.projectRoot, config.baseBranch, 'HEAD') : null;
+function protocolPaths(root: string, base: string | null): string[] | null {
+  if (base === null) return null;
+  const tree = snapshotTree(root);
+  if (tree === null) return null;
+  // Disable rename detection so both names of a move are checked against the globs and control paths.
+  const diff = git(root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--relative', base, tree.checkedTree, '--', '.']);
+  return diff.code === 0 ? diff.stdout.split('\0').filter(Boolean) : null;
+}
+
+function stageCheckCommands(
+  ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined,
+  policy: TicketPolicy | null, report?: Report, index?: StageContext['index'], fork?: string,
+): { problems: string[]; passed: boolean } {
+  const root = ws.projectRoot;
+  if (policy === null) return runCheckCommands(root, ws.config?.checkCommands ?? [], role, ws.config?.testGlobs ?? []);
+  const { base: baseTip, baseBranch, config, project } = policy;
+  const configPath = toPosix(relative(root, join(ws.specRoot, 'config.json')));
+  const commands = config.checkCommands ?? [];
+  const base = commands.some((check) => typeof check !== 'string') ? fork ?? mergeBase(root, baseTip, 'HEAD') : null;
+  const hasProtocols = commands.some((check) => typeof check !== 'string' && check.stages === 'protocol');
+  const paths = (role === 'tester' || role === 'implementer') && hasProtocols ? protocolPaths(root, base) : null;
+  let citesInScope: ((id: string) => boolean) | undefined;
+  if (paths !== null && index && role === 'tester' && !implementerRan(ticket.data.type, ticket.data.history)) {
+    const delta = ticket.data.type === 'proposal' ? ticketDelta(ws, baseTip) : null;
+    const units = delta === null ? [] : [...delta.added, ...delta.changed, ...delta.reworded, ...delta.removed];
+    const features = new Set(ticketScope(units.length ? { ...ticket.data, changed: units } : ticket.data).features);
+    citesInScope = (id) => {
+      const unit = index.byId.get(id);
+      return unit !== undefined && (unit.type === 'rule' || unit.type === 'scenario') && features.has(unit.feature) && isLive(statusOf(unit, index.byId));
+    };
+  }
   const reuse = use?.mode === 'advance' || role === 'reviewer' || role === 'spec-review';
   const ticketsDir = cacheTicketsDir(ws, config);
-  return runCheckCommands(ws.projectRoot, commands, role, config.testGlobs, base,
-    { specRoot: ws.specRoot, ticket: ticket.id, baseBranch: config.baseBranch, config: JSON.stringify(config), reuse,
-      ...(ticketsDir === undefined ? {} : { ticketsDir }) });
+  return runCheckCommands(root, commands, role, config.testGlobs, base,
+    { specRoot: ws.specRoot, ticket: ticket.id, baseBranch, config: policy.digest, reuse,
+      ...(ticketsDir === undefined ? {} : { ticketsDir }) },
+    { paths, configPath, expected: report?.expectedModelFailures ?? [], ...(citesInScope ? { citesInScope } : {}) },
+    project);
 }
 
 function findTicket(ws: Workspace, id: string | undefined): Ticket | Out {
@@ -545,15 +920,37 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
   const filter = args.positionals[0] ?? '';
   if (filter !== '' && !PATTERNS.scenario.test(filter)) return usageError(`Unknown ${filter}. spec test takes a scenario ID, or nothing for every test.`, USAGE);
   if (!ws.config) return fail('config.json has no testCommand');
+  const local = readLocalTestConfig(ws);
+  const localProblem = localConfigDiagnostic(local.findings);
+  if (localProblem !== '') return fail(localProblem);
+  const root = ws.projectRoot;
+  const cleanBase = () => {
+    try {
+      const branch = currentBranch(root);
+      return branch !== null && !branch.startsWith('ticket/') && branch === ws.config?.baseBranch && changedPaths(root, true).length === 0;
+    }
+    catch { return false; }
+  };
+  const revision = filter === '' && cleanBase() ? resolveCommit(root, 'HEAD') : null;
+  const coverage = { timedOut: false };
+  const retained = filter === '' && ws.config.scenarioTestCommand !== undefined ? collectFullReport(ws.projectRoot) : undefined;
   const execution = await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, filter, {
     command: 'spec test',
     testTimeoutSeconds: ws.config.testTimeout,
-    maxTestRuns: ws.config.maxTestRuns ?? 1,
+    ...effectiveTestPolicy(ws.config, local),
     ticket: testRunTicket(ws.ticketGit.current),
     location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
+    ...(revision === null ? {} : { captureIdentity: true as const }),
+    ...(revision === null ? {} : { beforeTimeoutRetry: () => { coverage.timedOut = true; } }),
+    ...retained?.options,
     ...(write ? { stderr: write } : {}),
   });
+  retained?.publish();
   const run = execution.run;
+  if (revision !== null && !coverage.timedOut && cleanBase() && resolveCommit(root, 'HEAD') === revision) {
+    const { config: committed } = configAt(ws, revision);
+    if (committed) keepBaseCoverage(root, specFolder(ws), revision, committed, ws.config, run);
+  }
   const passed = run.tests.filter((t) => t.status === 'passed').length;
   const failed = run.tests.filter((t) => t.status === 'failed').length;
   const skipped = run.tests.filter((t) => t.status === 'skipped').length;
@@ -561,8 +958,11 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
   // PIP-006/R12: the failed-file and output-tail diagnostics belong to the implementer's problem text only.
   const out = args.format === 'json'
     ? json({
-        exitCode: run.exitCode, tests: run.tests, error: run.error,
+        exitCode: run.exitCode, tests: run.tests.map(({ name, status, failureKind, firstErrorLine }) => ({
+          name, status, ...(failureKind === undefined ? {} : { failureKind }), ...(firstErrorLine === undefined ? {} : { firstErrorLine }),
+        })), error: run.error,
         elapsedSeconds: run.elapsedSeconds, limitSeconds: run.limitSeconds,
+        startLoad: run.startLoad, endLoad: run.endLoad, loadWaitSeconds: run.loadWaitSeconds,
         ...(run.fileDurations === undefined ? {} : { fileDurations: run.fileDurations }),
       }, code)
     : run.error !== null
@@ -606,9 +1006,14 @@ export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, n
     mode: 'check', at: now(), beforeRun: () => { say(use, runningTests); },
     command: 'spec check-report', ...(write ? { stderr: write } : {}),
   };
-  const c = await checkStage(ws, ticket, role as Role, message, use);
+  const project = ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id) ? worktreeProjectPath(ws, ticket.id) : null;
+  const stage = project === null ? ws : await loadWorkspace(resolve(project, relative(ws.projectRoot, ws.specRoot)), null, project, undefined, undefined, 'skip');
+  const live = project === null ? ticket : findTicket(stage, id);
+  if ('code' in live) return live;
+  const c = await checkStage(stage, live, role as Role, message, use);
   const code = c.ok ? 0 : 1;
-  const { flakyTests, ...verdict } = c;
+  const { ok: accepted, problems, found, report, flakyTests } = c;
+  const verdict = { ok: accepted, problems, found, report };
   const out = args.format === 'json' ? json(verdict, code) : ok(renderReportCheck(c), code);
   const extra = `${use.notices ?? ''}${flakyNotices(flakyTests ?? [])}`;
   return extra === '' ? out : { ...out, stderr: `${extra}${out.stderr}` };
@@ -627,8 +1032,8 @@ function stageMessage(ws: Workspace, ticket: string, stdin: string): string | nu
   return stdin.trim() !== '' && extractReport(wrapped).report ? wrapped : null;
 }
 
-/** Shared report intake path for main-session `ticket advance --report-file`. */
-async function intakeReport(ws: Workspace, ticket: Ticket, role: Role, message: string, transcript: string | null, use: TestRunUse): Promise<ReturnType<typeof finishReport>> {
+/** Apply the explicit report's finish bookkeeping once its checks have finished. */
+function intakeReport(ws: Workspace, ticket: Ticket, role: Role, message: string, transcript: string | null, prepared: ReportCheck | null): ReturnType<typeof finishReport> {
   // PIP-022/R1: the stored report is consumed only once the check's result is known; a check that could not run
   // touches nothing, so a report another advance stored or consumed meanwhile is never undone.
   const stored = { consumed: false };
@@ -636,7 +1041,6 @@ async function intakeReport(ws: Workspace, ticket: Ticket, role: Role, message: 
     clearSavedReport(ws.projectRoot, ticket.id);
     stored.consumed = true;
   };
-  const prepared = extractReport(message).report?.ticket === ticket.id ? await checkStage(ws, ticket, role, message, use) : null;
   const result = finishReport(role, message, transcript, ticket.id, {
     current: (stage) => (stage === role && ticket.data.status === 'in_progress' && ticket.data.stage === role ? ticket.id : null),
     running: (id) => {
@@ -668,37 +1072,79 @@ async function intakeReport(ws: Workspace, ticket: Ticket, role: Role, message: 
   return result;
 }
 
-/** PIP-022/R1: the answer of a check that could not run: nothing is recorded, no refusal is counted, exit 3. */
-function checkCouldNotRun(ticket: Ticket, role: Role, c: ReportCheck, format: Args['format']): Out {
-  if (format === 'json') return json({ ticket: ticket.id, next: null, status: ticket.data.status, problems: c.problems }, 3);
-  return { stdout: '', stderr: `${uncheckedDiagnostic(c.problems)}\nNothing was recorded and no refusal was counted; ${ticket.id} still has its ${role} stage running.\nRun the same command again.\n`, code: 3 };
+/** PIP-022/R1, PIP-053/R5: nothing is recorded, no refusal is counted, exit 3. */
+function checkCouldNotRun(ticket: Ticket, role: Role, problems: readonly string[], format: Args['format'], remedy = 'Run the same command again.'): Out {
+  if (format === 'json') return json({ ticket: ticket.id, next: null, status: ticket.data.status, problems }, 3);
+  return { stdout: '', stderr: `${uncheckedDiagnostic(problems)}\nNothing was recorded and no refusal was counted; ${ticket.id} still has its ${role} stage running.\n${remedy}\n`, code: 3 };
 }
 
 /** An advance may be waiting for another advance's full test run. */
 const ADVANCE_LOCK_WAIT_MS = 60 * 60_000;
+
+class AdvanceAfterWait extends Error {
+  /** Without an output, check the report again using the new admission or ticket data. */
+  constructor(readonly out?: Out) {
+    super('the live stage was rechecked after waiting for a test turn');
+  }
+}
 
 /** Records the stage that just finished, builds, commits, and names the next stage. */
 export async function cmdAdvance(ws: Workspace, args: Args, stdin: string, now: () => string, reportRoot = ws.projectRoot, redirected = false, write?: (text: string) => void, expected?: Ticket): Promise<Out> {
   const id = args.positionals[1];
   if (!id || !PATTERNS.ticket.test(id)) return usageError(`Unknown ${id ?? '(none)'}.`, USAGE);
   const lockFile = startLockPath(ws.projectRoot, id);
-  const lock = lockFile === null ? null : await withLockDetails(ADVANCE_COMMAND, () => waitForLock(lockFile, ADVANCE_LOCK_WAIT_MS));
-  if (lockFile !== null && lock !== null && !lock.ok) return fail(`another ticket advance of ${id} (pid ${String(lock.holder ?? '?')}) holds ${lockFile}; nothing was recorded, the stage is still running`);
+  const acquire = (signal?: AbortSignal) => lockFile === null ? null : withLockDetails(ADVANCE_COMMAND, () => waitForLock(lockFile, ADVANCE_LOCK_WAIT_MS, signal));
+  const busy = (holder: number | null) => fail(`another ticket advance of ${id} (pid ${String(holder ?? '?')}) holds ${lockFile}; nothing was recorded, the stage is still running`);
+  let lock = await acquire();
+  if (lock !== null && !lock.ok) return busy(lock.holder);
+  const loadTarget = async () => advanceTarget(await reloadWorkspace(ws, 'skip'), id, redirected, expected);
+  const turnWait: TestRunTurnOptions['turnWait'] = lockFile === null || args.reportFile === null ? undefined : {
+    beforeWait: () => {
+      if (lock?.ok) lock.release();
+      lock = null;
+    },
+    tryResume: () => {
+      lock = tryLock(lockFile, { details: ADVANCE_COMMAND });
+      return lock.ok;
+    },
+    resume: async (signal) => {
+      if (!lock?.ok) lock = await acquire(signal);
+      if (lock !== null && !lock.ok && !signal.aborted) throw new AdvanceAfterWait(busy(lock.holder));
+    },
+  };
   try {
-    const fresh = await reloadWorkspace(ws);
-    const use: TestRunUse = { mode: 'advance', at: now(), saysReuse: true, command: 'spec ticket advance', ...(write ? { stderr: write } : {}) };
-    const out = await advanceStage(fresh, args, stdin, now, use, reportRoot, redirected, expected);
-    // PIP-008/R12: a reused run is said first on stderr; stdout does not change.
-    const notices = use.stderr ? '' : use.notices ?? '';
-    const flakes = flakyNotices(use.flakyTests ?? []);
-    return notices === '' && flakes === '' ? out : { ...out, stderr: `${notices}${out.stderr}${flakes}` };
+    let accumulatedNotices: string | undefined;
+    for (;;) {
+      const use: TestRunUse = { mode: 'advance', at: '', saysReuse: true, command: 'spec ticket advance',
+        skipLoadWait: expected !== undefined, ...(write ? { stderr: write } : { notices: accumulatedNotices }) };
+      let out: Out;
+      try {
+        const target = await loadTarget();
+        use.at = now();
+        out = 'code' in target ? target : await advanceStage(target, args, stdin, now, use, reportRoot, loadTarget, turnWait);
+      } catch (error) {
+        if (!(error instanceof AdvanceAfterWait)) throw error;
+        if (error.out === undefined) {
+          accumulatedNotices = use.notices;
+          continue;
+        }
+        out = error.out;
+      }
+      // PIP-008/R12: a reused run is said first on stderr; stdout does not change.
+      const notices = use.stderr ? '' : use.notices ?? '';
+      const flakes = flakyNotices(use.flakyTests ?? []);
+      return notices === '' && flakes === '' ? out : { ...out, stderr: `${notices}${out.stderr}${flakes}` };
+    }
   } finally {
     if (lock?.ok) lock.release();
   }
 }
 
-async function advanceStage(ws: Workspace, args: Args, stdin: string, now: () => string, use: TestRunUse, reportRoot: string, redirected: boolean, expected?: Ticket): Promise<Out> {
-  const ticket = findTicket(ws, args.positionals[1]);
+type AdvanceTarget = { readonly ws: Workspace; readonly ticket: Ticket; readonly role: Role };
+const noStageRunning = (id: string) => fail(`${id} has no stage running; spec ticket start begins one`);
+
+async function advanceTarget(ws: Workspace, id: string, redirected: boolean, expected?: Ticket): Promise<AdvanceTarget | Out> {
+  const ticket = findTicket(ws, id);
   if ('code' in ticket) return ticket;
   if (ticket.data.status === 'absorbed') return fail(`${ticket.id} is closed; nothing recorded`);
   if (redirected && ws.ticketGit.current !== ticket.id) {
@@ -707,13 +1153,13 @@ async function advanceStage(ws: Workspace, args: Args, stdin: string, now: () =>
   if (ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id)) {
     const project = worktreeProjectPath(ws, ticket.id);
     const spec = resolve(project, relative(ws.projectRoot, ws.specRoot));
-    const live = await loadWorkspace(spec, null, project);
-    return advanceStage(live, args, stdin, now, use, reportRoot, true, expected);
+    const live = await loadWorkspace(spec, null, project, undefined, undefined, 'skip');
+    return advanceTarget(live, id, true, expected);
   }
   const role = ticket.data.stage;
   if (ticket.data.status !== 'in_progress' || role === null
     || (expected !== undefined && (expected.data.stage !== role || expected.data.history.length !== ticket.data.history.length))) {
-    return fail(`${ticket.id} has no stage running; spec ticket start begins one`);
+    return noStageRunning(ticket.id);
   }
   if (!isRepo(ws.projectRoot)) return fail(`${ws.projectRoot} is not a git repository`);
   try {
@@ -722,22 +1168,65 @@ async function advanceStage(ws: Workspace, args: Args, stdin: string, now: () =>
   } catch (error) {
     return fail(`${String(error)}; nothing was recorded`);
   }
+  return { ws, ticket, role };
+}
+
+async function advanceStage(
+  { ws, ticket, role }: AdvanceTarget, args: Args, stdin: string, now: () => string, use: TestRunUse, reportRoot: string,
+  loadTarget: () => Promise<AdvanceTarget | Out>, turnWait: TestRunTurnOptions['turnWait'],
+): Promise<Out> {
   const hasReportInput = args.reportFile !== null || args.report !== null;
   if (args.reportFile !== null && args.report !== null) return usageError('use either --report-file or --report, not both', USAGE);
   if (args.report !== null && args.report !== '-') return usageError('ticket advance --report takes only - for stdin', USAGE);
   let message: string | null;
   let c: ReportCheck;
   let intake: ReturnType<typeof finishReport> | null = null;
+  let widen: boolean | undefined;
   if (hasReportInput) {
-    if (args.reportFile !== null) {
-      const file = resolve(reportRoot, args.reportFile);
+    const file = args.reportFile === null ? null : resolve(reportRoot, args.reportFile);
+    if (file !== null) {
       if (!existsSync(file)) return fail(`${args.reportFile} does not exist`);
       message = readFileSync(file, 'utf8');
     } else message = stdin;
-    intake = await intakeReport(ws, ticket, role, message, args.transcript, use);
+    const parsed = extractReport(message).report;
+    if (file !== null && parsed?.ticket === ticket.id && parsed.role === role) {
+      const readStart = () => loadStageStartRecord(ws.projectRoot, ticket.id, role);
+      const start = readStart();
+      const binding = (record = readStart()) => reportBinding(ws.projectRoot, ticket.id, role, file, record, now());
+      use.fileReport = { binding: binding(start) };
+      if (turnWait) use.turnWait = {
+        ...turnWait,
+        resume: async (signal) => {
+          await turnWait.resume(signal);
+          if (signal.aborted) return;
+          const live = await loadTarget();
+          if ('code' in live) throw new AdvanceAfterWait(live);
+          if (live.role !== role || live.ticket.data.history.length !== ticket.data.history.length) {
+            throw new AdvanceAfterWait(noStageRunning(ticket.id));
+          }
+          if (live.ws.projectRoot !== ws.projectRoot) throw new AdvanceAfterWait();
+          const liveStart = readStart();
+          const refusal = binding(liveStart);
+          if (refusal) throw new AdvanceAfterWait(checkCouldNotRun(live.ticket, role, [refusal.problem], args.format, refusal.remedy));
+          if (JSON.stringify(liveStart) !== JSON.stringify(start) || live.ticket.text !== ticket.text) throw new AdvanceAfterWait();
+        },
+      };
+    }
+    const checked = parsed?.ticket === ticket.id ? await checkStage(ws, ticket, role, message, use) : null;
+    if (checked && use.fileReport) {
+      const intakeRefusal = use.fileReport.refusal;
+      if (intakeRefusal) return checkCouldNotRun(ticket, role, checked.problems, args.format, intakeRefusal.remedy);
+      if (file !== null && !hasStructuralProblem(checked)) {
+        // The legacy lane check can also wait for a test turn. Finish it before publishing the report.
+        if (checked.ok && checked.report?.result === 'done') widen = checked.widensLane ?? await laneWidens(ws, ticket, role, use);
+        const refusal = reportBinding(ws.projectRoot, ticket.id, role, file, loadStageStartRecord(ws.projectRoot, ticket.id, role), now());
+        if (refusal) return checkCouldNotRun(ticket, role, [refusal.problem], args.format, refusal.remedy);
+      }
+    }
+    intake = intakeReport(ws, ticket, role, message, args.transcript, checked);
     c = intake.check;
     use.flakyTests = c.flakyTests;
-    if (intake.unchecked === true) return checkCouldNotRun(ticket, role, c, args.format);
+    if (intake.unchecked === true) return checkCouldNotRun(ticket, role, c.problems, args.format);
     if (!c.ok && !intake.kept) {
       const attempt = intake.attempt ?? 1;
       if (args.format === 'json') return json({ ticket: ticket.id, next: null, status: 'in_progress', problems: c.problems, attempt }, 1);
@@ -750,19 +1239,20 @@ async function advanceStage(ws: Workspace, args: Args, stdin: string, now: () =>
     }
     c = await checkStage(ws, ticket, role, message, use);
     use.flakyTests = c.flakyTests;
-    if (couldNotRun(c, ws.config !== null)) return checkCouldNotRun(ticket, role, c, args.format);
+    if (couldNotRun(c, ws.config !== null)) return checkCouldNotRun(ticket, role, c.problems, args.format);
   }
-  return recordStage(ws, args, ticket, role, c, intake, hasReportInput, now, use);
+  return recordStage(ws, args, ticket, role, c, intake, hasReportInput, now, use, widen);
 }
 
 /** The checked stage's record, build and commit, under the ticket's start lock. */
-async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role, c: ReportCheck, intake: ReturnType<typeof finishReport> | null, hasReportInput: boolean, now: () => string, use: TestRunUse): Promise<Out> {
+async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role, c: ReportCheck, intake: ReturnType<typeof finishReport> | null, hasReportInput: boolean, now: () => string, use: TestRunUse, checkedWiden?: boolean): Promise<Out> {
   // The finish hook keeps the role's transcript with its report; --transcript wins.
   const transcript = args.transcript ?? (hasReportInput ? null : loadTranscriptPath(ws.projectRoot, ticket.id));
   clearReport(ws.projectRoot, ticket.id);
   // The spec-writer's changes are read from the tree, not only from its report: later stages scope
   // their briefs by the ticket's changed units, so a unit the report forgot must still count.
-  const specEdits = c.ok && c.report?.result === 'done' && role === 'spec-writer' ? ticketSpecEdits(ws) : null;
+  const specEdits = c.ok && c.report?.result === 'done' && role === 'spec-writer' && use.policy
+    ? ticketSpecEdits({ ...ws, projectRoot: use.policy.project }, use.policy.base) : null;
   const specChanged = specEdits ? deltaUnits(specEdits.delta) : [];
   // Every feature the gate's scope rule requires for what the stage changed joins `changed`.
   let scopeAdded: string[] = [];
@@ -774,13 +1264,15 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   const at = now();
   // Keep the pending file: a stats reader that already saw the running stage can still read its count.
   const refusals = loadReportRefusals(ws.projectRoot, ticket.id, role);
-  const stageStart = loadStageStartRecord(ws.projectRoot, ticket.id);
+  const stageStart = use.policy === undefined ? loadStageStartRecord(ws.projectRoot, ticket.id) : use.policy.start;
   const usage = readTranscriptUsage(transcript);
   const model = isRecordedModel(usage.model) ? usage.model : rememberedModel(ticket, role, stageStart);
+  const brief = rememberedBrief(ticket, role, stageStart);
   const measured: Measured = {
     duration_s: secondsBetween(stageStart?.stage === role ? stageStart.started : null, at),
     ...(model === undefined ? {} : { model }),
     ...(isRecordedCost(usage.cost_usd) ? { cost_usd: usage.cost_usd } : {}),
+    ...(brief === undefined ? {} : { brief }),
     ...(refusals > 0 ? { refusals } : {}),
   };
   // A blocked stage's work is kept for the next run of that stage, never reverted (H1): the CLI
@@ -788,27 +1280,30 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   let stash: string | null = null;
   // PIP-008/R13: an implementer blocked only on tests hands its committed work to the tester, unless its changes
   // fail a check a done implementer stage gets other than the tests; then it is an ordinary block.
-  let handoff = false;
-  let notHanded: string[] = [];
-  if (c.ok && c.report && handoffCandidate(ticket, c.report)) {
-    notHanded = handoffBlocks(ws, ticket, use);
-    handoff = notHanded.length === 0;
-  }
+  const notHanded = use.handoffProblems ?? [];
+  const handoff = c.ok && use.handoffProblems !== undefined && notHanded.length === 0;
   const givesUp = c.ok && c.report !== null && givesUpBuild(ticket, role, c.report);
   if (!c.ok || (c.report?.result === 'blocked' && !handoff) || givesUp) {
     const name = blockedStashName(ticket.id, role, ticket.data);
-    const s = stashStage(ws.projectRoot, ws.ticketsRel, ticket.id, name, projectGlobs(ws));
+    const stage = use.policy === undefined ? ws : { ...ws, config: use.policy.config };
+    const s = stashStage(ws.projectRoot, ws.ticketsRel, ticket.id, name, projectGlobs(stage));
     if ('error' in s) return fail(`${s.error}; nothing was recorded, the stage is still running`);
     if (s.stashed) stash = name;
   }
-  const widen = c.ok && c.report?.result === 'done' ? await laneWidens(ws, ticket, role, use) : false;
-  const plan = c.ok && c.report ? planAdvance(ticket, c.report, at, [...specChanged, ...scopeAdded], measured, stash, { handoff, notHanded, ...(widen ? { widen } : {}), ...(c.passed === undefined ? {} : { passed: c.passed }), flakyTests: c.flakyTests }) : planInvalid(ticket, role, c.problems, at, measured, stash);
+  const widen = c.ok && c.report?.result === 'done' ? checkedWiden ?? c.widensLane ?? await laneWidens(ws, ticket, role, use) : false;
+  const routingBase = ticket.data.history.length === 0
+    ? (use.policy === undefined ? firstRoutingBase(ws, ticket, role) : use.policy.start?.routingBase) : undefined;
+  const plan = c.ok && c.report ? planAdvance(ticket, c.report, at, [...specChanged, ...scopeAdded], measured, stash, {
+    handoff, notHanded, widen, routingBase, passed: c.passed, flakyTests: c.flakyTests,
+    reviewRequired: c.reviewRequired, uncoveredScenarios: c.uncoveredScenarios,
+  }) : planInvalid(ticket, role, c.problems, at, measured, stash, routingBase);
   const updated = await ws.store.update(ticket.id, plan.patch, plan.commitMessage || `${ticket.id} ${role}: invalid report`);
   if (!updated.ok) return fail(updated.error);
+  if (routingBase !== undefined) rememberRecordedRouting(ws.projectRoot, ticket.id);
   const result = { ticket: ticket.id, next: plan.next, status: plan.status, problems: c.problems, ...(stash === null ? {} : { stash }), ...(intake?.attempt === null || intake?.attempt === undefined ? {} : { attempt: intake.attempt }) };
   const stashLine = stash === null ? '' : `stash: ${stash}\n`;
   if (!c.ok) {
-    if (stageStart !== null) forgetStageStartModel(ws.projectRoot, ticket.id, stageStart.stage, stageStart.started);
+    if (stageStart !== null) forgetStageStartMeasures(ws.projectRoot, ticket.id, stageStart);
     // Nothing is committed: the stage's changes wait in the stash for the next run of the stage.
     const attemptLine = intake?.attempt === null || intake?.attempt === undefined ? '' : `report refused (attempt ${intake.attempt} of ${MAX_BOUNCES})\n`;
     return args.format === 'json' ? json(result, 1) : { stdout: '', stderr: `${attemptLine}${renderReportCheck(c)}${ticket.id} is blocked; nothing was committed.\n${stashLine}`, code: 1 };
@@ -825,7 +1320,7 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   // rides along, and the branch must still show each stage.
   const commit = git(ws.projectRoot, ['commit', '-q', '--allow-empty', '-m', withTicketTrailer(plan.commitMessage, ticket.id)]);
   if (commit.code !== 0) return fail(`git commit failed: ${commit.stderr.trim() || commit.stdout.trim()}`);
-  if (stageStart !== null) forgetStageStartModel(ws.projectRoot, ticket.id, stageStart.stage, stageStart.started);
+  if (stageStart !== null) forgetStageStartMeasures(ws.projectRoot, ticket.id, stageStart);
   if (args.format === 'json') return json(result);
   const scopeLine = scopeAdded.length > 0 ? `scope: added ${scopeAdded.join(', ')} to changed\n` : '';
   const handedLine = notHanded.length === 0 ? '' : `not handed to the tester: ${notHanded.join('; ')}\n`;

@@ -10,7 +10,8 @@ import { cmdAdvance } from '../../src/cli/report';
 import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { loadWorkspace } from '../../src/io/workspace';
-import { gitFixture, report } from '../helpers';
+import { gitFixture, report, writeFixtureReport } from '../helpers';
+import { config } from './stage-selection-fixture';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
 const worktrees: { fx: ReturnType<typeof gitFixture>; path: string }[] = [];
@@ -19,8 +20,8 @@ afterAll(() => {
   for (const fx of fixtures) fx.cleanup();
 });
 
-async function started() {
-  const fx = gitFixture('spec-report-intake');
+async function started(setup?: (dir: string) => void) {
+  const fx = gitFixture('spec-report-intake', { setup });
   fixtures.push(fx);
   expect((await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
   return fx;
@@ -63,6 +64,11 @@ const startIn = (cwd: string, id: string, role: string) =>
   run({ argv: ['ticket', 'start', id, role, '--root', join(cwd, 'spec')], env: {}, cwd, scriptPath: undefined });
 
 const valid = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Kept the implementation unchanged');
+const REVIEWED_PATH = 'src/providers/select.ts';
+const reviewedImplementer = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Extracted provider selection');
+function requireReview(dir: string): void {
+  config(dir, (cfg) => { cfg.reviewRiskGlobs = [REVIEWED_PATH]; });
+}
 
 // A blocked report for the wrong role reaches intake without starting a fixture test run.
 const wrongRole = report('role: tester\nticket: TASK-101\nresult: blocked\nsummary: Incorrect role\nblockers: [{ text: Waiting, cites: [TASK-101] }]');
@@ -105,7 +111,7 @@ describe('ticket advance report intake', () => {
       const code = join(worktree, 'src/session-delegation-review.test.ts');
       writeFileSync(code, '// A harmless code edit made by the delegated stage.\n');
       const reportPath = join(fx.repo, '.git/final-report.md');
-      writeFileSync(reportPath, valid);
+      writeFixtureReport(reportPath, valid);
       const root = fromPrimary ? join(fx.repo, 'spec') : join(worktree, 'spec');
       const cwd = fromPrimary ? join(fx.repo, 'src') : worktree;
       const fileArg = fromPrimary ? '.git/final-report.md' : reportPath;
@@ -138,11 +144,11 @@ describe('ticket advance report intake', () => {
     const fx = await started();
     const path = join(fx.repo, '.git', 'final.md');
     const transcript = join(fx.repo, '.git', 'agent.jsonl');
-    writeFileSync(path, valid);
+    writeFixtureReport(path, valid);
     writeFileSync(transcript, `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'test-model', content: 'done' } })}\n${JSON.stringify({ type: 'result', total_cost_usd: 0.02 })}\n`);
     const out = await fx.spec('', 'ticket', 'advance', 'TASK-101', '--report-file', '.git/final.md', '--transcript', transcript, '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
-    expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-101', next: 'reviewer', status: 'open' });
+    expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-101', next: null, status: 'done' });
     expect(fx.ticket('TASK-101')?.history.at(-1)).toMatchObject({ role: 'implementer', result: 'done', model: 'test-model', cost_usd: 0.02 });
     expect(existsSync(join(fx.repo, '.git', 'spec', 'reports', 'TASK-101.md'))).toBe(false);
   }, 120_000);
@@ -206,6 +212,7 @@ describe('ticket advance report intake', () => {
 
   it("PIP-018/S7 A new run resets only that stage's refusal budget", async () => {
     const { fx, worktree } = await delegated('spec-report-new-run', (dir) => {
+      requireReview(dir);
       const path = join(dir, 'tickets/TASK-102.md');
       writeFileSync(path, readFileSync(path, 'utf8').replace(/^touches: .*$/m, 'touches: [SET-002]'));
     });
@@ -220,7 +227,8 @@ describe('ticket advance report intake', () => {
     }
     const otherBefore = readCount(otherCount);
     expect.soft(otherBefore).toBe('0 1\n');
-    const done = await fx.spec(valid, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    writeFileSync(join(worktree, REVIEWED_PATH), 'export const select = 1;\n');
+    const done = await fx.spec(reviewedImplementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
     expect(done.code, done.stderr).toBe(0);
     const review = await startIn(worktree, 'TASK-101', 'reviewer');
     expect(review.code, review.stderr).toBe(0);
@@ -260,7 +268,7 @@ describe('ticket advance report intake', () => {
       const refused = await fx.spec(wrong, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
       expect(JSON.parse(refused.stdout), `attempt ${attempt}`).toMatchObject({ attempt });
     }
-    writeFileSync(join(fx.repo, 'final-report.md'), valid);
+    writeFixtureReport(join(fx.repo, 'final-report.md'), valid);
     const done = await fx.spec('', 'ticket', 'advance', 'TASK-101', '--report-file', 'final-report.md');
     expect(done.code, done.stderr).toBe(0);
     expect(fx.ticket('TASK-101')?.history.at(-1)).toMatchObject({ role: 'implementer', result: 'done', refusals: 2 });
@@ -274,15 +282,16 @@ describe('ticket advance report intake', () => {
     expect((await clean.spec(valid, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
     expect(clean.ticket('TASK-101')?.history.at(-1)).not.toHaveProperty('refusals');
     // A stage started anew after a refusal counts from 0: the new record has no key (R5).
-    const again = await started();
+    const again = await started(requireReview);
+    writeFileSync(join(again.repo, REVIEWED_PATH), 'export const select = 1;\n');
     expect(JSON.parse((await again.spec(wrong, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json')).stdout)).toMatchObject({ attempt: 1 });
-    expect((await again.spec(valid, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
+    expect((await again.spec(reviewedImplementer, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
     expect(again.ticket('TASK-101')?.history.at(-1)).toMatchObject({ result: 'done', refusals: 1 });
     expect((await again.spec('', 'ticket', 'start', 'TASK-101', 'reviewer')).code).toBe(0);
     const changes = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Split the implementation\nverdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Split the helper, class: C6 }]');
     expect((await again.spec(changes, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
     expect((await again.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
-    expect((await again.spec(valid, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
+    expect((await again.spec(reviewedImplementer, 'ticket', 'advance', 'TASK-101', '--report', '-')).code).toBe(0);
     const anew = again.ticket('TASK-101')?.history.at(-1);
     expect(anew).toMatchObject({ role: 'implementer', result: 'done' });
     expect(anew).not.toHaveProperty('refusals');
@@ -322,7 +331,7 @@ describe('ticket advance report intake', () => {
 
   it('PIP-018/S6 advances from a report file supplied by the main session', async () => {
     const fx = await started();
-    writeFileSync(join(fx.repo, 'final-report.md'), valid);
+    writeFixtureReport(join(fx.repo, 'final-report.md'), valid);
     const advanced = await fx.spec('', 'ticket', 'advance', 'TASK-101', '--report-file', 'final-report.md');
     expect(advanced.code, advanced.stderr).toBe(0);
     expect(fx.ticket('TASK-101')?.history.at(-1)).toMatchObject({ role: 'implementer', result: 'done' });

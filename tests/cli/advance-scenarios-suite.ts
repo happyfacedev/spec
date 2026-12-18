@@ -1,16 +1,18 @@
 // PIP-008: one test per scenario of spec ticket advance, through the CLI in real git repositories.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
 const describe = partitionedDescribe(2);
 import { saveReport, loadReport } from '../../src/io/report-store';
-import { REPO, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, gitFixture, report, tempDir, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { editBase } from './short-route-fixture';
+import { config } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
-const fresh = (prefix: string): Fx => {
-  const f = gitFixture(prefix);
+const fresh = (prefix: string, setup?: (dir: string) => void): Fx => {
+  const f = gitFixture(prefix, { setup });
   fixtures.push(f);
   return f;
 };
@@ -50,7 +52,7 @@ describe('spec ticket advance', () => {
     expect(t?.status).toBe('open');
     expect(t?.stage).toBeNull();
     const { duration_s: duration, ...entry } = (t?.history.at(-1) ?? {}) as Record<string, unknown>;
-    expect(entry).toEqual({ at: '2026-10-27T12:00:00.000Z', role: 'tester', result: 'done', summary: 'Added the PRV-002/S3 test; it fails on main', verdict: null, assumed: [], mutations: testerMutations('PRV-002/S3') });
+    expect(entry).toMatchObject({ at: '2026-10-27T12:00:00.000Z', role: 'tester', result: 'done', summary: 'Added the PRV-002/S3 test; it fails on main', verdict: null, assumed: [], mutations: testerMutations('PRV-002/S3'), routingBase: 'main' });
     expect(typeof duration).toBe('number');
     expect(t?.changed).toContain('PRV-002/S3');
   }, 60_000);
@@ -63,7 +65,9 @@ describe('spec ticket advance', () => {
   }, 60_000);
 
   it('PIP-008/S3 The last stage finishes the ticket', async () => {
-    const f = fresh('adv-s3');
+    const f = fresh('adv-s3', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/providers/fallback.ts']; });
+    });
     await testerStage(f);
     expect((await f.spec(testerReport, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect((await f.spec('', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
@@ -81,9 +85,8 @@ describe('spec ticket advance', () => {
 });
 
 describe('spec ticket advance, report details', () => {
-  const f = fresh('adv-details');
-
   it('PIP-008/S4 A multi-line summary becomes one line', async () => {
+    const f = fresh('adv-s4');
     expect((await f.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
     const msg = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: |-\n  Did it\n  well');
     expect((await f.spec(msg, 'ticket', 'advance', 'TASK-101')).code).toBe(0);
@@ -93,6 +96,7 @@ describe('spec ticket advance, report details', () => {
   }, 60_000);
 
   it('PIP-008/S5 A long summary is cut in the commit only', async () => {
+    const f = fresh('adv-s5');
     const summary = `${'abcdefghi '.repeat(21)}abcde`;
     expect(summary).toHaveLength(215);
     expect((await f.spec('', 'ticket', 'start', 'TASK-102', 'implementer')).code).toBe(0);
@@ -104,6 +108,7 @@ describe('spec ticket advance, report details', () => {
   }, 60_000);
 
   it('PIP-008/S6 A blocked stage turns its blockers into questions', async () => {
+    const f = fresh('adv-s6');
     expect((await f.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
     const blocked = (text: string) => report(`role: implementer\nticket: TASK-103\nresult: blocked\nsummary: Stuck\nchanged: [PRV-001/S1]\nblockers: [{ text: ${text}, cites: [conversation.Message.meta] }]`);
     const out = await f.spec(blocked('Needs a meta field'), 'ticket', 'advance', 'TASK-103');
@@ -153,6 +158,7 @@ describe('spec ticket advance, report details', () => {
   }, 60_000);
 
   it('PIP-008/S9 Defaults applied are kept', async () => {
+    const f = fresh('adv-s9');
     expect((await f.spec('', 'ticket', 'start', 'PROP-202', 'spec-writer')).code).toBe(0);
     const msg = report('role: spec-writer\nticket: PROP-202\nresult: done\nsummary: Specified\nassumed: [{ question: PROP-202#Q1, value: alphabetical }]\n' + validSpecWriterChecklist());
     const out = await f.spec(msg, 'ticket', 'advance', 'PROP-202');
@@ -193,11 +199,14 @@ describe('spec ticket advance, refusals and sources', () => {
     const out = await f.spec(implReport('TASK-101', 'x'), 'ticket', 'advance', 'TASK-101');
     expect(out.code).toBe(1);
     // PIP-034/R3: run timing is separate from the rejection heading and problems.
+    // PIP-026/R8: the running notice and full-run reason are also separate from the rejection.
     // PIP-037/R1: the protected-file problem is about the stage's work, so the tests ran and their failure is listed with it.
     const timing = /^ran \d+(?:\.\d{0,2}[1-9])?s of a 600s limit$/;
     const lines = out.stderr.split('\n');
     expect(lines.filter((line) => timing.test(line))).toHaveLength(1);
-    expect(lines.filter((line) => !timing.test(line)).join('\n')).toMatch(/^report rejected:\n- protected files may not change: revert tests\/SET-002\.test\.ts\n(?:- [^\n]+\n)+/);
+    const rejection = lines.filter((line) =>
+      !timing.test(line) && line !== 'tests: running the test command' && !line.startsWith('tests: full run on ')).join('\n');
+    expect(rejection).toMatch(/^report rejected:\n- protected files may not change: revert tests\/SET-002\.test\.ts\n(?:- [^\n]+\n)+/);
     expect(out.stderr).toContain('TASK-101 is blocked; nothing was committed.');
     expect(f.git('rev-parse', 'HEAD').stdout).toBe(head);
     // The stage's change is kept in a stash, not left in the tree (PIP-008/R4).
@@ -269,6 +278,10 @@ describe('spec ticket advance, refusals and sources', () => {
   it('PIP-008/S12 Report YAML that lost its fence', async () => {
     const g = fresh('adv-s12');
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
+    editBase({ fx: g, scratch: tempDir('report-risk-') }, (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
+    appendFileSync(join(g.repo, 'src/app.ts'), '// A change in the configured risk path\n');
     const bare = await g.spec('just some words, not a report', 'ticket', 'advance', 'TASK-103');
     expect(bare.code).toBe(2);
     const out = await g.spec('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to simplify safely', 'ticket', 'advance', 'TASK-103', '--format', 'json');
@@ -276,11 +289,14 @@ describe('spec ticket advance, refusals and sources', () => {
   }, 60_000);
 
   it('PIP-008/S13 The report stored by the finish check', async () => {
-    const g = fresh('adv-s13');
+    const g = fresh('adv-s13', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    expect((await g.spec(implReport('TASK-103', 'Nothing'), 'ticket', 'advance', 'TASK-103')).code).toBe(0);
+    appendFileSync(join(g.repo, 'src/app.ts'), '\n// changed\n');
+    expect((await g.spec(implReport('TASK-103', 'Updated src/app.ts'), 'ticket', 'advance', 'TASK-103')).code).toBe(0);
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
-    saveReport(g.repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: No change to review\nverdict: approve'));
+    saveReport(g.repo, 'TASK-103', report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: Approved the app change\nverdict: approve'));
     const out = await g.spec('', 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(JSON.parse(out.stdout)).toMatchObject({ status: 'done' });
     expect(loadReport(g.repo, 'TASK-103')).toBeNull();
@@ -289,10 +305,24 @@ describe('spec ticket advance, refusals and sources', () => {
   it('PIP-008/S14 A fenced report on stdin wins', async () => {
     const g = fresh('adv-s14');
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    saveReport(g.repo, 'TASK-103', implReport('TASK-103', 'The stored one'));
+    const stored = implReport('TASK-103', 'The stored one');
+    saveReport(g.repo, 'TASK-103', stored);
     const out = await g.spec(implReport('TASK-103', 'The one on stdin'), 'ticket', 'advance', 'TASK-103');
+    expect(out.code, out.stderr).toBe(0);
     expect(out.stdout.split('\n')[0]).toBe('TASK-103 implementer: The one on stdin');
+    expect(g.ticket('TASK-103')?.history.at(-1)).toMatchObject({ summary: 'The one on stdin' });
     expect(loadReport(g.repo, 'TASK-103')).toBeNull();
+
+    const fileStage = fresh('adv-s14-file');
+    expect((await fileStage.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
+    saveReport(fileStage.repo, 'TASK-103', stored);
+    const stale = join(fileStage.repo, '.git', 'stale.md');
+    writeFileSync(stale, implReport('TASK-103', 'The stale file'));
+    const beforeStart = new Date('2026-10-27T11:59:59.000Z');
+    utimesSync(stale, beforeStart, beforeStart);
+    const refused = await fileStage.spec('', 'ticket', 'advance', 'TASK-103', '--report-file', stale);
+    expect.soft(refused.code, refused.stdout + refused.stderr).toBe(3);
+    expect.soft(loadReport(fileStage.repo, 'TASK-103')).toBe(stored);
   }, 60_000);
 
   it('PIP-008/S15 Only this ticket\'s files are committed', async () => {
@@ -361,7 +391,11 @@ describe('spec ticket advance, a ticket kept in a tracker', () => {
   it('PIP-008/S16 A stage that changed nothing still commits', async () => {
     const tracker = fresh('adv-s16');
     const db = join(tracker.repo, '.tracker.json');
-    const all: Record<string, string> = { 'TASK-103': readFileSync(join(tracker.repo, 'tickets/TASK-103.md'), 'utf8') };
+    const ticket = readFileSync(join(tracker.repo, 'tickets/TASK-103.md'), 'utf8').replace('history: []', [
+      'history:',
+      '  - { at: "2026-10-26T12:00:00.000Z", role: implementer, result: done, summary: Added the fallback, verdict: null, assumed: [], routingBase: main, reviewRequired: true }',
+    ].join('\n'));
+    const all = { 'TASK-103': ticket };
     writeFileSync(db, JSON.stringify(all));
     writeFileSync(join(tracker.repo, '.gitignore'), `${readFileSync(join(tracker.repo, '.gitignore'), 'utf8')}.tracker.json\n`);
     tracker.git('rm', '-rq', 'tickets');
@@ -372,9 +406,14 @@ describe('spec ticket advance, a ticket kept in a tracker', () => {
     expect((await tracker.spec('', 'build')).code).toBe(0);
     tracker.git('add', '-A');
     tracker.git('commit', '-q', '-m', 'configure');
-    expect((await tracker.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    const adv = await tracker.spec(implReport('TASK-103', 'Nothing to simplify safely'), 'ticket', 'advance', 'TASK-103', '--format', 'json');
-    expect(JSON.parse(adv.stdout)).toMatchObject({ next: 'reviewer' });
-    expect(tracker.git('show', '--name-only', '--format=%s', 'HEAD').stdout.trim()).toBe('TASK-103 implementer: Nothing to simplify safely');
+    mkdirSync(join(tracker.repo, '.git/spec/stages'), { recursive: true });
+    writeFileSync(join(tracker.repo, '.git/spec/stages/TASK-103.json'),
+      JSON.stringify({ stage: 'implementer', started: '2026-10-26T11:00:00.000Z', routingBase: 'main' }));
+    expect((await tracker.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
+    const approved = report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: The fallback is correct\nverdict: approve');
+    const adv = await tracker.spec(approved, 'ticket', 'advance', 'TASK-103', '--format', 'json');
+    expect(adv.code, adv.stderr).toBe(0);
+    expect(JSON.parse(adv.stdout)).toMatchObject({ next: null, status: 'done' });
+    expect(tracker.git('show', '--name-only', '--format=%s', 'HEAD').stdout.trim()).toBe('TASK-103 reviewer: The fallback is correct');
   }, 60_000);
 });

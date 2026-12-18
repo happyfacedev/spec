@@ -75,6 +75,7 @@ export interface Recording {
   readonly stash?: string | null;
   readonly flakyTests?: readonly string[];
   readonly model?: string;
+  readonly brief?: { readonly tokens: number; readonly budget: number };
 }
 
 export function initial(type: TicketType, lane?: Lane, evidence: State['evidence'] = 'existing'): State {

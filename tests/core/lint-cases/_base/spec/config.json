@@ -6,5 +6,6 @@
   "codeGlobs": ["src/**"],
   "testGlobs": ["tests/**"],
   "protectedGlobs": [],
+  "reviewRiskGlobs": ["src/gate/**"],
   "budgets": {}
 }

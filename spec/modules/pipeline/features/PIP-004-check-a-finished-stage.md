@@ -83,7 +83,7 @@ But on "PROP-202" itself, whose open preference Q1 it is, the same pipeline.Assu
 Given an implementer report with verdict "approve"
 When it is checked through pipeline.CheckReport
 Then the only problem is "only the reviewer and the spec review set verdict"
-And an implementer, spec-writer, blocked tester, or tester of a bug listing findings has the problem "only the reviewer, the spec review and a done proposal tester report findings" (PIP-039/R1)
+And an implementer, spec-writer, blocked tester, or tester of a bug listing findings has the problem "only the reviewer, the spec review and a done proposal tester report findings" (PIP-058/R1)
 But a spec-review report with a verdict and findings gives neither problem (PIP-007)
 
 ### S14: Lint must be clean when done
@@ -125,7 +125,7 @@ Given "PROP-201" is in its "reviewer" stage with a clean tree
 And the report has verdict "approve" and one finding with pipeline.ReviewFinding.spec true
 When it is checked through pipeline.CheckReport
 Then a problem is "a finding marked spec: true needs verdict changes" (R6)
-And with verdict "changes" the same finding is accepted, and adding that mark to an otherwise eligible tester finding is refused (R6, PIP-039/R1)
+And with verdict "changes" the same finding is accepted, and adding that mark to an otherwise eligible tester finding is refused (R6, PIP-058/R1)
 
 ### S20: Only a verdict of changes asks for tests
 Given "PROP-201" is in its "reviewer" stage with a clean tree
@@ -232,7 +232,7 @@ And a blocked spec-review report is refused the same way (R15, PIP-007/S21)
 - R11: A `--report-file` path that names no file, or a file that cannot be read, is refused with pipeline.UnreadableReportFile before any check runs; an empty or missing value is refused as any option without a value is (CLI-003).
 - R10: With `--report-file <path>`, the message is the file's content, read as `ticket advance --report-file` reads it (PIP-018/R1), and stdin is not read (CLI-001/R4); without it, the message is stdin's, as before. Either way the same checks apply.
 - R9: A blocker with pipeline.Blocker.tests true is accepted only in a blocked implementer report on a proposal or a bug, a build stage's aside (PIP-021/R12), and never with pipeline.Blocker.external true; each blocker that breaks this gives one problem.
-- R8: Every finding of a reviewer's or spec review's report names a class, one of pipeline.FindingClass as the conventions define them, whatever the verdict; a finding with none gives one problem made of "finding ", the first 60 characters of its text in double quotes, and " has no class; add class: one of C1 to C9, or other".
+- R8: Every finding of a reviewer's or spec review's report names a class, one of pipeline.FindingClass (C1 to C9 or "other") as the conventions define them, whatever the verdict; a finding with none gives one problem made of "finding ", the first 60 characters of its text in double quotes, and " has no class; add class: one of C1 to C9, or other".
 - R7: Only a spec-writer's report may hold checklist entries; a report of any other role that holds one is refused, whatever its result.
 - R6: A finding marked pipeline.ReviewFinding.spec true or pipeline.ReviewFinding.tests true is accepted only with verdict changes: an approval names no gap. A finding may carry both marks.
 - R1: Every rule about paths and tests applies to the role whose stage is running, not to the role the report names.

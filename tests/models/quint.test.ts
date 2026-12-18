@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { buildImpact, impactPath, render } from '../../models/impact';
-import { knownUnspecifiedPath, surfacePath } from '../../models/completeness/coverage';
+import { impactPath } from '../../models/impact';
+import { knownUnspecifiedPath } from '../../models/completeness/coverage';
 import { tempDir } from '../tmp';
 import { testGitEnv } from '../git-environment';
 
@@ -21,7 +21,7 @@ const gate = {
   witnesses: [{ ...profile, name: 'w_once' }],
 };
 
-function fixture() {
+function fixture(quintCli?: string) {
   const cwd = tempDir('quint-gates-');
   const put = (path: string, text: string) => {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
@@ -33,14 +33,14 @@ function fixture() {
     if (run.error) throw run.error;
     return { status: run.status, output: run.stdout + run.stderr };
   };
-  put('.gitignore', '/node_modules\n');
+  put('.gitignore', `/node_modules\n${impactPath}\n`);
   put('package.json', '{"type":"module"}\n');
-  symlinkSync(join(repo, 'node_modules'), join(cwd, 'node_modules'), 'dir');
+  if (quintCli === undefined) symlinkSync(join(repo, 'node_modules'), join(cwd, 'node_modules'), 'dir');
+  else put('node_modules/@informalsystems/quint/dist/src/cli.js', quintCli);
   put(modelled, 'Modelled feature\n');
   put(uncited, 'Uncited feature\n');
   put('models/MUTATION.md', '');
   put(knownUnspecifiedPath, '[]\n');
-  put(surfacePath, '[]\n');
   put('models/pipeline/demo.explore.ts', `export default { name: 'fixture explorer', outside: [], run: () => ({
     states: 1, transitions: 0, maxDepth: 0, elapsedMs: 0, properties: [], interruptedProbes: [],
   }) };\n`);
@@ -57,11 +57,10 @@ module demo {
 }
 `);
   put(manifest, JSON.stringify(gate));
-  put(impactPath, render(buildImpact(cwd)));
   git('init', '-q', '-b', 'main');
   git('add', '--all');
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'Fixture baseline');
-  return { put, git, models };
+  return { put, git, models, cwd };
 }
 
 it('PIP-036/S3 scopes the guarded Quint runs to the working-tree diff and supports forcing them', () => {
@@ -91,6 +90,35 @@ it('PIP-036/S3 scopes the guarded Quint runs to the working-tree diff and suppor
   expect(modelsDiff.output).toContain('4/4 required checks completed');
 }, 120_000);
 
+it('PIP-036/S3 does not fail on a stale, an unreadable or a missing impact report, and a guard scopes by what the models cite now', () => {
+  const { put, git, models, cwd } = fixture();
+  const guard = ['--guard', 'main'];
+  const row = (output: string) => output.split('\n').find((line) => line.includes('Model impact index')) ?? '';
+  const missing = models(guard);
+  expect(missing.status, missing.output).toBe(0);
+  expect(row(missing.output)).toContain('PASS');
+  expect(row(missing.output)).toContain('1 features cited by 1 models');
+  put(impactPath, '{"formatVersion":1,"units":{"PIP-999":["models/gone.qnt"]},"models":{"models/gone.qnt":{}}}\n');
+  const stale = models(guard);
+  expect(stale.status, stale.output).toBe(0);
+  expect(row(stale.output)).toContain('1 features cited by 1 models');
+  put(impactPath, 'not json');
+  expect(models(guard).status).toBe(0);
+  // The run never rewrites the report.
+  expect(readFileSync(join(cwd, impactPath), 'utf8')).toBe('not json');
+  // A spec edit to a feature a model cites runs Quint even though the report lists no model for it.
+  put(modelled, 'Modelled edit\n');
+  const scoped = models(guard);
+  expect(scoped.status, scoped.output).toBe(0);
+  expect(scoped.output).toContain('4/4 required checks completed');
+  // `--write-impact` writes the report, and only then.
+  git('restore', '--', modelled);
+  const written = models(['--write-impact']);
+  expect(written.status, written.output).toBe(0);
+  expect(row(written.output)).toContain('local report written');
+  expect(JSON.parse(readFileSync(join(cwd, impactPath), 'utf8'))).toMatchObject({ units: { 'PIP-001': ['models/workspace/demo.qnt'] } });
+}, 120_000);
+
 it('PIP-036/S4 accounts for a mixed manifest and fails when required Quint checks cannot complete', () => {
   const { put, models } = fixture();
   const full = models([]);
@@ -118,8 +146,8 @@ it('PIP-036/S4 accounts for a mixed manifest and fails when required Quint check
   const violated = models([]);
   expect(violated.status, violated.output).toBe(1);
   expect(violated.output).toContain('2 invariants, step | VIOLATED');
-  expect(violated.output).toContain('4/5 required checks completed');
-  expect(violated.output).toMatch(/^MISSING .*: inv_holds$/m);
+  expect(violated.output).toContain('5/5 required checks completed');
+  expect(violated.output).not.toMatch(/^MISSING /m);
 }, 120_000);
 
 it('PIP-036/S4 reports a Quint timeout separately from a violation', () => {
@@ -131,3 +159,32 @@ it('PIP-036/S4 reports a Quint timeout separately from a violation', () => {
   expect(timed.output.match(/^MISSING /gm)).toHaveLength(4);
   expect(timed.output).not.toContain(' | VIOLATED | ');
 }, 120_000);
+
+it.each(['reached', 'stderr verdict', 'stderr property', 'late tool error'] as const)(
+  'PIP-036/S4 accounts for a witness after a large Quint trace (%s)',
+  (outcome) => {
+    const { put, models } = fixture(`
+const outcome = ${JSON.stringify(outcome)};
+const trace = ('  state: ' + '.'.repeat(160) + '\\n').repeat(8000);
+process.stdout.write(trace);
+process.stderr.write(trace);
+const verdict = outcome === 'stderr verdict' ? process.stderr : process.stdout;
+verdict.write('  [violation] Found ');
+verdict.write('an issue\\r\\n');
+const property = outcome === 'stderr property' ? process.stderr : process.stdout;
+const name = Buffer.from('  ❌ w_once\\n');
+property.write(name.subarray(0, 3));
+property.write(name.subarray(3));
+console.error(outcome === 'late tool error' ? 'error: fixture error after the trace' : 'error: Invariant violated');
+process.exit(1);
+`);
+    put(manifest, JSON.stringify({ main: 'demo', runs: [], known: {}, witnesses: gate.witnesses }));
+    const result = models([]);
+    const reached = outcome === 'reached';
+    expect(result.status, result.output).toBe(reached ? 0 : 1);
+    expect(result.output).toContain(`w_once | ${reached ? 'REACHED' : 'ERROR'}`);
+    expect(result.output).toContain(`${reached ? 1 : 0}/1 required checks completed`);
+    if (outcome === 'late tool error') expect(result.output).toContain('error: fixture error after the trace');
+  },
+  120_000,
+);

@@ -222,13 +222,18 @@ function moveUnits(
   return { sourceText: withTombstones(applyEdits(text, [...kept, ...removals]), moved), scenarios, rules };
 }
 
-export function planSplit(spec: Spec, index: UnitIndex, request: SplitRequest, otherIndexes: () => readonly UnitIndex[]): SplitPlan {
+export function planSplit(
+  spec: Spec, index: UnitIndex, request: SplitRequest, otherIndexes: () => readonly UnitIndex[],
+  reserve?: (seed: string, scenarios: number) => string | { refusal: string },
+): SplitPlan {
   const selection = select(spec, index, request);
   if ('refusal' in selection) return selection;
   const { source, units, slug } = selection;
   const prefix = spec.modules.find((m) => m.id === source.module)?.prefix;
   const seed = !prefix || source.id.startsWith(prefix + '-') ? source.id : `${prefix}-000`;
-  const id = nextFreeIds([seed], [index, ...otherIndexes()]).get(seed);
+  const id = reserve ? reserve(seed, units.filter((unit) => unit.type === 'scenario').length)
+    : nextFreeIds([seed], [index, ...otherIndexes()]).get(seed);
+  if (typeof id === 'object') return id;
   if (!id || !isFeatureId(id)) throw new Error(`no next feature ID for ${seed}`);
 
   const numbers = { scenario: 0, rule: 0 };

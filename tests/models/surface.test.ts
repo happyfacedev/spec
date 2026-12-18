@@ -1,6 +1,9 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { exactToken, linkSurface, unexpectedSurface } from '../../models/completeness/coverage';
+import { checkSurface, exactToken, knownUnspecifiedPath, linkSurface, surfacePath, unexpectedSurface } from '../../models/completeness/coverage';
 import { extractSurface, type SurfaceKey } from '../../models/completeness/surface';
+import { tempDir } from '../tmp';
 
 const cli = `
 export const COMMANDS = new Set(['show']);
@@ -103,5 +106,48 @@ function runExtra(args: { command: string }) {
       'config:spec/config.json:store.dir',
       'config:spec/config.local.json:device',
     ]);
+  });
+});
+
+describe('the surface check inside the stage rules', () => {
+  const baseline = [{ category: 'command', scope: '', name: 'show', reason: 'not specified yet' }];
+  const project = (owns: string, listed: readonly object[] = baseline) => {
+    const root = tempDir('surface-');
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    put('src/cli/fixture.ts', "export const COMMANDS = new Set(['show']);\nexport function run(args: { command: string }) { switch (args.command) { case 'show': return 1; } }\n");
+    put('spec/modules/cli/_module.md', moduleFile(owns));
+    put(knownUnspecifiedPath, JSON.stringify(listed));
+    return { root, put };
+  };
+
+  it('fails only for an item no unit names and the baseline does not list', () => {
+    const { root } = project('- `spec scan`.', []);
+    expect(checkSurface(root).unknown.map(id)).toEqual(['command::show']);
+    const listed = project('- `spec scan`.');
+    expect(checkSurface(listed.root).unknown).toEqual([]);
+  });
+
+  it('does not fail when a spec change names an item the baseline lists, and says the entry can go', () => {
+    const { root } = project('- `spec scan`.');
+    expect(checkSurface(root)).toMatchObject({ unknown: [], nowNamed: [] });
+    writeFileSync(join(root, 'spec/modules/cli/_module.md'), moduleFile('- `spec show` prints a record.'));
+    const named = checkSurface(root);
+    expect(named.unknown).toEqual([]);
+    expect(named.nowNamed.map(id)).toEqual(['command::show']);
+  });
+
+  it('does not fail on a stale or a missing index file, and writes it only when asked', () => {
+    const { root, put } = project('- `spec show` prints a record.');
+    const target = join(root, surfacePath);
+    expect(checkSurface(root).unknown).toEqual([]);
+    expect(existsSync(target)).toBe(false);
+    put(surfacePath, '[{"stale":true}]\n');
+    expect(checkSurface(root).unknown).toEqual([]);
+    expect(readFileSync(target, 'utf8')).toBe('[{"stale":true}]\n');
+    checkSurface(root, true);
+    expect(readFileSync(target, 'utf8')).toContain('"name":"show"');
   });
 });

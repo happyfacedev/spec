@@ -53,6 +53,7 @@ Then the group holds the lines "- PRV-001/S4 Streams from gemini (added)" and "-
 But once a later done spec-writer stage is recorded with no pipeline.StageRecord.documents, the line is "- SET-001/S4 Enable gemini (added)" again (R4)
 And when every listed scenario is documented, the group's text is "This ticket's spec stage added or changed these, compared with main. They document behaviour the code already has: write a test for each, and each must pass now." (R4)
 And if the branch changed "SET-001/S4" instead of adding it, its documented line ends in "(changed; documents current behaviour, so its test must pass now)" (R4)
+And in the docs lane with pipeline.StageRecord.uncoveredScenarios ["PRV-001/S4"] on the approval, the tester's "## New in the spec" lists both added scenarios without the ordinary scenario test instructions. "## Uncovered scenarios" comes immediately after it, before "## Features in scope", and lists only "PRV-001/S4" as in PIP-044/R3 (R4)
 
 ### S9: After the implementer, documented scenarios get no special line
 Given the "PROP-201" of S8, with a done "implementer" stage in its history and then a reviewer "changes" that sent it back to the "tester"
@@ -75,11 +76,11 @@ Then it lists both IDs under "Marked documented by the tester; confirm each desc
 But a scenario listed only by the spec-writer does not appear there, and an empty list leaves the heading out (R6)
 And the IDs still appear after the implementer runs, but once a later done spec-writer stage is recorded, the earlier tester's declarations no longer appear (R6)
 
-### S12: The spec review gets a wording-only hint when the writer lists no documents
-Given a proposal whose branch rephrased a step of one scenario while preserving its quoted values, IDs and numbers, changed a quoted value in a second scenario, changed an ID in a third, changed a number in a fourth, and only retitled a fifth
+### S12: The spec review gets a token check when the writer lists no documents
+Given a proposal whose branch rephrased unquoted words in a step of one scenario without changing its quoted values, IDs or numbers, changed a quoted value in a second scenario, changed an ID in a third, changed a number in a fourth, and only retitled a fifth
 And the latest done spec-writer stage has no pipeline.StageRecord.documents
 When pipeline.Brief runs for the spec review
-Then the brief flags only the first scenario by ID as a candidate for documents (R7)
+Then the brief flags only the first scenario by ID under "Token check: candidates for documents" (R7)
 But when the latest done spec-writer stage lists any documents, the brief does not show the hint (R7)
 
 ### S13: A rule or a contract is named by its first sentence
@@ -87,11 +88,16 @@ Given a branch that added "PRV-002/R2", a rule of two sentences, the first longe
 When pipeline.Brief runs for the tester
 Then the line for "PRV-002/R1" is "- PRV-002/R1 <its first sentence> (added)" and the line for "PRV-002/R2" is "- PRV-002/R2 " followed by the first 99 characters of its first sentence without trailing spaces, "…" and " (added)" (R8)
 
+### S14: The token check still flags a scenario with a step added or removed
+Given a proposal whose latest done spec-writer stage lists no pipeline.StageRecord.documents, and whose branch adds a step to one scenario and removes a step from another without changing either scenario's ordered tokens for quoted values, IDs or numbers
+When pipeline.Brief runs for the spec review
+Then the brief flags both scenarios under "Token check: candidates for documents" (R7)
+
 ## Rules
-- R7: On a proposal whose latest done spec-writer stage lists no documents, the spec-review brief flags a changed scenario as a wording-only candidate only when the quoted values, IDs and numbers in its steps are identical to the base's. This is a hint to check documents, not a declaration or a change to the test-first check (PIP-006/R3, PIP-006/R10). An unchanged set of steps with only a title change is reworded under R2, not a candidate.
+- R7: On a proposal whose latest done spec-writer stage lists no documents, the spec-review brief flags a changed scenario under "Token check: candidates for documents" when the ordered tokens for quoted values, IDs and numbers in its steps and their attachments match the base's. The token check misses changes to other unquoted text and steps added or removed without changing those tokens. This is a hint to check documents, not a declaration or a change to the test-first check (PIP-006/R3, PIP-006/R10). An unchanged set of steps with only a title change is reworded under R2, not a candidate.
 - R6: On a proposal's reviewer brief, list the IDs in pipeline.StageRecord.documents of the latest eligible done tester stage after the latest done spec-writer stage, if any (PIP-006/R11, PIP-033/R1), under the heading in S11. A later implementer stage does not hide the list.
 - R5: In a build stage (PIP-021/R9) the implementer's brief has the text of S10 in place of the one that leaves the tests alone, marks each scenario documented by the latest done spec-writer stage, and gives both lines about removed scenarios.
-- R4: In the tester's brief of a ticket with no "implementer" stage in its history, a scenario in pipeline.StageRecord.documents of the latest done spec-writer stage in the ticket's history (PIP-006/R10) keeps its "added" or "changed" label and adds "; documents current behaviour, so its test must pass now" inside the parentheses; when every listed unit is such a scenario, the group uses the lead text in S8 instead of asking for a test to fail. The marks are provisional, not proof (PIP-033/R1). Once the implementer has run (PIP-006/R9), the brief says nothing special for documented scenarios: they are listed and described like any other added or changed scenario, since their tests are held like any test (PIP-006/S37).
+- R4: The docs tester's "## New in the spec" keeps the delta and removed-scenario instructions of R1. The test instructions for current scenarios go in "## Uncovered scenarios" under PIP-044/R3, immediately after "## New in the spec" and before "## Features in scope". Otherwise, in the tester's brief of a ticket with no "implementer" stage in its history, a scenario in pipeline.StageRecord.documents of the latest done spec-writer stage in the ticket's history (PIP-006/R10) keeps its "added" or "changed" label and adds "; documents current behaviour, so its test must pass now" inside the parentheses; when every listed unit is such a scenario, the group uses the lead text in S8 instead of asking for a test to fail. The marks are provisional, not proof (PIP-033/R1). Once the implementer has run (PIP-006/R9), the brief says nothing special for documented scenarios: they are listed and described like any other added or changed scenario, since their tests are held like any test (PIP-006/S37).
 - R1: Each later role's brief on a proposal lists what the branch added, changed or reworded, compared with the merge base of HEAD and the config's `baseBranch`, with the one line of what that role does about it, and the scenarios it removed with what to do about them.
 - R2: A scenario whose steps and their data are unchanged, or a screen whose states and copy are unchanged, is "reworded", never "changed".
 - R3: The group appears only on a proposal, only for the tester, implementer and reviewer, and only when there is something to list.

@@ -1,9 +1,14 @@
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { passed, pending } from './stage-selection-fixture';
+import { testGitEnv } from '../git-environment';
+import { REPO, trackChild } from '../helpers';
+import { cli, config, gitOk, passed, pending, waitFor } from './stage-selection-fixture';
 import {
-  documentationStage, PRV, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest,
-  readCheck, redRequired, SET, SET_TITLE, TICKET, UNDOCUMENTED, UPDATED_ASSERTION,
+  documentationStage, moveProviderTest, noLiteralTitle, PRV, PRV_FILE, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest,
+  readCheck, redRequired, SET, SET_FILE, SET_TITLE, TICKET, UNDOCUMENTED, unchangedSource, UPDATED_ASSERTION,
 } from './documents-fixture';
 
 const TIMEOUT = 120_000;
@@ -73,13 +78,23 @@ it('PIP-033/S3 An unchanged passing base test cannot document a changed scenario
       unchangedTest: true,
     });
     const testerDocs = claimant === 'tester' ? [PRV] : [];
-    const refused = readCheck(await stage.check(testerDocs));
+    const file = join(stage.fx.repo, PRV_FILE);
+    const base = stage.fx.git('show', `main:${PRV_FILE}`);
+    expect(base.code, base.stderr).toBe(0);
+    expect(base.stdout).toContain(PRV_TITLE);
+    const edited = readFileSync(file, 'utf8');
+    expect(edited).toBe(base.stdout + "\nit('Unrelated test', () => { expect('x').toHaveLength(1); });\n");
+
+    const out = await stage.check(testerDocs);
+    const refused = readCheck(out);
+    expect.soft(out.code, claimant).toBe(1);
     expect.soft(refused.ok, claimant).toBe(false);
-    expect.soft(refused.problems, claimant).toEqual([expect.stringContaining(PRV)]);
-    expect.soft(refused.problems[0] ?? '', claimant).toMatch(proofNeedsChangedTest);
+    expect.soft(refused.problems.some((problem) => problem.includes(PRV) && proofNeedsChangedTest.test(problem)), claimant).toBe(true);
 
     stage.editTest();
+    expect(readFileSync(file, 'utf8')).toContain(UPDATED_ASSERTION);
     const accepted = await stage.check(testerDocs);
+    expect(stage.calls().at(-1)?.provider).toContain(UPDATED_ASSERTION);
     expect.soft(readCheck(accepted), accepted.stderr).toMatchObject({ ok: true, problems: [] });
     expect.soft(accepted.code).toBe(0);
   }
@@ -94,4 +109,100 @@ it('PIP-024/S15 An unchanged passing test cannot prove a build-stage claim about
   expect.soft(refused.problems).toEqual([expect.stringContaining(SET)]);
   expect.soft(refused.problems[0] ?? '').toMatch(proofNeedsChangedTest);
   expect(stage.calls().map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+}, TIMEOUT);
+
+it('PIP-048/S1 One ineligible claim stops both test runs', async () => {
+  const waiting = 'waiting for a test run to finish';
+  const env = { SPEC_TEST_RUN_NOTICE_INTERVAL_MS: '50', SPEC_TEST_RUN_POLL_INTERVAL_MS: '10' };
+  for (const claimant of ['tester', 'spec-writer']) {
+    for (const surface of ['check', 'advance']) {
+      const stage = await documentationStage({ unchangedTest: true, writer: [claimant === 'tester' ? SET : PRV] });
+      const docs = [claimant === 'tester' ? PRV : SET];
+      const root = join(stage.fx.repo, 'spec');
+      const moved = moveProviderTest(stage.fx.repo);
+      stage.results('stage', stage.inventory, moved);
+      stage.results('proof', stage.inventory, moved);
+
+      const gate = join(stage.scratch, 'stage-gate');
+      writeFileSync(gate, '');
+      const holder = trackChild(spawn(process.execPath, [
+        join(REPO, 'node_modules/tsx/dist/cli.mjs'), join(REPO, 'src/cli/main.ts'), 'test', '--root', root,
+      ], { cwd: stage.fx.repo, env: testGitEnv(process.env), stdio: 'ignore' }));
+      const heldRun = new Promise((resolve, reject) => {
+        holder.once('error', reject);
+        holder.once('close', resolve);
+      });
+      let out: Awaited<ReturnType<typeof cli>> | undefined;
+      let check: ReturnType<typeof cli> | undefined;
+      let stderr = '';
+      const label = `${surface}, ${claimant} claim`;
+      try {
+        await waitFor(() => stage.calls().length === 1, heldRun, 'the other test command holds the only turn', 30_000);
+        const argv = surface === 'check' ? ['check-report', 'tester', TICKET] : ['ticket', 'advance', TICKET, '--report', '-'];
+        check = cli(stage.fx.repo, root, stage.message(docs), [...argv, '--format', 'json'], env, (chunk) => { stderr += chunk; })
+          .then((result) => { out = result; return result; });
+        await waitFor(() => out !== undefined || stderr.includes(waiting), heldRun, `${label} completes or requests a turn`, 20_000);
+        expect.soft(out?.code, label).toBe(1);
+        expect.soft(stderr, label).not.toContain(waiting);
+        const records = (folder: string) => {
+          const path = join(stage.fx.repo, '.git', folder);
+          return existsSync(path) ? readdirSync(path) : [];
+        };
+        expect.soft(records('spec-test-requests'), label).not.toContain(String(process.pid));
+        expect.soft(records('spec-test-runs'), label).toContain(String(holder.pid));
+        expect.soft(stage.calls().map(({ tree }) => tree), label).toEqual(['stage']);
+      } finally {
+        rmSync(gate, { force: true });
+        await Promise.all([heldRun, check]);
+      }
+      const checked = await check;
+      const { problems } = readCheck(checked);
+      const refusal = problems.find((problem) => problem.includes(PRV)) ?? '';
+      expect.soft(refusal, label).toMatch(unchangedSource);
+      expect.soft(refusal, label).toMatch(proofNeedsChangedTest);
+      expect.soft(problems.join('\n'), label).not.toContain(SET);
+      expect.soft(stage.calls().map(({ tree }) => tree), label).toEqual(['stage']);
+    }
+  }
+}, TIMEOUT);
+
+it('PIP-048/S5 Recording checks the claims against the inputs it will record', async () => {
+  for (const variant of ['test removed', 'extra claim', 'base policy changed', 'matching inputs'] as const) {
+    // Seed a legacy running stage without an authoritative routingBase record.
+    const stage = await documentationStage({ settingsChanged: true, seedRunning: true });
+    const moved = moveProviderTest(stage.fx.repo);
+    expect(gitOk(stage.fx, 'status', '--short', '--', moved)).toBe(`?? ${moved}`);
+    stage.results('stage', stage.rowsWithFailure(SET_TITLE), moved);
+    stage.results('proof', stage.inventory, moved);
+    const checked = await stage.check([PRV]);
+    expect(checked.code, checked.stdout + checked.stderr).toBe(0);
+    const before = stage.fx.ticket(TICKET)?.history.length ?? 0;
+    expect(stage.calls().map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+
+    if (variant === 'test removed') rmSync(join(stage.fx.repo, moved));
+    if (variant === 'base policy changed') {
+      gitOk(stage.fx, 'switch', '-q', 'main');
+      config(stage.fx.repo, (cfg) => { cfg.testGlobs = [PRV_FILE, SET_FILE]; });
+      gitOk(stage.fx, 'add', 'spec/config.json');
+      gitOk(stage.fx, 'commit', '-qm', 'Exclude the moved test from the base policy');
+      gitOk(stage.fx, 'switch', '-q', `ticket/${TICKET}`);
+    }
+    const docs = variant === 'extra claim' ? [PRV, SET] : [PRV];
+    const out = await stage.advance(docs);
+    const history = stage.fx.ticket(TICKET)?.history ?? [];
+    expect.soft(stage.calls().map(({ tree }) => tree), variant).toEqual(['stage', 'proof']);
+    if (variant === 'matching inputs') {
+      expect.soft(out.code, out.stdout + out.stderr).toBe(0);
+      expect.soft(out.stderr).toMatch(/^tests: reused the test run made at .+ on this tree$/m);
+      expect.soft(out.stderr).toMatch(/^tests: reused the proof run made at .+ on this tree$/m);
+      expect.soft(history.slice(before)).toEqual([expect.objectContaining({ role: 'tester', result: 'done', documents: [PRV] })]);
+    } else {
+      expect.soft(out.code, variant).toBe(1);
+      const id = variant === 'extra claim' ? SET : PRV;
+      const problem = readCheck(out).problems.find((line) => line.includes(id)) ?? '';
+      expect.soft(problem, variant).toMatch(variant === 'extra claim' ? unchangedSource : noLiteralTitle);
+      expect.soft(out.stderr, variant).not.toMatch(/^tests: reused/m);
+      expect.soft(history.slice(before).some((entry) => entry.role === 'tester' && entry.result === 'done'), variant).toBe(false);
+    }
+  }
 }, TIMEOUT);

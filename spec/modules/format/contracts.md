@@ -10,7 +10,7 @@ A unit's life: current, still served but not for new use, or a tombstone that ke
 
 ### format.Split
 Kind: operation · Status: active
-`spec split <feature> <scenario or rule IDs...> --into <new feature title>`: moves the named live scenarios and rules, in source-file order, to a new feature in the same module with the next free feature ID. The source feature retires their old numbers and records their new full IDs in `moved:`. Every live cite of a moved ID in spec/ is rewritten to the form that names the new ID: a full ID becomes the new full ID; a short cite inside a moved unit to a rule that moved with it becomes the new short number; a short cite to a rule that stayed behind becomes the full old-feature ID; a short cite from a unit that stayed behind to a rule that moved becomes the full new ID. It prints one `<old ID> -> <new ID>` line per moved unit in source-file order and changes no test or ticket file. The new feature file is `modules/<module>/features/<ID>-<slug>.md`, with slug formed by lowercasing the title, collapsing non-alphanumeric runs to single hyphens and trimming edge hyphens. It writes the new feature file first and the source feature last; if a write fails, it tries to remove or restore what it already wrote before failing as an internal error (CLI-005). The new feature number follows PIP-007/R11. Split itself has no ticket-stage gate; PIP-005 refuses spec edits by roles other than spec-writer.
+`spec split <feature> <scenario or rule IDs...> --into <new feature title>`: moves the named live scenarios and rules, in source-file order, to a new feature in the same module with the next free feature ID. The source feature retires their old numbers and records their new full IDs in `moved:`. Every live cite of a moved ID in spec/ is rewritten to the form that names the new ID: a full ID becomes the new full ID; a short cite inside a moved unit to a rule that moved with it becomes the new short number; a short cite to a rule that stayed behind becomes the full old-feature ID; a short cite from a unit that stayed behind to a rule that moved becomes the full new ID. It prints one `<old ID> -> <new ID>` line per moved unit in source-file order and changes no test or ticket file. The new feature file is `modules/<module>/features/<ID>-<slug>.md`, with slug formed by lowercasing the title, collapsing non-alphanumeric runs to single hyphens and trimming edge hyphens. It writes the new feature file first and the source feature last; if a write fails, it tries to remove or restore what it already wrote before failing as an internal error (CLI-005). In a proposal ticket checkout, the new feature ID and its scenario IDs are reserved under PIP-052/R7. Elsewhere the new feature number follows PIP-007/R11. Split itself has no ticket-stage gate; PIP-005 refuses spec edits by roles other than spec-writer.
 Output: format.SplitResult | format.SplitRefused | cli.UsageError | cli.InternalError
 
 #### format.Split.feature
@@ -69,10 +69,10 @@ The project the spec describes, relative to the spec root. Default: the spec roo
 Where tickets live. Default: the `files` store in `tickets`. Type: format.TicketsConfig?
 
 #### format.Config.baseBranch
-The branch finished tickets merge into. Default: "main". Type: string?
+The configured Git base name. Only the readers listed in PIP-045/R2 use its shared resolution rule. Merge publication and commands that commit ticket changes on the base require a local branch (WSP-007/R6, WSP-004/R2). Default: "main". Type: string?
 
 #### format.Config.checkCommands
-Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). `spec merge` runs the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand)[]?
+Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand runs at tester and implementer checks when a changed path matches its globs, and on every merge candidate (PIP-036/R4). `spec merge` uses the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?
 
 #### format.Config.checkCache
 Stage cache tree policy. Use "strict" if check or test commands read the ticket directory. See PIP-008/R12 and PIP-037/R2. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
@@ -97,7 +97,7 @@ An old config key accepted for compatibility; it is ignored since X139 and lint 
 The most tickets `spec next --start` prepares at once when called without an ID: a whole number of 1 or more. Default: no cap. Type: int?
 
 #### format.Config.maxTestRuns
-The most runs of the test command that spec lets run at once across the main checkout and every worktree of the repository: a whole number of 1 or more. A run beyond it waits for its turn. Any other value makes the config not match the schema. Default: 1. Type: int?
+The project's ceiling on simultaneous runs of the test command across its checkouts: a whole number of 1 or more. Any other value makes the config not match the schema. Apply the machine limit and default under PIP-054/R2. Type: int?
 
 #### format.Config.flakyRerun
 Whether test gates can clear a failure on one rerun (PIP-032, WSP-010). False skips stage reruns and keeps merge's diagnostic-only rerun. A present value other than a boolean makes the config not match the schema. Default: true. Type: bool?
@@ -118,11 +118,26 @@ The test command's base time limit in seconds for stage runs, `spec test` and `s
 #### format.Config.mergeTestTimeout
 The base time limit in seconds for each test run of the merge gate: a whole number from 60 through 7200. Read from the attempt's base revision; when absent, use that revision's effective format.Config.testTimeout before environment settings. Type: int?
 
+#### format.Config.testLoad
+Project fallback for the load wait (PIP-054/R2, PIP-009/R6, WSP-011/R8). Default: no wait. Type: format.TestLoadConfig?
+
 #### format.Config.stageTestCommand
-An optional shell command for ticket stage checks. The project supplies a runner that runs every test the changed paths could affect and writes the same kind of test report as format.Config.testCommand. With the key omitted the stage checks use format.Config.testCommand alone. Type: string?
+An optional shell command for changed-path selection in ticket stage checks. The runner receives changed paths and writes the same kind of report as format.Config.testCommand. Eligible when the valid base revision's config omits format.Config.scenarioTestCommand and PIP-026/R1 allows selection. Type: string?
+
+#### format.Config.scenarioTestCommand
+An optional shell command for stage checks, receiving the test files spec selects and writing the same kind of report as format.Config.testCommand. Stage selection reads it from the base revision's config (PIP-041/R1). Default: unset. Type: string?
+
+#### format.Config.alwaysRunTestGlobs
+Project-relative globs of test files included in every scenario selection, read from the base revision's config (PIP-041/R1). Default: empty. Type: string[]?
+
+#### format.Config.fullSuiteGlobs
+Project-relative globs of changed paths that force an unfiltered stage run. Stage selection reads them from the base revision's config (PIP-041/R1). Default: empty, which warns in lint when the config it checks sets format.Config.scenarioTestCommand (LNT-003/R14). Type: string[]?
 
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
+
+#### format.Config.reviewRiskGlobs
+Project-relative code path globs for gate and pipeline changes that require final review. Read from the configured base branch's shared spec/config.json for the review decision (PIP-043/R2). Default: []. Type: string[]?
 
 #### format.Config.specGlobs
 Project-relative globs of additional files owned by the spec-writer and included in spec review. Default: empty. Type: string[]?
@@ -145,6 +160,19 @@ The edit, commit and history enforcement switches, plus an optional agent-bypass
 
 #### format.Config.enforceSince
 The first commit checked by `spec verify-history`; init and upgrade set a missing value to current HEAD. Type: string?
+
+### format.TestLoadConfig
+Kind: type · Status: active
+Load thresholds checked before a test-command invocation (PIP-009/R6). With neither threshold set, there is no wait.
+
+#### format.TestLoadConfig.max1m
+Maximum 1-minute load average before waiting. Omitted means do not check this threshold. Type: number?
+
+#### format.TestLoadConfig.max5m
+Maximum 5-minute load average before waiting. Omitted means do not check this threshold. Type: number?
+
+#### format.TestLoadConfig.maxWaitSeconds
+Maximum seconds to wait for load for one invocation, or for one ticket's pre-lock merge wait (WSP-011/R8). Default: 3600. Zero disables the wait and its notices. Type: number?
 
 ### format.EnforceConfig
 Kind: type · Status: active
@@ -214,13 +242,22 @@ The reasoning effort; left out, spec sets none. Type: format.Effort?
 
 ### format.LocalConfig
 Kind: entity · Status: active
-`spec/config.local.json` in the main checkout: one person's settings on one machine, ignored by git. Other keys are ignored.
+`spec/config.local.json` in the primary checkout: one person's settings on one machine, ignored by git. Unknown keys are errors (PIP-054/R3).
 
 #### format.LocalConfig.delegation
 Overrides format.Config.delegation role by role. Type: map<string, map<format.StageRole, string | format.ModelChoice[]>>?
 
 #### format.LocalConfig.unavailableModels
 Claude Code aliases (sonnet, opus, haiku, fable) this machine cannot use, each mapped to true; false or left out means usable. Type: map<string, bool>?
+
+#### format.LocalConfig.maxTestRuns
+Optional local ceiling on simultaneous test runs of this repository, a whole number of 1 or more, applied with format.Config.maxTestRuns (PIP-054/R2). Type: int?
+
+#### format.LocalConfig.maxWorkers
+Optional local ceiling on workers within one test invocation, a whole number of 1 or more (PIP-054/R2). Type: int?
+
+#### format.LocalConfig.testLoad
+Optional replacement for the project's whole load wait policy (PIP-054/R2). Type: format.TestLoadConfig?
 
 ### format.Effort
 Kind: type · Status: active
@@ -525,3 +562,16 @@ The shell command to run from the project root. Type: string
 
 #### format.StageCheckCommand.stages
 The roles that run the command. Type: "all"
+
+### format.ProtocolCheckCommand
+Kind: type · Status: active
+A configured shell check for concurrent protocols, selected by changed paths at stages and run at every merge (PIP-036/R4).
+
+#### format.ProtocolCheckCommand.command
+The shell command to run from the project root. Type: string
+
+#### format.ProtocolCheckCommand.stages
+Applies path selection at tester and implementer checks and runs once on every merge candidate (PIP-036/R4). Type: "protocol"
+
+#### format.ProtocolCheckCommand.protocolGlobs
+One or more project-relative Git paths or globs selecting the protocol's inputs at stage checks (PIP-036/R4). Type: string[]

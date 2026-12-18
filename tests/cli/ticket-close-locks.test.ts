@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { observeAdvance } from './advance-lock-observer';
+import { launch, notice, turnWait } from './ordered-turn-fixture';
 import { mergeProgress } from '../../src/cli/merge-progress';
 import * as locks from '../../src/io/lock';
 import { bumpReportRefusal, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
@@ -222,6 +223,47 @@ it('TKT-013/S7 Closing overlaps a start, report or second close', async () => {
     barrier.release();
     await barrier.done;
     await pendingAdvance?.done;
+  }
+
+  const testGate = fileBarrier(tempDir('spec-close-test-turn-'));
+  const queued = fixture({ launcher: true, testCommand: [
+    'if [ "$SPEC_CLOSE_TEST_HOLDER" = 1 ]; then', testGate.pauseInShell, 'fi',
+    `printf '%s' '{"testResults":[{"assertionResults":[{"title":"SET-001/S1 A passing test","status":"passed"}]}]}' > "{report}"`,
+  ].join('\n') });
+  queued.start();
+  edits(queued.tree);
+  saveReport(queued.tree, ID, refusalReport);
+  bumpReportRefusal(queued.tree, ID, 'tester', 2);
+  const queuedFile = join(tempDir('spec-close-queued-report-'), 'report.md');
+  writeFileSync(queuedFile, report(`role: tester\nticket: ${ID}\nresult: done\nsummary: Finished checking`));
+  const launchAt = (cwd: string, args: string[], env: NodeJS.ProcessEnv) => launch(cwd,
+    [join(queued.repo, '.spec/bin/spec')], args, env, join(cwd, 'spec'));
+  const testHolder = launchAt(queued.repo, ['test'], { SPEC_CLOSE_TEST_HOLDER: '1' });
+  let waitingAdvance: ReturnType<typeof launch> | undefined;
+  try {
+    expect(await testGate.waitUntilReady('standalone test did not take the turn', { exited: () => testHolder.closed })).toBe(true);
+    waitingAdvance = launchAt(queued.tree, ['ticket', 'advance', ID, '--report-file', queuedFile], {
+      SPEC_CLOSE_TEST_HOLDER: '0', SPEC_TEST_RUN_NOTICE_INTERVAL_MS: '100', SPEC_TEST_RUN_POLL_INTERVAL_MS: '10',
+    });
+    await notice(waitingAdvance, `spec ticket advance: ${turnWait}`);
+    const closedDuringWait = await queued.supersede();
+    expect.soft(closedDuringWait.code, closedDuringWait.stderr).toBe(0);
+    const beforeRelease = snapshot(queued);
+    const savedBeforeRelease = loadReport(queued.tree, ID);
+    const refusalsBeforeRelease = loadReportRefusals(queued.tree, ID, 'tester');
+    testGate.release();
+    expect((await testHolder.done).code).toBe(0);
+    const late = await waitingAdvance.done;
+    expect.soft(late.code, late.stdout + late.stderr).toBe(1);
+    expect.soft(late.stdout).toBe('');
+    expect.soft(late.stderr.trimEnd().split('\n').at(-1)).toBe(`${ID} is closed; nothing recorded`);
+    expect.soft(snapshot(queued)).toEqual(beforeRelease);
+    expect.soft(loadReport(queued.tree, ID)).toBe(savedBeforeRelease);
+    expect.soft(loadReportRefusals(queued.tree, ID, 'tester')).toBe(refusalsBeforeRelease);
+  } finally {
+    testGate.release();
+    if (waitingAdvance && !waitingAdvance.closed) waitingAdvance.child.kill('SIGTERM');
+    await Promise.allSettled([testHolder.done, waitingAdvance?.done]);
   }
 
   const removable = fixture({ launcher: true });

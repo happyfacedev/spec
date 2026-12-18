@@ -80,6 +80,8 @@ const snapshot = {
   app: status('src/app.ts'), baseApp: status(join(root, 'src/app.ts')), plan: status('docs/plan.md'),
   generated: status('src/generated/assets.ts'), pin: status('base-change.md'), dependency: status('node_modules/dependency.txt'),
   mainRoot: process.env.SPEC_MAIN_ROOT, ticket: process.env.SPEC_TICKET, timeoutMs: process.env.SPEC_TEST_TIMEOUT_MS, filter,
+  checkBase: process.env.SPEC_CHECK_BASE,
+  workers: process.env.SPEC_TEST_MAX_WORKERS,
 };
 const event = join(state, 'event-' + number);
 fs.writeFileSync(event + '.tmp', JSON.stringify(snapshot));
@@ -139,6 +141,8 @@ interface GateEvent {
   label: string; cwd: string; head: string; main: string; parents: string; trailers: string[];
   app: string | null; baseApp: string | null; plan: string | null; generated: string | null;
   pin: string | null; dependency: string | null; mainRoot?: string; ticket?: string; filter?: string; timeoutMs?: string;
+  checkBase?: string;
+  workers?: string;
 }
 export type Project = ReturnType<typeof project>;
 

@@ -3,6 +3,8 @@ import { gitEnvironment } from './git-environment';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
+  accessSync,
+  constants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -13,16 +15,20 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  type BigIntStats,
 } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { tmpdir, uptime } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
-import { slowFileNotices, testTimingLine, type TestRun } from '../core/test-report';
+import type { TestLoadConfig } from '../core/schemas';
+import { slowFileNotices, testTimingLine, type FullRunReason, type TestRun } from '../core/test-report';
 import { commonDir } from './git';
 import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, testTimeoutReason } from './test-command';
 import { signalGroup, stopTimedOutTree } from './test-process-tree';
 import { prepareStageCommand, type StageCommandArguments } from './stage-command';
+import { lowerMilliseconds, sampleTestLoad, waitForTestLoad } from './test-load';
+import { TestTurnRequest, type TestRunLocation } from './test-turn-request';
 
 const builtinSpawnSync = process.getBuiltinModule('node:child_process').spawnSync;
 
@@ -39,19 +45,19 @@ const TIMEOUT_ENV = 'SPEC_TEST_RUN_TIMEOUT_MS';
 const NOTICE_INTERVAL_ENV = 'SPEC_TEST_RUN_NOTICE_INTERVAL_MS';
 const POLL_INTERVAL_ENV = 'SPEC_TEST_RUN_POLL_INTERVAL_MS';
 
-function lowerMilliseconds(environment: NodeJS.ProcessEnv, key: string, defaultValue: number): number {
-  const setting = environment[key];
-  if (setting === undefined || !/^[0-9]+$/.test(setting)) return defaultValue;
-  const value = Number(setting);
-  return Number.isSafeInteger(value) && value > 0 && value < defaultValue ? value : defaultValue;
-}
-
 interface TurnRecord {
   readonly pid: number;
   readonly command: string;
   readonly ticket: string | null;
   readonly startedAt: string;
-  readonly location?: 'main' | 'worktree' | 'ticket';
+  readonly location?: TestRunLocation;
+}
+
+interface HeldTurn {
+  readonly path: string;
+  readonly record: TurnRecord;
+  readonly identity: Pick<BigIntStats, 'dev' | 'ino'>;
+  readonly acquisitionId: string;
 }
 
 interface ParentMarker {
@@ -68,13 +74,32 @@ export interface TestRetry {
 export interface TestRunTurnOptions {
   readonly command: TestRunCommand;
   readonly maxTestRuns: number;
+  readonly maxWorkers?: number | undefined;
+  readonly requireTurn?: boolean;
+  readonly showTestPolicy?: boolean;
+  readonly skipLoadWait?: boolean | undefined;
   readonly testTimeoutSeconds?: number | undefined;
+  readonly testLoad?: TestLoadConfig | undefined;
+  /** Merge waits before its lock and credits the wait to its first invocation only. */
+  readonly preLockLoadWaitSeconds?: number;
   readonly ticket: string | null;
   readonly location: 'main' | 'worktree' | 'ticket';
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
+  /** Coordinate a caller's lock with the turn without holding either while waiting for the other. */
+  readonly turnWait?: {
+    readonly beforeWait: () => void;
+    readonly tryResume: () => boolean;
+    readonly resume: (signal: AbortSignal) => Promise<void>;
+  };
+  readonly fullRun?: FullStageInvocation;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
-  readonly captureIdentity?: boolean;
+  readonly captureIdentity?: true | 'proof' | 'selection';
+  /** Name selection for the first invocation, using the same shell-safe expansion as a rerun. */
+  readonly namePattern?: string;
+  /** Full-report retention samples the committed tree on both sides of the original invocation. */
+  readonly beforeOriginal?: () => void;
+  readonly afterOriginal?: (run: TestRun) => void;
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
@@ -84,6 +109,15 @@ export interface TestRunTurnOptions {
   readonly repositoryRoot?: string;
   /** Called when the run has ended, also when it is interrupted, before the process ends by the signal. */
   readonly onEnd?: (signal: NodeJS.Signals | null) => void;
+}
+
+export interface FullStageInvocation {
+  readonly tree: 'stage tree' | 'proof tree';
+  readonly reason: FullRunReason;
+}
+
+export function fullRunNotice({ tree, reason }: FullStageInvocation): string {
+  return `tests: full run on ${tree}: ${reason}\n`;
 }
 
 export interface TestRunTurnResult {
@@ -112,10 +146,10 @@ interface Holder {
 
 const signalCode = (signal: NodeJS.Signals): number => (signal === 'SIGINT' ? 130 : signal === 'SIGHUP' ? 129 : 143);
 
-// The source CLI's tsx launcher is the process callers observe while its TypeScript entrypoint runs.
+// The tsx CLI spawns a child with its preflight module. A direct Node launch owns its own turn.
 function turnProcessId(): number {
-  const sourceEntry = process.argv[1]?.endsWith('.ts') ?? false;
-  return sourceEntry && process.ppid > 1 ? process.ppid : process.pid;
+  const tsxChild = process.argv[1]?.endsWith('.ts') && process.execArgv.some((arg) => /[/\\]tsx[/\\]dist[/\\]preflight\.cjs$/.test(arg));
+  return tsxChild && process.ppid > 1 ? process.ppid : process.pid;
 }
 
 function processAlive(pid: number): boolean {
@@ -139,6 +173,15 @@ function canonicalRepository(projectRoot: string): string | null {
 
 function recordFile(runDir: string, pid: number): string {
   return join(runDir, String(pid));
+}
+
+function acquisitionFile(path: string): string {
+  return `${path}.acquisition`;
+}
+
+function isRecordName(entry: string): boolean {
+  const pid = Number(entry);
+  return Number.isSafeInteger(pid) && pid > 0 && entry === String(pid);
 }
 
 function validStartedAt(value: string): boolean {
@@ -169,22 +212,64 @@ function parsedRecord(path: string, pid: number): TurnRecord | null {
 }
 
 function recordIsFree(path: string, pid: number, bootTime: number): boolean {
+  return liveRecord(path, pid, bootTime) === null;
+}
+
+function liveRecord(path: string, pid: number, bootTime: number): TurnRecord | null {
   try {
-    if (statSync(path).mtimeMs <= bootTime || parsedRecord(path, pid) === null) return true;
-    return !processAlive(pid);
+    const stats = statSync(path);
+    if (!stats.isFile() || stats.mtimeMs <= bootTime || !processAlive(pid)) return null;
+    return parsedRecord(path, pid);
   } catch {
-    return true;
+    return null;
+  }
+}
+
+function matchesTurnRecord(turn: HeldTurn): boolean {
+  const stats = lstatSync(turn.path, { bigint: true, throwIfNoEntry: false });
+  if (stats?.dev !== turn.identity.dev || stats.ino !== turn.identity.ino) return false;
+  const original = turn.record;
+  const record = liveRecord(turn.path, original.pid, new Date().getTime() - uptime() * 1000);
+  return record !== null && record.command === original.command && record.ticket === original.ticket
+    && record.startedAt === original.startedAt && record.location === original.location;
+}
+
+function matchesAcquisition(turn: HeldTurn): boolean {
+  const path = acquisitionFile(turn.path);
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true
+    && readFileSync(path, 'utf8') === turn.acquisitionId;
+}
+
+function ownsTurn(turn: HeldTurn): boolean {
+  try {
+    return matchesAcquisition(turn) && matchesTurnRecord(turn);
+  } catch {
+    return false;
+  }
+}
+
+function releaseTurn(turn: HeldTurn): void {
+  try {
+    if (!ownsTurn(turn)) return;
+    rmSync(turn.path, { force: true });
+    if (!lstatSync(turn.path, { throwIfNoEntry: false }) && matchesAcquisition(turn)) {
+      rmSync(acquisitionFile(turn.path), { force: true });
+    }
+  } catch (error) {
+    // Inaccessible turn files do not change the result of the command that just finished.
+    if (!isFileSystemError(error)) throw error;
   }
 }
 
 function reapStale(runDir: string): void {
   const bootTime = new Date().getTime() - uptime() * 1000;
   for (const entry of readdirSync(runDir)) {
-    if (!/^\d+$/.test(entry)) continue;
+    if (!isRecordName(entry)) continue;
     const pid = Number(entry);
-    if (!Number.isSafeInteger(pid) || pid < 1) continue;
     const path = recordFile(runDir, pid);
-    if (recordIsFree(path, pid, bootTime)) rmSync(path, { recursive: true, force: true });
+    if (!recordIsFree(path, pid, bootTime)) continue;
+    rmSync(acquisitionFile(path), { force: true });
+    rmSync(path, { recursive: true, force: true });
   }
 }
 
@@ -200,7 +285,7 @@ function compareFileAge(a: string, b: string): number {
 
 function holdersInOrder(runDir: string): Holder[] {
   return readdirSync(runDir)
-    .filter((entry) => /^\d+$/.test(entry) && Number.isSafeInteger(Number(entry)) && Number(entry) > 0)
+    .filter(isRecordName)
     .sort((a, b) => compareFileAge(recordFile(runDir, Number(a)), recordFile(runDir, Number(b))))
     .map((entry) => {
       const pid = Number(entry);
@@ -252,10 +337,16 @@ function readParentMarker(environment: NodeJS.ProcessEnv, repository: string): P
   }
 }
 
-function writeRecord(runDir: string, options: TestRunTurnOptions): string {
-  const pid = turnProcessId();
+export function hasParentTestTurn(projectRoot: string, environment: NodeJS.ProcessEnv): boolean {
+  const repository = canonicalRepository(projectRoot);
+  return repository !== null && readParentMarker(environment, repository) !== null;
+}
+
+function writeRecord(runDir: string, pid: number, options: TestRunTurnOptions): HeldTurn {
   const path = recordFile(runDir, pid);
-  const temporary = join(runDir, `.tmp-${pid}`);
+  const acquisitionId = randomUUID();
+  const temporary = join(runDir, `.tmp-${pid}-${acquisitionId}`);
+  const temporaryAcquisition = acquisitionFile(temporary);
   const record: TurnRecord = {
     pid,
     command: options.command,
@@ -263,9 +354,23 @@ function writeRecord(runDir: string, options: TestRunTurnOptions): string {
     startedAt: new Date().toISOString(),
     location: options.location,
   };
-  writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 });
-  renameSync(temporary, path);
-  return path;
+  try {
+    writeFileSync(temporary, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
+    writeFileSync(temporaryAcquisition, acquisitionId, { mode: 0o600, flag: 'wx' });
+    const { dev, ino } = lstatSync(temporary, { bigint: true });
+    const turn = { path, record, identity: { dev, ino }, acquisitionId };
+    renameSync(temporary, path);
+    try {
+      renameSync(temporaryAcquisition, acquisitionFile(path));
+    } catch (error) {
+      if (matchesTurnRecord(turn)) rmSync(path, { force: true });
+      throw error;
+    }
+    return turn;
+  } finally {
+    rmSync(temporary, { force: true });
+    rmSync(temporaryAcquisition, { force: true });
+  }
 }
 
 function recreateRunDirectory(runDir: string): void {
@@ -602,16 +707,18 @@ export async function runTestCommandWithTurn(
   const noticeIntervalMs = lowerMilliseconds(process.env, NOTICE_INTERVAL_ENV, DEFAULT_NOTICE_INTERVAL_MS);
   const pollIntervalMs = lowerMilliseconds(process.env, POLL_INTERVAL_ENV, DEFAULT_POLL_INTERVAL_MS);
   let interrupted: NodeJS.Signals | null = null;
+  const loadWait = new AbortController();
   let wake: (() => void) | null = null;
   let stopChild: ((signal: NodeJS.Signals) => void) | null = null;
   let notices = '';
-  let heldRecord: string | null = null;
+  let heldTurn: HeldTurn | null = null;
   const write = (text: string) => {
     if (options.stderr) options.stderr(text);
     else notices += text;
   };
   const onInterrupt = (signal: NodeJS.Signals) => {
     interrupted ??= signal;
+    loadWait.abort();
     wake?.();
     stopChild?.(signal);
   };
@@ -627,6 +734,11 @@ export async function runTestCommandWithTurn(
   process.on('SIGHUP', onSighup);
   if (typeof channel.send === 'function') process.on('disconnect', onDisconnect);
   const ownerPid = turnProcessId();
+  const runDir = repository === null ? null : join(repository, 'spec-test-runs');
+  const limit = Math.max(1, Math.floor(options.maxTestRuns));
+  const request = repository === null ? null : new TestTurnRequest(repository, {
+    pid: ownerPid, command: options.command, ticket: options.ticket, location: options.location, maxTestRuns: limit,
+  }, TEST_RUN_COMMANDS);
   const ownerMonitor = ownerPid === process.pid ? null : setInterval(() => {
     if (!processAlive(ownerPid)) onInterrupt('SIGTERM');
   }, 50);
@@ -647,108 +759,122 @@ export async function runTestCommandWithTurn(
     };
   });
 
-  try {
-    const environment: NodeJS.ProcessEnv = { ...process.env, SPEC_TEST_TIMEOUT_MS: String(testTimeoutMs) };
-    let parent: ParentMarker | null = null;
-    if (repository !== null) {
-      parent = readParentMarker(environment, repository);
-      if (parent === null) {
-        const runDir = join(repository, 'spec-test-runs');
-        try {
-          mkdirSync(runDir, { recursive: true, mode: 0o700 });
-          let firstNotice = true;
-          let lastNotice = 0;
-          const limit = Math.max(1, Math.floor(options.maxTestRuns));
-          while (!wasInterrupted() && heldRecord === null) {
-            const acquisition = await underGate(
-              runDir,
-              wasInterrupted,
-              pause,
-              pollIntervalMs,
-              () => {
-                reapStale(runDir);
-                const holders = holdersInOrder(runDir);
-                if (holders.length >= limit) return { record: null, holders };
-                return { record: writeRecord(runDir, options), holders: [] };
-              },
-            );
-            if (wasInterrupted()) break;
-            if (acquisition === null) continue;
-            heldRecord = acquisition.record;
-            if (heldRecord !== null) break;
-
-            const details = acquisition.holders.map(displayHolder).join(', ');
-            const waiting = `${options.command}: waiting for a test run to finish: ${details}\n`;
-            if (firstNotice) {
-              write(`${waiting}${options.command}: each turn is a file in ${runDir}; remove one whose process is not a spec run to free its turn\n`);
-              firstNotice = false;
-            } else {
-              write(waiting);
+  const acquire = async (required: boolean): Promise<HeldTurn | null> => {
+    if (runDir === null || request === null) return null;
+    const hasCapacity = (holders: Holder[]) => holders.length < limit && !holders.some(({ pid }) => pid === ownerPid);
+    const blockingHolders = (): Holder[] | null => {
+      try {
+        if (!request.isPublished()) return null;
+        accessSync(runDir, constants.W_OK | constants.X_OK);
+        const holders = liveHoldersInOrder(runDir);
+        return hasCapacity(holders) ? null : holders;
+      } catch (error) {
+        if (!isFileSystemError(error)) throw error;
+        // Confirm directory loss or inaccessibility under the gate before deciding how to wait.
+        return null;
+      }
+    };
+    let lastNotice = -Infinity;
+    let explainedHolders = false;
+    while (!wasInterrupted()) {
+      const observed = blockingHolders();
+      let holders = observed ?? [];
+      let waitingForAccess: string | null = null;
+      try {
+        if (observed === null) {
+          const turn = await underGate(runDir, wasInterrupted, pause, pollIntervalMs, () => {
+            reapStale(runDir);
+            holders = liveHoldersInOrder(runDir);
+            try {
+              request.publish();
+              if (!hasCapacity(holders) || !request.isNext(holders.length)) return null;
+            } catch (error) {
+              if (!isFileSystemError(error)) throw error;
+              waitingForAccess = `cannot keep a test turn request in ${request.directory}; waiting for access`;
+              return null;
             }
-            lastNotice = Date.now();
-            while (!wasInterrupted() && Date.now() - lastNotice < noticeIntervalMs) {
-              await pause(pollIntervalMs);
-              if (wasInterrupted()) break;
-              let liveCount = 0;
-              try {
-                liveCount = liveHoldersInOrder(runDir).length;
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-              }
-              if (liveCount >= limit) continue;
-              const checked = await underGate(
-                runDir,
-                wasInterrupted,
-                pause,
-                pollIntervalMs,
-                () => {
-                  reapStale(runDir);
-                  const holders = holdersInOrder(runDir);
-                  if (holders.length >= limit) return { record: null, holders };
-                  return { record: writeRecord(runDir, options), holders: [] };
-                },
-              );
-              if (checked && checked.record !== null) {
-                heldRecord = checked.record;
-                break;
-              }
-            }
-          }
-        } catch (error) {
-          if (!isFileSystemError(error)) throw error;
-          let readable = true;
-          try {
-            readdirSync(runDir);
-          } catch {
-            readable = false;
-          }
-          const turnlessNotice = `${options.command}: no turn can be kept in ${runDir}: ${errorMessage(error)}; running without one\n`;
-          if (readable) {
-            await waitWithoutTurn(
-              runDir,
-              options.command,
-              options.maxTestRuns,
-              noticeIntervalMs,
-              pollIntervalMs,
-              pause,
-              wasInterrupted,
-              write,
-              turnlessNotice,
-            );
-          } else {
-            write(turnlessNotice);
-          }
+            const taken = writeRecord(runDir, ownerPid, options);
+            request.clear();
+            return taken;
+          });
+          if (turn !== null) return turn;
         }
+      } catch (error) {
+        if (!isFileSystemError(error)) throw error;
+        if (!required) {
+          request.clear();
+          const notice = `${options.command}: no turn can be kept in ${runDir}: ${errorMessage(error)}; running without one\n`;
+          await waitWithoutTurn(runDir, options.command, limit, noticeIntervalMs, pollIntervalMs, pause, wasInterrupted, write, notice);
+          return null;
+        }
+        try {
+          request.publish();
+        } catch (requestError) {
+          if (!isFileSystemError(requestError)) throw requestError;
+        }
+        waitingForAccess = `cannot keep a required test turn in ${runDir}; waiting for access`;
+      }
+
+      if (wasInterrupted()) break;
+      const now = Date.now();
+      if (now - lastNotice >= noticeIntervalMs) {
+        const waiting = waitingForAccess ?? (holders.length === 0
+          ? 'waiting for a test turn' : `waiting for a test run to finish: ${holders.map(displayHolder).join(', ')}`);
+        write(`${options.command}: ${waiting}\n`);
+        if (waitingForAccess === null && holders.length > 0 && !explainedHolders) {
+          write(`${options.command}: each turn is a file in ${runDir}; remove one whose process is not a spec run to free its turn\n`);
+          explainedHolders = true;
+        }
+        lastNotice = now;
+      }
+      await pause(pollIntervalMs);
+    }
+    return null;
+  };
+
+  const acquireForRun = async (required: boolean): Promise<HeldTurn | null> => {
+    const coordination = options.turnWait;
+    if (!coordination) return acquire(required);
+    while (!wasInterrupted()) {
+      coordination.beforeWait();
+      let turn = await acquire(required);
+      if (wasInterrupted()) return turn;
+      try {
+        const retry = !coordination.tryResume() && turn !== null;
+        if (retry && turn !== null) {
+          releaseTurn(turn);
+          turn = null;
+        }
+        await coordination.resume(loadWait.signal);
+        if (!retry) return turn;
+      } catch (error) {
+        if (turn !== null) releaseTurn(turn);
+        throw error;
       }
     }
+    return null;
+  };
 
+  try {
+    const workers = options.maxWorkers === undefined ? undefined : String(options.maxWorkers);
+    const environment: NodeJS.ProcessEnv = {
+      ...process.env,
+      SPEC_TEST_TIMEOUT_MS: String(testTimeoutMs),
+      ...(workers === undefined ? {} : { SPEC_TEST_MAX_WORKERS: workers, VITEST_MAX_WORKERS: workers }),
+    };
+    const policyTiming = options.showTestPolicy
+      ? `; maxTestRuns=${limit} maxWorkers=${options.maxWorkers ?? 'off'} testLoad=${options.testLoad?.max1m ?? 'off'}/${options.testLoad?.max5m ?? 'off'}`
+      : '';
+    const parent = repository === null ? null : readParentMarker(environment, repository);
+    if (parent === null) heldTurn = await acquireForRun(options.requireTurn === true);
     if (wasInterrupted()) return { run: makeTestRun('test run interrupted'), stderr: notices };
-    if (repository !== null && (parent !== null || heldRecord !== null)) {
-      const marker = parent ?? { pid: turnProcessId(), repository };
+    if (repository !== null && (parent !== null || heldTurn !== null)) {
+      const marker = parent ?? { pid: ownerPid, repository };
       environment[NESTED_ENV] = JSON.stringify(marker);
     } else {
       environment[NESTED_ENV] = undefined;
     }
+    let preLockLoadWaitSeconds = options.preLockLoadWaitSeconds ?? 0;
     const invoke = async (retry?: TestRetry): Promise<{ run: TestRun; outcome?: ShellResult }> => {
       const selection = retry?.selection ?? options.selection;
       const temporary = mkdtempSync(join(tmpdir(), 'spec-tests-'));
@@ -756,24 +882,46 @@ export async function runTestCommandWithTurn(
       try {
         let command: string | null;
         const env = { ...environment };
-        if (retry?.pattern !== undefined) {
+        const pattern = retry === undefined ? options.namePattern : retry.pattern;
+        if (pattern !== undefined) {
           const variable = '_spec_filter_' + randomUUID().replaceAll('-', '');
-          env[variable] = retry.pattern;
+          env[variable] = pattern;
           command = retryCommand(template, report, variable);
         } else {
           command = selection === undefined
             ? template.replaceAll('{filter}', filter).replaceAll('{report}', report)
             : prepareStageCommand(template, selection, temporary, report);
         }
-        if (command === null) return { run: makeTestRun('invalid stageTestCommand') };
-        if (wasInterrupted()) return { run: makeTestRun('test run interrupted') };
+        if (command === null) return { run: makeTestRun(selection?.scenario ? 'invalid scenarioTestCommand' : 'invalid stageTestCommand') };
+        let loadWaitSeconds = preLockLoadWaitSeconds;
+        preLockLoadWaitSeconds = 0;
+        let prepareOriginal = retry === undefined ? options.beforeOriginal : undefined;
+        let startLoad: ReturnType<typeof sampleTestLoad>;
+        for (;;) {
+          if (heldTurn !== null && !options.skipLoadWait && options.command !== 'spec merge') {
+            loadWaitSeconds += await waitForTestLoad(options.testLoad, env, write, loadWait.signal, loadWaitSeconds);
+          }
+          if (wasInterrupted()) return { run: makeTestRun('test run interrupted') };
+          prepareOriginal?.();
+          prepareOriginal = undefined;
+          startLoad = sampleTestLoad();
+          if (heldTurn === null || ownsTurn(heldTurn)) break;
+          heldTurn = await acquireForRun(true);
+          if (heldTurn === null) return { run: makeTestRun('test run interrupted') };
+        }
+        if (retry === undefined && options.fullRun) write(fullRunNotice(options.fullRun));
         const childProcess = process.getBuiltinModule('node:child_process');
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
-        const outcome = selection === undefined && retry?.pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
+        const outcome = selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
-        const run = testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity === true || options.retry !== undefined);
-        write(testTimingLine(run) + slowFileNotices(run));
+        const endLoad = sampleTestLoad();
+        const run = {
+          ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),
+          startLoad, endLoad, loadWaitSeconds,
+        };
+        if (!retry && !wasInterrupted()) options.afterOriginal?.(run);
+        write(testTimingLine(run, policyTiming) + slowFileNotices(run));
         return { run: wasInterrupted() ? makeTestRun('test run interrupted') : run, outcome };
       } finally {
         stopChild = null;
@@ -789,15 +937,17 @@ export async function runTestCommandWithTurn(
     };
     options.beforeStart?.();
     const first = await execute();
-    const retry = !wasInterrupted() && !first.outcome?.timedOut && (parent !== null || heldRecord !== null)
+    const retry = !wasInterrupted() && !first.outcome?.timedOut && (parent !== null || heldTurn !== null)
       ? options.retry?.(first.run) : undefined;
     const rerun = retry && options.beforeRetry?.() !== false ? await execute(retry) : undefined;
+    const run = options.fullRun ? { ...first.run, fullRunReason: options.fullRun.reason } : first.run;
     return {
-      run: rerun ? { ...first.run, rerun: rerun.run, ...(retry?.targets === undefined ? {} : { retryTargets: retry.targets }) } : first.run,
+      run: rerun ? { ...run, rerun: rerun.run, ...(retry?.targets === undefined ? {} : { retryTargets: retry.targets }) } : run,
       stderr: notices,
     };
   } finally {
-    if (heldRecord !== null) rmSync(heldRecord, { force: true });
+    request?.clear();
+    if (heldTurn !== null) releaseTurn(heldTurn);
     if (ownerMonitor !== null) clearInterval(ownerMonitor);
     process.off('SIGINT', onSigint);
     process.off('SIGTERM', onSigterm);
@@ -821,13 +971,15 @@ export type PlainShell = (cwd: string, command: string, environment: NodeJS.Proc
  */
 export async function withInterruptCleanup<T>(
   cleanup: () => void,
-  work: (shell: PlainShell, interrupted: () => Promise<boolean>) => Promise<T>,
+  work: (shell: PlainShell, interrupted: () => Promise<boolean>, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   let interrupted: NodeJS.Signals | null = null;
+  const abort = new AbortController();
   let stopChild: ((signal: NodeJS.Signals) => void) | null = null;
   const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((signal) => {
     const handler = () => {
       interrupted ??= signal;
+      abort.abort();
       stopChild?.(signal);
     };
     process.on(signal, handler);
@@ -849,7 +1001,7 @@ export async function withInterruptCleanup<T>(
     }, async () => {
       await delivered();
       return received() !== null;
-    });
+    }, abort.signal);
   } finally {
     await delivered();
     for (const { signal, handler } of handlers) process.off(signal, handler);

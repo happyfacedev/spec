@@ -1,4 +1,6 @@
 import { gitEnvironment } from '../src/io/git-environment';
+import { citedRuleIds } from '../src/io/model-impact';
+import { snapshotTree } from '../src/io/test-run-store';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -6,7 +8,7 @@ import { join, posix } from 'node:path';
 import ts from 'typescript';
 import { z } from 'zod';
 import { parse as parseYaml } from 'yaml';
-import { gateSchema } from './quint';
+import { gateSchema, type QuintFailure } from './quint';
 import { knownUnspecifiedPath, knownUnspecifiedSchema } from './completeness/coverage';
 
 const gapsPath = 'models/known-gaps.json';
@@ -186,6 +188,9 @@ function propertiesIn(path: string, text: string): Property[] {
 interface QuintItem {
   keyword: string;
   name: string;
+  start: number;
+  nameAt: number;
+  end: number;
   /** Whitespace and comments gone: one token per space, so a reformat is not a change. */
   tokens: string;
   children: QuintItem[];
@@ -202,7 +207,9 @@ function stripQuintComments(text: string): string {
       out += text.slice(i, j + 1);
       i = j + 1;
     } else if (text.startsWith('//', i)) {
+      const start = i;
       while (i < text.length && text[i] !== '\n') i++;
+      out += ' '.repeat(i - start);
     } else if (text.startsWith('/*', i)) {
       const end = text.indexOf('*/', i + 2);
       const stop = end < 0 ? text.length : end + 2;
@@ -220,7 +227,7 @@ const quintToken = /"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*|\d[\w.]*|\S/g;
 const quintItemStart = /(?:pure\s+)?(val|def|action|temporal|run|var|const|type|import|export|assume|module)\b/y;
 
 /** Split a comment-free module body into top-level items: a line that starts a definition keyword at bracket depth 0. */
-function quintItems(text: string, path: string): QuintItem[] {
+function quintItems(text: string, path: string, offset = 0): QuintItem[] {
   const starts: number[] = [];
   let depth = 0;
   let lineStart = true;
@@ -242,13 +249,16 @@ function quintItems(text: string, path: string): QuintItem[] {
   }
   if (depth !== 0) throw new Error(`${path}: unbalanced brackets`);
   return starts.map((start, n) => {
-    const body = text.slice(start, starts[n + 1] ?? text.length);
+    const end = starts[n + 1] ?? text.length;
+    const body = text.slice(start, end);
     const keyword = (/^(?:pure\s+)?(\w+)/.exec(body) as RegExpExecArray)[1] as string;
-    const name = /^(?:pure\s+)?\w+\s+([A-Za-z_]\w*)/.exec(body)?.[1] ?? '';
+    const prefix = /^(?:pure\s+)?\w+\s+/.exec(body)?.[0] ?? '';
+    const name = /^[A-Za-z_]\w*/.exec(body.slice(prefix.length))?.[0] ?? '';
     const open = body.indexOf('{');
     const close = body.lastIndexOf('}');
-    const children = keyword === 'module' && open >= 0 && close > open ? quintItems(body.slice(open + 1, close), path) : [];
-    return { keyword, name, tokens: (body.match(quintToken) ?? []).join(' '), children };
+    const children = keyword === 'module' && open >= 0 && close > open ? quintItems(body.slice(open + 1, close), path, offset + start + open + 1) : [];
+    return { keyword, name, start: offset + start, nameAt: offset + start + prefix.length, end: offset + end,
+      tokens: (body.match(quintToken) ?? []).join(' '), children };
   });
 }
 
@@ -438,8 +448,9 @@ function isGuarded(path: string, decisions: boolean): boolean {
     || decisions && /^spec\/decisions\/ADR-\d{3,4}-[^/]+\.md$/.test(path);
 }
 
-export function readIntent(cwd: string, ref?: string, decisions = true): Files {
-  const scope = decisions ? ['models', 'spec/decisions'] : ['models'];
+export function readIntent(cwd: string, ref?: string, decisions = true, models?: readonly string[]): Files {
+  const modelPaths = models === undefined ? ['models'] : [...models, approvalsPath];
+  const scope = decisions ? [...modelPaths, 'spec/decisions'] : modelPaths;
   const paths = ref === undefined
     ? git(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...scope])
     : git(cwd, ['ls-tree', '-r', '-z', '--name-only', ref, '--', ...scope]);
@@ -459,4 +470,74 @@ export function readIntent(cwd: string, ref?: string, decisions = true): Files {
     }
   }
   return files;
+}
+
+/** Git's added-line ranges in the checked tree, including non-ignored untracked files. */
+function addedLineCheck(cwd: string, base: string, tree: string, path: string): (line: number) => boolean {
+  const diff = git(cwd, ['--literal-pathspecs', 'diff', '--unified=0', '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--text', base, tree, '--', path]);
+  const ranges = [...diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)]
+    .map(([, start, count]) => ({ start: Number(start), count: Number(count ?? 1) }));
+  return (line) => ranges.some(({ start, count }) => line >= start && line < start + count);
+}
+
+/** A JSON member and its source location, after the manifest has already passed schema validation. */
+function manifestMember(node: ts.Node | undefined, key: string): ts.Expression | undefined {
+  if (node === undefined || !ts.isObjectLiteralExpression(node)) return undefined;
+  const property = node.properties.findLast((entry) => ts.isPropertyAssignment(entry) && ts.isStringLiteral(entry.name) && entry.name.text === key);
+  return property && ts.isPropertyAssignment(property) ? property.initializer : undefined;
+}
+
+function manifestProperty(file: ts.JsonSourceFile, kind: QuintFailure['kind'], name: string): { names: ts.StringLiteral[]; cites: string[] } {
+  const statement = file.statements[0];
+  const root = statement && ts.isExpressionStatement(statement) ? statement.expression : undefined;
+  const entries = manifestMember(root, kind === 'invariant' ? 'runs' : 'witnesses');
+  const names: ts.StringLiteral[] = [];
+  const cites = citedRuleIds(manifestMember(root, 'cites')?.getText(file) ?? '');
+  if (entries && ts.isArrayLiteralExpression(entries)) for (const entry of entries.elements) {
+    const value = manifestMember(entry, kind === 'invariant' ? 'invariants' : 'name');
+    const candidates: readonly ts.Expression[] = value && ts.isArrayLiteralExpression(value) ? value.elements : value ? [value] : [];
+    const matched = candidates.filter((candidate): candidate is ts.StringLiteral => ts.isStringLiteral(candidate) && candidate.text === name);
+    if (matched.length === 0) continue;
+    names.push(...matched);
+    cites.push(...citedRuleIds(entry.getText(file)));
+  }
+  return { names, cites };
+}
+
+function propertyAnnotation(text: string, item: QuintItem): string {
+  const lineStart = text.lastIndexOf('\n', item.start - 1) + 1;
+  const heading = /(?:\n[ \t]*\/\/[^\n]*)+\n$/.exec('\n' + text.slice(0, lineStart))?.[0] ?? '';
+  // A standalone comment immediately before the next definition belongs to that definition.
+  const body = text.slice(item.start, item.end).replace(/(?:\n[ \t]*(?:\/\/[^\n]*)?)+\s*$/, '');
+  const comments = (body.match(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*/g) ?? []).filter((token) => token.startsWith('//'));
+  return [heading, ...comments].join('\n');
+}
+
+export function protocolEvidence(cwd: string, base: string, files: Files, failures: readonly QuintFailure[]) {
+  const snapshot = snapshotTree(cwd);
+  if (snapshot === null) throw new Error('could not compare protocol model failure lines with the base');
+  const byId = new Map(failures.map((failure) => [`${failure.file}#${failure.kind}/${failure.name}`, failure]));
+  const models = new Map<string, { text: string; definitions: Map<string, QuintItem[]>; manifest: ts.JsonSourceFile; main: string; modelAdded: (line: number) => boolean; manifestAdded: (line: number) => boolean }>();
+  return [...byId].map(([id, { file, kind, name }]) => {
+    let model = models.get(file);
+    if (!model) {
+      const gate = file.replace(/\.qnt$/, '.gate.json');
+      const text = files.get(file);
+      const json = files.get(gate);
+      if (text === undefined || json === undefined) throw new Error(`${file}: model or manifest missing from the checked tree`);
+      model = { text, definitions: quintModules(file, text), manifest: ts.parseJsonText(gate, json), main: gateSchema.parse(JSON.parse(json)).main,
+        modelAdded: addedLineCheck(cwd, base, snapshot.checkedTree, file), manifestAdded: addedLineCheck(cwd, base, snapshot.checkedTree, gate) };
+      models.set(file, model);
+    }
+    const { text, definitions, manifest, main, modelAdded, manifestAdded } = model;
+    const isProperty = (item: QuintItem) => item.name === name && ['val', 'def', 'temporal'].includes(item.keyword);
+    const local = definitions.get(main)?.find(isProperty);
+    const possible = local ? [local] : [...definitions.values()].flat().filter(isProperty);
+    const item = possible.length === 1 ? possible[0] : undefined;
+    const listed = manifestProperty(manifest, kind, name);
+    const fromModel = item !== undefined && modelAdded(text.slice(0, item.nameAt).split('\n').length);
+    const added = fromModel || listed.names.some((node) => manifestAdded(manifest.getLineAndCharacterOfPosition(node.getStart(manifest)).line + 1));
+    const cites = [...new Set([...(item ? citedRuleIds(propertyAnnotation(text, item)) : []), ...listed.cites])];
+    return { id, kind, added, cites };
+  });
 }

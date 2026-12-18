@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { git } from '../../src/io/git';
@@ -9,7 +9,7 @@ import { stageRecordPath } from './model-lists-helpers';
 import { commit, config, delegate, g, hook, invoke, next, read, ticket, ticketPath, tree, treeState, wait, write } from './next-waits-fixture';
 import { finishedHistory, head, history, mergeEntries, overlapTicket, setState, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
-import { cli, waitFor } from './stage-selection-fixture';
+import { cli, quote, testRunClock, waitFor } from './stage-selection-fixture';
 import {
   ADVISER, ALP, ALP2, AMBIGUOUS, CONTRACTS, FIRST_TEST, INDEX, INVARIANTS, LEFT, OTHER, RIGHT, SECOND_TEST, TIMEOUT,
   alp, alphaFeature, assertCleanMerge, baseWork, collision, group, mapping, project, renumberTrailers, revise, rule1, scene, subject, titled,
@@ -313,11 +313,13 @@ it('PIP-035/S4 The stage uses the renumbered work without claiming its edits', a
       baseWork(s.fx.repo);
       baseAfterStart = commit(s.fx.repo, 'Base changes while tester runs');
     }
-    const checks = [
+    const rows = [
       `// pass ${second} Ticket second widget`, `// fail ${third} Ticket third widget`, `// fail ${fifth} Ticket fifth widget`,
       '// pass ALP-001/S1 Stable widget',
       ...(late ? ['// pass ALP-001/S4 Retired widget'] : ['// pass ALP-001/S2 Landed second widget', '// pass ALP-001/S3 Landed third widget']),
-    ].join('\n') + '\n';
+    ];
+    // PIP-033/R1: the proof run finds a claimed scenario's test by a literal title in the source, so each row is also defined.
+    const checks = rows.join('\n') + '\n' + rows.map((row) => `test(${JSON.stringify(row.slice(8))}, () => {});\n`).join('');
     write(s.wt, newTest, checks);
     expect(read(s.wt, newTest)).toBe(checks);
     const summary = 'Cover the ticket widgets';
@@ -453,6 +455,7 @@ it('PIP-035/S6 A second merge uses the numbers the first actually landed', async
     const log = join(s.scratch, 'runs');
     const first = runChild(s.f.repo, ['merge', LEFT, '--format', 'json']);
     let second: ReturnType<typeof merge> | undefined;
+    let stopClock: (() => void) | undefined;
     let firstLanded: string;
     let waiting = '';
     try {
@@ -462,7 +465,7 @@ it('PIP-035/S6 A second merge uses the numbers the first actually landed', async
       ]);
       expect(running).toBe('running');
       expect(head(s.f.repo)).toBe(s.base);
-      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      stopClock = testRunClock({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
       second = cli(s.f.repo, join(s.f.repo, 'spec'), '', ['merge', RIGHT, '--format', 'json'], {}, (chunk) => { waiting += chunk; });
       await waitFor(() => vi.getTimerCount() > 0, second, 'second merge queued during the first gate');
       await vi.advanceTimersByTimeAsync(61_000);
@@ -477,7 +480,7 @@ it('PIP-035/S6 A second merge uses the numbers the first actually landed', async
       write(s.scratch, 'release', '');
       await first;
       if (second) await vi.advanceTimersByTimeAsync(1_000);
-      vi.useRealTimers();
+      stopClock?.();
       if (second) await second;
     }
     expect(g(s.f.repo, 'rev-parse', 'ticket/' + LEFT)).toBe(olderTip);
@@ -543,6 +546,41 @@ it('PIP-035/S7 A merge cannot publish an ambiguous collision', async () => {
   expect(head(s.fx.repo)).toBe(s.baseTip);
 }, TIMEOUT);
 
+it('PIP-035/S15 A held start lock refuses a merge that needs to renumber', async () => {
+  const scratch = tempDir('renumber-merge-lock-');
+  const checkRan = join(scratch, 'check-ran');
+  const testRan = join(scratch, 'test-ran');
+  const s = collision('renumber-merge-busy', {
+    role: 'done',
+    baseSetup(dir) {
+      config(dir, { checkCommands: [`touch ${quote(checkRan)}`], testCommand: `touch ${quote(testRan)} && exit 1` });
+    },
+  });
+  assertCleanMerge(s.fx.repo, s.baseTip, s.tip);
+  const path = join(realpathSync(s.fx.repo), '.git/spec/start', RIGHT + '.lock');
+  const held = locks.tryLock(path);
+  if (!held.ok) throw new Error('test could not take the ticket start lock');
+  const owner = readFileSync(path, 'utf8');
+  const refusal = `another start of ${RIGHT} (pid ${process.pid}) holds ${path}; try again once it ends`;
+  try {
+    const text = await invoke(s.fx.repo, ['merge', RIGHT]);
+    expect(text.code, text.stderr || text.stdout).toBe(1);
+    expect(text.stdout).toBe(`${RIGHT}: not merged, ${refusal}\n`);
+    expect(g(s.fx.repo, 'rev-parse', 'main', `ticket/${RIGHT}`).split('\n')).toEqual([s.baseTip, s.tip]);
+    expect(readFileSync(path, 'utf8')).toBe(owner);
+
+    const json = await merge(s.fx.repo);
+    expect(json.code, json.stderr || json.stdout).toBe(1);
+    expect(mergeEntries(json)).toMatchObject([{ ticket: RIGHT, ok: false, error: refusal }]);
+    expect(g(s.fx.repo, 'rev-parse', 'main', `ticket/${RIGHT}`).split('\n')).toEqual([s.baseTip, s.tip]);
+    expect(readFileSync(path, 'utf8')).toBe(owner);
+    expect(existsSync(checkRan)).toBe(false);
+    expect(existsSync(testRan)).toBe(false);
+  } finally {
+    held.release();
+  }
+}, TIMEOUT);
+
 it('PIP-035/S8 The spec-writer sees taken and free IDs', async () => {
   const scratch = tempDir('renumber-advice-');
   const departed = 'PROP-093';
@@ -581,6 +619,21 @@ it('PIP-035/S8 The spec-writer sees taken and free IDs', async () => {
     '- ALP-001 rules: ALP-001/R2 (PROP-092); next free: ALP-001/R4',
     '- alpha.Widget members: alpha.Widget.limit (PROP-092); next free: alpha.Widget.limit3',
     '- ALP features: ALP-002 (PROP-092); next free: ALP-004',
+  ].join('\n'));
+  const uncommitted = alp('ALP-098');
+  const draft = read(adviser, uncommitted);
+  rmSync(join(adviser, uncommitted));
+  const reserved = await invoke(adviser, ['reserve', 'alpha']);
+  write(adviser, uncommitted, draft);
+  expect(reserved.code, reserved.stderr).toBe(0);
+  expect(reserved.stdout).toBe('ALP-004\n');
+  const withReservation = await invoke(wt, ['brief', 'spec-writer', RIGHT]);
+  expect(withReservation.code, withReservation.stderr).toBe(0);
+  expect(group(withReservation.stdout, 'IDs in flight')).toBe([
+    '- ALP-001 scenarios: ALP-001/S3 (PROP-092); next free: ALP-001/S5',
+    '- ALP-001 rules: ALP-001/R2 (PROP-092); next free: ALP-001/R4',
+    '- alpha.Widget members: alpha.Widget.limit (PROP-092); next free: alpha.Widget.limit3',
+    '- ALP features: ALP-002 (PROP-092), ALP-004 (PROP-092); next free: ALP-005',
   ].join('\n'));
   for (const role of ['spec-review', 'tester', 'implementer', 'reviewer']) {
     expect((await invoke(wt, ['brief', role, RIGHT])).stdout).not.toContain('## IDs in flight');

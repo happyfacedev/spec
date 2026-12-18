@@ -6,7 +6,7 @@ import { run } from '../../src/cli/run';
 import { parseConfig } from '../../src/core/parse/tickets';
 import { loadWorkspace } from '../../src/io/workspace';
 import { gitFixture, LINT_BASE, tempDir } from '../helpers';
-import { configCli, configFiles, readConfig, ticketCheckout } from './config-set-helpers';
+import { configCli, configFiles, readConfig, ticketCheckout, writeLocalConfig } from './config-set-helpers';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
 const dirs: string[] = [];
@@ -28,34 +28,40 @@ describe('delegation config', () => {
     expect(parsed.config?.delegation?.['custom-harness']?.implementer).toBe('model-x');
   });
 
-  it('FMT-015/S3 config.local.json overrides delegation and ignores unrelated local keys', async () => {
+  it('FMT-015/S3 Local delegation overrides only its matching role', async () => {
     const fx = gitFixture('spec-local-delegation', {
       setup: (dir) => {
         const configPath = join(dir, 'spec/config.json');
         const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-        config.delegation = { astro: { implementer: 'opus', reviewer: 'reviewer-v1' }, 'claude-code': { implementer: 'sonnet' } };
+        config.delegation = { 'claude-code': { implementer: 'sonnet', tester: 'haiku' } };
         writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
         writeFileSync(join(dir, 'spec/.gitignore'), '_generated/\nconfig.local.json\n');
-        writeFileSync(join(dir, 'spec/config.local.json'), JSON.stringify({ delegation: { astro: { implementer: 'local-opus' } }, testCommand: 42 }));
       },
     });
     fixtures.push(fx);
+    const local = { delegation: { 'claude-code': { implementer: 'opus' } }, maxWorkers: 2 };
+    writeLocalConfig(fx.repo, local);
     const ws = await loadWorkspace(join(fx.repo, 'spec'), null, fx.repo);
-    expect(ws.delegation).toMatchObject({ astro: { implementer: 'local-opus', reviewer: 'reviewer-v1' }, 'claude-code': { implementer: 'sonnet' } });
-    expect(ws.config?.testCommand).toContain('vitest');
-    expect((await fx.spec('', 'lint')).stdout).toContain('0 errors');
-    const next = await fx.spec('', 'next', 'TASK-101', '--harness', 'astro', '--format', 'json');
+    const next = await fx.spec('', 'next', 'TASK-101', '--harness', 'claude-code', '--format', 'json');
     const entry = JSON.parse(next.stdout) as { model: string; worktree: string };
-    expect(entry.model).toBe('local-opus');
+    expect(entry.model).toBe('opus');
     fx.git('worktree', 'remove', '--force', entry.worktree);
     const added = JSON.parse((await fx.spec('', 'worktree', 'add', 'TASK-101', '--format', 'json')).stdout) as { project: string };
-    const fromWorktree = await run({ argv: ['next', '--harness', 'astro', '--format', 'json', '--root', join(added.project, 'spec')], env: {}, cwd: added.project, scriptPath: undefined });
+    const fromWorktree = await run({ argv: ['next', '--harness', 'claude-code', '--format', 'json', '--root', join(added.project, 'spec')], env: {}, cwd: added.project, scriptPath: undefined });
     const listed = JSON.parse(fromWorktree.stdout) as { ticket: string; model: string | null }[];
-    expect(listed.find((item) => item.ticket === 'TASK-101')?.model).toBe('local-opus');
+    expect(listed.find((item) => item.ticket === 'TASK-101')?.model).toBe('opus');
+    expect(listed.find((item) => item.ticket === 'BUG-301')?.model).toBe('haiku');
     fx.git('worktree', 'remove', '--force', added.project);
-    const localPath = join(fx.repo, 'spec/config.local.json');
-    writeFileSync(localPath, JSON.stringify({ delegation: { astro: { implementer: 'changed-local-model' } } }));
+    writeLocalConfig(fx.repo, { ...local, delegation: { 'claude-code': { implementer: 'sonnet' } } });
     expect((await loadWorkspace(join(fx.repo, 'spec'), null, fx.repo)).spec.version).toBe(ws.spec.version);
+    writeLocalConfig(fx.repo, { ...local, maxWorkers: 3 });
+    expect((await loadWorkspace(join(fx.repo, 'spec'), null, fx.repo)).spec.version).toBe(ws.spec.version);
+    writeLocalConfig(fx.repo, { ...local, maxWorker: 2 });
+    const lint = await fx.spec('', 'lint', '--format', 'json');
+    expect(lint.code, lint.stdout + lint.stderr).toBe(1);
+    const { findings } = JSON.parse(lint.stdout) as { findings: { rule: string; severity: string; file: string; message: string }[] };
+    expect(findings.some(({ rule, severity, file, message }) =>
+      rule === 'L001' && severity === 'error' && file === 'config.local.json' && message.includes('maxWorker'))).toBe(true);
   }, 60_000);
 
   it('FMT-015/S4 invalid delegation roles and model values are config findings', async () => {

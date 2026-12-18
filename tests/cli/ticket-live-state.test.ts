@@ -8,6 +8,7 @@ import { FileTicketStore } from '../../src/io/ticket-store';
 import { ticketGitState } from '../../src/io/ticket-git';
 import { git, isRepo, withCommandGitCache } from '../../src/io/git';
 import { gitFixture, tempDir } from '../helpers';
+import { commit, config, g, write } from './next-waits-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -49,6 +50,7 @@ function branchWith(fx: Fx, id: string, f: (text: string) => string): void {
   fx.git('checkout', '-q', 'main');
 }
 const RECORD = '  - at: 2026-10-27T09:00:00.000Z\n    role: tester\n    result: done\n    summary: Tested\n    verdict: null\n    assumed: []\n    duration_s: 3';
+const REMOTE_BASE = 'refs/remotes/origin/main';
 
 function ticketText(id: string, status: string, stage: string | null, questionIds: string[] = []): string {
   const questions = questionIds.length === 0
@@ -81,6 +83,24 @@ function mergedDoneTicket(prefix: string, questionIds = ['Q1']): { fx: Fx; lefto
   if (merged.code !== 0) throw new Error(`could not merge PROP-051: ${merged.stderr}`);
   writeFileSync(path(leftover, 'PROP-051'), ticketText('PROP-051', 'in_progress', 'implementer', questionIds));
   return { fx, leftover, stale };
+}
+
+function remotelyMergedTicket() {
+  const id = 'PROP-051';
+  const fx = gitFixture('spec-live-state-remote-base', {
+    setup(dir) {
+      rmSync(join(dir, 'tickets'), { recursive: true });
+      mkdirSync(join(dir, 'tickets'));
+      config(dir, { baseBranch: 'origin/main' });
+    },
+  });
+  made.push(fx);
+  const leftover = addTicketWorktree(fx, id);
+  write(leftover, 'tickets/PROP-051.md', ticketText(id, 'done', null, ['Q1']));
+  const tip = commit(leftover, id + ': done', 'tickets/PROP-051.md');
+  g(fx.repo, 'update-ref', REMOTE_BASE, tip);
+  writeFileSync(path(leftover, id), ticketText(id, 'in_progress', 'implementer', ['Q1']));
+  return { fx, leftover, id, tip };
 }
 
 function moveOffMain(fx: Fx): void {
@@ -332,6 +352,58 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
     expect((await readTicket(fx.repo, 'PROP-051'))?.data.status).toBe('in_progress');
   }, 60_000);
 
+  it('WSP-004/S19 The resolved base determines the live ticket copy', async () => {
+    const { fx, tip } = remotelyMergedTicket();
+    const expectDone = async () => {
+      const out = await queueIn(fx.repo);
+      expect.soft(out.code, out.stderr).toBe(0);
+      expect.soft(out.stdout).toMatch(/^Done: 1$/m);
+      expect.soft(out.stdout).not.toContain('PROP-051');
+    };
+    const expectRunning = async () => {
+      const out = await queueIn(fx.repo);
+      expect.soft(out.code, out.stderr).toBe(0);
+      expect.soft(out.stderr).toBe('');
+      expect.soft(out.stdout).toMatch(/## In progress \(1\)\n- PROP-051 proposal · stage implementer/);
+    };
+
+    await expectDone();
+    g(fx.repo, 'branch', 'origin/main', tip);
+    await expectRunning();
+    config(fx.repo, { baseBranch: REMOTE_BASE });
+    await expectDone();
+    g(fx.repo, 'tag', 'release', tip);
+    for (const baseBranch of ['release', 'refs/tags/release']) {
+      config(fx.repo, { baseBranch });
+      await expectRunning();
+    }
+  }, 60_000);
+
+  it('WSP-004/S20 A ticket read from a remote-tracking base has no writable base copy', async () => {
+    const { fx, leftover, id } = remotelyMergedTicket();
+    const answer = async () => (await readTicket(fx.repo, id))?.data.questions.find((q) => q.id === 'Q1')?.answer;
+    const snapshot = () => ({
+      refs: g(fx.repo, 'for-each-ref', '--format=%(refname) %(objectname)'),
+      trees: g(fx.repo, 'worktree', 'list', '--porcelain'),
+      checkouts: [fx.repo, leftover].map((dir) => ({
+        index: g(dir, 'ls-files', '--stage'),
+        status: g(dir, 'status', '--porcelain', '-uall'),
+        ticket: existsSync(path(dir, id)) ? readFileSync(path(dir, id), 'utf8') : null,
+      })),
+    });
+    expect.soft(await answer()).toBeNull();
+    const before = snapshot();
+    const out = await fx.spec('', 'ticket', 'answer', id, 'Q1', 'yes');
+    expect.soft(out).toEqual({
+      code: 1, stdout: '',
+      stderr: 'base ref origin/main is outside the local branch namespace. Configure a local branch and check it out\n',
+    });
+    expect.soft(snapshot()).toEqual(before);
+    expect.soft(await answer()).toBeNull();
+    expect.soft(g(fx.repo, 'show', REMOTE_BASE + ':tickets/PROP-051.md')).toMatch(/answer: null/);
+    expect.soft((await readTicket(fx.repo, id))?.data.status).toBe('done');
+  }, 60_000);
+
   it('WSP-004/S15 A second update to a ticket read from the base branch keeps the first', async () => {
     const { fx, stale } = mergedDoneTicket('spec-live-state-two-answers', ['Q1', 'Q2']);
     const first = await specIn(stale, 'ticket', 'answer', 'PROP-051', 'Q1', 'yes');
@@ -408,7 +480,7 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
     expect(out.stdout).toContain(`PROP-051 done ${leftover} (merged into main; spec worktree remove PROP-051 removes it)`);
   }, 120_000);
 
-  it('accepts a remote-tracking base for merged marks without treating it as a write branch', () => {
+  it('WSP-004/S19 The resolved base determines the live ticket copy — merged marks', () => {
     const { fx } = mergedDoneTicket('spec-live-state-remote-base');
     const configPath = join(fx.repo, 'spec/config.json');
     const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
@@ -420,10 +492,10 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
 
     const state = ticketGitState(fx.repo, 'tickets', 'origin/main');
     expect(state.mergedIntoBase.has('PROP-051')).toBe(true);
-    expect(state.live.get('PROP-051')?.branch).toBe('ticket/PROP-051');
+    expect(state.live.get('PROP-051')?.text).toMatch(/^status: done$/m);
   }, 60_000);
 
-  it('does not use a remote-tracking base as a live write branch for an absorbed ticket', () => {
+  it('WSP-004/S19 The resolved base determines the live ticket copy — absorbed tickets', () => {
     const { fx } = mergedDoneTicket('spec-live-state-remote-absorbed');
     const ticketFile = path(fx.repo, 'PROP-051');
     const absorbed = readFileSync(ticketFile, 'utf8').replace(/^status: done$/m, 'status: absorbed\nabsorbed_into: PROP-063');
@@ -439,10 +511,13 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
     expect(remote.code, remote.stderr).toBe(0);
     expect(fx.git('tag', 'absorbed-base', tip).code).toBe(0);
 
-    for (const base of ['origin/main', 'absorbed-base', tip]) {
-      const state = ticketGitState(fx.repo, 'tickets', base);
-      expect(state.mergedIntoBase.has('PROP-051'), base).toBe(true);
-      expect(state.live.get('PROP-051')?.branch, base).toBe('ticket/PROP-051');
+    const state = ticketGitState(fx.repo, 'tickets', 'origin/main');
+    expect.soft(state.mergedIntoBase.has('PROP-051')).toBe(true);
+    expect.soft(state.live.get('PROP-051')?.text).toMatch(/^status: absorbed$/m);
+    for (const base of ['absorbed-base', tip]) {
+      const fallback = ticketGitState(fx.repo, 'tickets', base);
+      expect.soft(fallback.mergedIntoBase.has('PROP-051'), base).toBe(false);
+      expect.soft(fallback.live.get('PROP-051')?.text, base).toMatch(/^status: in_progress$/m);
     }
   }, 60_000);
 
@@ -463,7 +538,7 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
     }
   }, 60_000);
 
-  it('matches git branch --merged for local, remote, tag, and commit bases', () => {
+  it('WSP-004/S19 The resolved base determines the live ticket copy — merge ancestry', () => {
     const fx = fresh();
     branchWith(fx, 'TASK-101', (text) => `${text}Branch content.\n`);
     const merged = fx.git('merge', '--ff-only', 'ticket/TASK-101');
@@ -472,11 +547,14 @@ describe('WSP-004: Every tree sees every ticket\'s live state', () => {
     expect(fx.git('update-ref', 'refs/remotes/origin/main', tip).code).toBe(0);
     expect(fx.git('tag', 'base-tag', tip).code).toBe(0);
 
-    for (const base of ['main', 'origin/main', 'base-tag', tip]) {
+    for (const base of ['main', 'origin/main']) {
       const oracle = fx.git('branch', '--merged', base, '--format=%(refname)', '--list', 'ticket/*');
       const ids = oracle.stdout.split('\n').filter(Boolean).map((ref) => ref.replace(/^refs\/heads\/ticket\//, '')).sort();
       const state = ticketGitState(fx.repo, null, base);
       expect([...state.mergedIntoBase].sort(), base).toEqual(ids);
+    }
+    for (const base of ['base-tag', tip]) {
+      expect.soft(ticketGitState(fx.repo, null, base).mergedIntoBase.has('TASK-101'), base).toBe(false);
     }
   }, 60_000);
 

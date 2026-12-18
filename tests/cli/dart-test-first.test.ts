@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REPO, approveSpecReview, gitFixture, report, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { testGitEnv } from '../git-environment';
+import { config } from './stage-selection-fixture';
 
 const hasDart = spawnSync('dart', ['--version'], { env: testGitEnv(), encoding: 'utf8' }).status === 0;
 type Fixture = ReturnType<typeof gitFixture>;
@@ -25,6 +26,7 @@ describe.skipIf(!hasDart)('PROP-101 in Dart: test-first with stubs', () => {
       fixture: join(REPO, 'fixtures/dart-mini'),
       patches: 'evals/reference-dart',
       setup: (dir) => {
+        config(dir, (cfg) => { cfg.reviewRiskGlobs = ['lib/cart.dart']; });
         const r = spawnSync('dart', ['pub', 'get', '--offline'], { env: testGitEnv(), cwd: dir, encoding: 'utf8' });
         if (r.status !== 0) throw new Error(`dart pub get --offline failed (is package:test in the pub cache?): ${r.stderr}`);
       },

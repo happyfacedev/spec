@@ -37,7 +37,7 @@ The separate git checkout, on branch `ticket/<ID>`, that one ticket runs in.
 The agent runtime spec plugs into, such as Claude Code: it loads the skill, runs the hooks and runs the agents.
 
 ### Base branch
-The branch tickets start from and merge into: `baseBranch` in the config, `main` by default.
+The configured Git reference point for ticket work, named by format.Config.baseBranch and set to "main" by default. The readers in PIP-045/R2 can resolve a remote-tracking ref for comparison. Publishing a merge and committing ticket changes on the base require a local branch (WSP-007/R6, WSP-004/R2).
 
 ### Live copy
 A ticket's newest text, wherever it is: another worktree, an unmerged branch tip or a tracker. Every tree reads it.
@@ -65,7 +65,7 @@ A declaration the tester adds on a proposal so its tests compile, marked `SPEC-S
 The implementer's stage on a proposal in the build lane, which writes the tests and the code together.
 
 ### Proof run
-A run of the stage's test files on the proof tree (PIP-024/R2). It checks that a build stage's tests fail first where required and verifies claims made under `documents` (PIP-033/R1).
+A run on the proof tree (PIP-024/R2) of every test or the selected files under PIP-041/R7. It checks that a build stage's tests fail first where required and verifies claims made under `documents` (PIP-033/R1).
 
 ### Report block
 The fenced `report` block a role ends its final message with, which `check-report` validates.

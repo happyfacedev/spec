@@ -51,6 +51,9 @@ const SCRIPT = [
   '  exit 0',
   'fi',
   '[ -f "$dir/proof-noreport" ] && exit 0',
+  'if [ -f "$dir/proof-noreport-stderr" ]; then cat "$dir/proof-noreport-stderr" >&2; exit 0; fi',
+  'if [ -f "$dir/proof-noreport-stdout" ]; then cat "$dir/proof-noreport-stdout"; exit 0; fi',
+  'if [ -f "$dir/proof-timeout-after-report" ]; then cp "$dir/proof.json" "$out" && echo x >> "$dir/early-reports"; echo ready >> "$dir/proof-timeout-started"; exec sleep 30; fi',
   'if [ -f "$dir/proof-timeout" ]; then echo ready >> "$dir/proof-timeout-started"; exec sleep 30; fi',
   'if [ -f "$dir/proof-gate" ]; then echo "$$" > "$dir/proof-pid"; touch "$dir/proof-started"; while [ ! -f "$dir/proof-release" ]; do sleep 0.05; done; fi',
   'sed "s#__PWD__#$(pwd)#g" "$dir/proof.json" > "$out"',
@@ -146,12 +149,15 @@ export type { Fx as BuildFx };
 export interface BuildOptions {
   /** The ticket's ID: PROP-215 by default. */
   id?: string;
+  touches?: string[];
   /** The ticket's lane line: "build" by default. */
   lane?: string | null;
   /** The spec-writer only rewords PRV-001/S1 (no scenario added or changed), and the stage changes src/app.ts alone. */
   rewordOnly?: boolean;
   /** The project's worktreeSetup fails with "setup boom" while the flag `setup-fail` is set. */
   worktreeSetup?: boolean;
+  /** Replace the command shell so the timeout cases can reliably verify cleanup and retry. */
+  execRunner?: boolean;
   /** Scenarios the spec-writer lists under documents. */
   documents?: string[];
   /** The spec-writer also removes SET-001/S3. */
@@ -181,12 +187,14 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
     setup: (dir) => {
       const config = join(dir, 'spec/config.json');
       const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-      cfg.testCommand = `sh '${script}' '${scratch}' "{report}"`;
+      cfg.testCommand = `${o.execRunner === true ? 'exec ' : ''}sh '${script}' '${scratch}' "{report}"`;
       if (o.checkCommand === true) cfg.checkCommands = [checkCommand];
       if (o.delegation !== undefined) cfg.delegation = { 'claude-code': o.delegation };
       if (o.worktreeSetup === true) cfg.worktreeSetup = `sh '${join(scratch, 'setup.sh')}' '${scratch}'`;
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
-      writeFileSync(join(dir, 'tickets', `${ID}.md`), ticketText(ID, o.lane === undefined ? 'build' : o.lane));
+      const ticket = ticketText(ID, o.lane === undefined ? 'build' : o.lane);
+      writeFileSync(join(dir, 'tickets', `${ID}.md`), o.touches ?
+        ticket.replace(/^touches: .*$/m, 'touches: ' + JSON.stringify(o.touches)) : ticket);
     },
   });
   made.push(() => {

@@ -1,18 +1,27 @@
-// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5 and INV-016.
-// Each action changes at most one durable file or directory. The admission mechanism is atomic
-// at the level promised by the prose. Starting the test command is a separate action.
+// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5, PIP-054/R2 and INV-016.
+// Admission publishes the held record before its acquisition file. Release unlinks the record
+// first, and reaping under the gate unlinks the acquisition file first. Operations on these two
+// files are separate actions so a crash can leave one without the other.
 module turnProtocol {
   const EXPLICIT_GATE: bool
+  const WAIT_FOR_LOAD: bool // PIP-009/R6: a load wait belongs to the turn holder, before each invocation
+  const ORDER_REQUESTS: bool // PIP-039/R1: verified eligible merges first, then request order within each priority
+  const CHECK_OWNERSHIP: bool // PIP-039/R2: each invocation must authorize its start against the current held turn
   pure val PIDS = Set(1, 2, 3)
   pure val EMPTY: Record = { incarnation: 0, form: "absent", duringRemoval: false }
-  pure val IDLE: Proc = { incarnation: 0, phase: "idle", parent: 0, turn: 0, waited: false, degraded: false, removesGate: false, orphan: false }
+  pure val NO_REQUEST: Request = { incarnation: 0, order: 0, merge: false, limit: 0 }
+  pure val IDLE: Proc = { incarnation: 0, phase: "idle", parent: 0, turn: 0, waited: false, degraded: false, removesGate: false,
+    orphan: false, registered: NO_REQUEST, ordered: false, merge: false, invocation: "first", acquisition: 0, replacing: false }
 
   type Record = { incarnation: int, form: str, duringRemoval: bool }
+  type Request = { incarnation: int, order: int, merge: bool, limit: int }
   // turn is the pid whose record the run uses, or zero for an untracked run.
   // orphan: the test command started a process in a session of its own (it leaves the command's process group).
-  type Proc = { incarnation: int, phase: str, parent: int, turn: int, waited: bool, degraded: bool, removesGate: bool, orphan: bool }
+  type Proc = { incarnation: int, phase: str, parent: int, turn: int, waited: bool, degraded: bool, removesGate: bool,
+    orphan: bool, registered: Request, ordered: bool, merge: bool, invocation: str, acquisition: int, replacing: bool }
   type State = {
-    limit: int,
+    limit: int, // effective limit for the shared profile, before any per-caller override
+    machineLimit: int,
     overrides: int -> int,
     dir: str,
     removing: bool,
@@ -24,10 +33,14 @@ module turnProtocol {
     displaced: int -> int,
     temps: Set[int],
     records: int -> Record,
+    acquisitions: int -> int,
+    requests: int -> Request,
+    lastRequest: int,
     procs: int -> Proc,
     rmRemovedWaiters: Set[int],
     freed: Set[int],
     progress: Set[(int, str)],
+    highLoad: bool,
     seen: Set[str]
   }
   var st: State
@@ -35,17 +48,66 @@ module turnProtocol {
   pure def say(s: State, e: str): State = s.with("seen", s.seen.union(Set(e)))
   pure def proc(s: State, p: int, x: Proc): State = s.with("procs", s.procs.set(p, x))
   pure def record(s: State, p: int, r: Record): State = s.with("records", s.records.set(p, r))
+  // Zero means the acquisition file is absent. Legacy readers only see the held record.
+  pure def acquisition(s: State, p: int, id: int): State = s.with("acquisitions", s.acquisitions.set(p, id))
   pure def alive(x: Proc): bool = x.phase != "idle" and x.phase != "dead"
   pure def active(x: Proc): bool = x.phase == "running" or x.phase == "rerunning"
+  pure def waitingForLoad(x: Proc): bool = Set("load", "rerun-load", "retry-load").contains(x.phase)
+  pure def needsLoadWait(s: State, p: int): bool = WAIT_FOR_LOAD and s.highLoad and s.procs.get(p).turn == p
   pure def present(s: State, p: int): bool = s.records.get(p).form != "absent"
   pure def live(s: State, p: int): bool =
     if (PIDS.contains(p)) s.records.get(p).form == "valid" and alive(s.procs.get(p)) else false
   pure def ours(s: State, p: int): bool =
-    live(s, p) and s.records.get(p).incarnation == s.procs.get(p).incarnation
+    live(s, p) and s.records.get(p).incarnation == s.procs.get(p).incarnation and
+    (not(s.procs.get(p).ordered) or
+      (s.acquisitions.get(p) > 0 and s.acquisitions.get(p) == s.procs.get(p).acquisition))
   pure def ownActive(s: State, p: int): bool = active(s.procs.get(p)) and s.procs.get(p).turn == p
-  pure def configuredLimit(s: State, p: int): int =
-    if (s.overrides.get(p) == 0) s.limit else s.overrides.get(p)
+  // Zero represents an omitted setting. A stage caller's project limit comes from its base.
+  pure def effectiveLimit(projectLimit: int, machineLimit: int): int =
+    if (machineLimit == 0) {
+      if (projectLimit == 0) 1 else projectLimit
+    } else if (projectLimit == 0 or machineLimit < projectLimit) machineLimit
+    else projectLimit
+
+  pure def configuredLimit(s: State, p: int): int = {
+    val override = s.overrides.get(p)
+    if (override == 0) s.limit else effectiveLimit(override, s.machineLimit)
+  }
   pure def liveCount(s: State): int = PIDS.filter(p => live(s, p)).size()
+  // The registration is independent of the queue file, and a reused PID has a different incarnation.
+  pure def verified(s: State, p: int): bool = {
+    val x = s.procs.get(p)
+    val r = s.requests.get(p)
+    alive(x) and x.phase != "done" and r.order != 0 and r == x.registered and r.incarnation == x.incarnation
+  }
+  pure def eligible(s: State, p: int): bool =
+    verified(s, p) and not(live(s, p)) and liveCount(s) < s.requests.get(p).limit
+  pure def ahead(s: State, p: int, q: int): bool = {
+    val a = s.requests.get(p)
+    val b = s.requests.get(q)
+    if (a.merge != b.merge) a.merge else a.order < b.order or (a.order == b.order and p < q)
+  }
+  pure def canTake(s: State, p: int): bool = {
+    val x = s.procs.get(p)
+    liveCount(s) < configuredLimit(s, p) and (not(x.ordered) or
+      (eligible(s, p) and not(PIDS.exists(q => q != p and eligible(s, q) and ahead(s, q, p)))))
+  }
+  pure def queue(s: State, p: int): State = {
+    val x = s.procs.get(p)
+    val r = { incarnation: x.incarnation, order: s.lastRequest + 1, merge: x.merge, limit: configuredLimit(s, p) }
+    if (x.ordered)
+      proc(s.with("lastRequest", r.order).with("requests", s.requests.set(p, r)), p, x.with("registered", r))
+    else s
+  }
+  pure def dequeue(s: State, p: int): State =
+    proc(s.with("requests", s.requests.set(p, NO_REQUEST)), p, s.procs.get(p).with("registered", NO_REQUEST))
+  pure def takeRecord(s: State, p: int, phase: str): State = {
+    val x = s.procs.get(p)
+    val taken = record(s.with("freed", s.freed.exclude(Set(p))), p,
+      { incarnation: x.incarnation, form: "valid", duringRemoval: s.removing })
+    proc(dequeue(taken, p), p, x.with("registered", NO_REQUEST).with("acquisition", x.registered.order)
+      .with("turn", p).with("phase", phase).with("replacing", false))
+  }
   pure def startReady(x: Proc): bool = x.phase == "ready" or x.phase == "poll"
   pure def progressForWaiters(s: State, cause: str): State =
     s.with("progress", s.progress.union(PIDS.filter(p => {
@@ -62,14 +124,17 @@ module turnProtocol {
       else IDLE
     val r =
       if (seed == "none") EMPTY
-      else { incarnation: 1,
+      else { ...EMPTY, incarnation: 1,
         form: if (seed == "preboot") "old" else if (seed == "malformed") "bad" else "valid",
         duringRemoval: false }
     {
-      limit: limit, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(), seen: Set(),
+      limit: limit, machineLimit: 0, overrides: PIDS.mapBy(_ => 0), dir: dir, removing: false, rmRemovedWaiters: Set(), freed: Set(), progress: Set(),
+      highLoad: false, seen: Set(),
       gate: oldGate, gateOwner: if (oldGate) 1 else 0, gateBeforeBoot: oldGate, emptyGateAged: false,
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
       records: PIDS.mapBy(p => if (p == 1) r else EMPTY),
+      acquisitions: PIDS.mapBy(_ => 0),
+      requests: PIDS.mapBy(_ => NO_REQUEST), lastRequest: 0,
       procs: PIDS.mapBy(p => if (p == 1) x else IDLE)
     }
   }
@@ -81,11 +146,24 @@ module turnProtocol {
       { ...IDLE, incarnation: 1, phase: "running", turn: 1 }), 2,
       { ...IDLE, incarnation: 1, phase: "waiting", waited: true })
 
+  pure def priorityPrefix(s: State): State = {
+    val waiting = holderAndWaiter(s)
+    if (ORDER_REQUESTS)
+      queue(proc(queue(proc(waiting, 2, waiting.procs.get(2).with("ordered", true)), 2), 3,
+        { ...IDLE, incarnation: 1, phase: "waiting", waited: true, ordered: true, merge: true }), 3)
+    else waiting
+  }
+  pure def beforeLaunch(s: State): State = {
+    val x = { ...IDLE, incarnation: 1, phase: "admitted", turn: 1, ordered: ORDER_REQUESTS,
+      acquisition: if (ORDER_REQUESTS) 1 else 0 }
+    val ready = record(s.with("removing", true), 1, { ...EMPTY, incarnation: 1, form: "valid" })
+    proc(acquisition(ready, 1, x.acquisition).with("lastRequest", x.acquisition), 1, x)
+  }
+
   pure def racePrefix(s: State, setup: int): State =
     if (setup == 8) holderAndWaiter(s)
     else if (setup == 9) beginPublish(s, 1).with("removing", true)
-    else if (setup == 10) proc(record(s.with("removing", true), 1,
-      { ...EMPTY, incarnation: 1, form: "valid" }), 1, { ...IDLE, incarnation: 1, phase: "admitted", turn: 1 })
+    else if (setup == 10) beforeLaunch(s)
     else if (setup == 11) candidate(proc(proc(s, 1, { ...IDLE, incarnation: 1, phase: "slot" }), 2,
       { ...IDLE, incarnation: 1, phase: "candidate" }), 2, "owned").with("removing", true)
     else if (setup == 12) displacedLiveGate(s)
@@ -112,7 +190,7 @@ module turnProtocol {
 
   action init = {
     nondet limit = Set(1, 2).oneOf()
-    // Setups 13 and above are the last reachable prefix of the stale-gate race, weighted up because
+    // Setups 13 and 15 through 17 are the last reachable prefix of the stale-gate race, weighted up because
     // two writes from the violation it is the hardest one for sampling to reach.
     nondet pick = 0.to(if (EXPLICIT_GATE) 17 else 6).oneOf()
     val setup = if (pick > 13) 13 else pick
@@ -120,10 +198,18 @@ module turnProtocol {
       else if (setup == 4) "malformed" else "none"
     val dir = if (setup == 5) "readonly" else if (setup == 6) "unreadable" else "normal"
     val s = initial(if (setup >= 7) 1 else limit, seed, dir, EXPLICIT_GATE and setup == 7)
-    st' = racePrefix(s, setup)
+    st' = if (pick == 14) priorityPrefix(s) else racePrefix(s, setup)
   }
 
-  action request(p: int, parent: int): bool = {
+  // Use one stable machine policy across all participants in this profile.
+  action initMachine = {
+    nondet projectLimit = Set(0, 1, 2).oneOf()
+    nondet machineLimit = Set(0, 1, 2).oneOf()
+    nondet dir = Set("normal", "readonly", "unreadable").oneOf()
+    st' = initial(effectiveLimit(projectLimit, machineLimit), "none", dir, false).with("machineLimit", machineLimit)
+  }
+
+  action requestWith(p: int, parent: int, ordered: bool, merge: bool): bool = {
     val x = st.procs.get(p)
     all {
       x.phase == "idle" or (x.phase == "dead" and x.incarnation == 1),
@@ -132,25 +218,46 @@ module turnProtocol {
       val fresh = st.with("rmRemovedWaiters", st.rmRemovedWaiters.exclude(Set(p)))
         .with("freed", st.freed.exclude(Set(p)))
         .with("progress", st.progress.filter(e => e._1 != p))
-      st' = proc(fresh, p, { ...IDLE, phase: "check-parent", parent: parent, incarnation: x.incarnation + 1 })
+      st' = proc(fresh, p, { ...IDLE, phase: "check-parent", parent: parent, incarnation: x.incarnation + 1,
+        ordered: ordered, merge: merge })
+    }
+  }
+  action request(p: int, parent: int): bool = requestWith(p, parent, ORDER_REQUESTS, false)
+  action requestMerge(p: int): bool = requestWith(p, 0, ORDER_REQUESTS, true)
+  action requestLegacy(p: int): bool = requestWith(p, 0, false, false) // PIP-039/S11
+  action reusePid(p: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      x.phase == "dead",
+      st' = proc(st, p, { ...IDLE, incarnation: x.incarnation + 1, phase: "unrelated" })
     }
   }
 
-  // PIP-009/S25: every failed look at a missing directory can recreate it before admission.
+  // PIP-009/S25: a failed look at a missing directory can recreate it before admission.
+  // In the machine profile, access can also be restored while a run waits (PIP-054/R2).
   action restoreFolder(p: int): bool = all {
-    startReady(st.procs.get(p)), st.dir == "absent",
+    startReady(st.procs.get(p)),
+    st.dir == "absent" or (st.machineLimit > 0 and Set("readonly", "unreadable").contains(st.dir)),
     st' = progressForWaiters(st.with("dir", "normal"), "waiter-after-restore")
   }
 
   // PIP-009/S18, PIP-009/S22, PIP-009/S25: reap by PID liveness, boot age, and readability.
   // A reused PID still looks alive and the current-boot record can block until a person unlinks it.
+  pure def canReap(s: State, p: int, target: int): bool =
+    (if (EXPLICIT_GATE) s.procs.get(p).phase == "critical" else startReady(s.procs.get(p))) and
+    s.dir == "normal" and present(s, target) and not(live(s, target))
+
+  action reapAcquisition(p: int, target: int): bool = all {
+    canReap(st, p, target), st.procs.get(p).ordered, st.acquisitions.get(target) != 0,
+    st' = acquisition(st, target, 0)
+  }
+
   action reap(p: int, target: int): bool = {
     val r = st.records.get(target)
     val cause = if (r.form == "old") "reaped-preboot" else if (r.form == "bad") "reaped-malformed" else "reaped-dead"
     all {
-      if (EXPLICIT_GATE) st.procs.get(p).phase == "critical" else startReady(st.procs.get(p)),
-      st.dir == "normal",
-      present(st, target), not(live(st, target)),
+      canReap(st, p, target),
+      not(st.procs.get(p).ordered) or st.acquisitions.get(target) == 0,
       val reaped = say(record(st, target, EMPTY), cause)
       st' = if (cause == "reaped-dead") progressForWaiters(reaped, "waiter-after-reap") else reaped
     }
@@ -162,7 +269,7 @@ module turnProtocol {
     all {
       startReady(x), st.dir == "normal" or st.dir == "readonly",
       not(EXPLICIT_GATE) or x.degraded or st.dir == "readonly" or x.phase == "poll",
-      liveCount(st) >= configuredLimit(st, p),
+      not(canTake(st, p)),
       st' = proc(st, p, x.with("phase", "waiting").with("waited", true))
     }
   }
@@ -184,18 +291,29 @@ module turnProtocol {
     val x = st.procs.get(p)
     all {
       x.phase == "check-parent", not(live(st, x.parent)),
-      st' = proc(st, p, x.with("parent", 0).with("phase", "ready"))
+      st' = queue(proc(st, p, x.with("parent", 0).with("phase", "ready")), p)
     }
+  }
+  action loseRequest(p: int): bool = all {
+    verified(st, p), st.procs.get(p).phase == "waiting",
+    st' = st.with("requests", st.requests.set(p, NO_REQUEST))
+  }
+  action repairRequest(p: int): bool = all {
+    st.procs.get(p).ordered, startReady(st.procs.get(p)), not(verified(st, p)),
+    st' = queue(st, p)
+  }
+  action forgeMerge(p: int): bool = all {
+    st.procs.get(p).phase == "waiting", verified(st, p), not(st.requests.get(p).merge),
+    st' = st.with("requests", st.requests.set(p, st.requests.get(p).with("merge", true)))
   }
 
   action take(p: int): bool = {
     val x = st.procs.get(p)
     all {
-      not(EXPLICIT_GATE), startReady(x), st.dir == "normal", liveCount(st) < configuredLimit(st, p),
+      not(EXPLICIT_GATE), startReady(x), st.dir == "normal", canTake(st, p),
       x.parent == 0 or not(live(st, x.parent)),
       not(present(st, p)),
-      st' = proc(record(st, p, { incarnation: x.incarnation, form: "valid", duringRemoval: st.removing }),
-        p, x.with("phase", "admitted").with("turn", p))
+      st' = takeRecord(st, p, "admitted")
     }
   }
 
@@ -204,51 +322,107 @@ module turnProtocol {
     val x = st.procs.get(p)
     all {
       startReady(x),
+      st.machineLimit == 0,
+      not(x.replacing),
       st.dir == "absent" and x.degraded or st.dir == "unreadable" or
         ((st.dir == "readonly" or x.degraded) and liveCount(st) < configuredLimit(st, p)),
       x.parent == 0 or not(live(st, x.parent)),
       val fallback = if (x.degraded) say(st, "fallback-after-removal") else st
-      st' = proc(fallback, p, x.with("phase", "admitted"))
+      st' = proc(dequeue(fallback, p), p, x.with("phase", "admitted").with("registered", NO_REQUEST))
     }
   }
 
-  action start(p: int): bool = {
+  action waitForAccess(p: int): bool = {
     val x = st.procs.get(p)
-    val updated = proc(st, p, x.with("phase", "running"))
-    val missing =
-      if (x.turn == 0) false
-      else if (x.turn == p) not(ours(st, p))
-      else not(live(st, x.turn))
+    all {
+      startReady(x),
+      st.machineLimit > 0,
+      Set("readonly", "unreadable").contains(st.dir) or x.degraded,
+      x.parent == 0 or not(live(st, x.parent)),
+      st' = proc(say(st, "machine-limit-waiting-for-access"), p, x.with("phase", "waiting").with("waited", true))
+    }
+  }
+
+  pure def launch(s: State, p: int): State = {
+    val x = s.procs.get(p)
+    val first = x.invocation == "first"
+    val updated = proc(s, p, x.with("phase", if (first) "running" else "rerunning"))
     val withStart =
-      if (missing) say(updated, "started-without-record")
+      if (not(first)) say(updated, x.invocation)
       else if (x.turn == 0) say(updated, "fallback-started")
       else if (x.turn != p) say(updated, "nested-started")
       else updated
+    if (x.turn == p and x.waited)
+      Set("waiter-after-release", "waiter-after-reap", "waiter-after-restore").filter(cause => s.progress.contains((p, cause)))
+        .fold(withStart, (acc, cause) => say(acc, cause))
+    else withStart
+  }
+
+  pure def authorize(s: State, p: int): State = {
+    val x = s.procs.get(p)
+    val missing = x.turn == p and not(ours(s, p))
+    if (missing and CHECK_OWNERSHIP and x.ordered) {
+      val replacement = x.with("phase", "ready").with("replacing", true).with("turn", 0).with("degraded", false)
+      queue(proc(s, p, replacement), p)
+    } else {
+      val authorized = proc(s, p, x.with("phase", "authorized"))
+      if (missing and not(CHECK_OWNERSHIP)) say(authorized, "started-without-record") else authorized
+    }
+  }
+
+  // A person can still free an authorized turn before spawn (PIP-009/R3).
+  action spawnChecked(p: int): bool = all { st.procs.get(p).phase == "authorized", st' = launch(st, p) }
+
+  pure def prepare(s: State, p: int, invocation: str): State = {
+    val x = s.procs.get(p).with("invocation", invocation)
+    if (needsLoadWait(s, p) and not(x.merge))
+      proc(s, p, x.with("phase", if (invocation == "first") "load" else if (invocation == "reran") "rerun-load" else "retry-load"))
+    else authorize(proc(s, p, x), p)
+  }
+  action prepareStart(p: int): bool = {
+    val x = st.procs.get(p)
     all {
       x.phase == "admitted",
-      st' = if (x.turn == p and x.waited)
-        Set("waiter-after-release", "waiter-after-reap", "waiter-after-restore").filter(cause => st.progress.contains((p, cause)))
-          .fold(withStart, (s, cause) => say(s, cause))
-        else withStart
+      st' = prepare(st, p, x.invocation)
     }
   }
 
   // PIP-032/R6, WSP-006/R5, PIP-034/R2: retries/reruns keep the first admission; the model
   // chooses one eligible continuation, including a timeout retry after child shutdown.
-  action rerun(p: int): bool = {
+  action prepareRerun(p: int): bool = {
     val x = st.procs.get(p)
     all {
       x.phase == "running", x.turn != 0,
-      st' = say(proc(st, p, x.with("phase", "rerunning")), "reran")
+      st' = prepare(st, p, "reran")
     }
   }
 
   // PIP-034/R2: for eligible commands, a verified timeout can retry even after admission without a turn.
-  action timeoutRetry(p: int): bool = {
+  action prepareRetry(p: int): bool = {
     val x = st.procs.get(p)
     all {
       x.phase == "running",
-      st' = say(proc(st, p, x.with("phase", "rerunning")), "timeout-retry")
+      st' = prepare(st, p, "timeout-retry")
+    }
+  }
+
+  // PIP-009/S31, PIP-009/S32: highLoad abstracts a configured, available sample above threshold.
+  // The deadline is independent of test execution; only a start or retry action runs the command.
+  action setLoad(high: bool): bool = all {
+    WAIT_FOR_LOAD, st.highLoad != high, st' = st.with("highLoad", high)
+  }
+  action authorizeAfterLoad(p: int, capped: bool): bool = {
+    val x = st.procs.get(p)
+    all {
+      waitingForLoad(x), capped or not(st.highLoad),
+      st' = authorize(st, p)
+    }
+  }
+  action stopLoadWait(p: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      waitingForLoad(x),
+      st' = proc(say(st, "interrupted-load-wait"), p, x.with("phase", "finished"))
     }
   }
 
@@ -263,19 +437,30 @@ module turnProtocol {
       st' = proc(st, p, x.with("phase", "finished"))
     }
   }
-  action release(p: int): bool = {
+  action releaseRecord(p: int): bool = {
     val x = st.procs.get(p)
-    val updated = if (x.turn == p) record(st, p, EMPTY) else st
+    val mayRelease = x.turn == p and (not(CHECK_OWNERSHIP) or not(x.ordered) or ours(st, p))
+    val updated = if (mayRelease) record(st, p, EMPTY) else st
+    val phase = if (mayRelease and x.ordered) "release-acquisition" else "done"
     all {
       x.phase == "finished",
-      st' = proc(if (x.turn == p) progressForWaiters(updated, "waiter-after-release") else updated, p, x.with("phase", "done"))
+      st' = proc(if (x.turn == p) progressForWaiters(updated, "waiter-after-release") else updated, p, x.with("phase", phase))
+    }
+  }
+  action releaseAcquisition(p: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      x.phase == "release-acquisition",
+      val updated = if (not(present(st, p)) and st.acquisitions.get(p) == x.acquisition)
+        acquisition(st, p, 0) else st
+      st' = proc(updated, p, x.with("phase", "done"))
     }
   }
   action stopWaiter(p: int): bool = {
     val x = st.procs.get(p)
     all {
       x.phase == "waiting" or x.phase == "poll" or x.phase == "gate-wait",
-      st' = proc(st, p, x.with("phase", "done"))
+      st' = proc(dequeue(st, p), p, x.with("phase", "done").with("registered", NO_REQUEST))
     }
   }
   // SIGKILL leaves durable records alone. An orphan test child is outside the live holder bound.
@@ -317,7 +502,8 @@ module turnProtocol {
   action unlinkRecord(p: int): bool = {
     val r = st.records.get(p)
     val x = st.procs.get(p)
-    val held = x.turn == p and (ownActive(st, p) or Set("admitted", "published", "unlock-own").contains(x.phase))
+    val held = x.turn == p and (ownActive(st, p) or waitingForLoad(x) or
+      Set("admitted", "authorized", "record-published", "published", "unlock-own").contains(x.phase))
     val updated = record(st, p, EMPTY)
     val freed = if (held) updated.with("freed", st.freed.union(Set(p))) else updated
     all {
@@ -326,9 +512,23 @@ module turnProtocol {
         freed.with("rmRemovedWaiters", st.rmRemovedWaiters.union(Set(p))) else freed
     }
   }
+  action changeAcquisition(p: int, id: int): bool = all {
+    st.procs.get(p).ordered, ours(st, p),
+    st' = acquisition(st, p, id)
+  }
+  // A different valid record for the same PID may appear while the old acquisition file survives.
+  action replaceHeldRecord(p: int): bool = all {
+    st.procs.get(p).ordered, ours(st, p),
+    st' = record(st, p, st.records.get(p).with("incarnation", 0))
+  }
+  action removalDeletesAcquisition(p: int): bool = all {
+    st.removing, st.acquisitions.get(p) != 0,
+    st' = acquisition(st, p, 0)
+  }
   action removeFolder = all {
     st.removing, not(st.gate), st.temps == Set(),
-    PIDS.forall(p => not(present(st, p)) and st.candidates.get(p) == "none" and st.displaced.get(p) == -1),
+    PIDS.forall(p => not(present(st, p)) and st.acquisitions.get(p) == 0 and
+      st.candidates.get(p) == "none" and st.displaced.get(p) == -1),
     st' = st.with("dir", "absent").with("removing", false)
   }
 
@@ -422,13 +622,21 @@ module turnProtocol {
   }
 
   pure def inGate(x: Proc): bool =
-    Set("critical", "slot", "temp", "published", "full").contains(x.phase)
+    Set("critical", "slot", "temp", "record-published", "published", "full").contains(x.phase)
   action countSlots(p: int): bool = {
     val x = st.procs.get(p)
     all {
       x.phase == "critical", st.dir == "normal",
       PIDS.forall(q => not(present(st, q)) or live(st, q)),
-      st' = proc(st, p, x.with("phase", if (liveCount(st) < configuredLimit(st, p)) "slot" else "full"))
+      val admitted = canTake(st, p)
+      val predecessor = PIDS.exists(q => q != p and eligible(st, q) and ahead(st, q, p))
+      val result = proc(st, p, x.with("phase", if (admitted) "slot" else "full"))
+      val checked = if (x.ordered and admitted and (predecessor or not(eligible(st, p))))
+        say(result, "admitted-out-of-order") else result
+      st' = if (x.ordered and not(admitted) and eligible(st, p) and liveCount(st) == 0 and
+        PIDS.exists(q => q != p and eligible(st, q) and st.requests.get(q).merge and not(x.merge) and
+          st.requests.get(q).order > x.registered.order))
+        say(checked, "earlier-stage-yielded") else checked
     }
   }
   action writeTemporaryRecord(p: int): bool = {
@@ -442,9 +650,20 @@ module turnProtocol {
     val x = st.procs.get(p)
     all {
       x.phase == "temp", st.temps.contains(p), st.dir == "normal",
-      val published = record(st.with("temps", st.temps.exclude(Set(p))), p,
-        { incarnation: x.incarnation, form: "valid", duringRemoval: st.removing })
-      st' = proc(published, p, x.with("turn", p).with("phase", "published"))
+      val phase = if (x.ordered) "record-published" else "published"
+      val published = takeRecord(st.with("temps", st.temps.exclude(Set(p))), p, phase)
+      st' = if (x.merge and st.seen.contains("earlier-stage-yielded") and
+        PIDS.exists(q => q != p and verified(st, q) and not(st.requests.get(q).merge) and
+          st.requests.get(q).order < x.registered.order))
+        say(published, "later-merge-took-turn") else published
+    }
+  }
+  action publishAcquisition(p: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      x.phase == "record-published",
+      val published = if (st.dir == "normal") acquisition(st, p, x.acquisition) else st
+      st' = proc(published, p, x.with("phase", "published"))
     }
   }
   action unlockOwner(p: int): bool = {
@@ -472,7 +691,7 @@ module turnProtocol {
       (Set("critical", "slot", "temp").contains(x.phase) and st.dir == "absent") or
         (x.phase == "temp" and not(st.temps.contains(p))),
       val updated = if (st.gateOwner == p) gateAt(st, false, 0) else st
-      st' = proc(updated, p, x.with("phase", "ready").with("degraded", true))
+      st' = proc(updated, p, x.with("phase", "ready").with("degraded", not(x.replacing)))
     }
   }
   action removalDeletesGateOwner = all {
@@ -505,7 +724,7 @@ module turnProtocol {
   action concrete(p: int): bool = any {
     makeCandidate(p), writeOwner(p), acquireGate(p), collide(p), checkGate(p), gatePoll(p),
     displaceGate(p), resolveDisplacedGate(p), ageEmptyGate, cleanCandidate(p), cleanDisplaced(p),
-    countSlots(p), writeTemporaryRecord(p), publishRecord(p), unlockOwner(p), unlockFolder(p),
+    countSlots(p), writeTemporaryRecord(p), publishRecord(p), publishAcquisition(p), unlockOwner(p), unlockFolder(p),
     acquisitionError(p), removalDeletesGateOwner, removalDeletesGate, removalDeletesCandidate(p),
     removalDeletesTemp(p), retryCandidate(p)
   }
@@ -514,24 +733,35 @@ module turnProtocol {
     nondet p = PIDS.oneOf()
     nondet q = PIDS.oneOf()
     any {
-      request(p, 0), all { ownActive(st, q), request(p, q) }, restoreFolder(p), reap(p, q), waitForTurn(p), poll(p),
-      nest(p), ignoreParent(p), take(p), withoutTurn(p),
+      request(p, 0), requestMerge(p), requestLegacy(p), all { ownActive(st, q), request(p, q) },
+      restoreFolder(p), reapAcquisition(p, q), reap(p, q), waitForTurn(p), poll(p), loseRequest(p), repairRequest(p), forgeMerge(p),
+      nest(p), ignoreParent(p), take(p), withoutTurn(p), waitForAccess(p),
       all { EXPLICIT_GATE, concrete(p) },
-      start(p), rerun(p), timeoutRetry(p), finish(p), release(p), stopWaiter(p),
-      detach(p), orphanEnds(p), interrupt(p), crash(p), beginRemoval, unlinkRecord(p), removeFolder, st' = st
+      prepareStart(p), prepareRerun(p), prepareRetry(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), stopWaiter(p),
+      setLoad(true), setLoad(false), authorizeAfterLoad(p, true), authorizeAfterLoad(p, false), stopLoadWait(p),
+      detach(p), orphanEnds(p), interrupt(p), crash(p), reusePid(p),
+      beginRemoval, unlinkRecord(p), removalDeletesAcquisition(p), replaceHeldRecord(p),
+      changeAcquisition(p, 0), changeAcquisition(p, -1), removeFolder, st' = st
     }
   }
 
   // PIP-009/R3: "removing the file frees the turn", also for a run that already holds it, and
   // "(a person removed it, which frees every turn)". So a run whose record a person removed no
   // longer holds a turn, and another run may take it: that is not a violation. The invariants
-  // below count the test commands of runs that still hold their turn, and the records.
+  // below count the test commands of runs that still hold their turn, and the records,
+  // against the effective limit stored in st.limit.
   val activeTurnRuns = PIDS.filter(p => ownActive(st, p)).size()
   val inv_capacity = PIDS.filter(p => ownActive(st, p) and not(st.freed.contains(p))).size() <= st.limit
   val inv_recordCapacity = PIDS.filter(p => ours(st, p)).size() <= st.limit
+  // The witness fixes one machine policy for the participating current callers.
+  val inv_machineRecordCapacity = st.machineLimit > 0 implies PIDS.filter(p => ours(st, p)).size() <= st.machineLimit
+  val inv_machineLimitRequiresTurn = st.machineLimit > 0 implies
+    PIDS.forall(p => active(st.procs.get(p)) implies st.procs.get(p).turn != 0)
   val inv_gateExcludes = PIDS.filter(p => inGate(st.procs.get(p))).size() <= 1
   val inv_noRecordWithoutFolder = st.dir == "absent" implies PIDS.forall(p => not(present(st, p)))
+  val inv_noAcquisitionWithoutFolder = st.dir == "absent" implies PIDS.forall(p => st.acquisitions.get(p) == 0)
   val inv_startHasRecord = not(st.seen.contains("started-without-record"))
+  val inv_orderedAdmission = not(st.seen.contains("admitted-out-of-order"))
   val inv_noLeakedRecord = PIDS.forall(p => st.procs.get(p).phase == "done" implies not(ours(st, p)))
   val inv_noOwnRecordWhenWaiting = PIDS.forall(p => {
     val x = st.procs.get(p)
@@ -541,6 +771,7 @@ module turnProtocol {
     val x = st.procs.get(p)
     (active(x) and x.turn != 0 and x.turn != p) implies not(ours(st, p))
   })
+  val inv_loadWaitUsesOwnTurn = PIDS.forall(p => waitingForLoad(st.procs.get(p)) implies st.procs.get(p).turn == p)
   val inv_interruptStopsDescendants = not(st.seen.contains("interrupted-leaving-descendant"))
   val inv_restoreBeforeFallback = not(st.seen.contains("fallback-after-removal"))
   val inv_prebootGateCanBeReaped = not(st.gateBeforeBoot) or gateStale(st)
@@ -551,10 +782,10 @@ module turnProtocol {
   action stepProgress = {
     nondet p = Set(1, 2).oneOf()
     any {
-      finish(1), release(1), crash(1), beginRemoval, unlinkRecord(1), removeFolder,
-      poll(2), restoreFolder(2), makeCandidate(p), writeOwner(p), acquireGate(p), reap(2, 1),
-      countSlots(p), writeTemporaryRecord(p), publishRecord(p), unlockOwner(p), unlockFolder(p),
-      start(p), st' = st
+      finish(1), releaseRecord(1), releaseAcquisition(1), crash(1), beginRemoval, unlinkRecord(1), removalDeletesAcquisition(1), removeFolder,
+      poll(2), restoreFolder(2), makeCandidate(p), writeOwner(p), acquireGate(p), reapAcquisition(2, 1), reap(2, 1),
+      countSlots(p), writeTemporaryRecord(p), publishRecord(p), publishAcquisition(p), unlockOwner(p), unlockFolder(p),
+      prepareStart(p), spawnChecked(p), st' = st
     }
   }
 
@@ -562,15 +793,54 @@ module turnProtocol {
   // the holder's clean end and the person's removal.
   action stepReap = {
     any {
-      crash(1), poll(2), makeCandidate(2), writeOwner(2), acquireGate(2), reap(2, 1),
-      countSlots(2), writeTemporaryRecord(2), publishRecord(2), unlockOwner(2), unlockFolder(2),
-      start(2), st' = st
+      crash(1), poll(2), makeCandidate(2), writeOwner(2), acquireGate(2), reapAcquisition(2, 1), reap(2, 1),
+      countSlots(2), writeTemporaryRecord(2), publishRecord(2), publishAcquisition(2), unlockOwner(2), unlockFolder(2),
+      prepareStart(2), spawnChecked(2), st' = st
+    }
+  }
+
+  action stepLoad = {
+    nondet p = PIDS.oneOf()
+    any {
+      setLoad(true), setLoad(false), prepareStart(p), prepareRetry(p), spawnChecked(p), authorizeAfterLoad(p, true),
+      stopLoadWait(p), releaseRecord(p), releaseAcquisition(p),
+      st' = st
+    }
+  }
+
+  // Keep the participants independent, and let the earlier stage make its attempt before the merge.
+  action stepPriority = {
+    nondet p = Set(2, 3).oneOf()
+    any {
+      finish(1), releaseRecord(1), releaseAcquisition(1), poll(2), all { st.seen.contains("earlier-stage-yielded"), poll(3) },
+      makeCandidate(p), writeOwner(p), acquireGate(p), countSlots(p), writeTemporaryRecord(p), publishRecord(p), publishAcquisition(p),
+      unlockOwner(p), unlockFolder(p), st' = st
+    }
+  }
+
+  // Focus the machine-limit profile on admission and restored access.
+  action stepMachine = {
+    nondet p = PIDS.oneOf()
+    any {
+      request(p, 0), ignoreParent(p), waitForAccess(p), poll(p), restoreFolder(p),
+      makeCandidate(p), writeOwner(p), acquireGate(p), countSlots(p), writeTemporaryRecord(p),
+      publishRecord(p), publishAcquisition(p), unlockOwner(p), unlockFolder(p),
+      prepareStart(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), st' = st
     }
   }
 
   val w_waiterAfterRelease = not(st.seen.contains("waiter-after-release"))
   val w_waiterAfterReap = not(st.seen.contains("waiter-after-reap"))
   val w_waiterAfterRestore = not(st.seen.contains("waiter-after-restore"))
+  val w_loadWaitHoldsTurn = not(PIDS.exists(p => waitingForLoad(st.procs.get(p)) and ours(st, p)))
+  val w_interruptedLoadWait = not(st.seen.contains("interrupted-load-wait"))
+  val w_laterMergeTakesReleasedTurn = not(st.seen.contains("later-merge-took-turn"))
+  val w_machineLimitWaits = not(PIDS.exists(p => {
+    val x = st.procs.get(p)
+    st.machineLimit > 0 and x.phase == "waiting" and
+      verified(st, p) and x.registered.limit == st.machineLimit and liveCount(st) == st.machineLimit
+  }))
+  val w_machineLimitWaitsForAccess = not(st.seen.contains("machine-limit-waiting-for-access"))
   val w_reapPreboot = not(st.seen.contains("reaped-preboot"))
   val w_reapMalformed = not(st.seen.contains("reaped-malformed"))
   val w_reusedPidWaits = not(PIDS.exists(p => live(st, p) and not(ours(st, p))) and
@@ -581,22 +851,35 @@ module turnProtocol {
   val w_rmDeletesNewWaiter = not(st.rmRemovedWaiters.exists(p => ownActive(st, p)) and activeTurnRuns > st.limit)
 }
 
-module blind { import turnProtocol(EXPLICIT_GATE = false).* }
-module code_now { import turnProtocol(EXPLICIT_GATE = true).* }
+module blind { import turnProtocol(EXPLICIT_GATE = false, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).* }
+module code_now { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true).* }
+module prefix_prop148 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = false, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).* }
+module prefix_prop230 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).* }
 
 module turns {
-  import turnProtocol(EXPLICIT_GATE = true).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true).*
 
   action setup(limit: int, seed: str): bool = st' = initial(limit, seed, "normal", false)
   action arrive(p: int): bool = request(p, 0).then(ignoreParent(p))
+  action arriveMerge(p: int): bool = requestMerge(p).then(ignoreParent(p))
+  action arriveLegacy(p: int): bool = requestLegacy(p).then(ignoreParent(p))
+  action spawnIfAuthorized(p: int): bool = if (st.procs.get(p).phase == "authorized") spawnChecked(p) else st' = st
+  action start(p: int): bool = prepareStart(p).then(spawnIfAuthorized(p))
+  action rerun(p: int): bool = prepareRerun(p).then(spawnIfAuthorized(p))
+  action timeoutRetry(p: int): bool = prepareRetry(p).then(spawnIfAuthorized(p))
+  action finishLoadWait(p: int, capped: bool): bool = authorizeAfterLoad(p, capped).then(spawnIfAuthorized(p))
   action enterGate(p: int): bool = makeCandidate(p).then(writeOwner(p)).then(acquireGate(p))
   action publish(p: int): bool = writeTemporaryRecord(p).then(publishRecord(p))
+    .then(if (st.procs.get(p).ordered) publishAcquisition(p) else st' = st)
+  action release(p: int): bool = releaseRecord(p)
+    .then(if (st.procs.get(p).phase == "release-acquisition") releaseAcquisition(p) else st' = st)
   action unlock(p: int): bool = unlockOwner(p).then(unlockFolder(p))
   action admit(p: int): bool = enterGate(p).then(countSlots(p)).then(publish(p)).then(unlock(p))
   action waitBehindHolder(p: int): bool = arrive(p).then(enterGate(p)).then(countSlots(p)).then(unlock(p))
+  action waitLegacy(p: int): bool = arriveLegacy(p).then(enterGate(p)).then(countSlots(p)).then(unlock(p))
 
   run waiterAfterReleaseTest = setup(1, "none")
-    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(arriveLegacy(1)).then(admit(1)).then(start(1)).then(waitLegacy(2))
     .then(all { st == racePrefix(initial(1, "none", "normal", false), 8), st' = st })
     .then(rerun(1)).then(finish(1)).then(release(1))
     .then(poll(2)).then(admit(2)).then(start(2))
@@ -604,28 +887,45 @@ module turns {
 
   run waiterAfterReapTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
-    .then(crash(1)).then(poll(2)).then(enterGate(2)).then(reap(2, 1))
+    .then(crash(1)).then(poll(2)).then(enterGate(2)).then(reapAcquisition(2, 1))
+    .then(all { present(st, 1), st.acquisitions.get(1) == 0, st' = st })
+    .then(reap(2, 1))
     .then(countSlots(2)).then(publish(2)).then(unlock(2)).then(start(2))
     .then(all { not(w_waiterAfterReap), inv_capacity, not(present(st, 1)), st' = st })
 
   run waiterAfterRestoreTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
-    .then(finish(1)).then(beginRemoval).then(unlinkRecord(1)).then(removeFolder)
+    .then(finish(1)).then(beginRemoval).then(unlinkRecord(1)).then(removalDeletesAcquisition(1)).then(removeFolder)
     .then(poll(2)).then(restoreFolder(2)).then(admit(2)).then(start(2))
     .then(all { not(w_waiterAfterRestore), ours(st, 2), inv_capacity, st' = st })
 
   run staleRecordsAndPidReuseTest = setup(1, "preboot")
     .then(arrive(2)).then(enterGate(2)).then(reap(2, 1))
     .then(countSlots(2)).then(publish(2)).then(unlock(2)).then(start(2))
-    .then(crash(2)).then(arrive(2)).then(waitBehindHolder(3))
+    .then(crash(2)).then(reusePid(2)).then(waitBehindHolder(3))
     .then(all { not(w_reapPreboot), not(w_reusedPidWaits), not(ours(st, 2)), st' = st })
     .then(unlinkRecord(2)).then(poll(3)).then(admit(3)).then(start(3))
     .then(all { ours(st, 3), inv_capacity, st' = st })
 
   run nestedRerunTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
+    .then(setLoad(true))
     .then(request(2, 1)).then(nest(2)).then(start(2)).then(rerun(2)).then(finish(2)).then(release(2))
     .then(all { not(w_nestedStarts), not(w_rerun), ours(st, 1), not(present(st, 2)), st' = st })
+
+  run loadWaitInterruptTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(setLoad(true)).then(start(1)).then(waitBehindHolder(2))
+    .then(all { not(w_loadWaitHoldsTurn), not(active(st.procs.get(1))), st' = st })
+    .then(stopLoadWait(1)).then(release(1))
+    .then(poll(2)).then(admit(2)).then(setLoad(false)).then(start(2))
+    .then(all { not(w_interruptedLoadWait), not(w_waiterAfterRelease), inv_noLeakedRecord, st' = st })
+
+  run retryWaitsForLoadAgainTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(setLoad(true)).then(start(1))
+    .then(setLoad(false)).then(finishLoadWait(1, false)).then(setLoad(true)).then(timeoutRetry(1))
+    .then(all { st.procs.get(1).phase == "retry-load", not(w_loadWaitHoldsTurn), st' = st })
+    .then(finishLoadWait(1, true))
+    .then(all { st.procs.get(1).phase == "rerunning", st.seen.contains("timeout-retry"), ours(st, 1), st' = st })
 
   run limitTwoAndStopWaiterTest = setup(2, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
@@ -635,12 +935,13 @@ module turns {
   run newWaiterRecordDeletedTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2)).then(waitBehindHolder(3))
     .then(beginRemoval).then(unlinkRecord(1)).then(finish(1))
-    .then(poll(2)).then(admit(2)).then(start(2)).then(unlinkRecord(2)).then(removeFolder)
+    .then(poll(2)).then(admit(2)).then(start(2)).then(unlinkRecord(2))
+    .then(removalDeletesAcquisition(1)).then(removalDeletesAcquisition(2)).then(removeFolder)
     .then(poll(3)).then(restoreFolder(3)).then(admit(3)).then(start(3))
     .then(all { not(w_rmDeletesNewWaiter), inv_capacity, activeTurnRuns == 2, ours(st, 3), st' = st })
 
   run directoryRemovedBetweenWriteAndRenameTest = setup(1, "none")
-    .then(arrive(1)).then(enterGate(1)).then(countSlots(1)).then(writeTemporaryRecord(1))
+    .then(arriveLegacy(1)).then(enterGate(1)).then(countSlots(1)).then(writeTemporaryRecord(1))
     .then(beginRemoval)
     .then(all { st == racePrefix(initial(1, "none", "normal", false), 9), st' = st })
     .then(removalDeletesTemp(1)).then(removalDeletesGateOwner).then(removalDeletesGate).then(removeFolder)
@@ -648,12 +949,12 @@ module turns {
     .then(all { not(w_fallbackStarts), not(inv_restoreBeforeFallback), st.dir == "absent", st' = st })
 
   run displacedLiveGatePrefixTest = (st' = initial(1, "none", "normal", true))
-    .then(arrive(2)).then(arrive(3))
+    .then(arriveLegacy(2)).then(arriveLegacy(3))
     .then(makeCandidate(2)).then(writeOwner(2)).then(collide(2)).then(checkGate(2))
     .then(makeCandidate(3)).then(writeOwner(3)).then(collide(3)).then(checkGate(3))
     .then(displaceGate(2)).then(resolveDisplacedGate(2)).then(gatePoll(2))
     .then(enterGate(2)).then(countSlots(2)).then(displaceGate(3))
-    .then(arrive(1)).then(makeCandidate(1)).then(writeOwner(1))
+    .then(arriveLegacy(1)).then(makeCandidate(1)).then(writeOwner(1))
     .then(all { st == racePrefix(initial(1, "none", "normal", false), 12), st' = st })
     .then(acquireGate(1)).then(countSlots(1))
     .then(all { not(inv_gateExcludes), st' = st })
@@ -664,11 +965,11 @@ module turns {
     .then(all { not(inv_capacity), not(inv_recordCapacity), st' = st })
 
   run reclaimerDisplacesLiveGateTest = (st' = initial(1, "none", "normal", true))
-    .then(arrive(2)).then(makeCandidate(2)).then(writeOwner(2)).then(collide(2)).then(checkGate(2))
-    .then(arrive(3)).then(makeCandidate(3)).then(writeOwner(3)).then(collide(3)).then(checkGate(3))
+    .then(arriveLegacy(2)).then(makeCandidate(2)).then(writeOwner(2)).then(collide(2)).then(checkGate(2))
+    .then(arriveLegacy(3)).then(makeCandidate(3)).then(writeOwner(3)).then(collide(3)).then(checkGate(3))
     .then(displaceGate(2)).then(resolveDisplacedGate(2)).then(gatePoll(2))
     .then(enterGate(2)).then(countSlots(2)).then(displaceGate(3))
-    .then(arrive(1)).then(enterGate(1)).then(countSlots(1)).then(resolveDisplacedGate(3))
+    .then(arriveLegacy(1)).then(enterGate(1)).then(countSlots(1)).then(resolveDisplacedGate(3))
     .then(all { not(inv_gateExcludes), st' = st })
     .then(publish(1)).then(unlock(1)).then(start(1))
     .then(publish(2)).then(unlock(2)).then(start(2))
@@ -704,18 +1005,25 @@ module turns {
     .then(countSlots(2)).then(publish(2)).then(unlock(2)).then(start(2))
     .then(all { not(w_reapMalformed), ours(st, 2), not(present(st, 1)), inv_capacity, st' = st })
 
-  // PIP-009/R5: each run reads the limit of its own checkout. A run of a checkout with limit 2 takes
-  // the turn next to a holder of a checkout with limit 1. This is the rule as written, not a defect.
+  // PIP-009/R5: standalone runs can have different checkout limits even in the same repository.
+  // A standalone run with limit 2 takes a turn alongside a holder whose own limit was 1.
   run mixedCheckoutLimitsTest = (st' = initial(1, "none", "normal", false)
     .with("overrides", PIDS.mapBy(p => if (p == 2) 2 else 0)))
     .then(arrive(1)).then(admit(1)).then(start(1))
     .then(arrive(2)).then(admit(2)).then(start(2))
     .then(all { not(inv_capacity), activeTurnRuns == 2, ours(st, 1), ours(st, 2), st' = st })
 
+  // PIP-046/S5: both stage callers supply the base limit of 1, even if a ticket edit says 2.
+  run stagesShareBaseLimitTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(all { st.procs.get(2).phase == "waiting", ownActive(st, 1), not(present(st, 2)), st' = st })
+    .then(finish(1)).then(release(1)).then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), not(present(st, 1)), inv_capacity, st' = st })
+
   run removedGatePrefixTest = setup(1, "none")
-    .then(arrive(1)).then(enterGate(1)).then(countSlots(1))
+    .then(arriveLegacy(1)).then(enterGate(1)).then(countSlots(1))
     .then(beginRemoval).then(removalDeletesGateOwner).then(removalDeletesGate)
-    .then(arrive(2)).then(makeCandidate(2)).then(writeOwner(2))
+    .then(arriveLegacy(2)).then(makeCandidate(2)).then(writeOwner(2))
     .then(all { st == racePrefix(initial(1, "none", "normal", false), 11), st' = st })
     .then(acquireGate(2)).then(countSlots(2))
     .then(publish(1)).then(unlock(1)).then(start(1))
@@ -725,6 +1033,117 @@ module turns {
   run missingRecordAtStartTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(beginRemoval)
     .then(all { st == racePrefix(initial(1, "none", "normal", false), 10), st' = st })
-    .then(unlinkRecord(1)).then(removeFolder)
-    .then(start(1)).then(all { not(inv_startHasRecord), st' = st })
+    .then(unlinkRecord(1))
+    .then(all { st.acquisitions.get(1) == 1, liveCount(st) == 0, st' = st })
+    .then(removalDeletesAcquisition(1)).then(removeFolder)
+    .then(start(1)).then(all { inv_startHasRecord, verified(st, 1), st.procs.get(1).replacing, st' = st })
+    .then(restoreFolder(1)).then(admit(1)).then(start(1))
+    .then(all { ownActive(st, 1), ours(st, 1), st.procs.get(1).acquisition == 2, st' = st })
+
+  // PIP-039/S12: the legacy waiter sees the current holder on each poll.
+  run pinnedWaitsForCurrentHolderTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitLegacy(2))
+    .then(poll(2)).then(waitForTurn(2))
+    .then(all {
+      ownActive(st, 1), live(st, 1), st.acquisitions.get(1) == 1,
+      st.procs.get(2).phase == "waiting", st' = st
+    })
+    .then(finish(1)).then(release(1))
+    .then(all { not(present(st, 1)), st.acquisitions.get(1) == 0, st' = st })
+    .then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), ours(st, 2), st.acquisitions.get(2) == 0, st' = st })
+
+  run crashBeforePublishingAcquisitionTest = setup(1, "none")
+    .then(arrive(1)).then(enterGate(1)).then(countSlots(1)).then(writeTemporaryRecord(1)).then(publishRecord(1))
+    .then(all { liveCount(st) == 1, not(ours(st, 1)), st.acquisitions.get(1) == 0, st' = st })
+    .then(crash(1))
+    .then(arriveLegacy(2)).then(enterCollision(2)).then(checkGate(2))
+    .then(displaceGate(2)).then(resolveDisplacedGate(2)).then(gatePoll(2))
+    .then(enterGate(2)).then(reap(2, 1)).then(countSlots(2)).then(publish(2)).then(unlock(2)).then(start(2))
+    .then(all { ownActive(st, 2), not(present(st, 1)), st.acquisitions.get(1) == 0, st' = st })
+
+  run crashAfterReleasingRecordTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(finish(1)).then(releaseRecord(1)).then(crash(1))
+    .then(all { not(present(st, 1)), st.acquisitions.get(1) == 1, liveCount(st) == 0, st' = st })
+    .then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), ours(st, 2), st.acquisitions.get(1) == 1, st' = st })
+
+  // PIP-039/S7: capacity counts the record even when the record and ID no longer match.
+  action lostOwnership(replace: bool, id: int): bool = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(setLoad(true)).then(start(1))
+    .then(if (replace) replaceHeldRecord(1) else changeAcquisition(1, id))
+    .then(setLoad(false)).then(finishLoadWait(1, false))
+    .then(all { live(st, 1), not(ours(st, 1)), verified(st, 1), st.procs.get(1).replacing, st' = st })
+    .then(unlinkRecord(1)).then(admit(1)).then(start(1))
+    .then(all { ownActive(st, 1), ours(st, 1), st.acquisitions.get(1) == 2, st' = st })
+
+  run missingAcquisitionCannotAuthorizeTest = lostOwnership(false, 0)
+  run changedAcquisitionCannotAuthorizeTest = lostOwnership(false, -1)
+  run abandonedAcquisitionCannotAuthorizeTest = lostOwnership(true, 0)
+
+  run laterMergeTakesReleasedTurnTest = setup(1, "none")
+    .then(arriveLegacy(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(arriveMerge(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(all { st == priorityPrefix(initial(1, "none", "normal", false)), st' = st })
+    .then(finish(1)).then(release(1))
+    .then(poll(2)).then(enterGate(2)).then(countSlots(2)).then(unlock(2))
+    .then(all { liveCount(st) == 0, verified(st, 2), verified(st, 3), st' = st })
+    .then(poll(3)).then(admit(3)).then(start(3))
+    .then(all { not(w_laterMergeTakesReleasedTurn), inv_orderedAdmission, st' = st })
+
+  action samePriorityFirstCome(merge: bool): bool = setup(1, "none")
+    .then(arriveLegacy(1)).then(admit(1)).then(start(1))
+    .then(requestWith(3, 0, true, merge)).then(ignoreParent(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(requestWith(2, 0, true, merge)).then(ignoreParent(2)).then(enterGate(2)).then(countSlots(2)).then(unlock(2))
+    .then(finish(1)).then(release(1))
+    .then(poll(2)).then(enterGate(2)).then(countSlots(2)).then(unlock(2))
+    .then(all { liveCount(st) == 0, st.procs.get(2).phase == "waiting", st' = st })
+    .then(poll(3)).then(admit(3)).then(start(3)).then(finish(3)).then(release(3))
+    .then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), inv_orderedAdmission, st' = st })
+
+  run stageRequestsFirstComeTest = samePriorityFirstCome(false)
+  run mergeRequestsFirstComeTest = samePriorityFirstCome(true)
+
+  run deadRequestLosesPlaceTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1))
+    .then(arriveMerge(2)).then(enterGate(2)).then(countSlots(2)).then(unlock(2))
+    .then(waitBehindHolder(3)).then(crash(2)).then(reusePid(2))
+    .then(all { st.requests.get(2).order != 0, not(verified(st, 2)), st' = st })
+    .then(finish(1)).then(release(1)).then(poll(3)).then(admit(3)).then(start(3))
+    .then(all { ownActive(st, 3), inv_orderedAdmission, st' = st })
+
+  action lostContinuation(retry: bool): bool = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2)).then(setLoad(true))
+    .then(if (retry) timeoutRetry(1) else rerun(1))
+    .then(unlinkRecord(1)).then(poll(2)).then(admit(2)).then(setLoad(false)).then(start(2))
+    .then(finishLoadWait(1, false))
+    .then(all { inv_startHasRecord, not(active(st.procs.get(1))), st.procs.get(1).replacing, verified(st, 1), st' = st })
+    .then(finish(2)).then(release(2)).then(admit(1)).then(start(1))
+    .then(all { st.procs.get(1).phase == "rerunning", st.procs.get(1).acquisition == 3, ours(st, 1), st' = st })
+
+  run retryReacquiresAfterLoadTest = lostContinuation(true)
+  run rerunReacquiresAfterLoadTest = lostContinuation(false)
+
+  // WSP-011/R2, WSP-011/R8, WSP-011/S23: these merge phases execute under the merge lock
+  // (concurrency.qnt); a rerun with a replacement turn does not repeat the pre-lock load wait.
+  run mergeRerunReacquiresWithoutLoadWaitTest = setup(1, "none")
+    .then(arriveMerge(1)).then(admit(1)).then(start(1)).then(setLoad(true)).then(unlinkRecord(1))
+    .then(rerun(1))
+    .then(all { verified(st, 1), st.procs.get(1).replacing, st' = st })
+    .then(admit(1)).then(start(1))
+    .then(all { st.highLoad, st.procs.get(1).phase == "rerunning", st.procs.get(1).acquisition == 2, st' = st })
+
+  run removedAfterAuthorizationTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(prepareStart(1))
+    .then(unlinkRecord(1)).then(arrive(2)).then(admit(2)).then(start(2)).then(spawnChecked(1))
+    .then(all { inv_startHasRecord, activeTurnRuns == 2, inv_capacity, st' = st })
+}
+
+module turns_before_prop230 {
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false).*
+  run missingRecordCouldAuthorizeStartTest = (st' = racePrefix(initial(1, "none", "normal", false), 10))
+    .then(unlinkRecord(1)).then(removeFolder).then(prepareStart(1)).then(spawnChecked(1))
+    .then(all { not(inv_startHasRecord), st' = st })
 }

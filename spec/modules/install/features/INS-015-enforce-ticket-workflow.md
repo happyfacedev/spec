@@ -5,17 +5,13 @@ module: install
 status: active
 ---
 ## Intent
-Once spec is set up, editing governed files on the base branch, committing them, and later verifying base history all require a ticket or a recorded emergency bypass. Ticket worktrees stay confined to their own root.
+Once spec is set up, editing governed files on the base branch, committing them, and later verifying base history all require a ticket or a recorded emergency bypass. Ticket worktrees stay confined to their own root. INS-022 covers the merge attribution printed for history offenders.
 
 ## Behaviour
 ### S1: A governed edit on the base branch is refused
-Given the checkout is on the configured base branch and enforcement is enabled
-And the target is matched by codeGlobs, testGlobs or protectedGlobs, or is under the spec root, the tickets directory or ".spec/bin/"
+Given enforcement is enabled on the configured base branch and the target matches specGlobs, codeGlobs, testGlobs or protectedGlobs or is a reserved path under R1
 When the before-edit hook receives an Edit, Write, MultiEdit or NotebookEdit payload for that file
-Then it returns permissionDecision "deny"
-And its reason names /spec:feature, /spec:change, /spec:bug and `spec bypass`
-And the guard covers codeGlobs, testGlobs, protectedGlobs, the spec root, the tickets directory and the pinned CLI in ".spec/bin/" (R1)
-And a non-governed file is allowed silently
+Then it returns permissionDecision "deny" for each governed set and names /spec:feature, /spec:change, /spec:bug and `spec bypass` in the reason, while an ungoverned file is allowed silently (R1)
 
 ### S2: A ticket worktree cannot edit another checkout
 Given the session cwd is inside a ticket worktree
@@ -49,7 +45,7 @@ Given a person authorizes one emergency base commit
 When they run `spec bypass "<reason>"` and commit governed changes
 Then the hooks stage one line in ".spec/bypasses.jsonl" with a bypass ID, the Git user, time, reason, first parent and changed paths (R2, R7)
 And commit-msg adds `Spec-Bypass: <ID>` to that commit
-And an unused bypass expires after one hour (R2)
+And an unused bypass expires after one hour, with `.git/spec-bypass.json` removed when status next checks the expired bypass and clears any pending audit entry (R2, INS-024/S3)
 
 ### S7: Enforcement layers can be disabled independently
 Given config.json omits `enforce`
@@ -65,9 +61,8 @@ And init or upgrade initializes a missing enforceSince to the current HEAD
 And it tells the person to open a bypass before committing governed setup files; an agent may proceed only after the person approves it in-session
 ### S9: Spec-originated base commits use a one-time project marker
 Given a spec command must commit governed files on the base branch
-When it writes a one-time spec-owned marker under the common Git directory and commits immediately
-Then pre-commit accepts only a fresh marker younger than 60 seconds whose purpose matches the staged paths
-And pre-commit consumes the marker
+When it writes the one-time token `.git/spec/commit-token` in the common Git directory and commits immediately
+Then the file holds the nonce, creation time, commit purpose and exact staged paths, and pre-commit consumes it when read for this checkout and accepts it only within its lifetime and when its purpose and path set match (R4)
 And ticket filing commits carry `Spec-Ticket: <ID>` and touch only `tickets/<ID>.md`, and a `spec ticket combine` commit carries `Spec-Ticket: <INTO>` and its marker matches exactly the named tickets' files, and a `spec ticket close <ID> --superseded-by <SUPERSEDING>` commit carries `Spec-Ticket: <SUPERSEDING>` and its combine marker matches exactly `tickets/<ID>.md`, a resolved close uses the same exact path binding and carries the trailer in INS-021/R1, and a `spec init --update-roles --yes` commit carries `Spec-Roles: <version>`, its marker matches exactly the role prompts it wrote, and pre-commit also requires each staged one's sha256 to be listed for its role under <version> in the pinned CLI's shipped-prompt manifest (R4, R6)
 And the marker is not a security boundary; CI history verification and review are the enforcement
 And no environment variable can grant an equivalent exemption (R4)
@@ -222,11 +217,16 @@ Then it exits 0 and its help states that a bypass reason is at most 72 character
 And in a fresh run with that reason, a bypass opens and stores the trimmed reason (R21)
 But in a fresh run with a third space between the two runs of emoji, it exits 1 and prints "the bypass reason must be at most 72 characters" on stderr without opening a bypass or writing a decision (R21)
 
+### S35: The base edit guard silently allows an unmatched model file
+Given edit enforcement is enabled on the configured base branch and "models/.gitignore" is assigned to the implementer by PIP-005/R7 because it matches no configured glob and lies outside the reserved paths in R1
+When the before-edit hook receives an Edit payload for that file
+Then the edit is allowed with no output (R1)
+
 ## Rules
-- R1: Governed paths are codeGlobs, testGlobs, protectedGlobs, the spec root, the tickets directory and the pinned CLI folder `.spec/bin/` and the audit log ".spec/bypasses.jsonl" under the project.
-- R2: Bypass state lives in the common Git directory and expires when a governed commit records it or after one hour. Cancel removes an uncommitted line and its staged entry while preserving committed records.
+- R1: Governed paths match specGlobs, codeGlobs, testGlobs or protectedGlobs, or are in the spec root, the tickets directory or the pinned CLI folder `.spec/bin/`, or are the audit log ".spec/bypasses.jsonl" under the project. An unmatched path outside those reserved paths remains ungoverned under the implementer fallback (PIP-005/R7). The base edit guard allows it silently.
+- R2: Bypass state is the JSON file `.git/spec-bypass.json` in the repository's common Git directory, shared by its worktrees. A newly opened bypass stores "id", "reason", "createdAt", "expiresAt", "who" with "user", "agent" and "approvedByPerson", and "openedByPerson". Historical state can also carry "decisionPath" for its ADR. A bypass becomes inactive as soon as the current HEAD records it or the one-hour expiry is reached. A check that prunes state removes it when it finds it used or expired. For an expired bypass with an audit-log ID, remove the state file only if any pending uncommitted log entry can be cleared. Cancel removes an uncommitted line and its staged entry while preserving committed records. Presence of the state file also counts as Git root ownership evidence for edit enforcement (INS-016/R10).
 - R3: Enforcement is enabled unless its corresponding config.enforce value is false.
-- R4: Git hooks use the Git environment for their own checkout, including the temporary index for `git commit -- <pathspec>`. A spec-owned base commit marker is bound to the exact path set visible in that index: a ticket-filing marker to exactly `tickets/<ID>.md`, a combine marker to exactly the files of the tickets `spec ticket combine` named or of the one ticket `spec ticket close` retires, and a role-update marker to exactly the role prompts `spec init --update-roles --yes` wrote, each listed in the pinned CLI's shipped-prompt manifest (INS-005/R5); it is not a security boundary, and CI history verification plus review are the enforcement.
+- R4: Git hooks use the Git environment for their own checkout, including the temporary index for `git commit -- <pathspec>`. Before a governed commit it owns, spec writes the JSON token `.git/spec/commit-token` in the common Git directory. It holds a "nonce" of 64 lowercase hexadecimal characters, "createdAt", the commit "purpose" and its expected staged "paths". The purpose names the operation and its ticket or role version where applicable. When bound to a merge worktree or a parent commit it also holds "mergeWorktree" or "parent", which must match the checkout's resolved path or HEAD respectively. The staged-path hooks require a valid timestamp zero to less than 60 seconds old and the exact staged path set regardless of order. A ticket-filing token binds exactly `tickets/<ID>.md`, a combine token the files of the named tickets, a close token only the retired ticket's file, and a role-update token exactly the staged prompts that match the pinned CLI's shipped-prompt manifest (INS-005/R5). Pre-merge-commit can check the token without consuming it. Pre-commit consumes a token for the current checkout when it reads it, even when it fails validation. After the commit attempt spec removes any token of its own that remains. The token's presence also counts as Git root ownership evidence for edit enforcement (INS-016/R10). Anyone with write access to the common Git directory can place the file, so CI history verification plus review are the enforcement for a committed result.
 - R5: An active bypass permits base-branch edits; the audit record is written during the governed commit.
 - R6: A ticket trailer is valid for a ticket-only update; a single-parent combine commit that touches only ticket files, the cited ticket's among them, where every other ticket it touches is absorbed into the cited ticket in that commit and was not absorbed at its parent; a single-parent superseded close commit that touches only ticket files, not the cited ticket's, where each ticket it touches makes the exact close transition of TKT-012/R10 (including the running-stage case in INS-021/R2) and absorbed_into names the cited ticket, which is in that commit and not absorbed; a two-parent merge that carries the unchanged done ticket from parent two while it is not-done at parent one and is its only base merge, or that merge's same-ticket afterMerge child touching only generated paths. A `Spec-Roles: <version>` trailer is valid only on a single-parent commit where every touched path is a stage-role prompt `<spec root>/roles/<role>.md` whose sha256 the running CLI's shipped-prompt manifest lists for that role under <version>; the commit's files are read as data and nothing from it or its history is run; an unknown version, a `.local.md`, a removed file or any other content makes it an offender (INS-005/R5).
 - R7: A bypass trailer is evidence for one matching record appended by that commit with the same first parent and changed paths and is valid only once on first-parent history. A historical bypass ADR added by its own commit remains valid.

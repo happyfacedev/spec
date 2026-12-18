@@ -2,15 +2,17 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync,
 import { dirname, join, relative } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { git } from '../../src/io/git';
+import * as gitModule from '../../src/io/git';
 import * as locks from '../../src/io/lock';
 import { bumpReportRefusal, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
-import { VERSION_OK, cli, fakeClaude, stageRecord, stageRecordPath, writeLocal } from './model-lists-helpers';
+import { VERSION_OK, cli, fakeClaude, stageRecord, stageRecordPath, worktreeOf, writeLocal } from './model-lists-helpers';
+import { APP, KEY_FEATURE, KEY_TITLE, deferredGate, gapText, stillPending } from './deferred-gate-fixture';
 import {
   FEATURE, FEATURE_TITLE, JSON_ARGS, MARKS, PROP, SECOND, TASK, blocker, branchSpec, commit, delegate, entries, entry,
   config, fixture, g, historyEntry, hook, invoke, liveBrief, next, noStage, pinnedLayout, rebuiltRunning, replace,
   taskBrief, ticket, ticketPath, tree, treeState, wait, write,
 } from './next-waits-fixture';
-import { CONTRACT, history, overlapRepo, toReview } from './overlap-fixture';
+import { CONTRACT, DEP, history, overlapRepo, start, toReview } from './overlap-fixture';
 import { raceAtAdmission } from './start-barrier';
 
 const TIMEOUT = 180_000;
@@ -44,11 +46,20 @@ it('CLI-009/S1 A dependency waits until its ticket is merged', async () => {
   expect(question.reason).toEqual({ kind: 'question', tickets: [dep], questions: [TASK + '#Q3'] });
   noStage(fx.repo, TASK);
   expect(git(fx.repo, ['show-ref', '--verify', 'refs/heads/ticket/' + TASK]).code).not.toBe(0);
+
+  const behind = deferredGate('next-dependency-before-sync', {
+    id: TASK, touchesFeature: true, conflict: APP, dependency: true,
+  });
+  writeLocal(behind.fx, { unavailableModels: { sonnet: true } });
+  const pendingDep = wait(await next(behind.fx.repo, TASK, '--harness', 'claude-code'), TASK, 'depends_on');
+  expect(pendingDep.reason?.tickets).toEqual([done]);
+  stillPending(behind);
 }, TIMEOUT);
 
 it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
   const { fx, younger: second } = overlapRepo('next-overlap', {
     first: { status: 'in_progress', stage: 'tester', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review') },
+    dependency: true,
   });
   write(second, 'src/collision.ts', 'ticket\n');
   commit(second, 'Ticket source', 'src/collision.ts');
@@ -69,6 +80,11 @@ it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
 
   replace(second, ticketPath(SECOND), 'questions: []', blocker('Q3'));
   expect(wait(await next(fx.repo, SECOND), SECOND, 'question').reason?.questions).toEqual([SECOND + '#Q3']);
+  noStage(second, SECOND);
+  g(second, 'restore', '--', ticketPath(SECOND));
+
+  replace(second, ticketPath(SECOND), /^depends_on: .*$/m, 'depends_on: [' + DEP + ']');
+  expect(wait(await next(fx.repo, SECOND), SECOND, 'depends_on').reason?.tickets).toEqual([DEP]);
   noStage(second, SECOND);
   g(second, 'restore', '--', ticketPath(SECOND));
 
@@ -95,6 +111,22 @@ it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
   await expectOverlap();
   expect(treeState(second, ['src/collision.ts'])).toEqual(before);
   expect(ticket(second, SECOND)?.questions.some((q) => q.kind === 'blocker')).toBe(false);
+
+  const behind = overlapRepo('next-overlap-before-base-only-id', {
+    first: { status: 'in_progress', stage: 'tester', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review') },
+  });
+  const baseOnly = KEY_FEATURE.replace('SET-002-manage-api-keys', 'SET-009-base-only');
+  replace(behind.younger, ticketPath(SECOND), /^touches: .*$/m, 'touches: [providers.ProviderId, SET-009]');
+  const ticketTip = commit(behind.younger, 'Name the new base ID', ticketPath(SECOND));
+  write(behind.fx.repo, baseOnly, readFileSync(join(behind.fx.repo, KEY_FEATURE), 'utf8').replace('id: SET-002', 'id: SET-009'));
+  commit(behind.fx.repo, 'Add a unit on main', baseOnly);
+  const baseOnlyId = () => next(behind.fx.repo, SECOND, '--harness', 'claude-code');
+  expect(wait(await baseOnlyId(), SECOND, 'overlap').reason?.tickets).toEqual([PROP]);
+  expect(g(behind.younger, 'rev-parse', 'HEAD')).toBe(ticketTip);
+  writeLocal(behind.fx, MARKS);
+  wait(await baseOnlyId(), SECOND, 'models-unavailable');
+  expect(g(behind.younger, 'rev-parse', 'HEAD')).toBe(ticketTip);
+  noStage(behind.younger, SECOND);
 
   // PROP-202 started before PROP-201, even though its first stage was recorded after PROP-201's.
   for (const [incoming, running] of [['spec-review', 'tester'], ['tester', 'spec-review'], ['tester', 'tester']] as const) {
@@ -157,7 +189,7 @@ it("CLI-009/S3 The named ticket's branch supplies its spec", async () => {
   expect(ticket(viaHook.wt, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-review' });
 }, TIMEOUT);
 
-it('CLI-009/S4 A branch lookup does not bypass the gate or fall back silently', async () => {
+it('CLI-009/S4 Branch gate failures use the ticket spec', async () => {
   const active = 'spec/modules/settings/features/SET-002-manage-api-keys.md';
   const make = (prefix: string) => {
     const fx = fixture(prefix, [PROP], (dir) => {
@@ -165,12 +197,36 @@ it('CLI-009/S4 A branch lookup does not bypass the gate or fall back silently', 
     });
     return { fx, wt: tree(fx, PROP) };
   };
-  const { fx, wt } = make('next-removed-unit');
-  replace(wt, active, 'status: active', 'status: removed');
-  commit(wt, 'Remove the unit on its own branch', active);
-  const result = wait(await next(fx.repo, PROP), PROP, 'question');
-  expect(result.blockers?.find((b) => b.id === 'SET-002')?.text).toContain('removed');
-  noStage(wt, PROP);
+  for (const kind of ['removed', 'draft', 'schema', 'absorbed'] as const) {
+    const { fx, wt } = make('next-preflight-' + kind);
+    const path = kind === 'removed' || kind === 'draft' ? active : ticketPath(PROP);
+    if (kind === 'removed') replace(wt, path, 'status: active', 'status: removed');
+    if (kind === 'draft') replace(wt, path, 'status: active', 'status: active\ndraft: true\nsources: [README.md]');
+    if (kind === 'schema') replace(wt, path, /^touches: .*$/m, 'touches: 42');
+    if (kind === 'absorbed') replace(wt, path, 'status: open', 'status: absorbed\nabsorbed_into: PROP-202');
+    write(wt, 'src/app.ts', 'ticket\n');
+    const before = commit(wt, 'Introduce the committed preflight blocker', 'src/app.ts', path);
+    write(fx.repo, 'src/app.ts', 'base\n');
+    commit(fx.repo, 'Create a conflicting base tip', 'src/app.ts');
+    writeLocal(fx, MARKS);
+    const blocked = wait(await next(fx.repo, PROP, '--harness', 'claude-code'), PROP, 'question');
+    const reason = blocked.blockers?.find((b) => b.kind === kind);
+    expect.soft(reason?.text).toMatch(kind === 'schema' ? /touches/ : new RegExp(kind));
+    if (kind === 'removed' || kind === 'draft') expect.soft(reason?.id).toBe('SET-002');
+    expect(g(wt, 'rev-parse', 'HEAD')).toBe(before);
+    expect(existsSync(stageRecordPath(fx, PROP))).toBe(false);
+  }
+
+  for (const touches of ['settings.ApiKey', 'SET-099']) {
+    const { fx, wt } = make('next-full-preflight-current-tip');
+    replace(wt, ticketPath(PROP), /^touches: .*$/m, 'touches: [' + touches + ']');
+    writeLocal(fx, MARKS);
+    const blocked = wait(await next(fx.repo, PROP, '--harness', 'claude-code'), PROP, 'question');
+    expect(blocked.blockers).toContainEqual(expect.objectContaining(
+      touches === 'settings.ApiKey' ? { id: 'SET-002', kind: 'scope_gap' } : { id: 'SET-099', kind: 'unresolved' },
+    ));
+    noStage(wt, PROP);
+  }
 
   const broken = make('next-unreadable-branch');
   g(broken.wt, 'rm', '-r', '--', 'spec');
@@ -185,6 +241,43 @@ it('CLI-009/S4 A branch lookup does not bypass the gate or fall back silently', 
   expect(error).not.toHaveProperty('reason');
   noStage(broken.wt, PROP);
   expect(g(broken.wt, 'rev-parse', 'HEAD')).toBe(tip);
+
+  for (const mode of ['next', 'direct']) {
+    const s = deferredGate('next-lost-spec-read-' + mode, { touchesFeature: true });
+    const filesAt = gitModule.filesAt;
+    const reads: string[] = [];
+    const spy = vi.spyOn(gitModule, 'filesAt').mockImplementation((cwd, ref, dir) => {
+      if (dir !== 'spec') return filesAt(cwd, ref, dir);
+      const current = g(s.fx.repo, 'rev-parse', s.branch);
+      const target = git(cwd, ['rev-parse', '--verify', ref]);
+      if (target.code !== 0 || target.stdout.trim() !== current) return filesAt(cwd, ref, dir);
+      if (current !== s.before) {
+        expect(g(s.wt, 'merge-base', 'HEAD', s.base)).toBe(s.base);
+        reads.push('synced');
+        return null;
+      }
+      const files = filesAt(cwd, ref, dir);
+      if (files && files.length > 0) reads.push('pre-sync');
+      return files;
+    });
+    try {
+      const failed = await (mode === 'next' ? next(s.fx.repo, PROP) : start(s.wt, PROP, 'spec-writer'));
+      expect.soft(reads).toContain('pre-sync');
+      expect.soft(reads.at(-1)).toBe('synced');
+      expect.soft(failed.code).toBe(1);
+      if (mode === 'next') {
+        expect.soft(entry(failed)).toMatchObject({ action: 'error' });
+        expect.soft(entry(failed)).not.toHaveProperty('reason');
+        expect.soft(entry(failed)).not.toHaveProperty('task');
+        expect.soft(entry(failed).blockers?.map((b) => b.text).join('\n')).toMatch(/spec.*PROP-201/i);
+      } else {
+        expect.soft(failed.stderr).toMatch(/spec.*PROP-201/i);
+      }
+      stillPending(s);
+    } finally {
+      spy.mockRestore();
+    }
+  }
 }, TIMEOUT);
 
 it('CLI-009/S5 A running answer rebuilds the current entry without starting again', async () => {
@@ -377,6 +470,41 @@ it('CLI-009/S11 The ticket branch can supply its spec even without a checkout', 
   expect(git(absent.fx.repo, ['show-ref', '--verify', 'refs/heads/ticket/' + PROP]).code).not.toBe(0);
   expect(g(absent.fx.repo, 'worktree', 'list', '--porcelain')).toBe(trees);
   noStage(absent.fx.repo, PROP);
+
+  const repaired = deferredGate('next-unchecked-sync', { baseTouchesFeature: true, unchecked: true });
+  const synced = delegate(await next(repaired.fx.repo, PROP), PROP, 'spec-writer');
+  const checkout = synced.worktree ?? '';
+  expect(g(checkout, 'branch', '--show-current')).toBe(repaired.branch);
+  expect(g(checkout, 'merge-base', 'HEAD', repaired.base)).toBe(repaired.base);
+  expect(synced.task).toContain(KEY_TITLE);
+  expect(ticket(checkout, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
+
+  const scope = deferredGate('next-unchecked-scope', { unchecked: true });
+  const scopeCheckout = worktreeOf(scope.fx, PROP);
+  const result3 = wait(await next(scope.fx.repo, PROP), PROP, 'question');
+  expect(g(scopeCheckout, 'branch', '--show-current')).toBe(scope.branch);
+  expect(result3.blockers).toContainEqual(expect.objectContaining({ kind: 'scope_gap', text: gapText(realpathSync(scopeCheckout)) }));
+  stillPending(scope, scopeCheckout);
+
+  const direct = deferredGate('direct-unchecked-sync', { touchesFeature: true, unchecked: true });
+  const started = await start(direct.fx.repo, PROP, 'spec-writer');
+  expect(started.code, started.stderr).toBe(0);
+  expect(g(direct.fx.repo, 'branch', '--show-current')).toBe(direct.branch);
+  expect(g(direct.fx.repo, 'merge-base', 'HEAD', direct.base)).toBe(direct.base);
+  expect(ticket(direct.fx.repo, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
+
+  const refused = deferredGate('direct-unchecked-scope', { unchecked: true });
+  const denied = await start(refused.fx.repo, PROP, 'spec-writer');
+  expect(denied.code).toBe(1);
+  expect(denied.stderr).toContain(gapText(realpathSync(refused.fx.repo)));
+  expect(g(refused.fx.repo, 'branch', '--show-current')).toBe(refused.branch);
+  stillPending(refused, refused.fx.repo);
+
+  const dependency = deferredGate('next-unchecked-dependency', { touchesFeature: true, unchecked: true, dependency: true });
+  const before = g(dependency.fx.repo, 'worktree', 'list', '--porcelain');
+  expect(wait(await next(dependency.fx.repo, PROP), PROP, 'depends_on').reason?.tickets).toEqual([DEP]);
+  expect(g(dependency.fx.repo, 'worktree', 'list', '--porcelain')).toBe(before);
+  stillPending(dependency, dependency.fx.repo);
 }, TIMEOUT);
 
 it('CLI-009/S13 Rebuild a running entry after a wave start', async () => {

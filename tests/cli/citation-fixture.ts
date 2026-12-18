@@ -4,6 +4,7 @@ import { expect } from 'vitest';
 import { run } from '../../src/cli/run';
 import type { Finding } from '../../src/core/findings';
 import type { Graph } from '../../src/core/graph';
+import type { ShownUnit } from '../../src/core/show';
 import { LINT_BASE, baseWith, tempDir } from '../helpers';
 
 export const ALP = 'modules/alpha/features/ALP-001-make-a-widget.md';
@@ -40,23 +41,30 @@ export function citationProject(files: Record<string, string> = {}) {
   const dir = tempDir('spec-citations-');
   cpSync(LINT_BASE, dir, { recursive: true });
   const root = join(dir, 'spec');
-  for (const [file, text] of Object.entries(files)) {
+  const write = (file: string, data: string | Uint8Array): void => {
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text);
-  }
+    writeFileSync(path, data);
+  };
+  for (const [file, text] of Object.entries(files)) write(file, text);
   const cli = (...argv: string[]) => run({ argv: [...argv, '--root', root], env: {}, cwd: dir, scriptPath: undefined });
   return {
+    write,
     async graph(): Promise<Graph> {
       const out = await cli('build');
       expect(out.code, out.stderr).toBe(0);
       expect(out.stdout).toContain('wrote _generated/graph.json');
       return JSON.parse(readFileSync(join(root, '_generated/graph.json'), 'utf8')) as Graph;
     },
-    async show(id: string): Promise<string> {
-      const out = await cli('show', id);
+    async show(id: string, ...args: string[]): Promise<string> {
+      const out = await cli('show', id, ...args);
       expect(out.code, out.stderr).toBe(0);
       return out.stdout;
+    },
+    async showJson(id: string): Promise<ShownUnit & { spec: string }> {
+      const out = await cli('show', id, '--format', 'json');
+      expect(out.code, out.stderr).toBe(0);
+      return JSON.parse(out.stdout) as ShownUnit & { spec: string };
     },
     async lint(...args: string[]) {
       const out = await cli('lint', '--format', 'json', ...args);

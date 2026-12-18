@@ -161,7 +161,7 @@ export async function prepareCandidate(
   if (!inside(realPath(specRoot), realPath(path)) || !inside(realPath(root), realPath(path))) {
     return { error: 'could not prepare the merge: the candidate project or spec root is outside its worktree' };
   }
-  const workspace = await loadWorkspace(specRoot, null, root, root);
+  const workspace = await loadWorkspace(specRoot, null, root, root, undefined, 'skip');
   const effective = workspace.config === null ? { ...workspace, config: ws.config } : workspace;
   const conflicts = merge.code === 0 ? [] : conflictedPaths(path);
   const fromRoot = relative(path, root);
@@ -201,5 +201,5 @@ export async function prepareCandidate(
   if (restored !== null) return { error: restored };
   const recorded = candidate.record(commit);
   if (recorded.code !== 0) return { error: `could not publish the merge: ${gitDetail(recorded)}` };
-  return { commit, workspace: await loadWorkspace(specRoot, null, root, root), rebuilt: conflicts.length > 0 };
+  return { commit, workspace: await loadWorkspace(specRoot, null, root, root, undefined, 'skip'), rebuilt: conflicts.length > 0 };
 }

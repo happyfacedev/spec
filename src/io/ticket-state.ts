@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Ticket } from '../core/model';
-import type { Role } from '../core/schemas';
+import { type BriefMeasure, readBriefMeasure, type Role } from '../core/schemas';
 import { isRecordedModel } from '../core/transcript';
-import { realPath } from './fs';
+import { realPath, replaceFileSync } from './fs';
 import { commonDir, git } from './git';
 
 const stateDir = (cwd: string, kind: 'setup' | 'stages'): string | null => {
@@ -160,23 +160,42 @@ export interface StageStartRecord {
   readonly stage: string;
   readonly started: string;
   readonly model?: unknown;
+  readonly brief?: unknown;
   readonly entries?: unknown;
+  readonly routingBase?: string | undefined;
+  readonly ticketTip?: string | undefined;
 }
 
-/** Remembers the stage start and any bounded model selected for it (PIP-025/R2). */
-export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number): void {
+/** Writes a start record whole while the caller holds the ticket's start lock. */
+export function writeStageStartRecord(cwd: string, ticket: string, record: StageStartRecord): void {
   const dir = stateDir(cwd, 'stages');
   if (dir === null) return;
   mkdirSync(dir, { recursive: true });
-  const remembered = isRecordedModel(model) && entries !== undefined && Number.isInteger(entries) && entries >= 0 ? { model, entries } : {};
-  const record = { stage, started, ...remembered };
-  writeFileSync(join(dir, `${ticket}.json`), `${JSON.stringify(record)}\n`);
+  replaceFileSync(join(dir, `${ticket}.json`), `${JSON.stringify(record)}\n`);
+}
+
+/** Remembers the stage start and the measures available from its task (PIP-025/R2, PIP-047/R2). */
+export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number, routingBase?: string, brief?: BriefMeasure, ticketTip?: string): void {
+  const savedModel = isRecordedModel(model) ? model : undefined;
+  const measure = readBriefMeasure(brief);
+  const remembered = entries !== undefined && Number.isInteger(entries) && entries >= 0 && (savedModel !== undefined || measure !== undefined)
+    ? { model: savedModel, brief: measure, entries } : {};
+  const dir = stateDir(cwd, 'stages');
+  if (dir !== null && routingBase !== undefined) {
+    mkdirSync(dir, { recursive: true });
+    const marker = join(dir, `${ticket}.routing`);
+    if (entries !== undefined && entries > 0) rememberRecordedRouting(cwd, ticket);
+    else if (!existsSync(marker)) replaceFileSync(marker, '');
+  }
+  writeStageStartRecord(cwd, ticket, { stage, started, ...remembered, routingBase, ticketTip });
 }
 
 /** Withdraws the start record while the caller still holds the ticket's start lock. */
-export function clearStageStart(cwd: string, ticket: string): void {
+export function clearStageStart(cwd: string, ticket: string, withdrawRouting = false): void {
   const dir = stateDir(cwd, 'stages');
-  if (dir !== null) rmSync(join(dir, `${ticket}.json`), { force: true });
+  if (dir === null) return;
+  rmSync(join(dir, `${ticket}.json`), { force: true });
+  if (withdrawRouting) rmSync(join(dir, `${ticket}.routing`), { force: true });
 }
 
 /** The bounded model for this role and live history position, not one from an earlier start. */
@@ -184,17 +203,59 @@ export function rememberedModel(ticket: Ticket, role: Role, start: StageStartRec
   return start?.stage === role && start.entries === ticket.data.history.length && isRecordedModel(start.model) ? start.model : undefined;
 }
 
+/** Uses the brief measured for this role at the ticket's current history position. */
+export function rememberedBrief(ticket: Ticket, role: Role, start: StageStartRecord | null): BriefMeasure | undefined {
+  return start?.stage === role && start.entries === ticket.data.history.length ? readBriefMeasure(start.brief) : undefined;
+}
+
 /** The current stage start record for this ticket, or null when none was recorded. */
+/** Records that the admission ref must now also have a copy in the first history entry. */
+export function rememberRecordedRouting(cwd: string, ticket: string): void {
+  const dir = stateDir(cwd, 'stages');
+  if (dir === null) return;
+  const marker = join(dir, `${ticket}.routing`);
+  if (!existsSync(marker) || readFileSync(marker, 'utf8') !== 'recorded\n') replaceFileSync(marker, 'recorded\n');
+}
+
+export function readStageRouting(cwd: string, ticket: string): { start: StageStartRecord | null; recordedStage: boolean } | { error: string } {
+  const dir = stateDir(cwd, 'stages');
+  if (dir === null) return { start: null, recordedStage: false };
+  const start = readStageStart(dir, ticket);
+  if (start && 'error' in start) return start;
+  const marker = join(dir, `${ticket}.routing`);
+  if (!existsSync(marker)) return { start, recordedStage: false };
+  if (start?.routingBase === undefined) {
+    return { error: `the stage-start record for ${ticket} is missing routingBase (sync the ticket worktree with main to update its pinned CLI)` };
+  }
+  try {
+    const phase = readFileSync(marker, 'utf8');
+    if (phase === '' || phase === 'recorded\n') return { start, recordedStage: phase === 'recorded\n' };
+  } catch {
+    // An unreadable marker cannot prove that a history copy has not been recorded.
+  }
+  return { error: `cannot read the stage-start record for ${ticket}` };
+}
+
+function readStageStart(dir: string, ticket: string): StageStartRecord | null | { error: string } {
+  const file = join(dir, `${ticket}.json`);
+  const error = { error: `cannot read the stage-start record for ${ticket}` };
+  try {
+    const r = z.object({
+      stage: z.string(), started: z.string(), model: z.unknown().optional(), brief: z.unknown().optional(),
+      entries: z.unknown().optional(), routingBase: z.string().min(1).optional(), ticketTip: z.unknown().optional(),
+    }).safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    if (!r.success) return error;
+    const { ticketTip, ...record } = r.data;
+    return typeof ticketTip === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ticketTip) ? { ...record, ticketTip } : record;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : error;
+  }
+}
+
 export function loadStageStartRecord(cwd: string, ticket: string, stage?: string): StageStartRecord | null {
   const dir = stateDir(cwd, 'stages');
-  const file = dir === null ? null : join(dir, `${ticket}.json`);
-  if (file === null || !existsSync(file)) return null;
-  try {
-    const r = z.object({ stage: z.string(), started: z.string(), model: z.unknown().optional(), entries: z.unknown().optional() }).safeParse(JSON.parse(readFileSync(file, 'utf8')));
-    return r.success && (stage === undefined || r.data.stage === stage) ? r.data : null;
-  } catch {
-    return null;
-  }
+  const record = dir === null ? null : readStageStart(dir, ticket);
+  return record && !('error' in record) && (stage === undefined || record.stage === stage) ? record : null;
 }
 
 /** When the ticket's `stage` was started; null when none was recorded for that stage. */
@@ -202,33 +263,19 @@ export function loadStageStart(cwd: string, ticket: string, stage: string): stri
   return loadStageStartRecord(cwd, ticket, stage)?.started ?? null;
 }
 
-/** Removes a consumed model and entry count from the stage start record. */
-export function forgetStageStartModel(cwd: string, ticket: string, stage: string, started: string): void {
-  const record = loadStageStartRecord(cwd, ticket);
-  if (record === null || record.stage !== stage || record.started !== started || (record.model === undefined && record.entries === undefined)) return;
+/** Removes the consumed task measures and entry count, keeping the stage's start time. */
+export function forgetStageStartMeasures(cwd: string, ticket: string, record: StageStartRecord): void {
+  if (record.model === undefined && record.brief === undefined && record.entries === undefined) return;
   const dir = stateDir(cwd, 'stages');
   if (dir === null) return;
   const file = join(dir, `${ticket}.json`);
-  const temporary = join(dir, `${ticket}.${randomUUID()}.tmp`);
   try {
-    writeFileSync(temporary, `${JSON.stringify({ stage: record.stage, started: record.started })}\n`, { flag: 'wx' });
-    const current = loadStageStartRecord(cwd, ticket);
-    if (
-      current === null ||
-      current.stage !== record.stage ||
-      current.started !== record.started ||
-      JSON.stringify(current.model) !== JSON.stringify(record.model) ||
-      JSON.stringify(current.entries) !== JSON.stringify(record.entries)
-    ) return;
-    renameSync(temporary, file);
+    const expected = JSON.stringify(record);
+    const { stage, started, routingBase, ticketTip } = record;
+    replaceFileSync(file, `${JSON.stringify({ stage, started, routingBase, ticketTip })}\n`, undefined, () =>
+      JSON.stringify(loadStageStartRecord(cwd, ticket)) === expected ? null : 'stage start changed');
   } catch {
-    // The consumed history entry keeps a stale start model from being used again.
-  } finally {
-    try {
-      rmSync(temporary, { force: true });
-    } catch {
-      // A leftover temp file is ignored by every stage-state read.
-    }
+    // The consumed history entry keeps stale start measures from being used again.
   }
 }
 

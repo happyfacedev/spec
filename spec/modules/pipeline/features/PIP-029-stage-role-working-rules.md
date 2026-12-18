@@ -11,7 +11,8 @@ The shipped prompts give stages the rules they need to work in a ticket worktree
 ### S1: Check changed files before reporting
 Given the project's tester and implementer prompts are this version's, and the project has format.Config.checkCommands
 When `spec next` prepares a task for each role
-Then each prompt tells the role to run the commands in format.Config.checkCommands in `spec/config.json`, such as lint and typecheck, before reporting and check the files it changed, because the stage check runs those commands (PIP-006/R7)
+Then each prompt tells the role to run the applicable commands in format.Config.checkCommands in `spec/config.json`, such as lint and typecheck, before reporting and check the files it changed, because the stage check runs those commands (PIP-006/R7, PIP-036/R4)
+And the tester prompt describes when it can list verified failures in pipeline.Report.expectedModelFailures (PIP-036/R6)
 
 ### S2: Changed lists units, not file paths
 Given the project's tester and implementer prompts are this version's
@@ -76,9 +77,15 @@ When `spec next` prepares a reviewer task for a bug or task
 Then the prompt says "a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal" and tells the reviewer not to set pipeline.ReviewFinding.spec true on a bug or task (PIP-004/R13)
 And for a proposal the prompt still tells the reviewer to mark a spec gap `spec: true` on a verdict of changes (PIP-004/R6, PIP-001/R5)
 
+### S13: Repository lint catches a stale spec-writer prompt
+Given this repository's installed spec-writer prompt in `spec/roles/spec-writer.md` differs from the shipped `roles/spec-writer.md` prompt with its shared rules expanded
+When `npm run lint` runs in this repository
+Then it fails and names the differing prompt (R1)
+But an identical installed copy passes this check even when `spec/roles/spec-writer.local.md` adds instructions or another installed prompt differs from its shipped prompt (R1)
+
 ## Rules
-None.
+- R1: In this repository, `spec/roles/spec-writer.md` is the installed copy of `roles/spec-writer.md` with the shared rules expanded. Repository lint keeps this pair equal; it compares neither local additions nor other installed prompts.
 
 ## Out of scope
-- Which checks a stage runs and which work gets recorded: PIP-006, PIP-008, PIP-026
+- Which checks a stage runs and which work gets recorded: PIP-006, PIP-008, PIP-026, PIP-036
 - How delegated tasks are assembled: PIP-017

@@ -74,6 +74,13 @@ it('PIP-006/S30 A spec-writer may list only added or changed scenarios', async (
   const accepted = await check(eligible);
   expect.soft(accepted.code).toBe(0);
   expect.soft(readCheck(accepted), accepted.stderr).toMatchObject({ ok: true, problems: [], report: { documents: eligible } });
+  commit(fx, 'Record the added and edited scenarios on the ticket');
+  gitOk(fx, 'branch', 'side');
+  config(fx.repo, (cfg) => { cfg.baseBranch = 'side'; });
+  commit(fx, 'The ticket names a ref that already contains the changed scenarios');
+  const redirected = await check(eligible);
+  expect.soft(redirected.code).toBe(0);
+  expect.soft(readCheck(redirected), redirected.stderr).toMatchObject({ ok: true, problems: [], report: { documents: eligible } });
   const refused = await check([...eligible, 'PRV-001/S2', 'PRV-001/S9']);
   expect(refused.code).toBe(1);
   expectIneligible(readCheck(refused).problems);

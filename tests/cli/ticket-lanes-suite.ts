@@ -1,7 +1,7 @@
 // PIP-021 (light lanes) with PIP-001/S34, PIP-012/S30 and PIP-020/S7 (PROP-092), through the CLI in real
 // git copies of chat-mini. Tickets are written in the setup, with their earlier stages seeded as YAML;
 // the test command copies a report this file writes, so a run's results are the file's to decide.
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
@@ -90,16 +90,8 @@ const swReport = (id: string) => report(`role: spec-writer\nticket: ${id}\nresul
 const approval = (id: string, extra = '') => report(`role: spec-review\nticket: ${id}\nresult: done\nsummary: The delta covers its cases\nverdict: approve${extra}`);
 const reviewerApproval = (id: string) => report(`role: reviewer\nticket: ${id}\nresult: done\nsummary: The change matches its scenarios\nverdict: approve`);
 const testerReport = (id: string) => report(`role: tester\nticket: ${id}\nresult: done\nsummary: Stronger tests for the fallback`);
+const implementation = (id: string) => report(`role: implementer\nticket: ${id}\nresult: done\nsummary: Finish the fallback`);
 
-const FEATURE = 'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md';
-/** Edits the PRV-002 feature file in the tree: `from` must be there. */
-function editFeature(fx: Fx, from: string, to: string): void {
-  const file = join(fx.repo, FEATURE);
-  const text = readFileSync(file, 'utf8');
-  expect(text, `${from} in ${FEATURE}`).toContain(from);
-  writeFileSync(file, text.replace(from, to));
-}
-const reword = (fx: Fx) => { editFeature(fx, '### S1: Fallback enabled', '### S1: Fallback is enabled'); };
 /** The stage every ready ticket runs next, as `spec queue` reads the tickets of this tree. */
 async function nextOf(fx: Fx, ids: readonly string[]): Promise<Record<string, string | null>> {
   const out = await fx.spec('', 'queue', '--format', 'json');
@@ -113,10 +105,10 @@ async function ordersOf(prefix: string, seeded: Record<string, { lane: string | 
   return nextOf(fx, Object.keys(seeded));
 }
 
-describe('PIP-001/S34 A proposal with no lane, or the full lane, runs every stage', () => {
+describe('PIP-001/S34 A proposal with no lane takes the same route as the full lane', () => {
   it('PIP-001/S34 A proposal with no lane, or the full lane, runs every stage', async () => {
     for (const [id, lane] of [['PROP-213', null], ['PROP-214', 'full']] as const) {
-      const fx = build(`lane-s34-${id}`, { [id]: proposal(id, lane) });
+      const fx = build(`lane-s34-${id}`, { [id]: proposal(id, lane).replace('touches: [PRV-002]', 'touches: [PRV-001, PRV-002]') });
       const nexts: (string | null)[] = [];
       await start(fx, id, 'spec-writer');
       nexts.push((await advance(fx, id, swReport(id))).next);
@@ -138,32 +130,11 @@ describe('PIP-001/S34 A proposal with no lane, or the full lane, runs every stag
 });
 
 describe('PIP-021 A proposal in a light lane', () => {
-  it('PIP-021/S1 A docs-lane proposal runs spec-writer, spec-review, reviewer', async () => {
-    const fx = build('lane-s1', { 'PROP-210': proposal('PROP-210', 'docs'), 'PROP-215': proposal('PROP-215', 'docs') });
-    // On an empty history the tester is refused with the lane's order.
-    const refused = await fx.spec('', 'ticket', 'start', 'PROP-215', 'tester');
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain('tester is not a stage of a proposal in the docs lane: spec-writer → spec-review → reviewer');
-    // The spec-writer rewords PRV-002/S1, which a passing test covers, and the test command exits 0.
-    await start(fx, 'PROP-210', 'spec-writer');
-    reword(fx);
-    const afterWriter = await advance(fx, 'PROP-210', swReport('PROP-210'));
-    expect(afterWriter.problems).toEqual([]);
-    expect(afterWriter.next).toBe('spec-review');
-    await start(fx, 'PROP-210', 'spec-review');
-    expect((await advance(fx, 'PROP-210', approval('PROP-210'))).next).toBe('reviewer');
-    await start(fx, 'PROP-210', 'reviewer');
-    const last = await advance(fx, 'PROP-210', reviewerApproval('PROP-210'));
-    expect(last.status).toBe('done');
-    expect(records(fx, 'PROP-210').map((r) => r.role)).toEqual(['spec-writer', 'spec-review', 'reviewer']);
-    expect(lanesOf(fx, 'PROP-210')).toEqual(['docs', undefined, undefined]);
-  }, 180_000);
-
-  it.each([false, true])('PIP-021/S2 A tests-lane proposal runs spec-writer, tester, reviewer (flaky: %s)', async (flakyOnce) => {
+  it.each([false, true])('PIP-021/S2 A tests-only proposal finishes after its tester (flaky: %s)', async (flakyOnce) => {
     const fx = build('lane-s2', { 'PROP-211': proposal('PROP-211', 'tests'), 'PROP-216': proposal('PROP-216', 'tests') }, { checkCommands: ['echo checked'], flakyOnce });
     const refused = await fx.spec('', 'ticket', 'start', 'PROP-216', 'spec-review');
     expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain('spec-review is not a stage of a proposal in the tests lane: spec-writer → tester → reviewer');
+    expect.soft(refused.stderr).toContain('spec-review is not a stage of a proposal in the tests lane: spec-writer → tester');
     // The spec-writer changes no file in the spec folder.
     await start(fx, 'PROP-211', 'spec-writer');
     const afterWriter = await advance(fx, 'PROP-211', swReport('PROP-211'));
@@ -175,7 +146,7 @@ describe('PIP-021 A proposal in a light lane', () => {
     if (flakyOnce) writeFileSync(fx.failFlag, '');
     const afterTester = await advance(fx, 'PROP-211', testerReport('PROP-211'));
     expect(afterTester.problems).toEqual([]);
-    expect(afterTester.next).toBe('reviewer');
+    expect.soft(afterTester).toMatchObject({ next: null, status: 'done' });
     expect(lanesOf(fx, 'PROP-211')).toEqual(['tests', undefined]);
     if (flakyOnce) {
       expect(readFileSync(fx.calls, 'utf8')).toBe('xx');
@@ -183,69 +154,6 @@ describe('PIP-021 A proposal in a light lane', () => {
     } else expect(records(fx, 'PROP-211').at(-1)).not.toHaveProperty('flakyTests');
   }, 180_000);
 
-  it('PIP-021/S17 The docs-lane gate does not rerun a failed test', async () => {
-    const id = 'PROP-210';
-    const fx = build('lane-s17', { [id]: proposal(id, 'docs') }, { flakyOnce: true, flakyRerun: true });
-    await start(fx, id, 'spec-writer');
-    reword(fx);
-    writeFileSync(fx.failFlag, '');
-    const out = await fx.spec(swReport(id), 'ticket', 'advance', id, '--format', 'json');
-    expect(out.code, out.stdout + out.stderr).toBe(0);
-    expect(JSON.parse(out.stdout)).toMatchObject({ next: 'spec-review' });
-    expect(out.stderr).not.toContain('flaky:');
-    expect(readFileSync(fx.calls, 'utf8')).toBe('x');
-    expect(existsSync(fx.failFlag)).toBe(false);
-    expect(records(fx, id).at(-1)).toMatchObject({ role: 'spec-writer', lane: 'full' });
-  }, 180_000);
-});
-
-describe('PIP-021/S3 A docs-lane spec-writer whose scenarios lack a passing test moves the proposal to the full lane', () => {
-  const ADD_S9 = (fx: Fx) => {
-    editFeature(fx, '\n## Rules', '\n### S9: Fallback after a long wait\nGiven providers.ProviderConfig has "claude" active, "claude" and "gpt" enabled, and "gpt" as fallback\nWhen "claude" emits providers.RateLimited with retryAfterMs 900\nThen "gpt" is called with the same messages as "claude"\n\n## Rules');
-  };
-  const cases: { name: string; edit: (fx: Fx) => void; results?: string; flag?: boolean; noRun?: boolean }[] = [
-    { name: 'the stage adds PRV-002/S9, and no test covers it', edit: ADD_S9 },
-    { name: 'the stage changes the steps of PRV-002/S2, and no test covers it', edit: (fx) => { editFeature(fx, '"gpt" is never called\n\n### S3', '"gpt" is never called and nothing is retried\n\n### S3'); }, results: results({ omit: ['PRV-002/S2'] }) },
-    { name: 'the stage changes only the title of PRV-002/S3, and no test covers it', edit: (fx) => { editFeature(fx, '### S3: Fallback provider also rate-limits', '### S3: Fallback provider rate-limits too'); }, results: results({ omit: ['PRV-002/S3'] }) },
-    { name: 'the stage rewords PRV-002/S1, and the only test that covers it fails', edit: reword, results: results({ failing: ['PRV-002/S1'] }) },
-    { name: 'every scenario it changes has a passing test, but another test fails', edit: reword, results: results({ failing: ['PRV-002/S4'] }) },
-    { name: 'every test passes, but the test command exits 1', edit: reword, flag: true },
-    { name: 'the project\'s tests cannot be run', edit: reword, noRun: true },
-  ];
-
-  it('PIP-021/S3 A docs-lane spec-writer whose scenarios lack a passing test moves the proposal to the full lane', async () => {
-    for (const c of cases) {
-      const fx = build('lane-s3', { 'PROP-210': proposal('PROP-210', 'docs') });
-      await start(fx, 'PROP-210', 'spec-writer');
-      c.edit(fx);
-      if (c.results) writeFileSync(fx.reportFile, c.results);
-      if (c.flag) writeFileSync(fx.failFlag, 'exit 1');
-      if (c.noRun) rmSync(fx.reportFile);
-      const out = await advance(fx, 'PROP-210', swReport('PROP-210'));
-      expect(out.problems, c.name).toEqual([]);
-      expect(lanesOf(fx, 'PROP-210'), c.name).toEqual(['full']);
-      expect(out.next, c.name).toBe('spec-review');
-      // The ticket file still reads docs.
-      expect((fx.ticket('PROP-210') as unknown as Record<string, unknown>).lane, c.name).toBe('docs');
-    }
-  }, 600_000);
-
-  it('PIP-021/S3 once the spec review approves, the full order goes on: tester, implementer, reviewer', async () => {
-    const fx = build('lane-s3-tail', { 'PROP-210': proposal('PROP-210', 'docs') });
-    await start(fx, 'PROP-210', 'spec-writer');
-    ADD_S9(fx);
-    expect((await advance(fx, 'PROP-210', swReport('PROP-210'))).next).toBe('spec-review');
-    expect(lanesOf(fx, 'PROP-210')).toEqual(['full']);
-    await start(fx, 'PROP-210', 'spec-review');
-    expect((await advance(fx, 'PROP-210', approval('PROP-210'))).next).toBe('tester');
-    const full = rec('spec-writer', { extra: ', lane: full' });
-    const orders = await ordersOf('lane-s3-orders', {
-      'PROP-401': { lane: 'docs', history: [full, rec('spec-review')] },
-      'PROP-402': { lane: 'docs', history: [full, rec('spec-review'), rec('tester')] },
-      'PROP-403': { lane: 'docs', history: [full, rec('spec-review'), rec('tester'), rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'tester', 'PROP-402': 'implementer', 'PROP-403': 'reviewer' });
-  }, 180_000);
 });
 
 describe('PIP-021/S4 A tests-lane spec-writer that changes the spec sends the proposal to the spec review', () => {
@@ -259,13 +167,11 @@ describe('PIP-021/S4 A tests-lane spec-writer that changes the spec sends the pr
     expect(out.next).toBe('spec-review');
     await start(fx, 'PROP-211', 'spec-review');
     expect((await advance(fx, 'PROP-211', approval('PROP-211'))).next).toBe('tester');
-    const full = rec('spec-writer', { extra: ', lane: full' });
-    const orders = await ordersOf('lane-s4-orders', {
-      'PROP-401': { lane: 'tests', history: [full, rec('spec-review')] },
-      'PROP-402': { lane: 'tests', history: [full, rec('spec-review'), rec('tester')] },
-      'PROP-403': { lane: 'tests', history: [full, rec('spec-review'), rec('tester'), rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'tester', 'PROP-402': 'implementer', 'PROP-403': 'reviewer' });
+    await start(fx, 'PROP-211', 'tester');
+    expect((await advance(fx, 'PROP-211', testerReport('PROP-211'))).next).toBe('implementer');
+    await start(fx, 'PROP-211', 'implementer');
+    appendFileSync(join(fx.repo, 'src/app.ts'), '// A single-feature fallback change\n');
+    expect(await advance(fx, 'PROP-211', implementation('PROP-211'))).toMatchObject({ next: null, status: 'done' });
   }, 180_000);
 });
 
@@ -274,7 +180,9 @@ describe('PIP-021/S5 A tests-lane tester is checked as any tester first, then ag
   const ON_TESTS = "echo 'tests/PRV-002.test.ts:12 no-unused-vars'; exit 1";
   /** A tests-lane PROP-211 whose spec-writer is recorded and whose tester stage is running with a test change. */
   async function atTester(prefix: string, checkCommands?: string[]): Promise<Built> {
-    const fx = build(prefix, { 'PROP-211': proposal('PROP-211', 'tests', [rec('spec-writer', { extra: ', lane: tests' })]) }, { checkCommands });
+    const fx = build(prefix, { 'PROP-211': proposal('PROP-211', 'tests') }, { checkCommands });
+    await start(fx, 'PROP-211', 'spec-writer');
+    await advance(fx, 'PROP-211', swReport('PROP-211'));
     await start(fx, 'PROP-211', 'tester');
     appendFileSync(join(fx.repo, 'tests/PRV-002.test.ts'), '// a stronger test\n');
     return fx;
@@ -286,17 +194,14 @@ describe('PIP-021/S5 A tests-lane tester is checked as any tester first, then ag
     expect(out.next).toBe('implementer');
   };
 
-  it('PIP-021/S5 a failing test moves the ticket to the full lane, and the implementer runs next, then the reviewer', async () => {
+  it('PIP-021/S5 a failing test widens to full and a low-risk implementer finishes the ticket', async () => {
     const fx = await atTester('lane-s5-test');
     writeFileSync(fx.reportFile, results({ failing: ['PRV-002/S1'] }));
     await afterTester(fx);
-    // Once that implementer stage is done, the reviewer runs next.
-    const full = rec('tester', { extra: ', lane: full' });
-    const orders = await ordersOf('lane-s5-orders', {
-      'PROP-401': { lane: 'tests', history: [rec('spec-writer', { extra: ', lane: tests' }), full] },
-      'PROP-402': { lane: 'tests', history: [rec('spec-writer', { extra: ', lane: tests' }), full, rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'implementer', 'PROP-402': 'reviewer' });
+    writeFileSync(fx.reportFile, results());
+    await start(fx, 'PROP-211', 'implementer');
+    appendFileSync(join(fx.repo, 'src/app.ts'), '// Fix fallback behaviour\n');
+    expect(await advance(fx, 'PROP-211', implementation('PROP-211'))).toMatchObject({ next: null, status: 'done' });
   }, 180_000);
 
   it('PIP-021/S5 a check command failing on a file outside testGlobs moves the ticket to the full lane', async () => {
@@ -354,25 +259,25 @@ describe('PIP-021/S6 Any stage can move its ticket to the full lane, and none ca
   }, 120_000);
 });
 
-describe('PIP-021/S7 A reviewer finding that needs an earlier stage takes a light lane back to the full order', () => {
-  const light = [rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review')];
+describe('PIP-021/S7 A build review finding that needs an earlier stage takes the proposal to the full order', () => {
+  const light = [rec('spec-writer', { extra: ', lane: build' }), rec('spec-review'), rec('implementer', { extra: ', reviewRequired: true' })];
   const findingYaml = (flag: 'tests' | 'spec' | null) => `[{ cites: [PRV-002/S1], text: "a finding", class: C9${flag === null ? '' : `, ${flag}: true`} }]`;
   async function review(prefix: string, flag: 'tests' | 'spec' | null) {
-    const fx = build(prefix, { 'PROP-210': proposal('PROP-210', 'docs', light) });
-    await start(fx, 'PROP-210', 'reviewer');
-    const message = report(`role: reviewer\nticket: PROP-210\nresult: done\nsummary: One thing to fix\nverdict: changes\nfindings: ${findingYaml(flag)}`);
-    return { fx, out: await advance(fx, 'PROP-210', message) };
+    const fx = build(prefix, { 'PROP-215': proposal('PROP-215', 'build', light) });
+    await start(fx, 'PROP-215', 'reviewer');
+    const message = report(`role: reviewer\nticket: PROP-215\nresult: done\nsummary: One thing to fix\nverdict: changes\nfindings: ${findingYaml(flag)}`);
+    return { fx, out: await advance(fx, 'PROP-215', message) };
   }
 
   it('PIP-021/S7 a finding marked tests moves the ticket to the full lane: tester, implementer, reviewer', async () => {
     const { fx, out } = await review('lane-s7-tests', 'tests');
     expect(out.problems).toEqual([]);
-    expect(lanesOf(fx, 'PROP-210')).toEqual(['docs', undefined, 'full']);
+    expect(lanesOf(fx, 'PROP-215')).toEqual(['build', undefined, undefined, 'full']);
     expect(out.next).toBe('tester');
     const rest = [...light, changes('tests', 'full')];
     const orders = await ordersOf('lane-s7-tests-orders', {
-      'PROP-401': { lane: 'docs', history: [...rest, rec('tester')] },
-      'PROP-402': { lane: 'docs', history: [...rest, rec('tester'), rec('implementer')] },
+      'PROP-401': { lane: 'build', history: [...rest, rec('tester')] },
+      'PROP-402': { lane: 'build', history: [...rest, rec('tester'), rec('implementer')] },
     });
     expect(orders).toEqual({ 'PROP-401': 'implementer', 'PROP-402': 'reviewer' });
   }, 180_000);
@@ -380,40 +285,14 @@ describe('PIP-021/S7 A reviewer finding that needs an earlier stage takes a ligh
   it('PIP-021/S7 a finding marked spec moves the ticket to the full lane: spec-writer, then the full order', async () => {
     const { fx, out } = await review('lane-s7-spec', 'spec');
     expect(out.problems).toEqual([]);
-    expect(lanesOf(fx, 'PROP-210')).toEqual(['docs', undefined, 'full']);
+    expect(lanesOf(fx, 'PROP-215')).toEqual(['build', undefined, undefined, 'full']);
     expect(out.next).toBe('spec-writer');
     const rest = [...light, changes('spec', 'full'), rec('spec-writer')];
     const orders = await ordersOf('lane-s7-spec-orders', {
-      'PROP-401': { lane: 'docs', history: rest },
-      'PROP-402': { lane: 'docs', history: [...rest, rec('spec-review')] },
-      'PROP-403': { lane: 'docs', history: [...rest, rec('spec-review'), rec('tester')] },
-      'PROP-404': { lane: 'docs', history: [...rest, rec('spec-review'), rec('tester'), rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'spec-review', 'PROP-402': 'tester', 'PROP-403': 'implementer', 'PROP-404': 'reviewer' });
-  }, 180_000);
-
-  it('PIP-021/S7 A reviewer finding that needs an earlier stage takes a light lane back to the full order: tester declaration', async () => {
-    const tester = rec('tester', { extra: ', documents: [PRV-002/S1]' });
-    const earlier = [rec('spec-writer', { extra: ', lane: tests' }), rec('spec-review'), tester];
-    const fx = build('lane-s7-tester-claim', { 'PROP-210': proposal('PROP-210', 'tests', earlier) });
-    expect(fx.git('switch', '-qc', 'ticket/PROP-210').code).toBe(0);
-    editFeature(fx, 'Then "gpt" is called with the same messages as "claude"',
-      'Then "gpt" is called with the same messages as "claude" in their original order');
-    expect(fx.git('add', '--', FEATURE).code).toBe(0);
-    expect(fx.git('commit', '-qm', 'Write the changed fallback scenario').code).toBe(0);
-    await start(fx, 'PROP-210', 'reviewer');
-    const finding = report(`role: reviewer\nticket: PROP-210\nresult: done\nsummary: Review improvements\nverdict: changes\nfindings: ${findingYaml(null)}`);
-    const out = await advance(fx, 'PROP-210', finding);
-    expect.soft(out.problems).toEqual([]);
-    expect.soft(out.next).toBe('spec-writer');
-    expect.soft(lanesOf(fx, 'PROP-210')).toEqual(['tests', undefined, undefined, 'full']);
-
-    const prior = [...earlier, changes(null, 'full'), rec('spec-writer')];
-    const orders = await ordersOf('lane-s7-tester-orders', {
-      'PROP-401': { lane: 'tests', history: prior },
-      'PROP-402': { lane: 'tests', history: [...prior, rec('spec-review')] },
-      'PROP-403': { lane: 'tests', history: [...prior, rec('spec-review'), rec('tester')] },
-      'PROP-404': { lane: 'tests', history: [...prior, rec('spec-review'), rec('tester'), rec('implementer')] },
+      'PROP-401': { lane: 'build', history: rest },
+      'PROP-402': { lane: 'build', history: [...rest, rec('spec-review')] },
+      'PROP-403': { lane: 'build', history: [...rest, rec('spec-review'), rec('tester')] },
+      'PROP-404': { lane: 'build', history: [...rest, rec('spec-review'), rec('tester'), rec('implementer')] },
     });
     expect(orders).toEqual({ 'PROP-401': 'spec-review', 'PROP-402': 'tester', 'PROP-403': 'implementer', 'PROP-404': 'reviewer' });
   }, 180_000);
@@ -422,9 +301,9 @@ describe('PIP-021/S7 A reviewer finding that needs an earlier stage takes a ligh
     const { fx, out } = await review('lane-s7-neither', null);
     expect(out.problems).toEqual([]);
     expect(out.next).toBe('implementer');
-    expect(lanesOf(fx, 'PROP-210')).toEqual(['docs', undefined, undefined]);
+    expect(lanesOf(fx, 'PROP-215')).toEqual(['build', undefined, undefined, undefined]);
     const orders = await ordersOf('lane-s7-neither-orders', {
-      'PROP-401': { lane: 'docs', history: [...light, changes(null, null), rec('implementer')] },
+      'PROP-401': { lane: 'build', history: [...light, changes(null, null), rec('implementer')] },
     });
     expect(orders).toEqual({ 'PROP-401': 'reviewer' });
   }, 180_000);
@@ -449,13 +328,13 @@ describe('PIP-021/S8 The lane is fixed once the first stage is recorded', () => 
     writeFileSync(file, proposal('PROP-212', null, [rec('spec-writer'), rec('spec-review')]));
     expect(await refuse('reviewer')).toContain('the next stage of PROP-212 is tester, not reviewer');
     // A first record with lane docs runs the docs lane though the ticket's lane is later set to "full" or "tests".
-    const docs = [rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review')];
+    const docs = [rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review', { extra: ', uncoveredScenarios: [PRV-002/S2]' })];
     const later = await ordersOf('lane-s8-later', {
       'PROP-401': { lane: 'full', history: docs },
       'PROP-402': { lane: 'tests', history: docs },
       'PROP-403': { lane: null, history: docs },
     });
-    expect(later).toEqual({ 'PROP-401': 'reviewer', 'PROP-402': 'reviewer', 'PROP-403': 'reviewer' });
+    expect(later).toEqual({ 'PROP-401': 'tester', 'PROP-402': 'tester', 'PROP-403': 'tester' });
   }, 180_000);
 
   it('PIP-021/S8 an edit of the lane while the first stage is running is the lane the first record keeps, and the guards use it', async () => {
@@ -492,8 +371,8 @@ describe('PIP-021/S8 The lane is fixed once the first stage is recorded', () => 
 });
 
 describe('PIP-012/S30 The rule for a proposal in a light lane', () => {
-  const DOCS = "Type proposal, docs lane: the spec's text changes to match what the code and its tests already do; no test or code changes, and the tester does not run. The implementer runs only if the reviewer asks for changes and marks no finding for the spec or the tests. If the work needs a new test or a code change, put lane: full in your report, and the ticket moves to the full lane and goes on from your stage.";
-  const TESTS = 'Type proposal, tests lane: only tests change; the spec and the code stay as they are, and the spec review does not run. The implementer runs only if the reviewer asks for changes and marks no finding for the spec or the tests. If the spec or the code must change, put lane: full in your report, and the ticket moves to the full lane and goes on from your stage.';
+  const DOCS = 'Type proposal, docs lane: the spec changes to describe existing behaviour and always gets spec review. The tester adds passing tests only for scenarios without coverage. There is no implementer or final reviewer in this lane. If code must change, put lane: full in your report.';
+  const TESTS = 'Type proposal, tests lane: only tests change. A successful tester stage finishes the ticket. If the spec or code must change, put lane: full in your report.';
   const FULL = 'Type proposal: the spec changes first; then tests are written against the new spec, and fail; then the code changes until they pass.';
 
   it('PIP-012/S30 The rule for a proposal in a light lane', async () => {
@@ -506,10 +385,10 @@ describe('PIP-012/S30 The rule for a proposal in a light lane', () => {
     const brief = async (role: string, id: string) => (await fx.spec('', 'brief', role, id)).stdout;
     for (const role of ['spec-writer', 'tester', 'reviewer']) {
       const docs = await brief(role, 'PROP-210');
-      expect(docs, `${role} docs`).toContain(DOCS);
+      expect.soft(docs, `${role} docs`).toContain(DOCS);
       expect(docs, `${role} docs`).not.toContain(FULL);
       const tests = await brief(role, 'PROP-211');
-      expect(tests, `${role} tests`).toContain(TESTS);
+      expect.soft(tests, `${role} tests`).toContain(TESTS);
       expect(tests, `${role} tests`).not.toContain(FULL);
     }
     // Once a record has moved either to the full lane, its rule is the proposal's rule of S4.
@@ -523,7 +402,7 @@ describe('PIP-012/S30 The rule for a proposal in a light lane', () => {
 });
 
 describe('PIP-020/S7 A proposal in a light lane', () => {
-  it('PIP-020/S7 A proposal in a light lane', async () => {
+  it('PIP-020/S7 A proposal that finished on a legacy light route', async () => {
     const fx = build('lane-stats', {
       'PROP-210': proposal('PROP-210', 'docs', [rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review'), rec('reviewer', { verdict: 'approve' })]),
       'PROP-211': proposal('PROP-211', 'tests', [rec('spec-writer', { extra: ', lane: tests' }), rec('tester'), rec('reviewer', { verdict: 'approve' })]),
@@ -550,5 +429,26 @@ describe('PIP-020/S7 A proposal in a light lane', () => {
     const text = await fx.spec('', 'stats', 'PROP-219');
     const row = (text.stdout.split('\n').find((l) => l.startsWith('PROP-219')) ?? '').trim().split(/\s{2,}/).slice(0, 2);
     expect(row).toEqual(['PROP-219', '2/5']);
+  }, 120_000);
+
+  it('PIP-020/S19 A completed short route measures only the stages it needed', async () => {
+    const task = proposal('TASK-120', null, [rec('implementer', { extra: ', reviewRequired: false' })]).replace('type: proposal', 'type: task');
+    const done = (source: string) => source.replace('status: open', 'status: done');
+    const fx = build('lane-stats-short', {
+      'PROP-220': done(proposal('PROP-220', 'docs', [
+        rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review', { extra: ', uncoveredScenarios: []' }),
+      ])),
+      'PROP-221': done(proposal('PROP-221', 'tests', [rec('spec-writer', { extra: ', lane: tests' }), rec('tester')])),
+      'TASK-120': done(task),
+    });
+    const ids = ['PROP-220', 'PROP-221', 'TASK-120'];
+    const json = await fx.spec('', 'stats', ...ids, '--format', 'json');
+    expect(json.code, json.stderr).toBe(0);
+    const stats = JSON.parse(json.stdout) as { tickets: { id: string; minimum: number }[] };
+    expect.soft(stats.tickets.map(({ id, minimum }) => [id, minimum])).toEqual([['PROP-220', 2], ['PROP-221', 2], ['TASK-120', 1]]);
+    const text = await fx.spec('', 'stats', ...ids);
+    expect.soft(text.stdout).toMatch(/^PROP-220\s+2\/2\b/m);
+    expect.soft(text.stdout).toMatch(/^PROP-221\s+2\/2\b/m);
+    expect.soft(text.stdout).toMatch(/^TASK-120\s+1\/1\b/m);
   }, 120_000);
 });

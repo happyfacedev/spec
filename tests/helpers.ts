@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
 import type { Ticket } from '../src/core/model';
@@ -30,6 +30,15 @@ export function buildForTests(): void {
   }
 }
 export const FIXTURE_SPEC = join(FIXTURE, 'spec');
+export const CLI_SOURCE_PATHS = ['src', 'models/completeness/protocol-controls.json'] as const;
+export const FIXTURE_NOW = '2026-10-27T12:00:00.000Z';
+
+/** Use this for reports submitted with a frozen CLI clock, including gitFixture.spec. */
+export function writeFixtureReport(path: string, text: string, now = FIXTURE_NOW): void {
+  writeFileSync(path, text);
+  const afterStart = new Date(Date.parse(now) + 1_000);
+  utimesSync(path, afterStart, afterStart);
+}
 
 export function traceChild<T>(command: string, args: readonly string[], action: () => T): T {
   if (process.env['SPEC_TRACE_CHILDREN'] !== '1') return action();
@@ -128,7 +137,7 @@ export function gitFixture(prefix: string, opts: { fixture?: string; patches?: s
   }
   const spec = async (stdin: string, ...argv: string[]) => {
     const { run } = await import('../src/cli/run');
-    return run({ argv: [...argv, '--root', join(repo, 'spec')], env: {}, cwd: repo, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => '2026-10-27T12:00:00.000Z' });
+    return run({ argv: [...argv, '--root', join(repo, 'spec')], env: {}, cwd: repo, scriptPath: undefined, stdin: () => Promise.resolve(stdin), now: () => FIXTURE_NOW });
   };
   const ticket = (id: string) => parseTicket(`tickets/${id}.md`, readFileSync(join(repo, 'tickets', `${id}.md`), 'utf8')).ticket?.data;
   const apply = (patch: string) => {

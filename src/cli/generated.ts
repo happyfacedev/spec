@@ -244,7 +244,7 @@ export async function rebuildGenerated(
       if (result.code !== 0) return { ok: false, error: `git could not remove the deleted generated files: ${result.stderr.trim()}` };
     }
     if (!deferSpecBuild) {
-      const fresh = await loadWorkspace(ws.specRoot, null, root, root);
+      const fresh = await loadWorkspace(ws.specRoot, null, root, root, undefined, 'skip');
       const built = await writeGenerated(fresh);
       if (!built.ok) return { ok: false, error: `the merged spec does not build: ${built.errors.join('; ')}` };
     }

@@ -179,10 +179,19 @@ When lint.Lint runs
 Then the alias supplies "active" as the status and lint.Report.findings is empty (R3)
 And cli.CommandResult.exitCode is 0
 
+### S33: An empty list of final-review risk paths warns
+Given the clean base spec with format.Config.reviewRiskGlobs omitted or set to []
+When lint.Lint runs without a file selection, with "--ci", or with "--files" selecting "config.json"
+Then lint.Report.findings holds one warning "L041" at "config.json" line 1, id null, and cli.CommandResult.exitCode is 0 (R4)
+And its message is "reviewRiskGlobs is empty; no path matches the final-review risk list"
+And its fix is "list the project's gate and pipeline paths in reviewRiskGlobs"
+But a valid nonempty list, an invalid config, or a file selection omitting "config.json" gives no "L041" (R4)
+
 ## Rules
 - R1: Every L001 finding about frontmatter or config.json is an error
 - R2: For each YAML error about an unclosed flow sequence or map in frontmatter, at any nesting depth, the finding points to the line with that collection's opening `[` or `{`, even if it spans several lines. For independent unclosed collections, pair the errors in parser order with the unclosed openers in source order. Within a flow collection, an error for an unclosed inner collection points to the innermost matching opener, not the enclosing opener. A root collection starting immediately after the opening delimiter is reported at line 1 of the frontmatter body (line 2 of the file). The finding carries L001 for spec frontmatter and L020 for ticket frontmatter.
 - R3: Any error converting spec frontmatter from YAML to values is an L001 error with no unit ID, a message starting with "invalid YAML: ", and the fix "fix the YAML syntax". An alias is unresolved if its anchor is absent or comes after it. An unresolved-alias error gives one finding on the line of the first unresolved alias in source order, even if several are unresolved. An excessive alias count error names no alias and points to line 1 of the file. A resolved alias within the limit supplies its anchored value for lint to check.
+- R4: For a valid config whose format.Config.reviewRiskGlobs is omitted or empty, lint reports the L041 warning from S33. With a file selection the warning requires the selection to include "config.json". The warning leaves the config usable (FMT-002/R19).
 
 ## Out of scope
 - Which keys each frontmatter and config.json may hold: format

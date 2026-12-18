@@ -39,7 +39,8 @@ And install.Installation.skipped and install.Installation.notes are empty
 ### S15: Text output
 Given an empty folder "repo" and the built bundled CLI
 When the user runs `spec init repo --name shop` through install.Init
-Then stdout has one line per written file, `wrote <path>`, starting with "wrote spec/config.json" and ending with "wrote spec/index.md"
+Then stdout has one line per written file, `wrote <path>`, with "wrote spec/config.json" first and "wrote spec/index.md" last among those lines
+And stdout includes the next step "Add every check CI runs on the base branch to checkCommands so the merge gate catches drift before CI." (R2)
 
 ### S16: JSON output
 Given an empty folder "repo" and the built bundled CLI
@@ -122,14 +123,20 @@ Then the changed role list contains only spec-writer, spec-review, implementer, 
 And applying updates leaves the existing overseer prompt unchanged and does not create one when absent
 
 ### S30: Init uses the named checkout under Git-driven commands
-Given a linked Git worktree invokes a command with its Git directory in `GIT_DIR`
+Given a linked Git worktree invokes a command with its Git directory in `GIT_DIR`, its path in `GIT_WORK_TREE`, and `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0` setting `core.hooksPath` to a folder outside the install target
 And another initialized repository has a different HEAD
 When the command runs `spec init` through install.Init naming the other repository
 Then spec records the other repository's HEAD as the history baseline and installs its Git hooks (R1)
 And the invoking repository's configuration, refs and hooks are unchanged (R1)
 
+### S31: The configuration guide explains which CI checks go in the merge gate
+Given a maintainer wants the merge gate to catch failures CI would find on the base branch
+When the maintainer reads the `checkCommands` section of `docs/FORMAT.md`
+Then it advises putting every check CI runs on the base branch in format.Config.checkCommands so the merge gate catches drift before CI (R2, WSP-011/R2)
+
 ## Rules
-- R1: Git commands run for the named install target discover their repository from that checkout. They ignore Git's inherited repository, worktree, index, object-store and ref settings from the invoking checkout.
+- R1: Git commands run for the named install target discover their repository from that checkout. Remove inherited `GIT_DIR`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_CEILING_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_CONFIG`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_VALUE_<n>`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_GRAFT_FILE`, `GIT_IMPLICIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_NAMESPACE`, `GIT_NO_REPLACE_OBJECTS`, `GIT_OBJECT_DIRECTORY`, `GIT_PREFIX`, `GIT_QUARANTINE_PATH`, `GIT_REPLACE_REF_BASE`, `GIT_SHALLOW_FILE` and `GIT_WORK_TREE`. For the two numbered families, match the entire name with one or more decimal digits in place of `<n>`. Other inherited Git variables pass through. The same filtering applies when spec runs Git for another target checkout. In a Git hook, commands for the invoking checkout retain the hook's Git context, including its index, as INS-015/R4 says.
+- R2: The text next steps for `spec init <repo> --name <project>` and the configuration guide both tell maintainers to put every check CI runs on the base branch in format.Config.checkCommands. The merge gate runs those commands before moving the base (WSP-011/R2).
 
 ## Out of scope
 - Choosing a custom test command when the detected runner has no supported report format

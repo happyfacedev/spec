@@ -16,7 +16,7 @@ import { EVENTS_SUFFIX, eventPath, hasInlineHistory, splitInlineHistory, stageLi
 import { TICKET_EVENTS_FORMAT } from '../core/schemas';
 import { isReplacementFile, listFiles, loadDir, replaceFileSync, toPosix, type UnreadableEntry } from './fs';
 import { lockPath, tryLock } from './lock';
-import { catFiles, git } from './git';
+import { catFiles, git, nonlocalBaseError } from './git';
 import { NO_TICKET_GIT, type TicketGitState, commitToBranch, ticketGitState, withTicketTrailer } from './ticket-git';
 
 export type StoreResult = { ok: true; ticket: Ticket } | { ok: false; error: string };
@@ -282,6 +282,7 @@ export class FileTicketStore implements TicketStore {
     const file = `${this.dirRel}/${id}.md`;
     if (state.archives?.has(id) || this.archivePaths().has(id)) return { ok: false, error: `ticket ${id} is archived` };
     const live = state.live.get(id);
+    if (live?.branch === null) return { ok: false, error: nonlocalBaseError(this.base) };
     const here = resolve(this.projectRoot, file);
     const target = live?.worktree ? join(live.worktree, state.prefix, file) : here;
     const historyFile = eventPath(target);

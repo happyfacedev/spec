@@ -1,10 +1,10 @@
 // The bundled CLI runs from any repo: under "type": "module", "type": "commonjs", and via symlink.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { run } from '../src/cli/run';
-import { tempDir } from './helpers';
+import { CLI_SOURCE_PATHS, tempDir } from './helpers';
 import { testGitEnv } from './git-environment';
 
 const REPO = join(import.meta.dirname, '..');
@@ -71,9 +71,30 @@ describe('dist/spec', () => {
     });
   }
 
-  it('runs through a symlink', () => {
+  it('CLI-004/S1 The bundled CLI prints its package version', () => {
+    const out = spawnSync(join(REPO, 'dist/spec'), ['--version'], { cwd: tmp, env: testGitEnv(), encoding: 'utf8' });
+    expect(out.stdout).toBe('spec 0.1.0\n');
+    expect(out.stderr).toBe('');
+    expect(out.status).toBe(0);
+  });
+
+  it('CLI-004/S8 The bundled CLI runs under any package.json type', () => {
+    for (const type of ['module', 'commonjs', null]) {
+      const repo = join(tmp, `project-${String(type)}`);
+      const bin = join(repo, '.spec/bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(repo, 'package.json'), JSON.stringify(type === null ? {} : { type }));
+      for (const file of ['spec', 'spec.cjs']) cpSync(join(REPO, 'dist', file), join(bin, file));
+      const stdout = execFileSync(join(bin, 'spec'), ['--version'], { cwd: repo, env: testGitEnv(), encoding: 'utf8' });
+      expect(stdout, `package.json type ${String(type)}`).toMatch(/^spec \d+\.\d+\.\d+\n$/);
+    }
+  });
+
+  it('CLI-004/S9 The bundled CLI runs through a symlink', () => {
     const bin = install(join(tmp, 'linked'), null);
-    const link = join(tmp, 'spec-link');
+    const binDir = join(tmp, 'bin-dir');
+    mkdirSync(binDir);
+    const link = join(binDir, 'spec');
     symlinkSync(bin, link);
     expect(execFileSync(link, ['--version'], { env: testGitEnv(), encoding: 'utf8' })).toMatch(/^spec /);
   });
@@ -719,7 +740,11 @@ describe('in-place build of a copy', () => {
   const buildInPlace = (setup: (copy: string) => void): string => {
     const copy = tempDir('spec-inplace-build-');
     copies.push(copy);
-    for (const path of ['package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'src', 'templates', 'roles', 'plugin', 'docs']) cpSync(join(REPO, path), join(copy, path), { recursive: true });
+    const sources = [
+      'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'scripts', 'templates', 'roles', 'plugin', 'docs',
+      ...CLI_SOURCE_PATHS,
+    ];
+    for (const path of sources) cpSync(join(REPO, path), join(copy, path), { recursive: true });
     symlinkSync(join(REPO, 'node_modules'), join(copy, 'node_modules'));
     setup(copy);
     execFileSync(process.execPath, [join(REPO, 'node_modules/tsx/dist/cli.mjs'), 'scripts/build.ts'], { env: testGitEnv(), cwd: copy });

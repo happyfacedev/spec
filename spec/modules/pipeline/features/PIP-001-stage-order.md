@@ -1,23 +1,23 @@
 ---
 id: PIP-001
-title: Run each ticket type's stages in a fixed order
+title: Run each ticket type's stages in order
 module: pipeline
 status: active
-retired: [S10, S26, S27, S28, S29, S30, S31, S32, S33, R10, R11]
+retired: [S10, S26, S27, S28, S29, S30, S31, S32, S33, S37, S38, R10, R11]
 invariants: [INV-004]
 ---
 ## Intent
-Every ticket type has one fixed order of stages, so no role ever decides what runs next. Behaviour changes are test first: on a proposal or a bug the tester writes failing tests before the implementer touches code, or, on a proposal in the build lane, the check on the one stage that writes both proves it (PIP-024). On a proposal a spec review attacks the spec change before any test is written, and its "changes" sends the spec back to the spec-writer a bounded number of times. The order is read from the ticket's history alone, so a blocked stage resumes where it stopped, an implementer that hands a wrong test to the tester is followed by the tester and then, when the combined tree passes every done-implementer check, the reviewer, and a reviewer's "changes" loops back a bounded number of times: to the implementer, or, when a finding names a gap in the spec or asks only for tests, to the stage that can close it. This is the order of the full lane; a proposal in a light lane skips some of these stages (PIP-021).
+Each ticket type and lane defines its stage order. Every spec change goes through spec review before test or code work. Behaviour changes are test first. The final reviewer runs when PIP-043 requires it. A blocked or reopened stage can resume, and a review that asks for changes goes back to the stage that can address its findings, subject to the round limit.
 
 ## Behaviour
-### S1: A proposal runs spec-writer, spec-review, tester, implementer, reviewer
-Given a ticket "PROP-201" whose tickets.Ticket.type is "proposal"
+### S1: A proposal reviews its spec before tests and reviews risky code
+Given a ticket "PROP-201" whose tickets.Ticket.type is "proposal" and whose code change is risky under PIP-043
 When its tickets.Ticket.history grows one done pipeline.StageRecord at a time through pipeline.AdvanceTicket, the "spec-review" one with pipeline.StageRecord.verdict "approve"
 Then pipeline.Advanced.next is "spec-review" after "spec-writer", "tester" after "spec-review", "implementer" after "tester", "reviewer" after "implementer" (R1, INV-004)
 And the first stage pipeline.StartStage accepts on an empty history is "spec-writer"
 
-### S2: A bug runs tester, implementer, reviewer
-Given a ticket "BUG-301" whose tickets.Ticket.type is "bug" and whose history is empty
+### S2: A risky bug fix runs tester, implementer, reviewer
+Given a ticket "BUG-301" whose tickets.Ticket.type is "bug", whose history is empty and whose accepted code fix changes a path in format.Config.reviewRiskGlobs
 When pipeline.StartStage is asked for each next stage in turn
 Then the stages run in the order "tester", "implementer", "reviewer" (R1, INV-004)
 
@@ -27,7 +27,7 @@ When pipeline.StartStage is asked for "tester"
 Then it fails with pipeline.StageRefused and the message "tester is not a stage of a task: implementer → reviewer" (R1)
 
 ### S4: Approve finishes the ticket
-Given a task whose history is one done "implementer" pipeline.StageRecord
+Given a task whose history is one done "implementer" pipeline.StageRecord with pipeline.StageRecord.reviewRequired true
 When the reviewer's stage is recorded through pipeline.AdvanceTicket with pipeline.Report.verdict "approve"
 Then pipeline.Advanced.status is "done" and pipeline.Advanced.next is null
 
@@ -60,7 +60,7 @@ When pipeline.StartStage is asked for "reviewer"
 Then it fails with pipeline.StageRefused and the message "TASK-101 has finished its pipeline"
 
 ### S11: A reopened stage runs next, and the pipeline continues from it
-Given a proposal "PROP-206" whose history is done "spec-writer", done "tester", "implementer" blocked, then a pipeline.StageRecord with role "tester" and result "reopened"
+Given a risky proposal "PROP-206" under PIP-043 whose history is done "spec-writer", done "tester", "implementer" blocked, then a pipeline.StageRecord with role "tester" and result "reopened"
 When pipeline.StartStage is asked for "implementer"
 Then it fails with pipeline.StageRefused and the message "the next stage of PROP-206 is tester, not implementer" (R4)
 And once "tester" is done, pipeline.Advanced.next is "implementer", and once that is done, "reviewer" (R1, R4)
@@ -118,7 +118,7 @@ And on a bug "BUG-301" whose reviewer finding has pipeline.ReviewFinding.tests t
 And on a task "TASK-101" whose reviewer finding has pipeline.ReviewFinding.tests true, pipeline.Advanced.next is "implementer" (R3, R6)
 
 ### S20: A spec review that asks for changes sends the proposal back to the spec-writer
-Given a proposal "PROP-201" whose history is done "spec-writer"
+Given a full-lane proposal "PROP-201" whose history is done "spec-writer"
 And its "spec-review" stage reports verdict "changes" with one pipeline.ReviewFinding citing "PRV-001/S4"
 When it is recorded through pipeline.AdvanceTicket
 Then pipeline.Advanced.next is "spec-writer" and pipeline.Advanced.status is "open" (R7)
@@ -146,14 +146,14 @@ When pipeline.StartStage is asked for "tester"
 Then it fails with pipeline.StageRefused and the message "the next stage of PROP-205 is spec-review, not tester" (R1)
 But a proposal whose history already holds a done "tester" stage after its "spec-writer" goes on to "implementer", and no spec review is asked for (R1)
 
-### S24: Bugs and tasks have no spec review
-Given a bug "BUG-301" and a task "TASK-101", each with an empty history
+### S24: Bugs and tasks that change no spec have no spec review
+Given a bug "BUG-301" and a task "TASK-101", each with an empty history, and each will change risky code under PIP-043 without editing the spec
 When pipeline.StartStage is asked for "spec-review" on each
 Then it fails with pipeline.StageRefused and the messages "spec-review is not a stage of a bug: tester → implementer → reviewer" and "spec-review is not a stage of a task: implementer → reviewer" (R1)
 And their stages run as before: "tester", "implementer", "reviewer" for the bug and "implementer", "reviewer" for the task (R1)
 
 ### S25: A hand-off runs the tester, then the reviewer when the tests pass
-Given a proposal "PROP-201" whose history is done "spec-writer", "spec-review" approve, done "tester", then an "implementer" pipeline.StageRecord with result "blocked" and pipeline.StageRecord.blockers holding one pipeline.Blocker with pipeline.Blocker.tests true
+Given a risky proposal "PROP-201" under PIP-043 whose history is done "spec-writer", "spec-review" approve, done "tester", then an "implementer" pipeline.StageRecord with result "blocked" and pipeline.StageRecord.blockers holding one pipeline.Blocker with pipeline.Blocker.tests true
 When pipeline.StartStage is asked for "implementer"
 Then it fails with pipeline.StageRefused and the message "the next stage of PROP-201 is tester, not implementer" (R2, R8)
 And once that tester's stage is recorded through pipeline.AdvanceTicket with pipeline.StageRecord.passed true, pipeline.Advanced.next is "reviewer"; with pipeline.StageRecord.passed false it is "implementer", and once that is done, "reviewer" (R8)
@@ -161,8 +161,8 @@ And a bug "BUG-301" whose history is done "tester", then such an "implementer" r
 But an "implementer" record with result "blocked" and no pipeline.StageRecord.blockers, as every earlier version recorded, is followed by "implementer", as in S5 (R2)
 And a done "tester" record with no pipeline.StageRecord.passed is followed by "implementer" (R1)
 
-### S34: A proposal with no lane, or the full lane, runs every stage
-Given two proposals, "PROP-213" with no tickets.Ticket.lane key and "PROP-214" with tickets.Ticket.lane "full", each with an empty history
+### S34: A proposal with no lane takes the same route as the full lane
+Given two proposals, "PROP-213" with no tickets.Ticket.lane key and "PROP-214" with tickets.Ticket.lane "full", each with an empty history and each changing risky code under PIP-043
 When their stages are recorded one at a time through pipeline.AdvanceTicket, the spec review approving
 Then each runs "spec-writer", "spec-review", "tester", "implementer", "reviewer" in that order (R1, R9)
 
@@ -180,26 +180,12 @@ Then pipeline.Advanced.next is "spec-writer", as for a spec finding (R5)
 And that route still takes precedence if another finding has pipeline.ReviewFinding.tests true (R6)
 But a finding citing only a scenario documented solely by the spec-writer, with neither mark, still goes to the implementer (R3)
 
-### S37: A reviewer that widens the lane sends the tester before the implementer
-Given a proposal "PROP-201" whose history is a done "spec-writer" with pipeline.StageRecord.lane "docs", then "spec-review" approve, so no tester stage has run
-When its reviewer's stage with verdict "changes" and one pipeline.ReviewFinding marked neither spec nor tests, in a report with pipeline.Report.lane "full", is recorded through pipeline.AdvanceTicket
-Then pipeline.Advanced.next is "tester", not "implementer", and pipeline.StartStage refuses "implementer" with the message "the next stage of PROP-201 is tester, not implementer" (R12, PIP-021/R4)
-And once that tester's stage is done, pipeline.Advanced.next is "implementer", then "reviewer" (R1, R12)
-And a blocked reviewer report with pipeline.Report.lane "full" widens the same way (a blocked report sets no verdict, PIP-004/R14): once its question is answered the reviewer runs again, and its "changes" with no mark gives pipeline.Advanced.next "tester" (R2, R12)
-
-### S38: A light-lane implementer that widens the lane is followed by the tester
-Given the "PROP-201" of S37 whose history is done "spec-writer", "spec-review" approve, then "reviewer" with verdict "changes" and no mark, so the implementer runs in the docs lane (PIP-021/R8)
-When its implementer's stage is recorded through pipeline.AdvanceTicket as blocked with one pipeline.Blocker, pipeline.Report.lane "full" and no tester blocker, and the blocker's question is answered
-Then pipeline.Advanced.next is "tester", not "implementer" (R2, R12)
-And with a done "implementer" with pipeline.Report.lane "full" instead, the reviewer runs next, and when it answers "changes" with no mark, pipeline.Advanced.next is "tester", then "implementer", then "reviewer" (R3, R12)
-
 ### S39: Where no tester stage is due, or a merge reopens the implementer, it runs as before
 Given "TASK-101" whose history is done "implementer", then "reviewer" with verdict "changes" and no mark
 And "PROP-215" in the build lane (PIP-021/R9) whose history is done "spec-writer", "spec-review" approve, "implementer", then such a "reviewer"
-And "PROP-210" in the docs lane whose history is done "spec-writer", "spec-review" approve, then such a "reviewer"
 When pipeline.StartStage is asked for "implementer" on each
 Then it accepts "implementer" on each (R12, PIP-021/R8, R9)
-But on "PROP-210" with a done "reviewer" "approve" and then a refused merge with a failure, whose "implementer" "reopened" entry has pipeline.StageRecord.lane "full", no tester stage has finished and the next stage is "implementer", as WSP-010/R2 says (R4, R12)
+But on a risky proposal "PROP-210" already widened to "full" from "build", with a refused merge, an "implementer" "reopened" entry and no done tester stage, the next stage is "implementer", as WSP-010/R2 says (R4, R12)
 And once that implementer is done and a later "reviewer" says "changes" with no mark, pipeline.Advanced.next is "tester" (R12)
 
 ### S40: Only a finished review is a round
@@ -210,16 +196,16 @@ And a proposal whose history holds three "spec-review" records with result "bloc
 And a third done "changes" after those still blocks the ticket on a person, as in S8 and S21 (R3, R7)
 
 ## Rules
-- R8: After a hand-off, an "implementer" record with result "blocked" that holds pipeline.StageRecord.blockers (PIP-008/R13), the tester runs. After a done tester stage whose pipeline.StageRecord.passed is true, the reviewer runs; with it false or left out, the order goes on as R1 says: the implementer, then the reviewer.
-- R1: A proposal runs spec-writer → spec-review → tester → implementer → reviewer; a bug runs tester → implementer → reviewer; a task runs implementer → reviewer. The first stage of an empty history is the type's first stage. A history is read as it stands: after a done stage the next is the one that follows its role in this order, so a proposal whose last stage is a done spec-writer, whenever it was recorded, goes to the spec review, and one already past it never goes back for one.
+- R8: After a hand-off, an "implementer" record with result "blocked" that holds pipeline.StageRecord.blockers (PIP-008/R13), the tester runs. After a done tester stage whose pipeline.StageRecord.passed is true, apply PIP-043 to decide between final review and a done ticket; with it false or left out, the implementer runs next.
+- R1: The full orders are proposal: spec-writer → spec-review → tester → implementer; bug: tester → implementer; task: implementer. After the accepted implementation, PIP-043 decides whether "reviewer" follows. The first stage of an empty history is the type's first stage. After a done role the order goes on from that role; a proposal whose last stage is a done spec-writer, whenever it was recorded, goes to spec review. History already beyond that stage from before spec review existed does not go back (S23). Admission diagnostics before the implementation decision show the order with "reviewer" as its possible last stage.
 - R2: After a blocked stage, the same role's stage runs again, a hand-off (R8) and a build stage that gives up its lane (PIP-021/R10) aside.
 - R3: After a reviewer "changes" with no spec finding under R5 and no finding marked pipeline.ReviewFinding.tests, the implementer runs (R12), then the reviewer again, skipping every other stage. The ticket blocks on a person when the reviewer has asked for changes more than 2 times in its history, whatever the findings say. Only a done reviewer stage counts as a round: a blocked one judged nothing, whatever verdict an older version recorded on it.
 - R5: After a reviewer "changes" with a spec finding, a proposal's next stage is the spec-writer, and the order goes on from that role as after a reopened stage (R4). pipeline.AdvanceTicket refuses a new reviewer report on a bug or task if any finding has pipeline.ReviewFinding.spec true (PIP-004/R13). For a finding already recorded in either type's history, the bug still goes to the tester and the task to the implementer. A finding is a spec finding if it has pipeline.ReviewFinding.spec true or, on a proposal, cites any scenario listed as documented by the tester in the reviewer's brief (PIP-014/R6). The findings are kept in the reviewer's pipeline.StageRecord.
 - R6: After a reviewer "changes" in which any finding has pipeline.ReviewFinding.tests true and none is a spec finding under R5, a proposal's or a bug's next stage is the tester, and the order goes on from it in the ticket type's pipeline: the implementer, then the reviewer. A task has no tester stage: its next stage is the implementer (R3). When findings carry both marks, the earliest of the stages they name runs next (R5). The round is counted as any other (R3).
 
 - R4: A "reopened" entry as the last in the history makes its role the next stage, as a blocked stage does (R2); when that stage is done the order goes on from that role in the ticket type's pipeline. The entry is added by `spec ticket answer --back` (tickets) or by a refused merge (WSP-010).
-- R7: After a spec-review "approve" the tester runs. After a spec-review "changes" the spec-writer runs, then the spec review again; the findings are kept in the spec review's pipeline.StageRecord. The proposal blocks on a person when the spec review has asked for changes more than 2 times in its history, counting only its done stages as R3 does. Spec-review rounds and reviewer rounds are counted apart: neither counts toward the other's limit (R3).
-- R9: The orders of R1 are those of the full lane, which every ticket runs unless it is a proposal in a light lane (PIP-021); a ticket with no tickets.Ticket.lane, or with "full", runs them unchanged. In a light lane every other rule here holds, with the stages the lane skips left out: a rule that names a skipped stage goes on to the stage after it in the full order that the lane keeps.
+- R7: Every spec change must go through spec review before the tester or implementer may work on it. The proposal routes in R1 and PIP-021 enforce this; a bug or task that needs the spec changed uses a proposal. After a spec-review "approve" follow the lane's order. After "changes" the spec-writer runs, then spec review again; keep the findings in the spec review's pipeline.StageRecord. The proposal blocks on a person after more than two done "changes" rounds. Spec-review and reviewer rounds count separately (R3).
+- R9: Use the full orders in R1 unless a proposal runs a light lane under PIP-021. Resume and review loop rules apply in light lanes subject to their own allowed roles and the transitions in PIP-021 and PIP-044.
 - R12: Where the ticket's pipeline has a tester stage, the implementer is never the next stage while no tester stage has finished done in its history: the tester runs instead, whichever rule would name the implementer, such as R2 and R3, and however the ticket came to run that pipeline, by a report that widens the lane or by a reopening (PIP-021/R3 to R4, R8, R10). Not held by it: a ticket whose pipeline has no tester stage, the build lane's stage (PIP-021/R9), and a merge reopening with what resumes it (WSP-010/R2). A "reopened" entry as the last in the history is read as R4 says.
 - R13: The question that blocks a ticket on a person at a round limit (R3, R7) cites no ID: it names neither the stage nor the unit under review, and its text says which role asked for changes and how many times.
 

@@ -22,11 +22,12 @@ And editing the `delegation` model map does not change the spec version (R2)
 And the arbitrary "custom-harness" key is accepted
 
 ### S3: Local delegation overrides only its matching role
-Given config.json sets the "claude-code" implementer model to "sonnet"
-And config.local.json sets it to "opus" and also contains unrelated keys
-When the CLI reads the config
+Given config.json sets the "claude-code" implementer model to "sonnet" and the tester model to "haiku"
+And config.local.json sets the implementer to "opus", sets format.LocalConfig.maxWorkers to 2 and has an unknown key
+When the CLI reads the config for delegation, first with the unknown key removed
 Then cli.Next.model is "opus"
-And the unrelated local keys do not affect project config, and changing local delegation does not change the spec version (R3)
+And the tester still selects "haiku", and changing local delegation or the worker cap does not change the spec version (R3)
+And putting the unknown key back makes lint.Lint report the local configuration error (R3, PIP-054/R3)
 
 ### S4: An invalid delegation shape is a lint finding
 Given config.json has a delegation role "wizard" or a model that is not text
@@ -119,7 +120,7 @@ Then it exits 2, changes no file, and stderr starts "unsupported Claude Code mod
 ## Rules
 - R1: `delegation`, when set, maps any non-empty harness name to stage-role model names; the stage roles are spec-writer, spec-review, tester, implementer and reviewer. The spec review's model, when not set, is the reviewer's of the same harness (PIP-017/R8).
 - R2: `spec next` uses the selected harness's model for the stage role; absent a selection it asks the session to choose one. The model map is tooling config and does not change the spec version.
-- R3: `spec/config.local.json` may override delegation and mark unavailable models (R9) only, is gitignored, does not override any other project configuration, and does not change the spec version. A role set there replaces that role's whole shared setting, even when it holds no valid model; `spec next` and L030 judge the result.
+- R3: `spec/config.local.json` accepts delegation, unavailable model marks (R9) and the machine test settings in PIP-054. It is gitignored and does not change the spec version. A role set there replaces only that role's whole shared setting, even when it holds no valid model; `spec next` and L030 judge the result. Unknown keys are errors (PIP-054/R3).
 - R4: Invalid delegation shapes produce the config schema's L001 finding on the config file that contains them.
 - R5: The supported harness keys are "claude-code" and "astro"; other non-empty harness keys remain accepted but each produces an L029 warning.
 - R6: If any role is configured for a harness, lint warns with L030 for every missing spec-writer, tester, implementer or reviewer role; no L030 warning is emitted when all four are set. A missing spec-review role is never an L030, since the reviewer's model covers it.

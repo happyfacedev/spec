@@ -207,12 +207,30 @@ When the user runs `spec upgrade` without `--from` or `SPEC_PLUGIN_ROOT`
 Then `.spec/bin/spec` and `.spec/bin/spec.cjs` copy A (R3)
 And when the registry's only `spec@happyface` installation is project-scoped to another repository, they copy B (R3)
 
+### S36: The plugin launcher can supply the upgrade
+Given there is no explicit source, plugin root or eligible installed plugin entry, and the invocation's launcher has the manifest marker of INS-014/R2
+When the user runs `spec upgrade <repo>` through install.Upgrade from that launcher
+Then the upgrade takes the launcher and bundle from the launcher's folder when it contains both files and is distinct from the target's pinned CLI folder (R3)
+
+### S37: Migration checks the retired compiled overseer agent
+Given a project has the retired `.claude/agents/overseer.md` from an old installation
+When the user runs `spec init <repo> --name <project>` or `spec upgrade <repo>`
+Then the command removes the agent file and reports the removal when its bytes match known old generated agent text (R5)
+But when that file's bytes are edited or unknown, the command preserves it and prints "kept (edited): .claude/agents/overseer.md" (R5)
+
+### S38: A marked launcher takes precedence over the installed registry
+Given launcher folders A and B each contain a working launcher and bundle, both files differ between A and B, and B has a newer CLI version than A
+And the installed plugin registry lists only a user-scoped `spec@happyface` installation pointing to B
+When the user runs `spec upgrade <repo>` through install.Upgrade from A's launcher without `--from` or `SPEC_PLUGIN_ROOT`, once with the launcher marker of INS-014/R2 present for A and once with it absent, using a fresh empty target folder each time
+Then with the marker present, install.ProjectCli.launcher and install.ProjectCli.bundle are byte-identical to A's corresponding files (R3)
+And with the marker absent, install.ProjectCli.launcher and install.ProjectCli.bundle are byte-identical to B's corresponding files (R3)
+
 ## Rules
 - R1: Upgrade copies both launcher and bundle from the selected source when the installed version differs; an identical version with identical bytes is up to date (R6 covers differing bytes)
 - R2: Version is read by running the project's launcher with --version
-- R3: Sources are tried in order: --from, SPEC_PLUGIN_ROOT/scripts, the newest eligible installed_plugins.json entry for spec@happyface, or for spec@spec when no spec@happyface entry is eligible (scope `user` or projectPath resolving to the target repository; INS-014/R15), then the running launcher folder unless it is the target project's .spec/bin. Eligible entries are ordered by `lastUpdated`, newest first, falling back to `installedAt` when it is absent.
+- R3: Sources are tried in order: `--from`, `SPEC_PLUGIN_ROOT/scripts`, the resolved running launcher's folder when INS-014/R2 identifies it as a plugin launcher, the newest eligible `installed_plugins.json` entry for `spec@happyface` or for `spec@spec` when no `spec@happyface` entry is eligible (scope `user` or `projectPath` resolving to the target repository, INS-014/R15), then the resolved running launcher's folder when it has no plugin marker. The running launcher's folder can supply the upgrade files only when it is distinct from the target project's `.spec/bin`. Eligible registry entries are ordered by `lastUpdated`, newest first, falling back to `installedAt` when it is absent.
 - R4: A source older than the installed CLI requires --force; a forced downgrade is reported as downgraded
-- R5: Migration removes a file only when its bytes match known old generated content; edited or unknown files are preserved and reported
+- R5: Migration removes a file only when its bytes match known old generated content, including the retired compiled `.claude/agents/overseer.md` from the generated layouts. Edited or unknown files are preserved and reported.
 - R6: When the installed version equals the selected source's version, upgrade compares the bytes of the launcher and of the bundle in .spec/bin/ with the source's; if either file differs or is missing it copies both and reports `rebuilt .spec/bin/spec <version>` with install.UpgradeResult.upgraded and install.UpgradeResult.rebuilt true and install.UpgradeResult.downgraded false, without --force. Identical bytes stay up to date, and a version difference is decided by R1 and R4 whatever the bytes.
 - R7: Every replacement of the files in .spec/bin/ (R1, R6, an install) first writes both new files completely under temporary names in .spec/bin/, then renames the bundle into place and then the launcher. Two renames are not one step: between them a new bundle sits beside the old launcher, which is harmless because the launcher only loads the bundle beside it, and no launcher is ever without a working bundle. If any write or rename fails, upgrade restores the old files (the old bundle is kept aside until the launcher is in place; a fresh install is removed again), leaves no temporary file in .spec/bin/, writes nothing else (no migration, settings or other file changes), prints `upgrade failed: <error>` on stderr and exits with code 1 (not the usage-error code 2).
 - R8: When an old bundle existed and upgrade cannot put it back after a failed replacement (R7), it keeps the copy it set aside in .spec/bin/ rather than deleting it, still leaves no temporary file, writes nothing else and exits with code 1. The first line of stderr is still `upgrade failed: <error>` with the error that started the rollback; stderr also carries the error of the failed restore, the backup file's name, and a line telling the user to move that backup over .spec/bin/spec.cjs by hand. The name is the one the message gives and is not otherwise fixed. A fresh install has no old bundle, so there is nothing to keep.

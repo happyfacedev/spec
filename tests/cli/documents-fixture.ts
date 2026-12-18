@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
 import { gitFixture, report, tempDir, validTesterMutations } from '../helpers';
@@ -14,6 +14,8 @@ export const PRV_FILE = 'tests/PRV-001.test.ts';
 export const SET_FILE = 'tests/SET-001.test.ts';
 export const PROOF_NOTICE = 'tests: running the proof run on the code before the build';
 export const proofNeedsChangedTest = /passing test.*branch.*(?:added or changed|changed or added)/i;
+export const unchangedSource = /unchanged.*base|base.*unchanged/i;
+export const noLiteralTitle = /no matching .*literal.*(?:test|title)/i;
 export const redRequired = (id: string) => `every test of the new or changed scenarios (${id}) passes on the current code; tests come before the code, so at least one must fail until the implementer's change`;
 
 const PRV_FEATURE = 'spec/modules/providers/features/PRV-001-stream-a-reply.md';
@@ -56,9 +58,26 @@ export function readCheck(out: { stdout: string; stderr: string }) {
   return JSON.parse(out.stdout) as { ok: boolean; problems: string[]; report: { documents?: string[] } };
 }
 
+export function moveProviderTest(root: string) {
+  const file = join(root, PRV_FILE);
+  const body = readFileSync(file, 'utf8');
+  const start = body.indexOf(`\nit('${PRV_TITLE}'`);
+  const end = body.indexOf('\n});\n', start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const moved = 'tests/moved-provider.test.ts';
+  const definition = body.slice(start + 1, end + '\n});\n'.length);
+  put(root, moved, `${body.split('\n\n')[0]}\n\n${definition.replace(/^ {2}/gm, '    ').replace(`'${PRV_TITLE}'`, `"${PRV_TITLE}"`)}`);
+  writeFileSync(file, body.slice(0, start) + body.slice(end + '\n});\n'.length));
+  return moved;
+}
+
 export async function documentationStage(options: {
   writer?: string[]; addedOnly?: boolean; onlyChanged?: boolean; unchangedTest?: boolean; extra?: boolean; settingsOnly?: boolean;
   role?: 'tester' | 'implementer' | 'reviewer'; history?: object[]; seedRunning?: boolean; flakyRerun?: boolean; buildHistory?: boolean;
+  docsUncovered?: string[];
+  settingsChanged?: boolean;
+  configureBase?: (cfg: Record<string, unknown>, scratch: string) => void;
 } = {}) {
   const role = options.role ?? 'tester';
   const scratch = tempDir('spec-doc-proof-');
@@ -68,11 +87,16 @@ export async function documentationStage(options: {
   writeFileSync(log, '');
   const fx = gitFixture('document-proof', {
     setup(dir) {
-      config(dir, (cfg) => { cfg.maxTestRuns = 1; cfg.flakyRerun = options.flakyRerun ?? false; });
-      if (options.settingsOnly) {
+      config(dir, (cfg) => {
+        cfg.maxTestRuns = 1;
+        cfg.flakyRerun = options.flakyRerun ?? false;
+        options.configureBase?.(cfg, scratch);
+      });
+      if (options.settingsOnly || options.settingsChanged) {
         insertScenario(dir, SET_FEATURE, settingsScenario('enabling succeeds'));
         append(dir, SET_FILE, `\nit('${SET_TITLE}', () => {\n  const { app } = setup();\n  expect(app.enable('claude').ok).toBe(true);\n});\n`);
-      } else if (!options.addedOnly) {
+      }
+      if (!options.settingsOnly && !options.addedOnly) {
         insertScenario(dir, PRV_FEATURE, scenario(4, 'Streams from gemini', 'Hel'));
         if (options.unchangedTest) {
           append(dir, PRV_FILE, `\nit('${PRV_TITLE}', () => {\n  const { app } = setup({ scripts: { claude: [token('Hel'), token('lo'), done(1, 2)] } });\n  const reply = ok(app.send('Hi'));\n  ${ORIGINAL_ASSERTION}\n});\n`);
@@ -80,8 +104,9 @@ export async function documentationStage(options: {
       }
       const history = [entry('spec-writer', {
         ...(options.writer ? { documents: options.writer } : {}),
-        ...(options.role === 'implementer' || options.buildHistory ? { lane: 'build' } : {}),
-      }), approved, ...(options.history ?? [])];
+        ...(options.docsUncovered ? { lane: 'docs' } :
+          options.role === 'implementer' || options.buildHistory ? { lane: 'build' } : {}),
+      }), options.docsUncovered ? { ...approved, uncoveredScenarios: options.docsUncovered } : approved, ...(options.history ?? [])];
       setTicket(dir, TICKET, (source) => withHistory(
         options.seedRunning ? source.replace('status: open\nstage: null', `status: in_progress\nstage: ${role}`) : source,
         history,
@@ -104,7 +129,10 @@ export async function documentationStage(options: {
     expect(source).toContain(scenario(4, 'Streams from gemini', 'Hel'));
     put(fx.repo, PRV_FEATURE, source.replace(scenario(4, 'Streams from gemini', 'Hel'), scenario(4, 'Streams from gemini', 'Hello')));
   }
-  if (!options.onlyChanged && !options.settingsOnly) insertScenario(fx.repo, SET_FEATURE, settingsScenario('the enabled list contains "claude"'));
+  if (options.settingsChanged) {
+    const source = readFileSync(join(fx.repo, SET_FEATURE), 'utf8');
+    put(fx.repo, SET_FEATURE, source.replace(settingsScenario('enabling succeeds'), settingsScenario('the enabled list contains "claude"')));
+  } else if (!options.onlyChanged && !options.settingsOnly) insertScenario(fx.repo, SET_FEATURE, settingsScenario('the enabled list contains "claude"'));
   if (options.extra) insertScenario(fx.repo, PRV_FEATURE, scenario(5, 'New streaming behaviour', 'New'));
   commit(fx, 'Approve the fixture spec delta');
 
@@ -115,7 +143,7 @@ export async function documentationStage(options: {
   if (role !== 'reviewer' && !options.settingsOnly) append(fx.repo, PRV_FILE, options.unchangedTest
     ? "\nit('Unrelated test', () => { expect('x').toHaveLength(1); });\n"
     : `\nit('${PRV_TITLE}', () => {\n  const { app } = setup({ scripts: { claude: [token('Hel'), token('lo'), done(1, 2)] } });\n  const reply = ok(app.send('Hi'));\n  ${UPDATED_ASSERTION}\n});\n`);
-  if (role !== 'reviewer' && !options.onlyChanged && !options.settingsOnly) append(fx.repo, SET_FILE, `\nit('${SET_TITLE}', () => {\n  const { app } = setup();\n  app.enable('claude');\n  expect(app.config.enabled).toContain('claude');\n});\n`);
+  if (role !== 'reviewer' && !options.onlyChanged && !options.settingsOnly && !options.settingsChanged) append(fx.repo, SET_FILE, `\nit('${SET_TITLE}', () => {\n  const { app } = setup();\n  app.enable('claude');\n  expect(app.config.enabled).toContain('claude');\n});\n`);
   if (options.extra) append(fx.repo, PRV_FILE, `\nit('${UNDOCUMENTED} New streaming behaviour', () => { expect('New').toHaveLength(3); });\n`);
 
   const inventory = names(fx.repo, ['PRV-001', 'SET-001']).map(passed);
@@ -128,10 +156,10 @@ export async function documentationStage(options: {
     const at = original.lastIndexOf(ORIGINAL_ASSERTION);
     writeFileSync(path, original.slice(0, at) + UPDATED_ASSERTION + original.slice(at + ORIGINAL_ASSERTION.length));
   };
-  function results(tree: RunTree, rows: readonly Row[] | null = inventory) {
+  function results(tree: RunTree, rows: readonly Row[] | null = inventory, providerFile = PRV_FILE) {
     const tests = (file: string, filter: (row: Row) => boolean) => ({ name: file, status: 'passed', assertionResults: rows?.filter(filter) });
     const body = rows && { testResults: [
-      tests(PRV_FILE, (row) => row.title.startsWith('PRV-001/')),
+      tests(providerFile, (row) => row.title.startsWith('PRV-001/')),
       tests(SET_FILE, (row) => row.title.startsWith('SET-001/')),
     ] };
     writeFileSync(join(scratch, tree + '.json'), JSON.stringify({ body, exit: rows?.some((row) => row.status === 'failed') ? 1 : 0 }));
@@ -142,7 +170,7 @@ export async function documentationStage(options: {
     fx, scratch, inventory, message, editTest, results,
     addStub: () => { put(fx.repo, STUB_FILE, TEST_STUB); },
     rowsWithFailure: (name: string) => inventory.map((row) => row.title === name ? failed(name) : row),
-    calls: (): Call[] => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Call),
+    calls: (): Call[] => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Call) : [],
     check: (docs: string[] = []) => fx.spec(message(docs), 'check-report', role, TICKET, '--format', 'json'),
     advance: (docs: string[] = []) => fx.spec(message(docs), 'ticket', 'advance', TICKET, '--report', '-', '--format', 'json'),
   };

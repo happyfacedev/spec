@@ -61,10 +61,12 @@ it('PIP-026/S10 A selection changing during a run cannot be accepted', async () 
   for (const surface of ['check', 'advance']) {
     for (const changed of ['tree', 'merge base']) {
       const f = selectionFixture();
+      const originalBase = gitOk(f.fx, 'rev-parse', 'main');
+      gitOk(f.fx, 'commit', '--allow-empty', '-qm', 'Commit the base tip before starting');
       await start(f, 'implementer');
       append(f.fx.repo, 'src/app.ts', '\n// Ticket edit\n');
       commit(f.fx, 'A change before the run');
-      const newBase = gitOk(f.fx, 'rev-parse', 'HEAD');
+      const alternate = gitOk(f.fx, 'commit-tree', 'HEAD^{tree}', '-p', originalBase, '-m', 'Same ticket tree from an older fork');
       put(f.fx.repo, 'src/new.ts', 'export const n = 1;\n');
       put(f.scratch, 'selected-gate', '');
       const before = f.fx.ticket(TASK);
@@ -72,7 +74,7 @@ it('PIP-026/S10 A selection changing during a run cannot be accepted', async () 
       try {
         await waitFor(() => f.modes().includes('selected'), result, 'the selected run starts before its inputs change');
         if (changed === 'tree') append(f.fx.repo, 'src/new.ts', '// Changed during the run\n');
-        else gitOk(f.fx, 'update-ref', 'refs/heads/main', newBase);
+        else gitOk(f.fx, 'update-ref', 'HEAD', alternate);
       } finally {
         rmSync(join(f.scratch, 'selected-gate'), { force: true });
         await result;

@@ -20,6 +20,12 @@ The path the CLI was started from, as the shell gave it. Root resolution follows
 #### cli.Run.CLAUDE_PROJECT_DIR
 The `CLAUDE_PROJECT_DIR` environment variable; when set it is the start of the fallback search for the nearest `spec/config.json`. Type: string?
 
+#### cli.Run.SPEC_CLI_DELEGATED
+The `SPEC_CLI_DELEGATED` environment variable at startup. The plugin passes `1` when handing a command to the project's pinned CLI. Only that exact value prevents another handover. Type: string?
+
+#### cli.Run.SPEC_PLUGIN_VERSION
+The `SPEC_PLUGIN_VERSION` environment variable at startup. The plugin passes its own version when handing a command to the project's pinned CLI. The receiving CLI uses the value for the upgrade hint in `spec hook claude-code session-start`. Type: string?
+
 ### cli.CommandResult
 Kind: entity · Status: active
 What one `spec` invocation gives back to the shell.
@@ -85,7 +91,7 @@ The self-contained task for a delegate. On a "running" wait, it is the rebuilt c
 Open questions for a person, with their question IDs. Type: cli.NextQuestion[]?
 
 #### cli.Next.blockers
-Gate or start diagnostics, including the diagnostic on a failure. Type: cli.NextBlocker[]?
+Gate, start or merge-order diagnostics, including the diagnostic when a decision cannot be made. Type: cli.NextBlocker[]?
 
 ### cli.NextReason
 Kind: type · Status: active
@@ -175,7 +181,7 @@ The question text. Type: string
 
 ### cli.NextBlocker
 Kind: type · Status: active
-One blocker returned when a ticket cannot start.
+One diagnostic returned when a ticket cannot start or merge.
 
 #### cli.NextBlocker.kind
 The gate blocker kind. Type: string?
@@ -184,7 +190,7 @@ The gate blocker kind. Type: string?
 The gate blocker ID. Type: string?
 
 #### cli.NextBlocker.text
-Why the ticket cannot start. Type: string
+Why the requested stage or merge cannot proceed. Type: string
 
 ### cli.Options
 Kind: type · Status: active

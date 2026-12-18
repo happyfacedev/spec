@@ -2,7 +2,7 @@
 // PIP-005/S14 and PIP-022/S3 for the build stage. PROP-215 is in the build lane of a real git copy of
 // chat-mini; the test command (build-lane-fixture.ts) gives one report on the stage's whole tree and
 // another on the proof tree, and logs the files it found in each.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
@@ -27,8 +27,9 @@ import {
   type Case,
   type Fx,
 } from './build-lane-fixture';
-import { report } from '../helpers';
+import { report, writeFixtureReport } from '../helpers';
 import { loadReportRefusals } from '../../src/io/report-store';
+import { append, commit, config, failed, gitOk, quote } from './stage-selection-fixture';
 
 afterAll(cleanupAll);
 
@@ -44,14 +45,23 @@ const stage = (): Promise<Case> => (shared ??= buildStage('proof-shared'));
 
 describe('PIP-024 a build stage is held to test first', () => {
   it('PIP-024/S1 Tests that fail first and then pass are accepted', async () => {
-    const c = await stage();
+    const c = await buildStage('proof-committed-policy');
+    const base = join(c.scratch, 'base');
+    const commandLog = join(c.scratch, 'base-command-dirs');
+    const setupLog = join(c.scratch, 'base-setup-dirs');
+    gitOk(c.fx, 'worktree', 'add', '-q', base, 'main');
+    config(base, (cfg) => {
+      cfg.testCommand = `pwd -P >> ${quote(commandLog)} && ${String(cfg.testCommand)}`;
+      cfg.worktreeSetup = `pwd -P >> ${quote(setupLog)}`;
+    });
+    commit(c.fx, 'Set new base proof setup and test command', base);
     c.setProof();
     resetRuns(c);
     const before = snapshot(c.fx);
     const out = await c.check();
     expect(out.problems).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(lines(out.stderr, 'tests: ')).toEqual([WHOLE, PROOF]);
+    expect(lines(out.stderr, 'tests: running ')).toEqual([WHOLE, PROOF]);
     // The proof run held the stage's test files and spec folder, and the code and package.json as they were before the stage.
     const runs = c.runs();
     expect(runs).toHaveLength(2);
@@ -67,6 +77,8 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect(found(proof, 'package.json')).toBe(0);
     // The proof tree is a folder of its own, removed when the check ends; the stage's tree and git are as they were.
     expect(proof?.dir).not.toBe(c.fx.repo);
+    expect(existsSync(commandLog) ? readFileSync(commandLog, 'utf8').trimEnd().split('\n') : []).toEqual([whole?.dir, proof?.dir]);
+    expect(existsSync(setupLog) ? readFileSync(setupLog, 'utf8').trimEnd().split('\n') : []).toEqual([proof?.dir]);
     expect(existsSync(proof?.dir ?? c.fx.repo)).toBe(false);
     expect(snapshot(c.fx)).toEqual(before);
   }, 180_000);
@@ -228,47 +240,59 @@ describe('PIP-024 a build stage is held to test first', () => {
   }, 180_000);
 
   it('PIP-024/S10 A proof run with no results neither accepts nor refuses', async () => {
-    const c = await buildStage('proof-no-results', { worktreeSetup: true });
-    const ticketFile = join(c.fx.repo, 'tickets', `${c.id}.md`);
-    const before = { status: snapshot(c.fx).status, ticket: readFileSync(ticketFile, 'utf8'), history: history(c).length };
-    const unchanged = () => {
-      expect(snapshot(c.fx).status).toBe(before.status);
-      expect(readFileSync(ticketFile, 'utf8')).toBe(before.ticket);
-      expect(history(c)).toHaveLength(before.history);
-    };
-    c.flag('proof-timeout', true);
-    const reportFile = join(c.scratch, 'final.md');
-    writeFileSync(reportFile, c.implementer());
-    const reason = 'the test command timed out after 2s';
-    const out = await timeOutProofRuns(c, () => c.fx.spec('', 'ticket', 'advance', c.id, '--report-file', reportFile));
-    expect(out.code, out.stderr).toBe(3);
-    expect(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + reason]);
-    unchanged();
-    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
-    expect(c.runCount()).toBe(3); // Full stage run, proof run, proof timeout retry.
-    const checked = await timeOutProofRuns(c, () => c.check());
-    expect(checked.code).toBe(1);
-    expect(checked.problems).toEqual(['the test command gave no results: on the code before the build: ' + reason]);
-    expect(c.runCount()).toBe(6);
-    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
-    c.flag('proof-timeout', false);
-    // worktreeSetup failing in the proof tree is the same.
-    c.flag('setup-fail', true);
-    const setup = await c.advanceText();
-    expect(setup.code).toBe(3);
-    expect(lines(setup.stderr, `${NOT_RUN}worktreeSetup failed: `)).toHaveLength(1);
-    expect(setup.stderr).toContain('setup boom');
-    unchanged();
-    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
-    const setupCheck = await c.check();
-    expect(setupCheck.code).toBe(1);
-    expect(setupCheck.problems).toEqual(['the test command gave no results: on the code before the build: worktreeSetup failed: setup boom']);
-    unchanged();
-    expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
-    c.flag('setup-fail', false);
+    const stderr = 'proof runner stopped before reporting';
+    const stdout = 'proof runner printed only to stdout';
+    for (const [mode, reason, runs, output] of [
+      ['proof-timeout', 'the test command timed out after 2s', 3],
+      ['proof-timeout-after-report', 'the test command timed out after 2s', 3],
+      ['proof-noreport', 'the test command wrote no report', 2],
+      ['proof-noreport-stderr', `the test command wrote no report: ${stderr}`, 2, stderr],
+      ['proof-noreport-stdout', `the test command wrote no report: ${stdout}`, 2, stdout],
+      ['setup-fail', 'worktreeSetup failed: setup boom', 1],
+    ] as const) {
+      const c = await buildStage(`proof-no-results-${mode}`, { worktreeSetup: true, execRunner: true });
+      const ticketFile = join(c.fx.repo, 'tickets', `${c.id}.md`);
+      const before = { status: snapshot(c.fx).status, ticket: readFileSync(ticketFile, 'utf8'), history: history(c).length };
+      const unchanged = () => {
+        expect(snapshot(c.fx).status).toBe(before.status);
+        expect(readFileSync(ticketFile, 'utf8')).toBe(before.ticket);
+        expect(history(c)).toHaveLength(before.history);
+      };
+      const reportFile = join(c.scratch, 'report.md');
+      const message = c.implementer();
+      writeFixtureReport(reportFile, message);
+      expect(readFileSync(reportFile, 'utf8')).toBe(message);
+      const earlyReports = join(c.scratch, 'early-reports');
+      if (output === undefined) c.flag(mode, true);
+      else {
+        const outputFile = join(c.scratch, mode);
+        writeFileSync(outputFile, output + '\n');
+        expect(readFileSync(outputFile, 'utf8')).toBe(output + '\n');
+      }
+      const timedOut = mode.startsWith('proof-timeout');
+      const within = <T>(run: () => Promise<T>) => (timedOut ? timeOutProofRuns(c, run) : run());
+      const verify = async () => {
+        const out = await within(() => c.fx.spec('', 'ticket', 'advance', c.id, '--report-file', reportFile));
+        expect(out.code, out.stderr).toBe(3);
+        expect(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + reason]);
+        unchanged();
+        expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
+        expect(c.runCount(), `${mode}: ${out.stderr}`).toBe(runs);
+
+        const checked = await within(() => c.check());
+        expect(checked.code).toBe(1);
+        expect(checked.problems).toEqual(['the test command gave no results: on the code before the build: ' + reason]);
+        unchanged();
+        expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
+        expect(c.runCount()).toBe(2 * runs);
+      };
+      await verify();
+      if (mode === 'proof-timeout') expect(existsSync(earlyReports)).toBe(false);
+      if (mode === 'proof-timeout-after-report') expect(readFileSync(earlyReports, 'utf8')).toBe('x\nx\nx\nx\n');
+    }
     // A report with lane full, or a blocked one, needs no run: the stage can leave the lane though the proof run would give nothing.
+    const c = await buildStage('proof-no-results-exit-lane');
     c.flag('proof-noreport', true);
-    resetRuns(c);
     const blocked = await c.check(c.implementer({ result: 'blocked', mutations: null, blockers: '[{text: "Proof cannot run", cites: [PRV-001/S4]}]' }));
     expect(blocked.code, blocked.stderr).toBe(0);
     expect(c.runCount()).toBe(0);
@@ -276,6 +300,38 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect(left.code, left.stderr).toBe(0);
     expect(c.runCount()).toBe(0);
   }, 300_000);
+
+  it('PIP-024/S16 A failure outside the proof tree is not red evidence', async () => {
+    const c = await buildStage('proof-outside-red');
+    const file = 'tests/prv_001.test.ts';
+    const outside = join(realpathSync(c.fx.repo), file);
+    renameSync(join(c.fx.repo, 'tests/PRV-001.test.ts'), outside);
+    const insideTitle = `${S4_PRV} on another input`;
+    const insideDefinition = `it('${insideTitle}', () => { expect('Hi').toBe('Hello'); });\n`;
+    append(c.fx.repo, file, '\n' + insideDefinition);
+    const source = readFileSync(outside, 'utf8');
+    expect(source).toContain(`it('${S4_PRV}'`);
+    expect(source).toContain(insideDefinition);
+
+    const row = (name: string, title: string) => ({ name, status: 'failed', assertionResults: [failed(title)] });
+    const outsideRed = row(outside, S4_PRV);
+    const insideRed = row(`__PWD__/${file}`, insideTitle);
+    const settingsRed = row('tests/SET-001.test.ts', S4_SET);
+    for (const [label, testResults] of [
+      ['outside result only', [outsideRed, settingsRed]],
+      ['inside result first', [insideRed, outsideRed, settingsRed]],
+    ] as const) {
+      const reportFile = join(c.scratch, 'proof.json');
+      const body = JSON.stringify({ testResults });
+      writeFileSync(reportFile, body);
+      expect(readFileSync(reportFile, 'utf8')).toBe(body);
+      const checked = await c.check();
+      expect(checked.stderr).toContain(PROOF);
+      expect.soft(checked, label).toMatchObject({ code: 1, ok: false, problems: [
+        `the proof test path "${outside}" is outside the proof tree`,
+      ] });
+    }
+  }, 180_000);
 
   it('PIP-024/S12 Advance reuses a proof run made on the same trees', async () => {
     const c = await buildStage('proof-reuse');
@@ -286,7 +342,7 @@ describe('PIP-024 a build stage is held to test first', () => {
     const out = await c.advance();
     expect(out.code, out.stderr).toBe(0);
     expect(c.runCount(), 'neither run is made again').toBe(2);
-    const reused = lines(out.stderr, 'tests: ');
+    const reused = lines(out.stderr, 'tests: reused ');
     expect(reused).toHaveLength(2);
     expect(reused[0]).toMatch(/^tests: reused the test run made at \S+ on this tree$/);
     expect(reused[1]).toMatch(/^tests: reused the proof run made at \S+ on this tree$/);
@@ -334,12 +390,11 @@ describe('PIP-024/S14 Other implementer stages have no proof run', () => {
   };
 
   it('PIP-024/S14 Other implementer stages have no proof run', async () => {
-    // TASK-101 is in the fixture; BUG-301 has its tester done; PROP-210 is in the docs lane after a reviewer's changes.
+    // TASK-101 is in the fixture and BUG-301 has its tester done.
     const mutation = ', mutations: [{ scenario: PRV-002/S3, wrong: "returns the first fallback" }]';
     const bug = `---\nid: BUG-301\ntype: bug\ntitle: A bug\nstatus: open\nstage: null\ntouches: []\nviolates: [PRV-002/S3]\nchanged: []\nquestions: []\nhistory:\n${rec('tester', { extra: mutation })}\n---\nFix it.\n`;
-    const docs = ticketText('PROP-210', 'docs', [rec('spec-writer', { extra: ', lane: docs' }), rec('spec-review'), rec('reviewer', { verdict: 'changes', extra: ', findings: [{ cites: [PRV-001/S1], text: "a finding", class: C9 }]' })]);
-    for (const id of ['TASK-101', 'BUG-301', 'PROP-210']) {
-      const fx = plainFixture(`proof-other-${id.toLowerCase()}`, { 'BUG-301': bug, 'PROP-210': docs });
+    for (const id of ['TASK-101', 'BUG-301']) {
+      const fx = plainFixture(`proof-other-${id.toLowerCase()}`, { 'BUG-301': bug });
       const { out, parsed } = await checkImplementer(fx, id);
       expect(parsed?.problems, `${id}: ${out.stderr}`).toEqual([]);
       expect(parsed?.ok, id).toBe(true);

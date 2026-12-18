@@ -96,12 +96,6 @@ export const DelegationSchema = z
     }
   });
 export type Delegation = z.infer<typeof DelegationSchema>;
-/** config.local.json: other keys are ignored (format.LocalConfig). */
-export const LocalConfigSchema = z.looseObject({
-  delegation: DelegationSchema.optional(),
-  unavailableModels: z.partialRecord(z.enum(CLAUDE_CODE_MODELS), z.boolean()).optional(),
-});
-
 export const QUESTION_KINDS = ['blocker', 'external', 'preference'] as const;
 
 const questionShape = {
@@ -221,6 +215,16 @@ const TicketAssumption = z.union([
 
 const HistoryFindings = z.array(z.looseObject({ cites: z.array(z.string()), text: z.string().min(1), spec: z.boolean().optional(), tests: z.boolean().optional() }));
 
+const positiveWholeNumber = z.number().positive().refine(Number.isInteger);
+const BriefMeasure = z.object({ tokens: positiveWholeNumber, budget: positiveWholeNumber });
+export type BriefMeasure = z.infer<typeof BriefMeasure>;
+
+/** Brief measurements are optional data. A bad pair does not invalidate its enclosing record. */
+export function readBriefMeasure(value: unknown): BriefMeasure | undefined {
+  const parsed = BriefMeasure.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const HistoryEntry = z.looseObject({
   at: scalarText,
   role: z.enum(ROLES),
@@ -241,10 +245,14 @@ export const HistoryEntry = z.looseObject({
   checklist: z.array(z.looseObject({ item: z.string(), outcome: z.string(), ids: z.array(z.string()).optional(), reason: z.string().optional() })).optional(),
   /** Done tester stages, and done build stages that stay in their lane, only: the wrong implementations its report named, which the reviewer checks tests against. */
   mutations: z.array(z.looseObject({ scenario: z.string(), wrong: z.string() })).optional(),
+  /** Done tester stages only: the new protocol model failures verified by the stage check (PIP-036/R6). */
+  expectedModelFailures: z.array(z.string()).optional(),
   /** Implementer stages that handed their work to the tester only: the report's blockers, kept whole (PIP-008/R13). */
   blockers: z.array(z.looseObject({ text: z.string(), cites: z.array(z.string()).optional(), external: z.boolean().optional(), tests: z.boolean().optional() })).optional(),
   /** Done tester stages that follow a hand-off only: whether the combined tree passes every done-implementer check (PIP-008/R14). */
   passed: z.boolean().optional(),
+  reviewRequired: z.boolean().optional(),
+  uncoveredScenarios: z.array(scenarioId).optional(),
   /** The first record holds the light lane the ticket started in; any record holds "full" when it moved the ticket out of one (PIP-021/R2, R3). */
   lane: z.enum(LANES).optional(),
   /** Defaults the stage applied, kept so the main session can report them. */
@@ -255,6 +263,8 @@ export const HistoryEntry = z.looseObject({
   model: z.string().refine(isRecordedModel, { error: 'must be 1 to 100 printable ASCII characters' }).optional(),
   /** What the stage cost in US dollars, when the harness reported it. */
   cost_usd: z.number().refine(isRecordedCost, { error: 'must be finite, nonnegative and below 1000000' }).optional(),
+  /** Stats ignores malformed measurements and keeps the rest of the history usable. */
+  brief: z.unknown().optional(),
   /** How many of the stage's reports were refused at intake, the refusal that blocked it included; left out when none was. */
   refusals: z.number().int().nonnegative().optional(),
 });
@@ -329,6 +339,7 @@ export const ReportSchema = z.strictObject({
   checklist: list(ChecklistItemSchema),
   /** Tester only: a wrong implementation each changed scenario's test fails against (PIP-019). */
   mutations: list(MutationSchema),
+  expectedModelFailures: z.array(z.string()).optional(),
   /** Any role: "full" when the stage found the ticket needs a stage its light lane skips; no report can make a lane lighter (PIP-021/R4). */
   lane: z.literal('full').optional(),
 });
@@ -479,6 +490,24 @@ const testTimeout = z.number({ error: 'expected a whole number of seconds from 6
     error: 'expected a whole number of seconds from 60 to 7200',
   });
 
+const TestLoadConfigSchema = z.strictObject({
+  max1m: z.number().nonnegative().optional(),
+  max5m: z.number().nonnegative().optional(),
+  maxWaitSeconds: z.number().nonnegative().optional(),
+});
+export type TestLoadConfig = z.infer<typeof TestLoadConfigSchema>;
+
+const testCount = z.number().int().positive();
+
+/** Machine-specific settings in config.local.json (format.LocalConfig). */
+export const LocalConfigSchema = z.strictObject({
+  delegation: DelegationSchema.optional(),
+  unavailableModels: z.partialRecord(z.enum(CLAUDE_CODE_MODELS), z.boolean()).optional(),
+  maxTestRuns: testCount.optional(),
+  maxWorkers: testCount.optional(),
+  testLoad: TestLoadConfigSchema.optional(),
+});
+
 export const ConfigSchema = z.strictObject({
   /** The spec format the files are written in; lint (L001) compares it with FORMAT_VERSION. */
   formatVersion: z.number().int().positive().optional(),
@@ -513,7 +542,7 @@ export const ConfigSchema = z.strictObject({
   /** The most tickets `spec next` starts at once when called without an ID. Default: no cap. */
   maxParallel: z.number().int().positive().optional(),
   /** The most runs of the test command allowed at once across a repository's checkouts. */
-  maxTestRuns: z.number().int().positive().optional(),
+  maxTestRuns: testCount.optional(),
   /** Whether a confirmed rerun pass can clear a gate failure. Omitted means enabled. */
   flakyRerun: z.boolean().optional(),
   /** Accepted for compatibility with old dispatch configs, but ignored since X139. */
@@ -533,21 +562,31 @@ export const ConfigSchema = z.strictObject({
   /** Seconds per invocation; defaults to 600. Merge uses its base config and falls back to testTimeout. */
   testTimeout: testTimeout.optional(),
   mergeTestTimeout: testTimeout.optional(),
+  testLoad: TestLoadConfigSchema.optional(),
   stageTestCommand: z.string().refine((s) => stageCommandSlots(s) !== null, { error: 'must have {report}; use only {report}, {base} and {files} as whole unquoted shell words' }).optional(),
+  scenarioTestCommand: z.string().refine((s) => stageCommandSlots(s, true) !== null, {
+    error: 'must have {report} and exactly one unquoted {testFiles} word; no other placeholders are allowed',
+  }).optional(),
+  alwaysRunTestGlobs: z.array(ProjectGlob).optional(),
+  fullSuiteGlobs: z.array(ProjectGlob).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
-  /** Strings run for testers and implementers; explicit all-stage checks apply to every role. */
+  /** Strings and selected protocol checks run for testers and implementers; all-stage checks apply to every role. */
   checkCommands: z.array(z.union([
     z.string().min(1),
-    z.strictObject({ command: z.string().min(1), stages: z.literal('all') }),
+    z.discriminatedUnion('stages', [
+      z.strictObject({ command: z.string().min(1), stages: z.literal('all'), protocolGlobs: z.never().optional() }),
+      z.strictObject({ command: z.string().min(1), stages: z.literal('protocol'), protocolGlobs: z.array(ProjectGlob).min(1) }),
+    ]),
   ], {
     // Preserve the string diagnostic for values that cannot be the object form.
     error: (issue) => issue.input === null || typeof issue.input !== 'object' || Array.isArray(issue.input)
-      ? issue.errors[0]?.[0]?.message : undefined,
+      ? issue.errors[0]?.[0]?.message : issue.errors[1]?.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; '),
   })).optional(),
   specGlobs: z.array(ProjectGlob).default([]),
   codeGlobs: z.array(z.string()).default([]),
   testGlobs: z.array(z.string()).default([]),
   protectedGlobs: z.array(z.string()).default([]),
+  reviewRiskGlobs: z.array(ProjectGlob).default([]),
   /** Deprecated: read as more `generated.globs` without a command; lint warns L036 (FMT-002/R9). */
   generatedGlobs: z.array(ProjectGlob).default([]),
   budgets: z.record(z.string(), z.number().int().positive()).default({}),

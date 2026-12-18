@@ -1,28 +1,28 @@
-// Which exported symbols of `src/` no contract names. The contract-to-code map (`code-map.json`, checked by `code-map.ts`) says which
-// code implements each contract, so an export that no mapped symbol names is either plumbing or behaviour the spec does not cover
-// yet. This script lists those exports into `models/_generated/unowned-exports.json` and checks that each carries a reviewed class
-// in `exports-classified.json`.
+// Which exported symbols of `src/` no contract names. The contract-to-code map (`traceability/code-map.json`, checked by `code-map.ts`)
+// says which code implements each contract, so an export that no mapped symbol names is either plumbing or behaviour the spec does
+// not cover yet. An export that code reachable from a mapped symbol uses is plumbing of that contract: it is an internal helper and
+// needs no entry, however new it is. Any other unowned export needs a reviewed class in `traceability/exports-classified.json`.
 //
 //   npx tsx models/completeness/exports.ts
 //
-// A new export has no class yet: the script prints the one its call graph suggests (an export that a mapped symbol reaches serves
-// that contract; one only the command dispatcher `run` reaches is a candidate to review) and the JSON entry to review and add.
+// The script also writes the list of unowned exports to `models/_generated/unowned-exports.json`, a local report that git ignores.
+// For an export that is neither named, reached nor classified it prints the class its call graph suggests and the JSON entry to review.
 //
-// Exit 1 when an unowned export has no class, or a class belongs to an export that is gone, now owned, or of another class kind,
-// or when the generated list is stale.
+// Exit 1 when an unowned export is unreachable and has no class, or a class belongs to an export that is gone, now owned, or of
+// another class kind.
 // A class is one of:
 //   internal-helper: no observable behaviour of its own; it serves the code that a contract does name;
 //   re-export:       the name only re-exports a declaration of another file;
 //   candidate:       it produces output, writes files or decides something that no contract covers; `owner` names the module
 //                    that should own it.
-import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { mappedNames } from './code-map';
+import { codeMapPath, mappedNames } from './code-map';
 
 const defaultRoot = resolve(fileURLToPath(import.meta.url), '../../..');
-export const classifiedPath = 'models/completeness/exports-classified.json';
+export const classifiedPath = 'traceability/exports-classified.json';
 export const unownedPath = 'models/_generated/unowned-exports.json';
 
 export const CLASSES = ['internal-helper', 're-export', 'candidate'] as const;
@@ -176,8 +176,14 @@ export function loadClassified(root = defaultRoot): Record<string, Classified> {
 export interface Report {
   readonly total: number;
   readonly named: number;
-  readonly unowned: (ExportEntry & { class: ExportClass | null; reason: string | null; owner: string | null })[];
+  readonly unowned: (ExportEntry & { class: ExportClass | null; reason: string | null; owner: string | null; derived: boolean })[];
   readonly problems: string[];
+}
+
+function suggestion(e: ExportEntry, hint: Suggestion | undefined): string {
+  if (e.reExport) return 'suggested: re-export';
+  if (hint?.how === 'dispatcher-only') return 'suggested: review as candidate; only the command dispatcher reaches it';
+  return 'suggested: internal-helper, no caller in src/';
 }
 
 export function build(root = defaultRoot): Report {
@@ -196,16 +202,15 @@ export function build(root = defaultRoot): Report {
     const c = classified[keyOf(e)];
     if (!c) {
       const s = (hints ??= suggestions(shared, owned, root)).get(keyOf(e));
-      const hint = s === undefined ? '' : s.how === 'serves-contract' ? ` (suggested: internal-helper, reached from ${s.via ?? ''})`
-        : s.how === 'dispatcher-only' ? ' (suggested: review as candidate; only the command dispatcher reaches it)' : ' (suggested: internal-helper, no caller in src/)';
-      problems.push(`${keyOf(e)}: unowned export with no class${hint}; add it to ${classifiedPath}`);
-      return { ...e, class: null, reason: null, owner: null };
+      if (!e.reExport && s?.how === 'serves-contract') return { ...e, class: 'internal-helper' as const, reason: `reached from ${s.via ?? ''}`, owner: null, derived: true };
+      problems.push(`${keyOf(e)}: unowned export that no mapped symbol names or reaches, with no class (${suggestion(e, s)}); add it to ${classifiedPath}, or map the contract it implements in ${codeMapPath}`);
+      return { ...e, class: null, reason: null, owner: null, derived: false };
     }
     if (!CLASSES.includes(c.class)) problems.push(`${keyOf(e)}: unknown class "${c.class}"`);
     if ((c.class === 're-export') !== e.reExport) problems.push(`${keyOf(e)}: classed ${c.class}, but it ${e.reExport ? 'is' : 'is not'} a re-export`);
     if (c.class === 'candidate' && !c.owner) problems.push(`${keyOf(e)}: a candidate needs the module that should own it`);
     if (c.reason.trim() === '') problems.push(`${keyOf(e)}: a class needs a reason`);
-    return { ...e, class: c.class, reason: c.reason, owner: c.owner ?? null };
+    return { ...e, class: c.class, reason: c.reason, owner: c.owner ?? null, derived: false };
   });
   return { total: all.length, named: all.length - unowned.length, unowned: rows, problems };
 }
@@ -216,20 +221,15 @@ export function counts(report: Report): Record<string, number> {
   return out;
 }
 
-/** The text of `models/_generated/unowned-exports.json` for this report. */
+/** The text of `models/_generated/unowned-exports.json` for this report: a local report, ignored by git. */
 export function generatedText(report: Report): string {
   return `${JSON.stringify({ formatVersion: 1, total: report.total, named: report.named, unowned: report.unowned.length, byClass: counts(report), exports: report.unowned }, null, 2)}\n`;
 }
 
-/** Whether the committed generated list differs from what this report would write. */
-export function generatedStale(report: Report, root = defaultRoot): boolean {
-  const target = join(root, unownedPath);
-  return !existsSync(target) || readFileSync(target, 'utf8') !== generatedText(report);
-}
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const report = build();
-  if (generatedStale(report)) writeFileSync(join(defaultRoot, unownedPath), generatedText(report));
+  mkdirSync(dirname(join(defaultRoot, unownedPath)), { recursive: true });
+  writeFileSync(join(defaultRoot, unownedPath), generatedText(report));
   console.log(`${String(report.total)} exports in src/, ${String(report.named)} named by a mapped symbol, ${String(report.unowned.length)} unowned`);
   console.log(JSON.stringify(counts(report)));
   for (const p of report.problems) console.error(p);

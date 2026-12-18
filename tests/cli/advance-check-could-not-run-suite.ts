@@ -16,9 +16,11 @@ import { withRunLimit } from './early-run-fixture';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { loadReport, loadTranscriptPath, saveReport } from '../../src/io/report-store';
 import { startLockPath } from '../../src/io/lock';
+import { saveStageStart } from '../../src/io/ticket-state';
 import { observeAdvance } from './advance-lock-observer';
-import { waitFor } from './stage-selection-fixture';
-import { gitFixture, report, testerMutations, validTesterMutations, tempDir } from '../helpers';
+import { config, waitFor } from './stage-selection-fixture';
+import { editBase } from './short-route-fixture';
+import { FIXTURE_NOW, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations, tempDir, writeFixtureReport } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 type Mode = 'pass' | 'fail' | 'red' | 'noreport' | 'garbage' | 'timeout' | 'nostart' | 'hold' | 'paused';
@@ -143,7 +145,7 @@ async function implementerStage(prefix: string, tweak?: (dir: string) => void): 
   appendFileSync(join(e.fx.repo, 'src/app.ts'), '\n// changed\n');
   const first = await e.fx.spec(wrongRole, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
   expect(JSON.parse(first.stdout)).toMatchObject({ attempt: 1, status: 'in_progress' });
-  writeFileSync(join(e.fx.repo, '.git/report.md'), implementerDone);
+  writeFixtureReport(join(e.fx.repo, '.git/report.md'), implementerDone);
   return e;
 }
 
@@ -216,7 +218,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     const worktree = (JSON.parse(next.stdout) as { worktree: string }).worktree;
     worktrees.push({ fx, path: worktree });
     appendFileSync(join(worktree, 'src/app.ts'), '\n// changed\n');
-    writeFileSync(join(fx.repo, '.git/final-report.md'), implementerDone);
+    writeFixtureReport(join(fx.repo, '.git/final-report.md'), implementerDone);
     const first = await fx.spec(wrongRole, 'ticket', 'advance', 'TASK-101', '--report', '-', '--format', 'json');
     expect(JSON.parse(first.stdout)).toMatchObject({ attempt: 1, status: 'in_progress' });
     const ticketIn = () => parseTicket('tickets/TASK-101.md', readFileSync(join(worktree, 'tickets/TASK-101.md'), 'utf8')).ticket?.data;
@@ -239,7 +241,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     expect(verdictLines(out.stderr)[0]).toBe(`the check could not run: the test command gave no results: ${REASON}`);
     expect(e.runs()).toBe(2);
     expect(out.code).toBe(3);
-    expect(lastLine(out.stderr)).toMatch(/same command again/i);
+    expect(lastLine(out.stderr)).toBe('Run the same command again.');
     expect(out.stderr).not.toMatch(/report refused|attempt/);
     expect(state()).toEqual(before);
     e.mode('fail');
@@ -250,6 +252,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
 
   it('PIP-022/S2 The same report is accepted when the retry gets results', async () => {
     const e = await implementerStage('pip022-s2');
+    editBase(e, (dir) => { config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; }); });
     e.mode('noreport');
     expect((await advanceFile(e)).code).toBe(3);
     e.mode('pass');
@@ -275,8 +278,11 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
   }, 120_000);
 
   it('PIP-022/S2 A report the finish check stored stays stored until the tests give results', async () => {
-    const e = make('pip022-s2-stored');
+    const e = make('pip022-s2-stored', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
+    appendFileSync(join(e.fx.repo, 'src/app.ts'), '\n// changed\n');
     saveReport(e.fx.repo, 'TASK-101', implementerDone);
     const stored = loadReport(e.fx.repo, 'TASK-101');
     expect(stored).not.toBeNull();
@@ -441,7 +447,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
   it('PIP-022/S4 A run that gave results with a test failing is still refused', async () => {
     const e = make('pip022-s4-fail');
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
-    writeFileSync(join(e.fx.repo, '.git/report.md'), implementerDone);
+    writeFixtureReport(join(e.fx.repo, '.git/report.md'), implementerDone);
     e.mode('fail');
     const out = await advanceFile(e);
     expect(verdictLines(out.stderr)).toContain('report refused (attempt 1 of 3):');
@@ -449,15 +455,18 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     expect(out.code).toBe(1);
   }, 120_000);
 
-  it('PIP-022/S4 A project with no testCommand is still refused', async () => {
+  it('PIP-022/S4 A missing checked-tree config is a counted lint refusal', async () => {
     const e = make('pip022-s4-bare');
-    expect((await e.fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
+    const started = await e.fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
+    expect(started.code, started.stderr).toBe(0);
     rmSync(join(e.fx.repo, 'spec/config.json'));
-    writeFileSync(join(e.fx.repo, '.git/report.md'), implementerDone);
-    const out = await advanceFile(e);
+    const writer = report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Finished the spec\n' + validSpecWriterChecklist());
+    writeFixtureReport(join(e.fx.repo, '.git/report.md'), writer);
+    const out = await e.fx.spec('', 'ticket', 'advance', 'PROP-201', '--report-file', '.git/report.md');
     expect(verdictLines(out.stderr)).toContain('report refused (attempt 1 of 3):');
-    expect(out.stderr).toContain('- the test command gave no results: config.json has no testCommand');
+    expect(out.stderr).toMatch(/L001.*the spec has no config\.json/);
     expect(out.code).toBe(1);
+    expect(e.runs()).toBe(0);
   }, 120_000);
 
   it('PIP-022/S4 A report with another problem is still refused when the test command times out', async () => {
@@ -467,7 +476,8 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     });
     writeFileSync(join(e.fx.repo, 'src/conversation/copy.ts'), 'export const copy = 1;\n');
     appendFileSync(join(e.fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
-    writeFileSync(join(e.fx.repo, '.git/report.md'), report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action'));
+    saveStageStart(e.fx.repo, 'PROP-205', 'implementer', FIXTURE_NOW);
+    writeFixtureReport(join(e.fx.repo, '.git/report.md'), report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action'));
     e.mode('timeout');
     const out = await timed(() => e.fx.spec('', 'ticket', 'advance', 'PROP-205', '--report-file', '.git/report.md'));
     const lines = verdictLines(out.stderr);
@@ -482,14 +492,17 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
   }, 120_000);
 
   it('PIP-022/S4 A done reviewer report is recorded although the test command would time out', async () => {
-    const e = make('pip022-s4-reviewer');
+    const e = make('pip022-s4-reviewer', (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/app.ts']; });
+    });
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    const implemented = await e.fx.spec(report('role: implementer\nticket: TASK-103\nresult: done\nsummary: Nothing to change'), 'ticket', 'advance', 'TASK-103');
+    appendFileSync(join(e.fx.repo, 'src/app.ts'), '\n// changed\n');
+    const implemented = await e.fx.spec(report('role: implementer\nticket: TASK-103\nresult: done\nsummary: Updated src/app.ts'), 'ticket', 'advance', 'TASK-103');
     expect(implemented.code, implemented.stderr).toBe(0);
     expect((await e.fx.spec('', 'ticket', 'start', 'TASK-103', 'reviewer')).code).toBe(0);
     e.mode('timeout');
     const runsBefore = e.runs();
-    const out = await e.fx.spec(report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: No change to review\nverdict: approve'), 'ticket', 'advance', 'TASK-103', '--format', 'json');
+    const out = await e.fx.spec(report('role: reviewer\nticket: TASK-103\nresult: done\nsummary: Approved the app change\nverdict: approve'), 'ticket', 'advance', 'TASK-103', '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toMatchObject({ ticket: 'TASK-103', status: 'done', next: null, problems: [] });
     expect(e.runs(), 'the test command did not run for a reviewer').toBe(runsBefore);

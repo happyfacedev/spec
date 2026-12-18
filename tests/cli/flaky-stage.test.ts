@@ -1,12 +1,12 @@
-import { closeSync, cpSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { tempDir } from '../helpers';
+import { report, tempDir, validSpecWriterChecklist, writeFixtureReport } from '../helpers';
 import { JEST_INTERRUPTED, withRunLimit } from './early-run-fixture';
 import { documentationStage, readCheck, SET_TITLE } from './documents-fixture';
 import {
-  advance, append, check, checkJson, cli, config, failed, message, names, passed, pending, proposal,
+  advance, append, check, checkJson, cli, commit, config, failed, message, names, passed, pending, proposal,
   gitOk, put, quote, selectionFixture, start, tester, waitFor, PROP, PRV, SET, TASK, TIMEOUT, type Row, type Selection,
 } from './stage-selection-fixture';
 
@@ -61,7 +61,11 @@ const invocationCount = (f: Selection, after: number, count: number) => {
 
 it('PIP-032/S1 Several failing tests pass a single name-filtered rerun', async () => {
   for (const reuse of [false, true]) {
-    const f = await stage({ select: false });
+    const f = await stage({ select: false, configure(cfg) { cfg.flakyRerun = false; } });
+    const base = join(f.scratch, 'base');
+    gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+    config(base, (cfg) => { delete cfg.flakyRerun; });
+    commit(f.fx, 'The base tip enables the default rerun policy', base);
     f.sequence('full', result(1, failed(OPEN), failed(SAVE), passed(LIST)), result(0, passed(OPEN), passed(SAVE)));
     if (reuse) {
       // The finish hook checks the report-file form before advance reads the kept evidence.
@@ -122,21 +126,26 @@ it('PIP-032/S3 A second failure still refuses', async () => {
   expect(f.fx.ticket(TASK)?.history).toEqual(before);
 
   for (const independent of ['suite', 'check command', 'lint'] as const) {
-    const count = f.calls().length;
+    const retryStage = independent === 'check command' ? await stage({
+      select: false,
+      configure(cfg, _selected, full) {
+        cfg.testCommand = full.replace(" '{filter}'", '');
+        cfg.checkCommands = ['printf "types broke"; exit 1'];
+      },
+    }) : f;
+    const count = retryStage.calls().length;
     const f1 = file(SAVE_FILE, [failed(SAVE)]);
     const f2 = file(SAVE_FILE, [passed(SAVE)]);
-    if (independent === 'check command') config(f.fx.repo, (cfg) => { cfg.checkCommands = ['printf "types broke"; exit 1']; });
     if (independent === 'lint') {
-      config(f.fx.repo, (cfg) => { cfg.checkCommands = []; });
       const path = 'spec/modules/conversation/features/CNV-001-send-a-message.md';
       const source = readFileSync(join(f.fx.repo, path), 'utf8');
       put(f.fx.repo, path, source.replace('\n---\n', '\nrequires: [BET-001]\n---\n'));
     }
     const suite = independent === 'suite' ? [file(OTHER_FILE, [], 'failed', 'cannot initialize fixture')] : [];
-    f.sequence('full', raw(1, jest(f1, ...suite)), raw(0, jest(f2, ...suite)));
+    retryStage.sequence('full', raw(1, jest(f1, ...suite)), raw(0, jest(f2, ...suite)));
     const problem = { suite: 'cannot initialize fixture', 'check command': 'types broke', lint: 'unknown field requires in feature' }[independent];
-    rejects(await check(f), problem, [SAVE]);
-    invocationCount(f, count, 2);
+    rejects(await check(retryStage), problem, [SAVE]);
+    invocationCount(retryStage, count, 2);
   }
 }, TIMEOUT);
 
@@ -150,6 +159,13 @@ it('PIP-032/S4 The required red result is not retried as a flake', async () => {
   const rows = inventory.filter((name) => name !== PRV && name !== SET).map(passed);
   const input = tester(PROP, 'PRV-001/S4', 'SET-001/S4');
   const sameFile = 'tests/PRV-001.test.ts';
+  const documentedTest = `it('${SET}', () => {
+  const { app } = setup({ enabled: [] });
+  expect(app.enable('claude').ok).toBe(true);
+  expect(app.config.enabled).toContain('claude');
+});`;
+  append(f.fx.repo, sameFile, `\n\n${documentedTest}\n`);
+  expect(readFileSync(join(f.fx.repo, sameFile), 'utf8')).toContain(documentedTest);
   const red = raw(1, jest(file(sameFile, [...rows, failed(requiredRed), passed(SET)])));
   const green = raw(0, jest(file(sameFile, [...rows, passed(requiredRed), passed(SET)])));
   f.results('proof', [...rows, failed(requiredRed), passed(SET)], { code: 1 });
@@ -279,22 +295,20 @@ it('PIP-032/S6 The stage keeps its turn across both commands', async () => {
 }, TIMEOUT);
 
 it('PIP-032/S7 Disabling the policy leaves the first result in force', async () => {
-  // The checked tree stays the same when only the config symlink's target content changes.
-  const target = join(tempDir('spec-rerun-policy-'), 'config.json');
-  const f = await stage({
+  const f = selectionFixture({
     select: false,
-    setup(dir) {
-      const file = join(dir, 'spec/config.json');
-      cpSync(file, target);
-      rmSync(file);
-      symlinkSync(target, file);
-    },
     configure(cfg, _selected, full) { cfg.testCommand = full.replace(" '{filter}'", ''); },
   });
+  await start(f, 'implementer');
+  append(f.fx.repo, 'src/app.ts', '\n// Save drafts\n');
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   checkAccepted(await check(f), [SAVE]);
   expect(f.modes()).toEqual(['full', 'full']);
-  config(f.fx.repo, (cfg) => { cfg.flakyRerun = false; });
+  expect(existsSync(f.kept(TASK))).toBe(true);
+  const base = join(f.scratch, 'base');
+  gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+  config(base, (cfg) => { cfg.flakyRerun = false; });
+  commit(f.fx, 'Disable the rerun policy on the base tip', base);
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   const before = f.fx.ticket(TASK)?.history;
   const out = await advance(f);
@@ -511,7 +525,7 @@ it('PIP-010/S22 The report supplies identity for rerun matching', async () => {
 it('PIP-022/S4 A run that gave results, or a report with another problem, is still refused', async () => {
   const f = await stage();
   const reportPath = join(f.scratch, 'report.md');
-  put(f.scratch, 'report.md', message('implementer'));
+  writeFixtureReport(reportPath, message('implementer'));
   f.sequence('full', result(1, failed(SAVE)), raw(1, JEST_INTERRUPTED));
   const out = await f.fx.spec('', 'ticket', 'advance', TASK, '--report-file', reportPath);
   expect(out.code).toBe(1);
@@ -519,4 +533,30 @@ it('PIP-022/S4 A run that gave results, or a report with another problem, is sti
   expect(out.stderr).toContain(testProblem(SAVE));
   expect(lines(out)).toEqual([]);
   expect(f.modes()).toEqual(['full', 'full']);
+
+  const missing = selectionFixture({ select: false });
+  const writer = report(`role: spec-writer\nticket: ${PROP}\nresult: done\nsummary: Finished\n${validSpecWriterChecklist()}`);
+  const started = await missing.fx.spec('', 'ticket', 'start', PROP, 'spec-writer');
+  expect(started.code, started.stderr).toBe(0);
+  rmSync(join(missing.fx.repo, 'spec/config.json'));
+  const lint = await missing.fx.spec(writer, 'ticket', 'advance', PROP, '--report', '-');
+  expect.soft(lint.code, lint.stdout + lint.stderr).toBe(1);
+  expect.soft(lint.stderr).toContain('report refused (attempt 1 of 3):');
+  expect.soft(lint.stderr).toMatch(/L001.*the spec has no config\.json/);
+  expect.soft(missing.calls()).toEqual([]);
+  expect.soft(missing.checkCount()).toBe(0);
+  expect.soft(loadReportRefusals(missing.fx.repo, PROP, 'spec-writer')).toBe(1);
+
+  const unavailable = await stage({ select: false });
+  const base = join(unavailable.scratch, 'base');
+  gitOk(unavailable.fx, 'worktree', 'add', '-q', base, 'main');
+  rmSync(join(base, 'spec/config.json'));
+  commit(unavailable.fx, 'Remove committed base policy', base);
+  const held = await advance(unavailable);
+  expect.soft(held.code, held.stdout + held.stderr).toBe(3);
+  expect.soft(held.stderr).toContain('cannot read stage policy from committed config spec/config.json on main');
+  expect.soft(unavailable.fx.ticket(TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+  expect.soft(loadReportRefusals(unavailable.fx.repo, TASK, 'implementer')).toBe(0);
+  expect.soft(unavailable.calls()).toEqual([]);
+  expect(unavailable.checkCount()).toBe(0);
 }, TIMEOUT);

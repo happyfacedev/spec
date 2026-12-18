@@ -4,21 +4,39 @@
     { "step": "step", "samples": 300, "steps": 120,
       "invariants": ["inv_mutexStart", "inv_mutexRepo", "inv_mutexMerge", "inv_mutexWt", "inv_noLeakedLock", "inv_noTwoWriters",
                      "inv_noDoubleAgent", "inv_startsOnlyWhatItRead", "inv_mergeOrder", "inv_noLockDeadlock", "inv_noLeftCandidate",
-                     "inv_noHalfWorktree", "inv_runningHasWorktree", "inv_busyNotRunning", "inv_runningReportTrue"] },
+                     "inv_noHalfWorktree", "inv_runningHasWorktree", "inv_busyNotRunning", "inv_runningReportTrue",
+                     "inv_noOrphanSync", "inv_noClobber"] },
     { "step": "stepSafe", "samples": 300, "steps": 150,
-      "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] }
+      "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] },
+    { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] },
+    { "step": "stepMergeLoad", "samples": 90, "steps": 50, "invariants": ["inv_loadWaitOutsideMergeLock"] },
+    { "step": "stepReportBinding", "samples": 1, "steps": 60,
+      "invariants": ["inv_mutexStart", "inv_noLeakedLock", "inv_staleReportKeepsStage", "inv_movedReviewKeepsStage"] }
   ],
   "known": {
     "inv_runningReportStrict": "by design (CLI-009/R1): a loser of a start race reports running before the winner marks the ticket",
     "inv_noHalfStart": "C5: a kill between the running mark and the start record blocks overlapping work until --restart",
-    "inv_runningHasAgent": "C6: a kill after the running mark and before delegation leaves running with no subagent",
-    "inv_noOrphanSync": "C7: a refused direct start keeps its sync commit (PIP-002/R6)"
+    "inv_runningHasAgent": "C6: a kill after the running mark and before delegation leaves running with no subagent"
   },
   "witnesses": [
     { "name": "w_pendingRerun", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_movedSetupRetries", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
+    { "name": "w_recreatedSetupIgnored", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
+    { "name": "w_unmatchedSetupIgnored", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
+    { "name": "w_stageRetriesSetup", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
     { "name": "w_removeRefusedRunning", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
     { "name": "w_raceReportsBusy", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
-    { "name": "w_raceReportsBusyAdvance", "step": "step", "samples": 3000, "steps": 150, "seed": "1" }
+    { "name": "w_raceReportsBusyAdvance", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
+    { "name": "w_concurrentMergeLoadWait", "step": "stepMergeLoad", "samples": 90, "steps": 50 },
+    { "name": "w_mergeWaitsForLockAfterLoad", "step": "stepMergeLoad", "samples": 90, "steps": 50 },
+    { "name": "w_deferredGateUndo", "step": "step", "samples": 400, "steps": 120 },
+    { "name": "w_restartGateKeepsWork", "step": "stepRestartGate", "samples": 1, "steps": 12 },
+    { "name": "w_directGateKeepsCheckout", "step": "step", "samples": 400, "steps": 120 },
+    { "name": "w_staleAdmissionRestoresCheckout", "step": "stepStaleAdmission", "samples": 1, "steps": 12 },
+    { "name": "w_secondMergeGatesOnNewBase", "step": "stepMergeLoad", "samples": 150, "steps": 70 },
+    { "name": "w_staleStageReport", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" },
+    { "name": "w_reportTimeChangesDuringAdvance", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" },
+    { "name": "w_reviewTipMovesDuringAdvance", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" }
   ],
   "full": "models/workspace/check.sh code_now"
 }

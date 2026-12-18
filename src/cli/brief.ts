@@ -1,6 +1,6 @@
 // `spec brief`: always exits 0 and prints problems as text (D17).
 import { PATTERNS } from '../core/ids';
-import { type ReviewDiff, USAGE_LINE, buildBrief } from '../core/brief';
+import { type ReviewDiff, USAGE_LINE, buildBriefWithMeasure } from '../core/brief';
 import { wordingCandidates } from '../core/delta';
 import { matchesAny } from '../core/glob';
 import { relative } from 'node:path';
@@ -47,7 +47,7 @@ export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null): Rev
 }
 
 /** The brief for one role and ID, with what only git knows: the reviewer's diff, a proposal's spec delta. */
-export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>): string {
+export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>) {
   const r = role.trim();
   const ticket = ws.tickets.tickets.find((t) => t.id === id.trim());
   const diff = r === 'reviewer' ? reviewDiff(ws, base ?? ws.config?.baseBranch ?? 'main') : null;
@@ -59,10 +59,10 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const specDiff = r === 'spec-review' && ticket !== undefined ? specFolderDiff(ws, ticket) : null;
   const budgets = diff ? (diff.budget === undefined ? {} : { 'brief.reviewer': diff.budget }) : ws.config?.budgets;
   const advice = r === 'spec-writer' && ticket?.data.type === 'proposal' ? idsInFlight(ws, ticket) : [];
-  // Every role gets the models its ticket touches, with role-specific text (PIP-036/R1); the tester owns models/**.
+  // Every role gets the models its ticket touches, with instructions for its role (PIP-036/R1).
   const models = readModelImpact(ws.projectRoot);
   const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;
-  return buildBrief({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });
+  return buildBriefWithMeasure({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });
 }
 
 /** An argument the skill loader left unexpanded: Claude Code passes `$1` itself when it is not given. */
@@ -73,11 +73,11 @@ export function cmdBrief(ws: Workspace, args: Args, stdin: string | null = null)
     // The whole text as sent: its first word is the role, its second the ID, all of it the query.
     const text = stdin.replace(/\r?\n$/, '');
     const [role = '', id = ''] = text.trim().split(/\s+/).map(unexpanded);
-    return ok(briefFor(ws, role, id, args.base, unexpanded(text)));
+    return ok(briefFor(ws, role, id, args.base, unexpanded(text)).text);
   }
   // SKILL.md passes '$0' '$1'. Seen live (Claude Code 2.1.311): a missing one arrives as the
   // literal text `$0` or `$1`, not as an empty string.
   const [role = '', id = '', ...extra] = args.positionals.map(unexpanded);
   if (extra.length > 0) return ok(`spec brief takes a role and one ID; ignored: ${extra.join(' ')}\n${USAGE_LINE}\n`);
-  return ok(briefFor(ws, role, id, args.base, unexpanded(args.query ?? '')));
+  return ok(briefFor(ws, role, id, args.base, unexpanded(args.query ?? '')).text);
 }

@@ -65,7 +65,7 @@ export interface Args {
   readonly errors: readonly string[];
 }
 
-export const COMMANDS = new Set(['build', 'lint', 'show', 'find', 'impact', 'split', 'gate', 'queue', 'plan', 'stats', 'next', 'ticket', 'worktree', 'merge', 'gaps', 'confirm', 'brief', 'check-report', 'test', 'hook', 'init', 'upgrade', 'detect', 'config', 'bypass', 'verify-history', 'migrate']);
+export const COMMANDS = new Set(['build', 'lint', 'show', 'find', 'impact', 'split', 'reserve', 'gate', 'queue', 'plan', 'stats', 'next', 'ticket', 'worktree', 'merge', 'gaps', 'confirm', 'brief', 'check-report', 'test', 'hook', 'init', 'upgrade', 'detect', 'config', 'bypass', 'verify-history', 'migrate']);
 
 type Option = readonly [kind: 'switch' | 'value' | 'back' | 'depth' | 'files', ...commands: string[]];
 
@@ -227,6 +227,7 @@ export function parseArgs(argv: readonly string[]): Args {
 }
 
 export const SPLIT_COMMAND = 'spec split <feature> <scenario or rule IDs...> --into <new feature title>';
+export const RESERVE_COMMAND = 'spec reserve <scope>';
 export const CLOSE_COMMAND = 'spec ticket close <TICKET> (--superseded-by <ID> | --resolved-by <ADR-ID | commit>)';
 
 export const USAGE = `usage: spec <command> [options]
@@ -242,6 +243,7 @@ commands:
   show <ID>                           one unit as stored, plus its backlinks
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  ${RESERVE_COMMAND.slice('spec '.length).padEnd(36)}reserve a spec ID for this ticket branch
   ${SPLIT_COMMAND.slice('spec '.length)}  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit

@@ -7,9 +7,10 @@ import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { saveReport } from '../../src/io/report-store';
 import { fileBarrier } from '../file-barrier';
-import { REPO, gitFixture, report, validTesterMutations, tempDir, trackChild } from '../helpers';
-import { quote } from './stage-selection-fixture';
 import { testGitEnv } from '../git-environment';
+import { REPO, gitFixture, report, validTesterMutations, tempDir, trackChild } from '../helpers';
+import { stageRecord as readStageRecord, stageRecordPath as stageFile } from './model-lists-helpers';
+import { put, quote } from './stage-selection-fixture';
 
 const hidden = readFileSync(join(REPO, 'evals/hidden/chat-mini/PRV-002.hidden.test.ts'), 'utf8');
 
@@ -44,10 +45,16 @@ async function startedAs(id: string, role: string, prefix: string) {
   return fx;
 }
 
-const stageFile = (fx: ReturnType<typeof gitFixture>, id: string) => join(fx.repo, '.git/spec/stages', `${id}.json`);
-const remembered = (fx: ReturnType<typeof gitFixture>, id: string, role: string, model: string, started = STARTED) => {
+const remembered = (fx: ReturnType<typeof gitFixture>, id: string, model: string) => {
   const entries = fx.ticket(id)?.history.length ?? 0;
-  writeFileSync(stageFile(fx, id), JSON.stringify({ stage: role, started, model, entries }));
+  writeFileSync(stageFile(fx, id), JSON.stringify({ ...readStageRecord(fx, id), model, entries }));
+};
+
+const expectCleanStart = (fx: ReturnType<typeof gitFixture>, id: string, stage: string, started: string) => {
+  const record = readStageRecord(fx, id);
+  expect(record).toMatchObject({ stage, started, routingBase: 'main' });
+  expect(record).not.toHaveProperty('model');
+  expect(record).not.toHaveProperty('entries');
 };
 
 const blockedTester = (id: string) => report(`role: tester\nticket: ${id}\nresult: blocked\nsummary: Waiting on a person\nblockers: [{ text: Need an answer, cites: [${id}] }]`);
@@ -158,13 +165,13 @@ describe('the stage record', () => {
     expect(last(silent)).not.toHaveProperty('cost_usd');
 
     const beforeStart = await startedAs('BUG-301', 'tester', 'spec-advance-record-before-start');
-    remembered(beforeStart, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(beforeStart, 'BUG-301', 'claude-opus-5-5');
     expect((await at(beforeStart, '2026-10-27T11:59:00.000Z', blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(beforeStart.ticket('BUG-301')?.history.at(-1)).toMatchObject({ duration_s: 0 });
 
     // A blocked report records duration and the model remembered for the stage too.
     const blocked = await started();
-    writeFileSync(join(blocked.repo, '.git/spec/stages/TASK-103.json'), JSON.stringify({ stage: 'implementer', started: STARTED, model: 'claude-opus-5-5', entries: 0 }));
+    remembered(blocked, 'TASK-103', 'claude-opus-5-5');
     const blockedReport = report('role: implementer\nticket: TASK-103\nresult: blocked\nsummary: Needs a meta field\nblockers: [{ text: Needs a meta field, cites: [conversation.Message.meta] }]');
     expect((await at(blocked, ENDED, blockedReport, 'ticket', 'advance', 'TASK-103')).code).toBe(0);
     expect(last(blocked)).toMatchObject({ duration_s: 1230, model: 'claude-opus-5-5' });
@@ -181,18 +188,18 @@ describe('the stage record', () => {
     const implementerStart = '2026-10-27T12:20:31.000Z';
     const implementerEnd = '2026-10-27T12:41:01.000Z';
     expect((await at(refused, implementerStart, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
-    writeFileSync(join(refused.repo, '.git/spec/stages/BUG-301.json'), JSON.stringify({ stage: 'implementer', started: implementerStart, model: 'claude-opus-5-5', entries: 1 }));
+    remembered(refused, 'BUG-301', 'claude-opus-5-5');
     const failing = report('role: implementer\nticket: BUG-301\nresult: done\nsummary: Fixed it\nchanged: [PRV-002/S3]');
     const bad = await at(refused, implementerEnd, failing, 'ticket', 'advance', 'BUG-301');
     expect(bad.code).toBe(1);
     expect(refused.ticket('BUG-301')?.history.at(-1)).toMatchObject({ result: 'blocked', summary: 'invalid report', duration_s: 1230, model: 'claude-opus-5-5' });
     expect(refused.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('cost_usd');
-    expect(JSON.parse(readFileSync(stageFile(refused, 'BUG-301'), 'utf8'))).toEqual({ stage: 'implementer', started: implementerStart });
+    expectCleanStart(refused, 'BUG-301', 'implementer', implementerStart);
   }, 120_000);
 
   it('PIP-025/S1 The model next chose is recorded without a transcript', async () => {
     const fx = await startedAs('BUG-301', 'tester', 'spec-model-s1');
-    remembered(fx, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(fx, 'BUG-301', 'claude-opus-5-5');
     const startPath = stageFile(fx, 'BUG-301');
     const beforeNoOp = readFileSync(startPath, 'utf8');
     const noOp = await at(fx, STARTED, '', 'ticket', 'start', 'BUG-301', 'tester', '--format', 'json');
@@ -205,20 +212,20 @@ describe('the stage record', () => {
     expect(recorded.code, recorded.stderr).toBe(0);
     expect(fx.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
     expect(fx.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('cost_usd');
-    expect(JSON.parse(readFileSync(startPath, 'utf8'))).toEqual({ stage: 'tester', started: STARTED });
+    expectCleanStart(fx, 'BUG-301', 'tester', STARTED);
 
     const blocked = await startedAs('BUG-301', 'tester', 'spec-model-s1-blocked');
-    remembered(blocked, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(blocked, 'BUG-301', 'claude-opus-5-5');
     expect((await at(blocked, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(blocked.ticket('BUG-301')?.history.at(-1)).toMatchObject({ result: 'blocked', model: 'claude-opus-5-5' });
-    expect(JSON.parse(readFileSync(stageFile(blocked, 'BUG-301'), 'utf8'))).toEqual({ stage: 'tester', started: STARTED });
+    expectCleanStart(blocked, 'BUG-301', 'tester', STARTED);
 
     const refused = await startedAs('BUG-301', 'tester', 'spec-model-s1-refused-checks');
-    remembered(refused, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(refused, 'BUG-301', 'claude-opus-5-5');
     const wrongRole = report('role: spec-writer\nticket: BUG-301\nresult: blocked\nsummary: Wrong role\nblockers: [{ text: Waiting, cites: [BUG-301] }]');
     expect((await at(refused, ENDED, wrongRole, 'ticket', 'advance', 'BUG-301')).code).toBe(1);
     expect(refused.ticket('BUG-301')?.history.at(-1)).toMatchObject({ result: 'blocked', summary: 'invalid report', model: 'claude-opus-5-5' });
-    expect(JSON.parse(readFileSync(stageFile(refused, 'BUG-301'), 'utf8'))).toEqual({ stage: 'tester', started: STARTED });
+    expectCleanStart(refused, 'BUG-301', 'tester', STARTED);
 
     const handoff = gitFixture('spec-model-s1-handoff', {
       setup: (dir) => {
@@ -229,7 +236,7 @@ describe('the stage record', () => {
     });
     fixtures.push(handoff);
     expect((await at(handoff, STARTED, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
-    remembered(handoff, 'BUG-301', 'implementer', 'claude-sonnet-5-5');
+    remembered(handoff, 'BUG-301', 'claude-sonnet-5-5');
     const handoffReport = report('role: implementer\nticket: BUG-301\nresult: blocked\nsummary: The implementation is done\nblockers: [{ text: The tester needs a test fix, cites: [PRV-002/S3], tests: true }]');
     const handed = await at(handoff, ENDED, handoffReport, 'ticket', 'advance', 'BUG-301');
     expect(handed.code, handed.stderr).toBe(0);
@@ -237,10 +244,10 @@ describe('the stage record', () => {
     expect(JSON.parse(readFileSync(stageFile(handoff, 'BUG-301'), 'utf8'))).toEqual({ stage: 'implementer', started: STARTED });
   }, 120_000);
 
-  it('PIP-025/S2 A transcript\'s model wins', async () => {
+  it('PIP-025/S2 A transcript supplied at recording wins', async () => {
     const makeStage = async (prefix: string) => {
       const fx = await startedAs('BUG-301', 'tester', prefix);
-      remembered(fx, 'BUG-301', 'tester', 'claude-opus-5-5');
+      remembered(fx, 'BUG-301', 'claude-opus-5-5');
       return fx;
     };
     const completed = await makeStage('spec-model-s2-model');
@@ -270,11 +277,18 @@ describe('the stage record', () => {
     saveReport(stored.repo, 'BUG-301', blockedTester('BUG-301'), storedTranscript);
     expect((await at(stored, ENDED, '', 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(stored.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-sonnet-5-5', cost_usd: 0.42 });
+
+    const override = await makeStage('spec-model-s2-override');
+    saveReport(override.repo, 'BUG-301', blockedTester('BUG-301'), storedTranscript);
+    const replacement = transcript([{ type: 'result', total_cost_usd: 0.21 }]);
+    const advanced = await at(override, ENDED, '', 'ticket', 'advance', 'BUG-301', '--transcript', replacement);
+    expect(advanced.code, advanced.stderr).toBe(0);
+    expect(override.ticket('BUG-301')?.history.at(-1)).toMatchObject({ cost_usd: 0.21 });
   }, 120_000);
 
   it('PIP-025/S3 A remembered model belongs to one stage', async () => {
     const first = await startedAs('BUG-301', 'tester', 'spec-model-s3-first');
-    remembered(first, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(first, 'BUG-301', 'claude-opus-5-5');
     installBug301ScenarioTest(first.repo);
     const testerDone = report('role: tester\nticket: BUG-301\nresult: done\nsummary: Added the test\nchanged: [PRV-002/S3]\n' + validTesterMutations('PRV-002/S3'));
     expect((await at(first, ENDED, testerDone, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
@@ -284,7 +298,7 @@ describe('the stage record', () => {
     const implementerStart = '2026-10-27T12:21:00.000Z';
     const implementerEnd = '2026-10-27T12:22:00.000Z';
     expect((await at(first, implementerStart, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
-    remembered(first, 'BUG-301', 'implementer', 'claude-sonnet-5-5', implementerStart);
+    remembered(first, 'BUG-301', 'claude-sonnet-5-5');
     const handoff = report('role: implementer\nticket: BUG-301\nresult: blocked\nsummary: The implementation is done\nblockers: [{ text: The tester needs a test fix, cites: [PRV-002/S3], tests: true }]');
     expect((await at(first, implementerEnd, handoff, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(first.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-sonnet-5-5' });
@@ -296,13 +310,22 @@ describe('the stage record', () => {
     expect((await at(first, secondTesterEnd, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(first.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('model');
 
-    for (const [prefix, removeRecord] of [
-      ['spec-model-s3-older-cli-record', false],
-      ['spec-model-s3-older-cli-no-file', true],
+    for (const [prefix, hasStartRecord] of [
+      ['spec-model-s3-older-cli-record', true],
+      ['spec-model-s3-older-cli-no-file', false],
     ] as const) {
-      const older = await startedAs('BUG-301', 'tester', prefix);
-      if (removeRecord) rmSync(stageFile(older, 'BUG-301'));
-      else writeFileSync(stageFile(older, 'BUG-301'), JSON.stringify({ stage: 'tester', started: STARTED }));
+      const older = gitFixture(prefix, {
+        setup(dir) {
+          const path = join(dir, 'tickets/BUG-301.md');
+          const open = readFileSync(path, 'utf8');
+          writeFileSync(path, open.replace('status: open', 'status: in_progress').replace('stage: null', 'stage: tester'));
+        },
+      });
+      fixtures.push(older);
+      expect(older.git('switch', '-qc', 'ticket/BUG-301').code).toBe(0);
+      if (hasStartRecord) {
+        put(older.repo, '.git/spec/stages/BUG-301.json', JSON.stringify({ stage: 'tester', started: STARTED }));
+      }
       expect((await at(older, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
       expect(older.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('model');
     }
@@ -316,7 +339,7 @@ describe('the stage record', () => {
     });
     fixtures.push(futureHistory);
     expect((await at(futureHistory, STARTED, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
-    remembered(futureHistory, 'BUG-301', 'implementer', 'claude-opus-5-5', STARTED);
+    remembered(futureHistory, 'BUG-301', 'claude-opus-5-5');
     const implementerBlock = report('role: implementer\nticket: BUG-301\nresult: blocked\nsummary: Needs review\nblockers: [{ text: Needs review, cites: [PRV-002/S3] }]');
     expect((await at(futureHistory, '2026-10-27T12:20:00.000Z', implementerBlock, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(futureHistory.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
@@ -336,8 +359,7 @@ describe('the stage record', () => {
       fixtures.push(stale);
       const laterStart = '2026-10-27T12:20:00.000Z';
       expect((await at(stale, laterStart, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
-      const startRecord: Record<string, unknown> = { stage: 'implementer', started: laterStart, model: 'claude-sonnet-5-5' };
-      if (entries !== null) startRecord.entries = entries;
+      const startRecord = { ...readStageRecord(stale, 'BUG-301'), model: 'claude-sonnet-5-5', entries: entries ?? undefined };
       writeFileSync(stageFile(stale, 'BUG-301'), JSON.stringify(startRecord));
       const blockedImplementer = report('role: implementer\nticket: BUG-301\nresult: blocked\nsummary: Needs review\nblockers: [{ text: Needs review, cites: [PRV-002/S3] }]');
       expect((await at(stale, '2026-10-27T12:21:00.000Z', blockedImplementer, 'ticket', 'advance', 'BUG-301')).code).toBe(0);
@@ -345,14 +367,16 @@ describe('the stage record', () => {
     }
 
     const otherRole = await startedAs('BUG-301', 'tester', 'spec-model-s3-other-role');
-    writeFileSync(stageFile(otherRole, 'BUG-301'), JSON.stringify({ stage: 'implementer', started: STARTED, model: 'claude-opus-5-5' }));
+    writeFileSync(stageFile(otherRole, 'BUG-301'), JSON.stringify({
+      ...readStageRecord(otherRole, 'BUG-301'), stage: 'implementer', model: 'claude-opus-5-5', entries: 0,
+    }));
     expect((await at(otherRole, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(otherRole.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('model');
   }, 120_000);
 
   it('PIP-025/S4 A recording that does not happen keeps the remembered model', async () => {
     const noReport = await startedAs('BUG-301', 'tester', 'spec-model-s4-no-report');
-    remembered(noReport, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(noReport, 'BUG-301', 'claude-opus-5-5');
     const noReportPath = stageFile(noReport, 'BUG-301');
     const absent = await at(noReport, ENDED, '', 'ticket', 'advance', 'BUG-301');
     expect(absent.code).toBe(2);
@@ -360,7 +384,7 @@ describe('the stage record', () => {
     expect(JSON.parse(readFileSync(noReportPath, 'utf8'))).toMatchObject({ model: 'claude-opus-5-5', entries: 0 });
     expect((await at(noReport, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(noReport.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
-    expect(JSON.parse(readFileSync(noReportPath, 'utf8'))).toEqual({ stage: 'tester', started: STARTED });
+    expectCleanStart(noReport, 'BUG-301', 'tester', STARTED);
 
     const couldNotRun = gitFixture('spec-model-s4-check-could-not-run', {
       setup: (dir) => {
@@ -372,7 +396,7 @@ describe('the stage record', () => {
     });
     fixtures.push(couldNotRun);
     expect((await at(couldNotRun, STARTED, '', 'ticket', 'start', 'BUG-301', 'tester')).code).toBe(0);
-    remembered(couldNotRun, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(couldNotRun, 'BUG-301', 'claude-opus-5-5');
     const testerDone = report('role: tester\nticket: BUG-301\nresult: done\nsummary: Added the test\nchanged: [PRV-002/S3]\n' + validTesterMutations('PRV-002/S3'));
     const unchecked = await at(couldNotRun, ENDED, testerDone, 'ticket', 'advance', 'BUG-301');
     expect(unchecked.code).toBe(3);
@@ -380,10 +404,10 @@ describe('the stage record', () => {
     expect(JSON.parse(readFileSync(stageFile(couldNotRun, 'BUG-301'), 'utf8'))).toMatchObject({ model: 'claude-opus-5-5', entries: 0 });
     expect((await at(couldNotRun, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(couldNotRun.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
-    expect(JSON.parse(readFileSync(stageFile(couldNotRun, 'BUG-301'), 'utf8'))).toEqual({ stage: 'tester', started: STARTED });
+    expectCleanStart(couldNotRun, 'BUG-301', 'tester', STARTED);
 
     const refused = await startedAs('BUG-301', 'tester', 'spec-model-s4-intake-refused');
-    remembered(refused, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(refused, 'BUG-301', 'claude-opus-5-5');
     const wrongRole = report('role: spec-writer\nticket: BUG-301\nresult: blocked\nsummary: Wrong role\nblockers: [{ text: Waiting, cites: [BUG-301] }]');
     const intake = await at(refused, ENDED, wrongRole, 'ticket', 'advance', 'BUG-301', '--report', '-', '--format', 'json');
     expect(intake.code).toBe(1);
@@ -392,7 +416,7 @@ describe('the stage record', () => {
     expect(JSON.parse(readFileSync(stageFile(refused, 'BUG-301'), 'utf8'))).toMatchObject({ model: 'claude-opus-5-5', entries: 0 });
     expect((await at(refused, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(refused.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
-    expect(JSON.parse(readFileSync(stageFile(refused, 'BUG-301'), 'utf8'))).toEqual({ stage: 'tester', started: STARTED });
+    expectCleanStart(refused, 'BUG-301', 'tester', STARTED);
   }, 120_000);
 
   it('PIP-025/S5 Only a bounded model and a plain cost are recorded', async () => {
@@ -406,14 +430,14 @@ describe('the stage record', () => {
     ];
     for (const [index, model] of invalidModels.entries()) {
       const fx = await startedAs('BUG-301', 'tester', `spec-model-s5-invalid-model-${index}`);
-      remembered(fx, 'BUG-301', 'tester', 'claude-opus-5-5');
+      remembered(fx, 'BUG-301', 'claude-opus-5-5');
       const file = transcript([{ type: 'assistant', message: { role: 'assistant', model, content: [] } }]);
       expect((await at(fx, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301', '--transcript', file)).code).toBe(0);
       expect(fx.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
     }
 
     const atBound = await startedAs('BUG-301', 'tester', 'spec-model-s5-100-characters');
-    remembered(atBound, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(atBound, 'BUG-301', 'claude-opus-5-5');
     const oneHundred = 'm'.repeat(100);
     const bounded = transcript([{ type: 'assistant', message: { role: 'assistant', model: oneHundred, content: [] } }]);
     expect((await at(atBound, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301', '--transcript', bounded)).code).toBe(0);
@@ -427,26 +451,26 @@ describe('the stage record', () => {
     ];
     for (const [index, file] of invalidCosts.entries()) {
       const fx = await startedAs('BUG-301', 'tester', `spec-model-s5-invalid-cost-${index}`);
-      remembered(fx, 'BUG-301', 'tester', 'claude-opus-5-5');
+      remembered(fx, 'BUG-301', 'claude-opus-5-5');
       expect((await at(fx, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301', '--transcript', file)).code).toBe(0);
       expect(fx.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
       expect(fx.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('cost_usd');
     }
 
     const zero = await startedAs('BUG-301', 'tester', 'spec-model-s5-zero-cost');
-    remembered(zero, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(zero, 'BUG-301', 'claude-opus-5-5');
     const zeroCost = transcript([{ type: 'result', total_cost_usd: 0 }]);
     expect((await at(zero, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301', '--transcript', zeroCost)).code).toBe(0);
     expect(zero.ticket('BUG-301')?.history.at(-1)).toMatchObject({ cost_usd: 0 });
 
     const upperBound = await startedAs('BUG-301', 'tester', 'spec-model-s5-cost-below-limit');
-    remembered(upperBound, 'BUG-301', 'tester', 'claude-opus-5-5');
+    remembered(upperBound, 'BUG-301', 'claude-opus-5-5');
     const largestCost = transcript([{ type: 'result', total_cost_usd: 999_999.99 }]);
     expect((await at(upperBound, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301', '--transcript', largestCost)).code).toBe(0);
     expect(upperBound.ticket('BUG-301')?.history.at(-1)).toMatchObject({ cost_usd: 999_999.99 });
 
     const invalidStart = await startedAs('BUG-301', 'tester', 'spec-model-s5-invalid-start-model');
-    remembered(invalidStart, 'BUG-301', 'tester', 'm'.repeat(101));
+    remembered(invalidStart, 'BUG-301', 'm'.repeat(101));
     expect((await at(invalidStart, ENDED, blockedTester('BUG-301'), 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(invalidStart.ticket('BUG-301')?.history.at(-1)).not.toHaveProperty('model');
 
@@ -517,7 +541,7 @@ describe('the stage record', () => {
     fixtures.push(fx);
     expect((await at(fx, STARTED, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
     fx.apply('reference/BUG-301.implementer.patch');
-    remembered(fx, 'BUG-301', 'implementer', 'claude-sonnet-5-5');
+    remembered(fx, 'BUG-301', 'claude-sonnet-5-5');
     const done = report('role: implementer\nticket: BUG-301\nresult: done\nsummary: Implementation ready\nchanged: [PRV-002/S3]');
     const added = await fx.spec('', 'worktree', 'add', 'TASK-101', '--format', 'json');
     expect(added.code, added.stderr).toBe(0);

@@ -6,11 +6,11 @@ import { type Dependencies, type GatePreference, type GateResult, type MemberOnl
 import { PATTERNS, classifyId, closestId, compareStrings, idsInText, refsMatch, sortIds } from './ids';
 import { type ImpactItem, computeImpact } from './impact';
 import { parseMarkdown } from './markdown';
-import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, testerDocuments, writerDocuments } from './pipeline';
+import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, testerDocuments, uncoveredForDocs, writerDocuments } from './pipeline';
 import { singleLineDiagnostic } from './test-report';
 import { CONTRACT_LINKS, type Feature, type Spec, type Ticket, type TicketSet } from './model';
 import { buildQueue, renderQueue } from './queue';
-import { CASE_ITEMS, CHECKLIST_LABELS, type Lane, ROLES, type Role } from './schemas';
+import { CASE_ITEMS, CHECKLIST_LABELS, type BriefMeasure, type Lane, ROLES, type Role } from './schemas';
 import { owningFeature, ticketScope } from './scope';
 import { findUnits } from './find';
 import { renderShown, showUnit } from './show';
@@ -52,7 +52,7 @@ export interface ModelImpact {
   readonly models: Readonly<Record<string, { readonly gate?: string }>>;
 }
 
-/** Where the project's model impact index lives, relative to the project root (PIP-012/R17). */
+/** Where the project's local report of the model impact index is written, relative to the project root (PIP-012/R17); the index itself is computed from the models and the spec. */
 export const MODEL_IMPACT_PATH = 'models/_generated/impact.json';
 const MODELS_SHOWN = 8;
 
@@ -76,7 +76,7 @@ export interface BriefInput {
   /** Other tickets' status and merge state, for `depends_on`. */
   readonly deps?: Dependencies | null;
   readonly memberOnly?: MemberOnlyFor;
-  /** The project's model impact index, read by the caller; no index, no "## Executable models" (PIP-012/R17). */
+  /** The project's model impact index, computed by the caller from its models and spec; no model cites a feature, no "## Executable models" (PIP-012/R17). */
   readonly models?: ModelImpact | null;
   /** The whole argument text the skill was loaded with; searched when it names no role or ID. */
   readonly query?: string;
@@ -399,15 +399,21 @@ interface Shrink {
 
 const SHRINK_ORDER: readonly Exclude<keyof Shrink, 'neighboursCut' | 'featuresListed' | 'contractsListed' | 'mergeFailuresCut' | 'contextListed' | 'listingCounted' | 'coreListed' | 'floor' | 'needsListed' | 'bare' | 'allById'>[] = ['modulesFirstParagraph', 'decisionsOnly', 'uncitedContractsTitleOnly', 'laterFeaturesScenariosOnly'];
 
-type Group = 'ticket' | 'reopened' | 'mergeFailures' | 'handoff' | 'findings' | 'specFindings' | 'assume' | 'delta' | 'testerDocuments' | 'wordingOnly' | 'writerChecklist' | 'specDelta' | 'features' | 'idsInFlight' | 'contracts' | 'invariants' | 'decisions' | 'screens' | 'terms' | 'reverify' | 'modules' | 'conventions' | 'checklist' | 'diff' | 'models' | 'neighbours' | 'expand';
+type Group = 'ticket' | 'reopened' | 'mergeFailures' | 'handoff' | 'findings' | 'specFindings' | 'assume' | 'delta' | 'uncovered' | 'testerDocuments' | 'wordingOnly' | 'writerChecklist' | 'specDelta' | 'features' | 'idsInFlight' | 'contracts' | 'invariants' | 'decisions' | 'screens' | 'terms' | 'reverify' | 'modules' | 'conventions' | 'checklist' | 'diff' | 'models' | 'neighbours' | 'expand';
 
 const GROUPS: Readonly<Record<Role, readonly Group[]>> = {
-  'spec-writer': ['ticket', 'reopened', 'findings', 'specFindings', 'assume', 'features', 'idsInFlight', 'contracts', 'invariants', 'decisions', 'screens', 'terms', 'reverify', 'modules', 'conventions', 'checklist', 'models', 'neighbours', 'expand'],
+  'spec-writer': ['ticket', 'reopened', 'mergeFailures', 'findings', 'specFindings', 'assume', 'features', 'idsInFlight', 'contracts', 'invariants', 'decisions', 'screens', 'terms', 'reverify', 'modules', 'conventions', 'checklist', 'models', 'neighbours', 'expand'],
   'spec-review': ['ticket', 'reopened', 'findings', 'specFindings', 'assume', 'features', 'contracts', 'invariants', 'decisions', 'screens', 'terms', 'writerChecklist', 'wordingOnly', 'specDelta', 'models', 'neighbours', 'expand'],
   implementer: ['ticket', 'reopened', 'mergeFailures', 'findings', 'assume', 'delta', 'features', 'contracts', 'invariants', 'decisions', 'screens', 'terms', 'models', 'neighbours', 'expand'],
-  tester: ['ticket', 'reopened', 'handoff', 'findings', 'assume', 'delta', 'features', 'contracts', 'invariants', 'terms', 'models', 'neighbours', 'expand'],
+  tester: ['ticket', 'reopened', 'handoff', 'findings', 'assume', 'delta', 'uncovered', 'features', 'contracts', 'invariants', 'terms', 'models', 'neighbours', 'expand'],
   reviewer: ['ticket', 'reopened', 'assume', 'delta', 'testerDocuments', 'features', 'contracts', 'invariants', 'decisions', 'screens', 'reverify', 'checklist', 'diff', 'models', 'neighbours', 'expand'],
 };
+
+function briefMergeFailures(ticket: Ticket, role: Role): readonly string[] | undefined {
+  const { type, lane, history } = ticket.data;
+  const reopened = laneOf(type, lane, history) === 'docs' ? 'spec-writer' : 'implementer';
+  return role === reopened ? activeMergeFailures(history, reopened) : undefined;
+}
 
 /** Glossary terms a brief names, at most: a pointer list, so it must not grow with the spec. */
 const MAX_TERMS = 12;
@@ -447,8 +453,8 @@ const SCENARIO_RULES = [
 /** A proposal's rule follows the lane it runs in (PIP-012/R16): each light lane says what may change and how to ask for the full lane. */
 const PROPOSAL_RULES: Readonly<Record<Lane, string>> = {
   full: 'Type proposal: the spec changes first; then tests are written against the new spec, and fail; then the code changes until they pass.',
-  docs: "Type proposal, docs lane: the spec's text changes to match what the code and its tests already do; no test or code changes, and the tester does not run. The implementer runs only if the reviewer asks for changes and marks no finding for the spec or the tests. If the work needs a new test or a code change, put lane: full in your report, and the ticket moves to the full lane and goes on from your stage.",
-  tests: 'Type proposal, tests lane: only tests change; the spec and the code stay as they are, and the spec review does not run. The implementer runs only if the reviewer asks for changes and marks no finding for the spec or the tests. If the spec or the code must change, put lane: full in your report, and the ticket moves to the full lane and goes on from your stage.',
+  docs: 'Type proposal, docs lane: the spec changes to describe existing behaviour and always gets spec review. The tester adds passing tests only for scenarios without coverage. There is no implementer or final reviewer in this lane. If code must change, put lane: full in your report.',
+  tests: 'Type proposal, tests lane: only tests change. A successful tester stage finishes the ticket. If the spec or code must change, put lane: full in your report.',
   build: "Type proposal, build lane: the spec changes first and the spec review checks it; then the implementer writes the tests and the code in one stage, and the tester does not run. In this lane the implementer changes test files too, whatever its prompt says. With only the test files on the code as it was before the build, each new or changed scenario needs a test that fails on an assertion; with the code, every test must pass. The implementer names a wrong implementation for each such scenario under mutations: as { scenario, wrong }, and the reviewer checks some of those it recorded. If the work needs stubs, or a tester's own reading of the scenarios, put lane: full in your report, and the ticket moves to the full lane: from the implementer, its changes are stashed and the tester runs next; from any other role, it goes on from your stage.",
 };
 
@@ -646,7 +652,7 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
     }
     case 'mergeFailures': {
       const t = scope.ticket;
-      const failures = t && activeMergeFailures(t.data.history);
+      const failures = t && briefMergeFailures(t, role);
       if (!t || !failures) return null;
       const kept = failures.slice(0, failures.length - shrink.mergeFailuresCut);
       const notice = shrink.mergeFailuresCut === 0 ? '' : `\n\n${shrink.mergeFailuresCut} omitted; run \`spec show ${t.id}\` for the full list.`;
@@ -693,7 +699,7 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
     }
     case 'wordingOnly': {
       if (!scope.ticket || writerDocuments(scope.ticket.data.history).length > 0 || wordingOnly.length === 0) return null;
-      return `## Wording-only candidates for documents\nThese changed steps have the same quoted values, IDs and numbers as the base. Check whether they describe existing behaviour; this hint is not proof.\n\n${wordingOnly.map((id) => `- ${id}`).join('\n')}`;
+      return `## Token check: candidates for documents\nThese scenarios have the same quoted values, IDs and numbers as the base. The check misses other text changes and steps added or removed without changing those tokens. Check whether the scenarios describe existing behaviour; this hint is not proof.\n\n${wordingOnly.map((id) => `- ${id}`).join('\n')}`;
     }
     case 'specDelta': {
       if (!specDiff || scope.ticket === null) return null;
@@ -717,7 +723,8 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
       // PIP-014/R4: scenarios a done spec-writer stage listed as documenting today's behaviour.
       const build = isBuildStage(scope.ticket.data, role);
       const { type, history } = scope.ticket.data;
-      const documented = new Set(build || (role === 'tester' && !implementerRan(type, history)) ? writerDocuments(history) : []);
+      const docs = role === 'tester' && uncoveredForDocs(scope.ticket.data) !== undefined;
+      const documented = new Set(build || (role === 'tester' && !docs && !implementerRan(type, history)) ? writerDocuments(history) : []);
       const isDocumented = (id: string) => documented.has(id) && !reworded.has(id);
       const lines = ids.map((id) => {
         const title = titleOfId(id);
@@ -726,12 +733,18 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
         return `- ${id}${title ? ` ${title}` : ''} (${how}${mark})`;
       });
       const allDocumented = !build && ids.length > 0 && ids.every(isDocumented);
-      const intro = allDocumented
+      const intro = docs ? `This ticket's spec stage added or changed these, compared with ${delta.base}.` : allDocumented
         ? `This ticket's spec stage added or changed these, compared with ${delta.base}. They document behaviour the code already has: write a test for each, and each must pass now.`
         : `This ticket's spec stage added or changed these, compared with ${delta.base}. ${build ? BUILD_DELTA_LINE : DELTA_LINE[role]}`;
       const parts = [`## New in the spec\n${intro}\n${lines.join('\n') || 'None'}`];
       if (gone.length > 0) parts.push(`Removed from the spec: ${gone.join(', ')}. ${build ? `${REMOVED_LINE.tester} ` : ''}${REMOVED_LINE[role]}`);
       return parts.join('\n\n');
+    }
+    case 'uncovered': {
+      const ids = scope.ticket && uncoveredForDocs(scope.ticket.data);
+      return ids?.length
+        ? `## Uncovered scenarios\nWrite passing tests for these scenarios on the existing code.\n\n${ids.map((id) => '- ' + id).join('\n')}`
+        : null;
     }
     case 'idsInFlight':
       return idsInFlight.length === 0 ? null : `## IDs in flight\n\n${idsInFlight.join('\n')}`;
@@ -894,11 +907,12 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
 }
 
 /** PIP-036/R1: what each role does about the models its ticket touches. */
+const SPEC_MODEL_BLOCKER = 'If the mismatch requires a change to a spec-owned *.qnt or *.invariants.ts file, report a blocker naming the model file and citing the rule it must satisfy. A person answers it with `spec ticket answer <TICKET> <Q> <text> --back spec-writer`.';
 const MODELS_LINE: Readonly<Record<Role, string>> = {
-  'spec-writer': 'These models cite features this ticket touches. Update the invariants and witnesses in their *.invariants.ts files with the spec change, and state in your report the behaviour the models must follow; the tester then makes the model variant, the gate\'s known findings and runs, and the witnesses match it.',
+  'spec-writer': 'These models cite features this ticket touches. Update the spec-owned model intent with the spec change, including Quint definitions and the invariants and witness predicates in *.invariants.ts files. State in your report the behaviour the models must follow.',
   'spec-review': 'These models cite features this ticket touches. Check that the model change matches the spec change (the invariants and witnesses follow the rules as written), and read the guard\'s Review list: `npm run models -- --guard <base>`.',
-  tester: 'These models cite features this ticket touches. Update the model so it matches the intended behaviour: the variant (its constants), the gate\'s known findings and runs (move a known finding the change fixes into a gated run) and the witnesses, in the Quint model and its *.gate.json. Run `npm run models`.',
-  implementer: 'These models cite features this ticket touches. Keep `npm run models` green with your change. A model that no longer matches the code or the spec is a blocker: name it in your report.',
+  tester: `These models cite features this ticket touches. Update test-owned inputs, including gate manifests and witness fixtures. Move a known finding the change fixes into a gated run. Run the applicable protocol check and list verified failures in expectedModelFailures if eligible. ${SPEC_MODEL_BLOCKER}`,
+  implementer: `These models cite features this ticket touches. Update code-owned model tools as needed and pass the applicable protocol check. Report a model mismatch requiring another role's edit as a blocker. ${SPEC_MODEL_BLOCKER}`,
   reviewer: 'These models cite features this ticket touches. Check that the model change matches the spec change (variant, gate known findings and runs, witnesses), and read the guard\'s Review list: `npm run models -- --guard <base>`.',
 };
 
@@ -957,7 +971,12 @@ function budgetFor(role: Role, budgets: Readonly<Record<string, number>>): numbe
   return budgets[`brief.${role}`] ?? (role === 'spec-review' ? SPEC_REVIEW_BUDGET : BUDGETS[role]);
 }
 
-function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, preferences: readonly GatePreference[]): string {
+interface RenderedBrief {
+  readonly text: string;
+  readonly measure?: BriefMeasure;
+}
+
+function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, preferences: readonly GatePreference[]): RenderedBrief {
   const { spec, index, id } = input;
   const scope = scopeFor(spec, index, id, ticket, preferences, input.delta ?? null, input.deltaMemberOnly);
   const budget = budgetFor(role, input.budgets ?? {});
@@ -973,9 +992,9 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     return assemble(header(role, id, spec), groups, warning);
   };
   const finish = (text: string) => {
-    const size = estimateTokens(text + omissionListing(diff));
-    const warning = size <= budget ? null : `Warning: this brief is about ${size} tokens, over the ${role} budget of ${budget}. Nothing required was dropped.`;
-    return comparison || warning ? render(true, warning) : text;
+    const tokens = estimateTokens(text + omissionListing(diff));
+    const warning = tokens <= budget ? null : `Warning: this brief is about ${tokens} tokens, over the ${role} budget of ${budget}. Nothing required was dropped.`;
+    return { text: comparison || warning ? render(true, warning) : text, measure: { tokens, budget } };
   };
   let text = render();
   // PIP-013/R2: drop allocation advice before cutting any spec.
@@ -1009,7 +1028,7 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     return false;
   };
   if (contracts()) return finish(text);
-  const failures = role === 'implementer' && ticket ? activeMergeFailures(ticket.data.history) : undefined;
+  const failures = ticket ? briefMergeFailures(ticket, role) : undefined;
   while (shrink.mergeFailuresCut < (failures?.length ?? 0) - 3 && estimateTokens(text) > budget) {
     shrink.mergeFailuresCut++;
     text = render();
@@ -1065,6 +1084,15 @@ function homeBrief(input: BriefInput, message: string | null): string {
 const badInput = (message: string): string => `${message}\n${USAGE_LINE}\n`;
 
 export function buildBrief(input: BriefInput): string {
+  return buildBriefWithMeasure(input).text;
+}
+
+export function buildBriefWithMeasure(input: BriefInput): RenderedBrief {
+  const brief = renderBrief(input);
+  return typeof brief === 'string' ? { text: brief } : brief;
+}
+
+function renderBrief(input: BriefInput): string | RenderedBrief {
   const role = input.role.trim();
   const id = input.id.trim();
   const query = (input.query ?? '').trim();
@@ -1078,7 +1106,7 @@ export function buildBrief(input: BriefInput): string {
   // Free text, as a model passes when it loads the skill for a question: with a query, a first argument that is not exactly a role is searched, whether a unit, a module, a term or other text.
   // The skill sends a lone argument as the query too: one that brief shows on its own is shown as it is, not searched.
   if (!isRole && query !== '') {
-    if (shown && query.split(/\s+/).every((w) => w === role)) return buildBrief({ ...input, query: '' });
+    if (shown && query.split(/\s+/).every((w) => w === role)) return renderBrief({ ...input, query: '' });
     return searchBrief(input, query);
   }
   if (id === '' && shown) return `# ${role} · ${input.spec.version}\n\n${shown}\nFor a role's brief: ${USAGE_LINE.replace('Usage: ', '')}\n`;

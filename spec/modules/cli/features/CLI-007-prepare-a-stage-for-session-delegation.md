@@ -71,7 +71,7 @@ Then the text header says `model: (not set — choose one for implementer)` (R8)
 ### S10: Restart a stage after its delegate stops
 Given TASK-101 has its implementer stage in progress, the session confirms no subagent is running it, and its worktree has uncommitted stage changes
 When the main session runs `spec next TASK-101 --restart`
-Then the CLI stashes the stage's changes through the blocked-stage stash mechanism after the gate, review-round and model checks pass and it finds no in-progress Git operation or unmerged paths, before the remaining start checks, so the edits do not cause an uncommitted-changes wait (R10, CLI-009/R1)
+Then the CLI stashes the stage's changes through the blocked-stage stash after the preflight gate, review-round and model checks pass and it finds no in-progress Git operation or unmerged paths, before the remaining start checks (R10, CLI-009/R1)
 And it reopens the implementer stage, restores the changes and returns its delegate task again (R10)
 And TASK-101 remains in progress with the implementer stage
 And the same restart works when the main session runs it from inside TASK-101's worktree
@@ -114,12 +114,19 @@ And a later "spec next PROP-201" without "--restart" shows the rebuilt current t
 
 ### S16: Restart checks scope in the committed ticket branch only
 Given "PROP-201" has an in-progress spec-writer stage in a ticket worktree and the session confirms no subagent is still running
-And a feature writes a contract the ticket touches but that feature is not in scope; the feature is active on the base branch and removed in the committed ticket branch
+And the ticket branch already contains the base tip but has removed a feature that is active on the base and writes a contract the ticket touches
 And the worktree contains an uncommitted edit belonging to that stage
 When the main session runs "spec next PROP-201 --restart --format json" from the project root
 Then cli.Next.action is "delegate" and the stage restarts; the active copy on the base branch does not create a scope gap (R15, TKT-008/S14)
 But if the feature is also active on the committed ticket branch, cli.Next.action is "waiting" with cli.Next.reason of kind "question" for that scope gap, even if all supported models of the selected role are marked unavailable (R2, R15, CLI-009/R1)
 And the stage is not restarted, the worktree and its uncommitted edit are untouched, and the stash list is unchanged (R10)
+
+### S26: Restart can repair a scope gap introduced on the base
+Given the ready-to-sync branch in CLI-009/S23 belongs to a running spec-writer whose delegate has stopped, with an uncommitted stage edit outside the ticket file and a kept report
+When the main session runs "spec next PROP-201 --restart --format json"
+Then cli.Next.action is "waiting" with cli.Next.reason.kind "question" and the scope-gap diagnostic from CLI-009/S23. The sync is undone, the stage edit is kept in the stash, and the stage, start record and kept report are unchanged (R10, R15, PIP-002/R6)
+When the developer adds "SET-002" to touches in the live ticket file without committing and the session retries the restart
+Then cli.Next.action is "delegate" and cli.Next.role is "spec-writer". The branch contains the base tip, cli.Next.task resolves "SET-002", the stage edit is restored, and the scope edit is still uncommitted (R10, R11, R15, CLI-009/R3)
 
 ### S17: Delegate entries report every missing active-harness model
 Given TASK-101 is ready for implementer and `delegation.astro` selects a model only for implementer
@@ -195,12 +202,12 @@ Then cli.Next.action is "delegate", cli.Next.role is "spec-review", and cli.Next
 - R7: With `--format json`, a single-ticket command failure returns a JSON cli.Next error object rather than plain text (CLI-009/R1).
 - R8: A missing role model is shown in the text header as `(not set — choose one for <role>)`.
 - R9: A delegate result exposes the exact stage-advance command outside the task; text output places it in the header and the task does not include it.
-- R10: The main session may use `--restart` only when its stage is in progress and it confirms no subagent is still running. After the ordinary gate, review-round and model checks pass, the CLI checks for an in-progress Git operation before any stash (CLI-009/R1). It stashes the stage's own uncommitted changes using the blocked-stage stash before the remaining start checks only if that check does not return a wait or error. A gate refusal or a wait on an in-progress operation leaves the worktree and stash untouched. On a successful restart it restores the changes into that stage's worktree and returns the same role's delegate task, built from the ticket branch's committed spec rather than the stage's uncommitted spec work (CLI-009/R2, CLI-009/R3).
+- R10: The main session may use `--restart` only when its stage is in progress and it confirms no subagent is still running. After the start's preflight gate, review-round and model checks pass, the CLI checks for an in-progress Git operation before any stash (CLI-009/R1). It stashes the stage's own uncommitted changes using the blocked-stage stash before the remaining start checks only if that check does not return a wait or error. A preflight gate refusal or an in-progress operation wait leaves the worktree and stash untouched. A deferred gate refusal or read error uses the guarded undo in PIP-002/R6 and leaves saved stage work in the stash. It keeps the running role, start record and kept report. On a successful restart it restores the changes into that stage's worktree and returns the same role's delegate task, built from the ticket branch's committed spec rather than the stage's uncommitted spec work (CLI-009/R2, CLI-009/R3).
 - R11: A successful `--restart` clears the kept report and refusal count for that ticket and role before returning the task, so `ticket advance` cannot consume a stale refused message.
 - R12: `--restart` requires exactly one existing ticket with an in-progress stage, and cannot be combined with `--start`; invalid requests make no changes.
 - R13: Without a ticket ID, `--summary` returns only each safe entry's ticket, action, role, worktree and selected model, with a reason for a waiting entry; it omits the task and brief.
 - R14: A delegate task directs the role never to cd and to run the relative project CLI from the project root with `--root` set to its worktree's spec root (PIP-017/R2); cli.Next.advance is the relative project CLI command, with the absolute report path filled in (PIP-017/R4), for the main session to run from the project root, and the CLI routes the report into the ticket worktree.
-- R15: Restart runs the same gate as an ordinary `spec next <ID>`, using the ticket branch's committed spec for unit lookup, status and scope (CLI-009/R3), with no extra base-branch check. Uncommitted spec changes do not create scope gaps.
+- R15: Restart uses the same preflight and deferred gate as a named start (PIP-002/R1, CLI-009/R1). Check units in the committed ticket spec and use the live ticket's touches, questions and answers, including uncommitted ticket edits (CLI-009/R3). Setting aside stage changes keeps those ticket edits available to the gate. Uncommitted spec changes do not create scope gaps.
 - R16: A delegate entry reports `missingModels` as every stage role lacking a model under its active harness; with no active harness it reports an empty list.
 - R17: Every start `spec next` makes (a ticket ID alone, each ticket of the listing with `--start`, and `--restart`) remembers the cli.Next.model of its entry, when it is a model within PIP-025/R3, in the stage start record the start writes (PIP-025/R2), for `spec ticket advance` to record. A start with no model selected remembers none, so a restart that selects none leaves no model from before. A start that is refused or fails writes nothing, whatever the other starts of the same call do; a listing without `--start` and a waiting result start nothing and remember nothing.
 - R18: The selected model and effort are those of the first usable entry of the role's list (FMT-015/R8), a usable entry being supported and not marked unavailable. When a role has supported entries and all are marked, a start, listing or restart returns waiting of kind models-unavailable, with each entry, why it was skipped and how to unmark it, and nothing starts or changes. Spec never detects a refused launch: only the local mark skips a model.

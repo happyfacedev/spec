@@ -21,7 +21,7 @@ function repo(prefix: string) {
       const cfg = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
       const s = `'${scratch}'`;
       cfg.worktreeSetup = [
-        `echo "$SPEC_TICKET" >> ${s}/runs`,
+        `pwd -P >> ${s}/runs`,
         `if [ -e ${s}/fail ]; then echo "npm ERR! x"; exit 1; fi`,
         `if [ -e ${s}/make ]; then touch $(cat ${s}/make); fi`,
         `if [ -e ${s}/corrupt ]; then echo garbage > "$(git rev-parse --git-dir)/index"; fi`,
@@ -43,6 +43,8 @@ function repo(prefix: string) {
     if (on === false) rmSync(join(scratch, name), { force: true });
     else writeFileSync(join(scratch, name), on === true ? '' : on);
   };
+  const runDirectories = () => existsSync(join(scratch, 'runs'))
+    ? readFileSync(join(scratch, 'runs'), 'utf8').trimEnd().split('\n') : [];
   return {
     fx,
     top,
@@ -51,7 +53,8 @@ function repo(prefix: string) {
     toggle,
     failed: join(setupDir, `${ID}.failed`),
     record: join(setupDir, `${ID}.txt`),
-    runs: () => (existsSync(join(scratch, 'runs')) ? readFileSync(join(scratch, 'runs'), 'utf8').split('\n').filter(Boolean).length : 0),
+    runDirectories,
+    runs: () => runDirectories().length,
     /** `spec worktree add` run with the project reached through `at` (default: the fixture's own path). */
     add: (at: string = fx.repo, ...extra: string[]) => run({ argv: ['worktree', 'add', ID, ...extra, '--root', join(at, 'spec')], env: {}, cwd: at, scriptPath: undefined }),
     remove: () => fx.spec('', 'worktree', 'remove', ID),
@@ -107,7 +110,7 @@ describe('WSP-001/R5: a failed setup belongs to one checkout', () => {
     expect(existsSync(r.record)).toBe(false);
   }, 60_000);
 
-  it('WSP-001/S16 A failed checkout moved with git worktree move is still retried', async () => {
+  it('WSP-001/S26 A moved worktree still retries its failed setup', async () => {
     const r = repo('spec-wt-state-move');
     r.toggle('fail', true);
     expect((await r.add()).code).toBe(1);
@@ -117,22 +120,53 @@ describe('WSP-001/R5: a failed setup belongs to one checkout', () => {
     const out = await r.add();
     expect(out.code, out.stderr).toBe(0);
     expect(out.stdout).toBe(`${ID}: set up ${moved} on ticket/${ID}\n`);
-    expect(r.runs()).toBe(2);
+    expect(r.runDirectories()).toEqual([r.tree, moved]);
     expect(existsSync(r.failed)).toBe(false);
   }, 60_000);
 
-  it('WSP-001/S6 A checkout removed and recreated at the same path does not inherit the marker', async () => {
+  it('WSP-001/S27 A replacement worktree starts clean at the same path', async () => {
     const r = repo('spec-wt-state-recreate');
     r.toggle('fail', true);
     expect((await r.add()).code).toBe(1);
     // Plain git, so spec's own cleanup does not run: only the checkout's identity differs.
     expect(r.fx.git('worktree', 'remove', '--force', r.tree).code).toBe(0);
     expect(r.fx.git('worktree', 'add', '-q', r.tree, `ticket/${ID}`).code).toBe(0);
+    expect(existsSync(r.failed)).toBe(true);
     r.toggle('fail', false);
     const out = await r.add();
     expect(out.code, out.stderr).toBe(0);
-    expect(out.stdout).toMatch(new RegExp(`^${ID}: already at `));
+    expect(out.stdout).toBe(`${ID}: already at ${r.tree} on ticket/${ID}\n`);
     expect(r.runs()).toBe(1);
+  }, 60_000);
+
+  it('WSP-001/S28 A partial or mismatched failure record cannot trigger a retry', async () => {
+    const r = repo('spec-wt-state-partial');
+    expect((await r.add()).code).toBe(0);
+    const admin = r.fx.git('-C', r.tree, 'rev-parse', '--absolute-git-dir');
+    expect(admin.code, admin.stderr).toBe(0);
+    const own = join(admin.stdout.trimEnd(), 'spec-setup-failed');
+    mkdirSync(join(r.top, '.git/spec/setup'), { recursive: true });
+    expect(existsSync(join(r.top, `.git/spec/setup/${ID}.pending`))).toBe(false);
+    const cases = [
+      { name: 'different tokens', common: 'one\n', local: 'two\n' },
+      { name: 'whitespace only', common: ' \n', local: '\t\n' },
+      { name: 'legacy common marker', common: 'old marker\n', local: null },
+      { name: 'missing common marker', common: null, local: 'one\n' },
+      { name: 'unreadable local marker', common: 'one\n', local: 'directory' },
+      { name: 'unreadable common marker', common: 'directory', local: 'one\n' },
+    ];
+    for (const { name, common, local } of cases) {
+      for (const [path, value] of [[r.failed, common], [own, local]] as const) {
+        rmSync(path, { force: true, recursive: true });
+        if (value === 'directory') mkdirSync(path);
+        else if (value !== null) writeFileSync(path, value);
+      }
+
+      const out = await r.add(r.top, '--format', 'json');
+      expect(out.code, `${name}: ${out.stderr}`).toBe(0);
+      expect(JSON.parse(out.stdout), name).toMatchObject({ created: false });
+      expect(r.runs(), name).toBe(1);
+    }
   }, 60_000);
 });
 

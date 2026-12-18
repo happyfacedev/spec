@@ -13,9 +13,11 @@ import { parseTicket } from '../../src/core/parse/tickets';
 import { realPath } from '../../src/io/fs';
 import * as locks from '../../src/io/lock';
 import { loadReport, loadReportRefusals } from '../../src/io/report-store';
-import { FIXTURE_SPEC, REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
+import { FIXTURE_SPEC, REPO, gitFixture, report, tempDir, trackChild, writeFixtureReport } from '../helpers';
 import { VERSION_OK, cli, fakeClaude } from './model-lists-helpers';
 import { testGitEnv } from '../git-environment';
+import { config, quote, waitFor } from './stage-selection-fixture';
+import { childLoad, loadClock, loadLines, loadNotice, loadPoll, testTimingLines, virtualLoad } from './test-load-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 type Mode = 'pass' | 'fail' | 'noreport' | 'slow';
@@ -26,6 +28,7 @@ const SCRIPT = [
   'if [ -e "$dir/busy" ]; then echo x >> "$dir/overlaps"; fi',
   'touch "$dir/busy"',
   'echo x >> "$dir/count"',
+  'printf "%s\\n" "$SPEC_TEST_TIMEOUT_MS" >> "$dir/test-limits"',
   'mode=$(cat "$dir/mode")',
   'if [ "$mode" = slow ]; then sleep 2; fi',
   'rm -f "$dir/busy"',
@@ -182,6 +185,16 @@ const stageRecord = (fx: Fx, id: string) => join(fx.repo, '.git/spec/stages', `$
 
 const implementerReport = (id: string, summary = 'Kept the implementation unchanged') => report(`role: implementer\nticket: ${id}\nresult: done\nsummary: ${summary}`);
 const VALID = implementerReport('TASK-101');
+const REVIEWED_PATH = 'src/fallback.ts';
+const REVIEWED_SUMMARY = 'Added the fallback helper';
+const REVIEWED_REPORT = implementerReport('TASK-101', REVIEWED_SUMMARY);
+function requireReview(dir: string): void {
+  config(dir, (cfg) => { cfg.reviewRiskGlobs = [REVIEWED_PATH]; });
+}
+
+function addFallback(worktree: string): void {
+  writeFileSync(join(worktree, REVIEWED_PATH), 'export const fallback = true;\n');
+}
 
 const taskPathOf = (entry: Entry): string => join(dirname(entry.worktree), `${entry.ticket}-${entry.role}-task.md`);
 const taskPrompt = (path: string): string => `Read the delegated task at \`${path}\`.`;
@@ -455,20 +468,21 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
 
   it('INS-020/S7 A stage\'s report is recorded when its subagent stops', async () => {
     for (const way of ['message', 'missing', 'empty']) {
-      const e = project(`ins020-s7-${way}`);
+      const e = project(`ins020-s7-${way}`, { tweak: requireReview });
       const entry = await startStage(e.fx, 'TASK-101');
+      addFallback(entry.worktree);
       const fields = way === 'message'
-        ? { last_assistant_message: VALID }
+        ? { last_assistant_message: REVIEWED_REPORT }
         : {
-          agent_transcript_path: transcriptFile(e.scratch, way, taskPrompt(taskPathOf(entry)), VALID),
+          agent_transcript_path: transcriptFile(e.scratch, way, taskPrompt(taskPathOf(entry)), REVIEWED_REPORT),
           last_assistant_message: way === 'empty' ? '' : undefined,
         };
       const out = await hook(e.fx, 'subagent-stop', stop(e.fx, fields));
       expect(out, way).toEqual(SILENT);
       const worktree = worktreeOf(e.fx, 'TASK-101');
       expect(e.fx.git('-C', worktree, 'branch', '--show-current').stdout.trim(), way).toBe('ticket/TASK-101');
-      expect(e.fx.git('-C', worktree, 'log', '-1', '--format=%s').stdout.trim(), way).toBe('TASK-101 implementer: Kept the implementation unchanged');
-      expect(wtTicket(e.fx, 'TASK-101')?.history.at(-1), way).toMatchObject({ role: 'implementer', result: 'done', summary: 'Kept the implementation unchanged' });
+      expect(e.fx.git('-C', worktree, 'log', '-1', '--format=%s').stdout.trim(), way).toBe(`TASK-101 implementer: ${REVIEWED_SUMMARY}`);
+      expect(wtTicket(e.fx, 'TASK-101')?.history.at(-1), way).toMatchObject({ role: 'implementer', result: 'done', summary: REVIEWED_SUMMARY });
       expect(wtTicket(e.fx, 'TASK-101'), way).toMatchObject({ status: 'open', stage: null });
     }
   }, 240_000);
@@ -557,7 +571,7 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     const entry = await startStage(e.fx, 'TASK-101');
     const path = reportPathOf(entry);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, VALID);
+    writeFixtureReport(path, VALID);
     const relayed = await e.fx.spec('', 'ticket', 'advance', 'TASK-101', '--report-file', path);
     expect(relayed.code, relayed.stderr).toBe(0);
     const before = wtTicket(e.fx, 'TASK-101');
@@ -602,7 +616,10 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
   it('INS-020/S16 An interrupted stage is restarted and still recorded by the hook', async () => {
     // The implementer's list is opus with effort medium, then haiku with effort high; `claude` is the fake one first on the PATH.
     const claude = fakeClaude(VERSION_OK);
-    const e = project('ins020-s16', { models: { implementer: [{ model: 'opus', effort: 'medium' }, { model: 'haiku', effort: 'high' }], reviewer: 'opus' } });
+    const e = project('ins020-s16', {
+      models: { implementer: [{ model: 'opus', effort: 'medium' }, { model: 'haiku', effort: 'high' }], reviewer: 'opus' },
+      tweak: requireReview,
+    });
     const viaClaude = (event: string, payload: unknown) => cli(e.fx, { claude, stdin: JSON.stringify(payload) }, 'hook', 'claude-code', event);
     expect(decided(await viaClaude('before-agent', agentCall(e.fx, request('TASK-101')))).decision).toBe('allow');
     const restarted = await cli(e.fx, { claude }, 'next', 'TASK-101', '--restart', '--harness', 'claude-code', '--format', 'json');
@@ -613,10 +630,11 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     const delegated = await viaClaude('before-agent', agentCall(e.fx, { prompt: entry.task, model: entry.model, effort: entry.effort, subagent_type: 'general-purpose', description: 'TASK-101 implementer' }));
     expect(delegated).toEqual(SILENT);
     expect(worktreeCount(e.fx, 'TASK-101')).toBe(1);
-    expect(await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: VALID }))).toEqual(SILENT);
-    expect(stageCommits(e.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+    addFallback(entry.worktree);
+    expect(await hook(e.fx, 'subagent-stop', stop(e.fx, { last_assistant_message: REVIEWED_REPORT }))).toEqual(SILENT);
+    expect(stageCommits(e.fx, 'TASK-101')).toEqual([`TASK-101 implementer: ${REVIEWED_SUMMARY}`]);
     // A relay of the same report finds no stage running, and the next request asks for the next stage.
-    const relay = await e.fx.spec(VALID, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    const relay = await e.fx.spec(REVIEWED_REPORT, 'ticket', 'advance', 'TASK-101', '--report', '-');
     expect(relay.code).toBe(1);
     expect(relay.stderr).toContain('TASK-101 has no stage running');
     expect(recorded(e.fx, 'TASK-101')).toBe(1);
@@ -629,15 +647,88 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     }
   }, 240_000);
 
-  it('INS-020/S17 A handed-back report is recorded before the handback runs', async () => {
-    const e = project('ins020-s17', { only: ['TASK-101'] });
+  it('PIP-034/S18 A built-in finish hook does not wait for load', async () => {
+    const make = () => project('spec-finish-load', { only: ['TASK-101'], tweak(dir) {
+      config(dir, (cfg) => { cfg.testLoad = { max1m: 3.5 }; });
+    } });
+    const runningNotices = (s: string) => s.split('\n').filter((line) => line === 'tests: running the test command');
+    for (const event of ['before-handback', 'subagent-stop']) {
+      const fixture = async (high: boolean) => {
+        const e = make();
+        await startStage(e.fx, 'TASK-101');
+        const clock = loadClock();
+        let sample: [number, number, number] = [high ? 8 : 3, 4, 99];
+        const restore = virtualLoad(() => sample);
+        const running = hook(e.fx, event, event === 'before-handback' ? handback(e.fx, VALID) : stop(e.fx, { last_assistant_message: VALID }));
+        try {
+          await waitFor(() => e.runs() === 1, running, `${event} starts its test command without advancing past the load wait`);
+          const out = await running;
+          expect(out.code, out.stdout + out.stderr).toBe(0);
+          if (event === 'before-handback') expect(decided(out).decision).toBe('allow');
+          else expect(out.stdout).toBe('');
+          expect(recorded(e.fx, 'TASK-101')).toBe(1);
+          expect(stageCommits(e.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+          expect(loadLines(out.stderr)).toEqual([]);
+          expect(readFileSync(join(e.scratch, 'test-limits'), 'utf8')).toBe('600000\n');
+          return { notices: runningNotices(out.stderr), timing: testTimingLines(out.stderr) };
+        } finally {
+          sample = [0, 0, 0];
+          if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(15_000);
+          await running;
+          restore();
+          clock();
+        }
+      };
+      const low = await fixture(false);
+      const high = await fixture(true);
+      expect(high.notices).toEqual(low.notices);
+      expect(high.timing).toEqual(low.timing);
+    }
+
+    // An external finish wrapper presents the same report through the ordinary check entry point.
+    const e = make();
     const entry = await startStage(e.fx, 'TASK-101');
+    const host = childLoad([8, 4, 99]);
+    const file = reportPathOf(entry);
+    writeFileSync(file, VALID);
+    const command = [process.execPath, '--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), MAIN,
+      'check-report', 'implementer', 'TASK-101', '--report-file', file, '--root', join(e.fx.repo, 'spec')];
+    const external = trackChild(spawn('/bin/sh', ['-c', 'exec ' + command.map(quote).join(' ')], {
+      cwd: e.fx.repo, env: { ...cleanEnv(), ...host.env, [loadPoll]: '50', [loadNotice]: '50' }, stdio: ['ignore', 'pipe', 'pipe'],
+    }));
+    let stderr = '';
+    let stdout = '';
+    external.stdout.on('data', (c: Buffer) => { stdout += c.toString(); });
+    external.stderr.on('data', (c: Buffer) => { stderr += c.toString(); });
+    const done = new Promise<number | null>((resolve) => { external.once('close', (code) => { resolve(code); }); });
+    try {
+      await waitFor(() => loadLines(stderr).length > 0, done, 'ordinary check-report waits for load even when called by a finish wrapper');
+      expect(/^waiting for load 8\.00\/4\.00 to fall below 3\.5\/off \(\d+s waited\)$/.test(loadLines(stderr)[0] ?? '')).toBe(true);
+      expect(e.runs()).toBe(0);
+      expect(stdout).toBe('');
+      writeFileSync(host.file + '.next', '[3,4,0]');
+      renameSync(host.file + '.next', host.file);
+      expect(await done, stdout + stderr).toBe(0);
+      expect(stdout).toBe('report ok\n');
+      expect(e.runs()).toBe(1);
+      expect(runningNotices(stderr)).toEqual(['tests: running the test command']);
+      expect(recorded(e.fx, 'TASK-101')).toBe(0);
+    } finally {
+      if (external.exitCode === null) external.kill('SIGTERM');
+      await done;
+    }
+  }, 120_000);
+
+  it('INS-020/S17 A handed-back report is recorded before the handback runs', async () => {
+    const e = project('ins020-s17', { only: ['TASK-101'], tweak: requireReview });
+    const entry = await startStage(e.fx, 'TASK-101');
+    addFallback(entry.worktree);
     const agent_transcript_path = transcriptFile(e.scratch, 'handed-back', taskPrompt(taskPathOf(entry)));
-    const d = decided(await hook(e.fx, 'before-handback', handback(e.fx, VALID)));
+    const d = decided(await hook(e.fx, 'before-handback', handback(e.fx, REVIEWED_REPORT)));
     expect(d.decision).toBe('allow');
     const worktree = worktreeOf(e.fx, 'TASK-101');
     expect(e.fx.git('-C', worktree, 'branch', '--show-current').stdout.trim()).toBe('ticket/TASK-101');
-    expect(stageCommits(e.fx, 'TASK-101')).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+    expect(stageCommits(e.fx, 'TASK-101')).toEqual([`TASK-101 implementer: ${REVIEWED_SUMMARY}`]);
     expect(wtTicket(e.fx, 'TASK-101')).toMatchObject({ status: 'open', stage: null });
     const next = await e.fx.spec('', 'next', '--summary', '--format', 'json');
     expect(next.code, next.stderr).toBe(0);
@@ -647,7 +738,7 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     const history = wtTicket(e.fx, 'TASK-101')?.history;
     expect(await hook(e.fx, 'subagent-stop', stop(e.fx, { agent_transcript_path, last_assistant_message: 'Handed back my report.' }))).toEqual(SILENT);
     expect(existsSync(askMark(e.fx, 'agent-1'))).toBe(false);
-    const again = await hook(e.fx, 'subagent-stop', stop(e.fx, { agent_transcript_path, last_assistant_message: VALID }));
+    const again = await hook(e.fx, 'subagent-stop', stop(e.fx, { agent_transcript_path, last_assistant_message: REVIEWED_REPORT }));
     expect(again.code).toBe(0);
     expect(again.stdout === '' ? undefined : answer(again).decision).toBeUndefined();
     expect(recorded(e.fx, 'TASK-101')).toBe(1);
@@ -783,9 +874,10 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
   }, 120_000);
 
   it('INS-020/S28 A known stage subagent is asked once for its missing report', async () => {
-    const e = project('ins020-s28', { only: ['TASK-101', 'TASK-103'] });
+    const e = project('ins020-s28', { only: ['TASK-101', 'TASK-103'], tweak: requireReview });
     const first = await startStage(e.fx, 'TASK-101');
     const other = await startStage(e.fx, 'TASK-103');
+    addFallback(first.worktree);
     writeFileSync(reportPathOf(first), implementerReport(first.ticket, 'Saved report, not the final message'));
     writeFileSync(reportPathOf(other), implementerReport(other.ticket));
 
@@ -845,7 +937,7 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     expect(e.runs(), 'the saved reports were never checked').toBe(runs);
 
     // The retry mark only affects missing reports. A report in the final message gets normal intake.
-    const final = stop(e.fx, { ...a, last_assistant_message: VALID });
+    const final = stop(e.fx, { ...a, last_assistant_message: REVIEWED_REPORT });
     e.mode('noreport');
     const unchecked = answer(await hook(e.fx, 'subagent-stop', final));
     expect(unchecked.decision).toBe('block');
@@ -859,7 +951,7 @@ describe('INS-020 stage requests and reports through Claude Code hooks', () => {
     expectUnrecorded(e.fx, first.ticket, 1);
     e.mode('pass');
     expect(await hook(e.fx, 'subagent-stop', final)).toEqual(SILENT);
-    expect(stageCommits(e.fx, first.ticket)).toEqual(['TASK-101 implementer: Kept the implementation unchanged']);
+    expect(stageCommits(e.fx, first.ticket)).toEqual([`TASK-101 implementer: ${REVIEWED_SUMMARY}`]);
     expect(wtTicket(e.fx, first.ticket)).toMatchObject({
       status: 'open', stage: null, history: [{ role: 'implementer', result: 'done' }],
     });

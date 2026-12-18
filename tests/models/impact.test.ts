@@ -1,8 +1,12 @@
 // The model impact index (models/impact.ts): which spec units the executable models cite.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { buildImpact, impactPath, render } from '../../models/impact';
+import { buildImpact, impactPath, render, writeImpact } from '../../models/impact';
+import { citedText } from '../../src/io/model-impact';
+import { testGitEnv } from '../git-environment';
 import { tempDir } from '../tmp';
 
 function project(files: Record<string, string>): string {
@@ -68,9 +72,77 @@ describe('buildImpact', () => {
   });
 });
 
-describe('the committed index', () => {
-  it('is what the models cite now; run `npm run models` to regenerate it', async () => {
-    const { readFileSync } = await import('node:fs');
-    expect(readFileSync(impactPath, 'utf8')).toBe(render(buildImpact(process.cwd())));
+describe('the scanner of an intent file', () => {
+  it('reads a comment after a template literal with substitutions, a regular expression and a division', () => {
+    const root = project({
+      'models/e/m.invariants.ts': [
+        'const a = `the ${stage} edits no files`; // PIP-002/R4',
+        "const b = /['\"]\\/\\/ not a comment/.test(x) ? 1 : 2; // CLI-009/R1",
+        'const c = total / 2; // PIP-002/R8',
+        "const d = 'a // not a comment PIP-002/R9';",
+        'const e = `nested ${`inner ${x}`} PIP-002/R10`; /* CLI-009/S6 */',
+      ].join('\n'),
+    });
+    expect(Object.keys(buildImpact(root).units)).toEqual(['CLI-009', 'CLI-009/R1', 'CLI-009/S6', 'PIP-002', 'PIP-002/R4', 'PIP-002/R8']);
+  });
+
+  it('reads the rule of check and seen with a call or an object as its first argument, and not that of a method or a label', () => {
+    const root = project({
+      'models/f/m.invariants.ts': [
+        "check(scan({ a: [1, 2] }, 'x'), 'PIP-002/R2', () => true);",
+        "seen(`w ${name}`, 'PIP-002/R3', () => true);",
+        "other.check('n', 'PIP-002/R5', () => true);",
+        "const x = { name: 'n', rule: 'CLI-009/S1' };",
+        "const y = { label: 'PIP-002/R7' };",
+      ].join('\n'),
+    });
+    expect(Object.keys(buildImpact(root).units)).toEqual(['CLI-009', 'CLI-009/S1', 'PIP-002', 'PIP-002/R2', 'PIP-002/R3']);
+  });
+
+  it('reads this repository\'s intent files the way the TypeScript compiler does, plus the comments that follow a template literal', () => {
+    const files = ['models/pipeline/stage_order.invariants.ts', 'models/pipeline/stage_order.admission.invariants.ts'];
+    for (const file of files) {
+      const text = readFileSync(file, 'utf8');
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.ESNext, true);
+      const rules: string[] = [];
+      const visit = (node: ts.Node) => {
+        if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'rule' && ts.isStringLiteralLike(node.initializer)) rules.push(node.initializer.text);
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && (node.expression.text === 'check' || node.expression.text === 'seen')) {
+          const rule = node.arguments[1];
+          if (rule && ts.isStringLiteralLike(rule)) rules.push(rule.text);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      const comments: string[] = [];
+      const scanner = ts.createScanner(ts.ScriptTarget.ESNext, false, ts.LanguageVariant.Standard, text);
+      for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+        if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) comments.push(scanner.getTokenText());
+      }
+      const cited = new Set(citedText(file, text));
+      for (const item of [...rules, ...comments]) expect(cited, `${file}: ${item}`).toContain(item);
+    }
+  });
+});
+
+describe('the impact report', () => {
+  it('is computed from the models, never read, and written only when asked', () => {
+    const root = project({ 'models/g/m.qnt': '// PIP-002/R2' });
+    const target = join(root, impactPath);
+    expect(writeImpact(root)).toMatchObject({ features: 1, models: 1, written: false });
+    expect(existsSync(target)).toBe(false);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, 'stale\n');
+    expect(writeImpact(root).written).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe('stale\n');
+    expect(writeImpact(root, true).written).toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe(render(buildImpact(root)));
+    expect(writeImpact(root, true).written).toBe(false);
+  });
+
+  it('is not tracked by git', () => {
+    const tracked = execFileSync('git', ['ls-files', impactPath], { cwd: process.cwd(), env: testGitEnv(), encoding: 'utf8' });
+    expect(tracked).toBe('');
+    expect(execFileSync('git', ['check-ignore', impactPath], { cwd: process.cwd(), env: testGitEnv(), encoding: 'utf8' }).trim()).toBe(impactPath);
   });
 });
