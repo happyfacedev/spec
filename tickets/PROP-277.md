@@ -2,7 +2,7 @@
 id: PROP-277
 type: proposal
 title: spec show --format json includes a member's supersededBy (graph.ShownUnit.supersededBy)
-status: open
+status: done
 stage: null
 touches: [FMT-006]
 violates: []
