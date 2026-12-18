@@ -85,9 +85,8 @@ describe('spec ticket advance', () => {
 });
 
 describe('spec ticket advance, report details', () => {
-  const f = fresh('adv-details');
-
   it('PIP-008/S4 A multi-line summary becomes one line', async () => {
+    const f = fresh('adv-s4');
     expect((await f.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
     const msg = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: |-\n  Did it\n  well');
     expect((await f.spec(msg, 'ticket', 'advance', 'TASK-101')).code).toBe(0);
@@ -97,6 +96,7 @@ describe('spec ticket advance, report details', () => {
   }, 60_000);
 
   it('PIP-008/S5 A long summary is cut in the commit only', async () => {
+    const f = fresh('adv-s5');
     const summary = `${'abcdefghi '.repeat(21)}abcde`;
     expect(summary).toHaveLength(215);
     expect((await f.spec('', 'ticket', 'start', 'TASK-102', 'implementer')).code).toBe(0);
@@ -108,6 +108,7 @@ describe('spec ticket advance, report details', () => {
   }, 60_000);
 
   it('PIP-008/S6 A blocked stage turns its blockers into questions', async () => {
+    const f = fresh('adv-s6');
     expect((await f.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
     const blocked = (text: string) => report(`role: implementer\nticket: TASK-103\nresult: blocked\nsummary: Stuck\nchanged: [PRV-001/S1]\nblockers: [{ text: ${text}, cites: [conversation.Message.meta] }]`);
     const out = await f.spec(blocked('Needs a meta field'), 'ticket', 'advance', 'TASK-103');
@@ -157,6 +158,7 @@ describe('spec ticket advance, report details', () => {
   }, 60_000);
 
   it('PIP-008/S9 Defaults applied are kept', async () => {
+    const f = fresh('adv-s9');
     expect((await f.spec('', 'ticket', 'start', 'PROP-202', 'spec-writer')).code).toBe(0);
     const msg = report('role: spec-writer\nticket: PROP-202\nresult: done\nsummary: Specified\nassumed: [{ question: PROP-202#Q1, value: alphabetical }]\n' + validSpecWriterChecklist());
     const out = await f.spec(msg, 'ticket', 'advance', 'PROP-202');
