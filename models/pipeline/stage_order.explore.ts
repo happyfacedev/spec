@@ -333,7 +333,9 @@ const proofSourceWitnesses: readonly Witness<State, Input, Output>[] = ([
   rule,
   reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof-source.' + fault
     && input.proofSource !== undefined && output.kind === 'checked' && output.base.length === 0
-    && (output.ok || output.issues.some((issue) => issue.includes(`the documentation claim for ${documented} needs a passing test`))),
+    && (fault === 'unreadable-source'
+      ? !output.ok && output.issues.some((issue) => issue.includes(documented) && issue.includes('unverifiable'))
+      : output.ok || output.issues.some((issue) => issue.includes(`the documentation claim for ${documented} needs a passing test`))),
 }));
 
 const system: Omit<System<State, Input, Output>, 'step'> = {

@@ -1,7 +1,7 @@
 // PIP-033: read definitions from the two Git trees, not from mutable runner output.
 import { TextDecoder } from 'node:util';
 import { matchesAny } from '../core/glob';
-import type { ProofTests } from '../core/report';
+import type { ProofMatch, ProofTests } from '../core/report';
 import { coversScenario, type TestIdentity } from '../core/test-report';
 import { toPosix } from './fs';
 import { catFiles, git } from './git';
@@ -29,7 +29,18 @@ const testCalls = new Set(['test', 'it', 'specify', 'testWidgets', 'testGoldens'
 const groups = new Set(['describe', 'group', 'suite', 'context']);
 const modifiers = new Set(['only', 'skip', 'todo', 'concurrent', 'sequential', 'serial', 'parallel', 'fixme']);
 const expectedFailureModifiers = new Set(['fails', 'failing']);
+const nonCallHeads = new Set([
+  'if', 'while', 'for', 'with', 'switch', 'catch', 'function', 'return', 'throw', 'await', 'yield',
+  'case', 'delete', 'in', 'instanceof', 'typeof', 'void', 'else', 'do', 'default',
+]);
 const escapes: Readonly<Record<string, string>> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '0': '\0' };
+
+function possibleCall(code: readonly string[], open: number): boolean {
+  const head = code[open - 1] === '?.' ? open - 2 : open - 1;
+  const token = code[head] ?? '';
+  return token === ')' || token === ']' || token === '>' || token.startsWith('`') ||
+    (identifier.test(token) && (!nonCallHeads.has(token) || code[head - 1] === '.' || code[head - 1] === '?.'));
+}
 
 function stringValue(token: string, dart: boolean): string | undefined {
   const raw = dart && /^r['"]/.test(token);
@@ -56,11 +67,11 @@ type Definition = {
   fingerprint: string | null;
   spellings: readonly string[];
   expectedFailure: boolean;
+  groupTitles: readonly (string | undefined)[];
 };
 interface SourceTests {
   readonly definitions: Definition[];
   readonly identifiers: Set<string>;
-  readonly groupedTitles: string[];
   readonly uncertain?: { text: string; titles: readonly string[] };
 }
 
@@ -83,12 +94,22 @@ function definitions(source: string, ext: string): SourceTests {
     if ((token === 'def' || token === 'func' || token === 'function') && name && code[i + 2] === '(') identifiers.add(name);
   }
   const value = (token: string) => stringValue(token, dart);
-  const scopes: { title: string; end: number }[] = [];
-  const groupedTitles: string[] = [];
+  const groupCalls = new Map<number, string | undefined>();
+  const testOpenings = new Set<number>();
+  const scopes: { title: string | undefined; end: number }[] = [];
   for (const [i, token] of code.entries()) {
-    const group = groups.has(token);
-    if (!group && !testCalls.has(token)) continue;
     while ((scopes.at(-1)?.end ?? Infinity) < i) scopes.pop();
+    if (token === '(') {
+      const end = ends.get(i);
+      // An unknown callee can register the tests in its callback under a runtime prefix.
+      if (end !== undefined && (groupCalls.has(i) || (!dart && !testOpenings.has(i) && possibleCall(code, i)))) {
+        scopes.push({ title: groupCalls.get(i), end });
+      }
+      continue;
+    }
+    // In JS/TS, `group` can be a project wrapper that rewrites the supplied title.
+    const group = groups.has(token) && (dart || token !== 'group');
+    if (!group && !testCalls.has(token)) continue;
     let call = i + 1;
     let expectedFailure = false;
     while (code[call] === '.') {
@@ -106,12 +127,13 @@ function definitions(source: string, ext: string): SourceTests {
       ? value((titleAt === call + 2 ? 'r' : '') + (code[titleAt] ?? '')) : undefined;
     const end = ends.get(call);
     if (group) {
-      if (title !== undefined && end !== undefined && next === ',') scopes.push({ title, end });
+      groupCalls.set(call, title);
       continue;
     }
-    if (title !== undefined && scopes.length) groupedTitles.push([...scopes.map((scope) => scope.title), title].join(' '));
+    testOpenings.add(call);
+    const groupTitles = scopes.map((scope) => scope.title);
     if (end === undefined) {
-      if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure });
+      if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure, groupTitles });
       continue;
     }
     // A computed title cannot match a proof result, but removing it still lets its base body
@@ -131,7 +153,7 @@ function definitions(source: string, ext: string): SourceTests {
       if (identifier.test(part) || punctuator.test(part)) spellings.add(part);
       return [part];
     });
-    found.push({ title, fingerprint: JSON.stringify([...callee, ...normal, ')']), spellings: [...spellings], expectedFailure });
+    found.push({ title, fingerprint: JSON.stringify([...callee, ...normal, ')']), spellings: [...spellings], expectedFailure, groupTitles });
   }
   const uncertain = unverifiable ? {
     text: source,
@@ -140,19 +162,45 @@ function definitions(source: string, ext: string): SourceTests {
       return title === undefined ? [] : [title];
     }),
   } : undefined;
-  return { definitions: found, identifiers, groupedTitles, ...(uncertain ? { uncertain } : {}) };
+  return { definitions: found, identifiers, ...(uncertain ? { uncertain } : {}) };
 }
 
 const titleMatches = (name: string, title: string | undefined) => title !== undefined && (name === title || name.endsWith(' ' + title));
 
-export function proofTests(root: string, base: string, tree: string, globs: readonly string[]): ProofTests {
+function literalNames({ title, groupTitles }: Definition): string[] {
+  if (title === undefined) return [];
+  return groupTitles.length > 0 && groupTitles.every((part) => part !== undefined)
+    ? [title, [...groupTitles, title].join(' ')] : [title];
+}
+
+function runtimeGroupCanCover({ groupTitles }: Definition, scenario: string): boolean {
+  const firstRuntime = groupTitles.indexOf(undefined);
+  if (firstRuntime < 0) return false;
+  const prefix = groupTitles.slice(0, firstRuntime).join(' ');
+  return prefix === '' || prefix === scenario.split('/')[0] || coversScenario(prefix, scenario);
+}
+
+interface ProofSource extends ProofTests {
+  match(...args: Parameters<ProofTests['match']>): ProofMatch;
+  readableTrees(): boolean;
+  candidates(scenario: string, changed: boolean): ProofMatch[] | null;
+}
+
+export function proofTests(root: string, base: string, tree: string, globs: readonly string[], omitted: readonly string[] = []): ProofSource {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const parsed = new Map<string, SourceTests | null>();
   let proof: Map<string, TestBlob> | null | undefined;
   let previous: Map<string, TestBlob> | null | undefined;
   const stage = () => {
-    if (proof === undefined) proof = testBlobs(root, tree, globs);
+    if (proof === undefined) {
+      proof = testBlobs(root, tree, globs);
+      for (const path of omitted) proof?.delete(path);
+    }
     return proof;
+  };
+  const baseBlobs = () => {
+    if (previous === undefined) previous = testBlobs(root, base, globs);
+    return previous;
   };
   const read = (files: Map<string, TestBlob>, paths: readonly string[]): (SourceTests | null)[] => {
     const rows = paths.flatMap((path) => {
@@ -189,56 +237,92 @@ export function proofTests(root: string, base: string, tree: string, globs: read
   };
 
   let baseTests: { path: string; source: SourceTests | null }[] | undefined;
+  const compareBase = (name: string, match: Definition, proofPath: string): ProofMatch => {
+    const files = baseBlobs();
+    if (!files) return { kind: 'unverifiable-base', paths: [], unreadable: true };
+    if (baseTests === undefined) {
+      const paths = [...files.keys()];
+      baseTests = read(files, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
+    }
+    let sameTitle = 0;
+    let unreadable = false;
+    const blocking = new Set<string>();
+    for (const { path, source: file } of baseTests) {
+      if (!file) {
+        unreadable = true;
+        blocking.add(path);
+        continue;
+      }
+      if (file.uncertain) {
+        const { text, titles } = file.uncertain;
+        if (path === proofPath || titles.some((title) => titleMatches(name, title)) ||
+          match.spellings.every((spelling) => text.includes(spelling))) blocking.add(path);
+        continue;
+      }
+      for (const { title, fingerprint } of file.definitions) {
+        if (fingerprint === match.fingerprint) return { kind: 'unchanged' };
+        if (titleMatches(name, title)) {
+          if (fingerprint === null) blocking.add(path);
+          sameTitle++;
+        }
+      }
+    }
+    if (blocking.size) return { kind: 'unverifiable-base', paths: [...blocking], unreadable };
+    return { kind: sameTitle > 1 ? 'ambiguous-base' : 'qualified' };
+  };
+  const matchSource = (name: string, files: ReturnType<typeof sources>, changed: boolean, unloaded: ReadonlySet<string>): ProofMatch => {
+    const matches = files.flatMap(({ path, source }) => (source?.definitions ?? [])
+      .filter(({ title }) => titleMatches(name, title)).map((definition) => ({ definition, path })));
+    const match = matches.length === 1 ? matches[0] : undefined;
+    if (match?.definition.expectedFailure) return { kind: 'expected-failure', name };
+    if (files.some(({ source }) => !source || source.uncertain)) return { kind: 'unverifiable-proof' };
+    if (matches.length > 1) return { kind: 'ambiguous-proof' };
+    if (!match && files.some(({ source }) => source?.identifiers.has(name))) return { kind: 'identifier', name };
+    if (!match?.definition.fingerprint || unloaded.has(match.path)) return { kind: 'unmatched' };
+    return changed ? compareBase(name, match.definition, match.path) : { kind: 'qualified' };
+  };
+  let allSources: ReturnType<typeof sources> | undefined;
+  const loaded = new Set<string>();
   return {
-    match(test, changed, unloaded) {
-      const matches: (Definition & { path: string })[] = [];
-      let identifier = false;
-      let unverifiable = false;
-      for (const { path, source } of sources(test.identity)) {
-        if (!source) return 'unmatched';
-        unverifiable ||= source.uncertain !== undefined;
+    readableTrees: () => stage() !== null && baseBlobs() !== null,
+    candidates(scenario, changed) {
+      allSources ??= sources(undefined);
+      const results: ProofMatch[] = [];
+      let uncertain = false;
+      for (const file of allSources) {
+        const { path, source } = file;
+        // Let the proof runner settle Dart names and any calls the source pass cannot enumerate.
+        if (testSourceExtension(path) === '.dart' && (!source || source.uncertain ||
+          source.definitions.some((definition) => definition.title === undefined ||
+            literalNames(definition).some((name) => coversScenario(name, scenario)) || runtimeGroupCanCover(definition, scenario)) ||
+          [...source.identifiers].some((name) => coversScenario(name, scenario)))) return null;
+        uncertain ||= !source || source.uncertain !== undefined;
+        if (!source) continue;
         for (const definition of source.definitions) {
-          if (titleMatches(test.name, definition.title)) matches.push({ ...definition, path });
-        }
-        identifier ||= source.identifiers.has(test.name);
-      }
-      const match = matches.length === 1 ? matches[0] : undefined;
-      if (match?.expectedFailure) return 'expected-failure';
-      if (unverifiable) return 'unverifiable';
-      if (matches.length === 0 && identifier) return 'identifier';
-      if (!match) return 'unmatched';
-      if (!match.fingerprint || unloaded.has(match.path)) return 'unmatched';
-      if (!changed) return 'qualified';
-
-      if (previous === undefined) previous = testBlobs(root, base, globs);
-      if (!previous) return 'unverifiable';
-      if (baseTests === undefined) {
-        const paths = [...previous.keys()];
-        baseTests = read(previous, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
-      }
-      let sameTitle = 0;
-      let incomplete = false;
-      for (const { path, source: file } of baseTests) {
-        if (!file) {
-          unverifiable = true;
-          continue;
-        }
-        if (file.uncertain) {
-          const { text, titles } = file.uncertain;
-          unverifiable ||= path === match.path || titles.some((title) => titleMatches(test.name, title)) ||
-            match.spellings.every((spelling) => text.includes(spelling));
-          continue;
-        }
-        for (const { title, fingerprint } of file.definitions) {
-          if (fingerprint === match.fingerprint) return 'unchanged';
-          if (titleMatches(test.name, title)) {
-            incomplete ||= fingerprint === null;
-            sameTitle++;
+          for (const name of literalNames(definition)) {
+            if (!coversScenario(name, scenario)) continue;
+            // A runner can report this file's identity even if the same name exists elsewhere.
+            const result = matchSource(name, [file], changed, loaded);
+            if (result.kind === 'qualified') return [result];
+            results.push(result);
+          }
+          const { title } = definition;
+          if (title !== undefined && definition.fingerprint && !definition.expectedFailure && !source.uncertain &&
+            runtimeGroupCanCover(definition, scenario)) {
+            // The title alone tests conditions that a runtime prefix cannot fix, such as a copied definition.
+            const result = matchSource(title, [file], changed, loaded);
+            if (result.kind === 'qualified') return [result];
+            results.push(result);
           }
         }
+        for (const name of source.identifiers) {
+          if (coversScenario(name, scenario)) results.push({ kind: 'identifier', name });
+        }
       }
-      if (unverifiable) return 'unverifiable';
-      return incomplete || sameTitle > 1 ? 'unmatched' : 'qualified';
+      return results.length === 0 && uncertain ? [{ kind: 'unverifiable-proof' }] : results;
+    },
+    match(test, changed, unloaded) {
+      return matchSource(test.name, sources(test.identity), changed, unloaded);
     },
     isExpectedFailure(test) {
       return sources(test.identity).some(({ source }) => source?.definitions.some((definition) =>
@@ -246,8 +330,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
     },
     fileCovers(identity, scenario) {
       return identity.kind === 'file' && sources(identity).some(({ source: file }) => file &&
-        (file.definitions.some(({ title }) => title !== undefined && coversScenario(title, scenario)) ||
-          file.groupedTitles.some((name) => coversScenario(name, scenario)) ||
+        (file.definitions.some((definition) => literalNames(definition).some((name) => coversScenario(name, scenario))) ||
           [...file.identifiers].some((name) => coversScenario(name, scenario))));
     },
   };
