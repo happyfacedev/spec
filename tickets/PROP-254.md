@@ -62,13 +62,20 @@ questions:
     text: The grouped report-details tests in advance-scenarios-suite.ts reuse a primary checkout on ticket/TASK-101 after PIP-008/S4, then expect first admission for TASK-102, TASK-103 and PROP-202 to succeed. PIP-046/S6 requires exit 3 and restoration of the previous ticket branch. Give the cases separate fixtures or return the primary checkout to main before each ticket's first start. All three pass individually.
     default: null
     cites: [PIP-046/S6, PIP-008/S5, PIP-008/S6, PIP-008/S9]
-    answer: null
+    answer: "Tester: give each grouped report-details case in advance-scenarios-suite.ts a primary checkout on main before its ticket's first start (or a fresh fixture), per PIP-046/S6. Sweep ALL test files for shared fixtures that start a second ticket while the primary checkout is on another ticket's branch, and fix every one in this stage."
     raised_by: implementer
   - id: Q7
     kind: blocker
     text: "The shared primary checkout in pipeline.test.ts remains on ticket/BUG-301 after reviewer approval. TASK-103's first start correctly exits 3, and its dependent report cases and the later protected-file case fail in sequence. Start the TASK-103 group from main or give it a fresh fixture. All four cases pass when run together from a fresh fixture. Its changes are kept in git stash \"PROP-254 implementer: blocked\"; the next implementer stage gets them back."
     default: null
     cites: [PIP-046/S6, PIP-008/S10, PIP-008/S11, PIP-008/S12, PIP-008/S13]
+    answer: "Tester: start the TASK-103 group in pipeline.test.ts from main (or a fresh fixture); covered by the Q6 sweep. Then implementer confirms from its stash."
+    raised_by: implementer
+  - id: Q8
+    kind: blocker
+    text: 'The tests-only hand-off limit is reached. The shared fixtures in advance-scenarios-suite.ts and pipeline.test.ts (and any like them) must start each ticket from main per PIP-046/S6; a person must send this back to the tester. Its changes are kept in git stash "PROP-254 implementer: blocked"; the next implementer stage gets them back.'
+    default: null
+    cites: [PIP-046/S6, PIP-008/R13]
     answer: null
     raised_by: implementer
 ---
