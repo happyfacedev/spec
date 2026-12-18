@@ -30,6 +30,7 @@ export function buildForTests(): void {
   }
 }
 export const FIXTURE_SPEC = join(FIXTURE, 'spec');
+export const CLI_SOURCE_PATHS = ['src', 'models/completeness/protocol-controls.json'] as const;
 
 export function traceChild<T>(command: string, args: readonly string[], action: () => T): T {
   if (process.env['SPEC_TRACE_CHILDREN'] !== '1') return action();

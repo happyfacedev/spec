@@ -165,6 +165,7 @@ When the paths under "models/" are matched against format.Config.codeGlobs, form
 Then the model runners, guards, impact, behaviour-diff and mutation tools, shared explorer, runner settings, workspace shell tools and checker, and completeness TypeScript code match code globs alone
 And Quint files, TypeScript invariant files, "models/known-gaps.json", "models/approvals.json" and "models/completeness/known-unspecified.json" match spec globs alone
 And gate manifests, stage-order exploration and fault inputs, replay tools and fixtures, the corpus under "models/bench/" and the tracked stats replay baseline match test globs alone
+And "models/completeness/protocol-controls.json" matches none of the three sets of globs and uses the implementer fallback (PIP-005/R7)
 And "models/.gitignore", "models/APPROVALS.md" and the standalone reports and documentation outside benchmark and replay directories match none and use the implementer fallback (PIP-005/R7), so the base edit guard allows them silently (INS-015/R1)
 And every model path matched by format.Config.codeGlobs also matches format.Config.reviewRiskGlobs (PIP-043/R2)
 ## Rules
