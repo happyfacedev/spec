@@ -86,6 +86,12 @@ export interface TestRunTurnOptions {
   readonly location: 'main' | 'worktree' | 'ticket';
   readonly stderr?: (text: string) => void;
   readonly beforeStart?: () => void;
+  /** Coordinate a caller's lock with the turn without holding either while waiting for the other. */
+  readonly turnWait?: {
+    readonly beforeWait: () => void;
+    readonly tryResume: () => boolean;
+    readonly resume: (signal: AbortSignal) => Promise<void>;
+  };
   readonly fullRun?: FullStageInvocation;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
   readonly captureIdentity?: true | 'proof' | 'selection';
@@ -826,6 +832,29 @@ export async function runTestCommandWithTurn(
     return null;
   };
 
+  const acquireForRun = async (required: boolean): Promise<HeldTurn | null> => {
+    const coordination = options.turnWait;
+    if (!coordination) return acquire(required);
+    while (!wasInterrupted()) {
+      coordination.beforeWait();
+      let turn = await acquire(required);
+      if (wasInterrupted()) return turn;
+      try {
+        const retry = !coordination.tryResume() && turn !== null;
+        if (retry && turn !== null) {
+          releaseTurn(turn);
+          turn = null;
+        }
+        await coordination.resume(loadWait.signal);
+        if (!retry) return turn;
+      } catch (error) {
+        if (turn !== null) releaseTurn(turn);
+        throw error;
+      }
+    }
+    return null;
+  };
+
   try {
     const workers = options.maxWorkers === undefined ? undefined : String(options.maxWorkers);
     const environment: NodeJS.ProcessEnv = {
@@ -837,7 +866,7 @@ export async function runTestCommandWithTurn(
       ? `; maxTestRuns=${limit} maxWorkers=${options.maxWorkers ?? 'off'} testLoad=${options.testLoad?.max1m ?? 'off'}/${options.testLoad?.max5m ?? 'off'}`
       : '';
     const parent = repository === null ? null : readParentMarker(environment, repository);
-    if (parent === null) heldTurn = await acquire(options.requireTurn === true);
+    if (parent === null) heldTurn = await acquireForRun(options.requireTurn === true);
     if (wasInterrupted()) return { run: makeTestRun('test run interrupted'), stderr: notices };
     if (repository !== null && (parent !== null || heldTurn !== null)) {
       const marker = parent ?? { pid: ownerPid, repository };
@@ -877,7 +906,7 @@ export async function runTestCommandWithTurn(
           prepareOriginal = undefined;
           startLoad = sampleTestLoad();
           if (heldTurn === null || ownsTurn(heldTurn)) break;
-          heldTurn = await acquire(true);
+          heldTurn = await acquireForRun(true);
           if (heldTurn === null) return { run: makeTestRun('test run interrupted') };
         }
         if (retry === undefined && options.fullRun) write(fullRunNotice(options.fullRun));
