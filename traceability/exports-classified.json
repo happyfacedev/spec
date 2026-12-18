@@ -734,7 +734,7 @@
     },
     "src/core/brief.ts#buildBrief": {
       "class": "internal-helper",
-      "reason": "reached from cmdBrief (install.LoadSkill, pipeline.Brief)"
+      "reason": "renders the brief text for the tests of pipeline.Brief"
     },
     "src/core/brief.ts#demote": {
       "class": "internal-helper",
@@ -3092,7 +3092,7 @@
       "class": "internal-helper",
       "reason": "reached from startTicket (pipeline.StageRefused)"
     },
-    "src/io/ticket-state.ts#forgetStageStartModel": {
+    "src/io/ticket-state.ts#forgetStageStartMeasures": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },

@@ -3,7 +3,7 @@
 import { compareIds } from './ids';
 import type { Ticket } from './model';
 import { hasSpecFinding, isBuildStage, laneOf, nextStage } from './pipeline';
-import type { HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
+import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
 import type { TicketPatch } from './ticket-edit';
 
 export interface AdvancePlan {
@@ -13,11 +13,12 @@ export interface AdvancePlan {
   readonly commitMessage: string;
 }
 
-/** What a stage's recording adds to its history entry: how long it took, and the harness's model and cost. */
+/** Measures the stage's recording adds to its history entry. */
 export interface Measured {
   readonly duration_s: number;
   readonly model?: string;
   readonly cost_usd?: number;
+  readonly brief?: BriefMeasure;
   /** How many of the stage's reports were refused at intake; left out when none was (PIP-018/R7). */
   readonly refusals?: number;
 }
