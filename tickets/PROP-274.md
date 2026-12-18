@@ -2,7 +2,7 @@
 id: PROP-274
 type: proposal
 title: Check a tester's documents claims before any test run and name the cause of a refusal
-status: open
+status: done
 stage: null
 touches: [PIP-033, PIP-006]
 violates: []
