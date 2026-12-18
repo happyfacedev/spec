@@ -2,7 +2,7 @@
 id: PROP-273
 type: proposal
 title: Machine load policy is configurable per machine and actually throttles stage and merge test runs
-status: open
+status: done
 stage: null
 touches: [PIP-009, FMT-015]
 violates: []
