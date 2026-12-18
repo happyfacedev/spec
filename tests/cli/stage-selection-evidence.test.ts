@@ -191,7 +191,7 @@ it('PIP-034/S2 Stage checks use the same limit for selected, full and proof runs
       const cwd = fromPrimary ? f.fx.repo : worktree;
       const out = await cli(cwd, 'spec', message('implementer'), ['ticket', 'advance', TASK, '--report', '-']);
       expect.soft(out.code, out.stdout + out.stderr).toBe(0);
-      expect.soft(f.calls()).toMatchObject([{ mode: 'selected', cwd: realpathSync(worktree), timeoutMs: '1200000' }]);
+      expect.soft(f.calls()).toMatchObject([{ mode: 'full', cwd: realpathSync(worktree), timeoutMs: '1200000' }]);
     } finally {
       gitOk(f.fx, 'worktree', 'remove', '--force', worktree);
       rmSync(f.fx.repo + '.worktrees', { recursive: true, force: true });
@@ -338,7 +338,9 @@ it('PIP-026/S8 A checked result is reused only for the same selection', async ()
       expect(f.modes().sort()).toEqual([...initial].sort());
     } else {
       expect(out.stderr).not.toMatch(reuse);
-      expect(f.modes().slice(initial.length).sort()).toEqual(change === 'opt-out' ? ['full'] : ['full', 'selected']);
+      expect(f.modes().slice(initial.length).sort()).toEqual(
+        ['command', 'opt-in', 'opt-out'].includes(change) ? ['full'] : ['full', 'selected'],
+      );
     }
   }
 }, TIMEOUT);

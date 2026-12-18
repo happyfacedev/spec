@@ -96,16 +96,16 @@ describe('PIP-037/R1 problem classes', () => {
     expect(problem?.class).toBe(PROBLEM_CLASSES[c.kind]);
   });
 
-  it('the cases cover every kind the table lists, except the two a caller gives on its own evidence', () => {
+  it('the cases cover every kind except those reported by the caller from its own evidence', () => {
     const covered = new Set(CASES.map((c) => c.kind));
-    expect([...Object.keys(PROBLEM_CLASSES)].filter((k) => !covered.has(k as ProblemKind))).toEqual(['generated', 'proof']);
+    expect([...Object.keys(PROBLEM_CLASSES)].filter((k) => !covered.has(k as ProblemKind))).toEqual(['generated', 'proof', 'unavailableEvidence']);
   });
 
-  it('classes the structural kinds exactly as the rule lists them', () => {
+  it('classifies the kinds as pipeline.Problem.kind specifies', () => {
     const structural = Object.entries(PROBLEM_CLASSES).filter(([, c]) => c === 'structural').map(([k]) => k);
     expect(structural).toEqual(['unreadable', 'identity', 'result', 'blocker', 'cites', 'verdictOwner', 'findingShape', 'findingClass', 'verdict', 'fieldOwner', 'checklist']);
     const work = Object.entries(PROBLEM_CLASSES).filter(([, c]) => c === 'work').map(([k]) => k);
-    expect(work).toEqual(['documents', 'lint', 'paths', 'protected', 'stubs', 'specChange', 'removal', 'ruleShown', 'ledger', 'neighbours', 'takenNumbers', 'mutations', 'tests', 'checkCommands', 'generated', 'proof']);
+    expect(work).toEqual(['documents', 'lint', 'paths', 'protected', 'stubs', 'specChange', 'removal', 'ruleShown', 'ledger', 'neighbours', 'takenNumbers', 'mutations', 'tests', 'checkCommands', 'generated', 'proof', 'unavailableEvidence']);
   });
 
   it('every problem of every case lists its text in problems, in the same order as found', () => {

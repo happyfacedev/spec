@@ -122,6 +122,11 @@ it('PIP-029/S1 Check changed files before reporting', async () => {
     expectRule(prompt, role, /\brun\b/i, /\bcheckCommands\b/, /spec\/config\.json/, /\blint\b/i, /\btype.?check\b/i, /before[^.]*report/i);
     expectRule(prompt, role, /\bcheck\w*\b[^.]*\bfiles? (?:you|it|the stage) (?:changed|edited|touched)|\bcheck\w*\b[^.]*\b(?:changed|edited|touched) files?\b/i);
     expectRule(prompt, role, /\bstage(?:'s)? check\w*\b/i, /\b(?:runs?|will run)\b/i, /\b(?:checkCommands|commands|them|these)\b/);
+    expectRule(prompt, `${role} limits its checks to the applicable commands`, /\b(?:applicable|selected)\b/i, /\b(?:commands?|checks?)\b/i, /\brun\b/i);
+    if (role === 'tester') {
+      expectRule(prompt, 'tester lists verified model failures', /expectedModelFailures/, /\bverified\b/i);
+      expectRule(prompt, 'tester eligibility ends at the first implementer stage', /\b(?:before|until)\b.*\bfirst\b.*\bimplementer\b/i);
+    }
   }
 }, 120_000);
 
@@ -256,7 +261,7 @@ it("PIP-029/S10 Block when a bug's test requires restructuring a shared test fil
 it('PIP-029/S11 The tester prompt explains how to document a scenario that already passes', async () => {
   const { task, prompt } = await taskFor('tester');
   expectRule(prompt, 'eligible done proposal tester before the first implementer',
-    /\b(?:done|result: done)\b/i, /\bproposal\b/i, /\bimplementer\b/i, /\b(?:no|before|has not|without)\b/i, /\bdocuments\b/);
+    /\b(?:done|result: done)\b/i, /\bproposals?\b/i, /\bimplementer\b/i, /\b(?:no|before|has not|without)\b/i, /\bdocuments\b/);
   expectRule(prompt, 'added or changed scenarios that pass on base',
     /\b(?:added|new)\b/i, /\bchanged\b/i, /\bscenarios?\b/i, /\bpass\w*\b/i, /\b(?:base|pre.change|before the build)\b/i);
   expectRule(prompt, 'a changed scenario needs a new or changed test',

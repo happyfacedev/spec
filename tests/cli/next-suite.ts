@@ -19,6 +19,7 @@ import {
   liveBrief, overlap, pinnedLayout, rebuiltRunning, replace, startOverlap, taskBrief, ticket, ticketPath, tree, treeState, wait, write,
 } from './next-waits-fixture';
 import { plan as planOutput } from './overlap-fixture';
+import { gapText } from './deferred-gate-fixture';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
 const worktrees: { fx: ReturnType<typeof gitFixture>; path: string }[] = [];
@@ -676,6 +677,35 @@ describe('spec next', () => {
     worktrees.push({ fx, path: entry.worktree });
     return { entry, prompt: entry.task.split('\n## Working folder\n')[0] ?? '' };
   };
+
+  it('INS-005/S23 Delegated tasks expand shared role text', async () => {
+    const shared = 'Follow this project-specific shared instruction.';
+    for (const text of [shared, null]) {
+      const { entry, prompt } = await promptOf(gitFixture('spec-next-shared-text', {
+        setup: (dir) => {
+          writeFileSync(join(dir, 'spec/roles/spec-writer.md'), [
+            '---', 'role: spec-writer', 'description: Writes the spec', 'capabilities: [read, edit, spec]', '---',
+            'Before shared instructions.', '{shared}', 'After shared instructions.', '',
+          ].join('\n'));
+          const file = join(dir, 'spec/roles/_shared.md');
+          if (text === null) rmSync(file, { force: true });
+          else writeFileSync(file, text);
+        },
+      }));
+      expect(entry).toMatchObject({ action: 'delegate', role: 'spec-writer' });
+      expect(prompt).toContain(`Before shared instructions.\n${text ?? ''}\nAfter shared instructions.`);
+    }
+
+    const { entry, prompt } = await promptOf(specReviewReady('spec-next-shared-fallback', (dir) => {
+      rmSync(join(dir, 'spec/roles/spec-review.md'), { force: true });
+      writeFileSync(join(dir, 'spec/roles/_shared.md'), shared);
+    }));
+    expect(entry).toMatchObject({ action: 'delegate', role: 'spec-review' });
+    const sharedOpening = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8').split('\n').slice(0, 3).join('\n');
+    expect(prompt).toContain(sharedOpening);
+    expect(prompt).not.toContain(shared);
+    expect(prompt).not.toContain('{shared}');
+  });
   const doneStage = (role: string, verdict = 'null') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: x, verdict: ${verdict}, assumed: [] }`;
   const installShippedRole = (dir: string, role: string) => {
     writeFileSync(join(dir, `spec/roles/${role}.md`), readFileSync(join(REPO, `roles/${role}.md`), 'utf8'));
@@ -1340,7 +1370,7 @@ describe('spec next', () => {
   }, 60_000);
 
   it('CLI-007/S10 Restarts from inside the ticket worktree', async () => {
-    const fx = gitFixture('spec-next-restart-inside-worktree');
+    const fx = fixture('spec-next-restart-inside-worktree', [TASK], pinnedLayout);
     fixtures.push(fx);
     const added = await fx.spec('', 'worktree', 'add', 'TASK-101', '--format', 'json');
     expect(added.code, added.stderr).toBe(0);
@@ -1361,6 +1391,21 @@ describe('spec next', () => {
 
     const git = vi.spyOn(gitModule, 'git');
     try {
+      const stageEdits = ['src/restart.ts', ticketPath(TASK)];
+      const checkUnchanged = async (reason: string) => {
+        const before = treeState(project, stageEdits);
+        const refused = wait(await next(fx.repo, TASK, '--restart', '--harness', 'claude-code'), TASK, reason);
+        expect(refused).not.toHaveProperty('task');
+        expect(treeState(project, stageEdits)).toEqual(before);
+        expect(git.mock.calls.some(([, args]) => args[0] === 'stash' && args[1] === 'push')).toBe(false);
+      };
+      replace(project, ticketPath(TASK), 'questions: []', blocker('Q3'));
+      await checkUnchanged('question');
+      replace(project, ticketPath(TASK), blocker('Q3'), 'questions: []');
+      writeLocal(fx, { unavailableModels: { sonnet: true } });
+      await checkUnchanged('models-unavailable');
+      writeLocal(fx, {});
+
       delegate(await at('', 'next', 'TASK-101', '--restart', '--format', 'json'), TASK, 'implementer');
       expect(git.mock.calls.map(([, args]) => args).filter(([command, subcommand]) => command === 'stash' && subcommand === 'push'))
         .toEqual([expect.arrayContaining(['-m', 'TASK-101 implementer: blocked'])]);
@@ -1475,6 +1520,7 @@ describe('spec next', () => {
       return { fx, wt };
     };
     const removed = await make('spec-next-restart-no-base-gap');
+    expect(g(removed.wt, 'merge-base', 'HEAD', 'main')).toBe(g(removed.fx.repo, 'rev-parse', 'main'));
     const restarted = await next(removed.fx.repo, PROP, '--restart', '--harness', 'claude-code');
     expect(restarted.code, restarted.stderr || restarted.stdout).toBe(0);
     expect(JSON.parse(restarted.stdout)).toMatchObject({ action: 'delegate', role: 'spec-writer' });
@@ -1489,7 +1535,8 @@ describe('spec next', () => {
     const before = treeState(active.wt, paths);
     const startRecord = readFileSync(stageRecordFile(active.fx, PROP), 'utf8');
     const refused = wait(await next(active.fx.repo, PROP, '--restart', '--harness', 'claude-code'), PROP, 'question');
-    expect(refused.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'SET-002', kind: 'scope_gap' })]));
+    expect(refused.blockers).toContainEqual(expect.objectContaining({ id: 'SET-002', kind: 'scope_gap', text: gapText(active.wt) }));
+    expect(refused).not.toHaveProperty('task');
     expect(treeState(active.wt, paths)).toEqual(before);
     expect(readFileSync(stageRecordFile(active.fx, PROP), 'utf8')).toBe(startRecord);
     expect(ticket(active.wt, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
@@ -1800,7 +1847,7 @@ describe('spec next', () => {
     expect(restarted.code, restarted.stderr).toBe(0);
     const next = JSON.parse(restarted.stdout) as Delegate;
     expect(next.model).toBe('haiku');
-    expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(stageRecordFile(fx, 'TASK-101'), 'utf8'))).toMatchObject({
       stage: 'implementer', started: '2026-10-30T13:00:00.000Z', model: 'haiku', entries: 0,
     });
 
@@ -1819,7 +1866,9 @@ describe('spec next', () => {
     expect(restartedNoModel.code, restartedNoModel.stderr).toBe(0);
     const entry = JSON.parse(restartedNoModel.stdout) as Delegate;
     expect(entry.model).toBeNull();
-    expect(JSON.parse(readFileSync(stageRecordFile(noModel, 'TASK-101'), 'utf8'))).toEqual({ stage: 'implementer', started: '2026-10-30T13:00:00.000Z' });
+    const startRecord: unknown = JSON.parse(readFileSync(stageRecordFile(noModel, 'TASK-101'), 'utf8'));
+    expect(startRecord).toMatchObject({ stage: 'implementer', started: '2026-10-30T13:00:00.000Z' });
+    expect(startRecord).not.toHaveProperty('model');
     const record = await recordNextEntry(noModel, entry, report('role: implementer\nticket: TASK-101\nresult: blocked\nsummary: Need a decision\nblockers: [{ text: Needs an answer, cites: [conversation.Message.meta] }]'), '2026-10-30T13:10:00.000Z');
     expect(record?.history.at(-1)).not.toHaveProperty('model');
     expect(record?.history.at(-1)).not.toHaveProperty('cost_usd');

@@ -32,9 +32,9 @@ const inside = (path: string, dir: string) => dir !== '' && (path === dir || pat
  * The paths stay as git names them, from the repository's top, since callers pass them to `:(top,literal)`;
  * `ticketsRel` is the project's, so a project below the repository's top compares each path by its project-relative form.
  */
-export function stageChanges(root: string, ticketsRel: string, id: string, strict = false): string[] {
+export function stageChanges(root: string, ticketsRel: string, id: string, strict = false, env?: Readonly<Record<string, string>>): string[] {
   const setup = new Set(loadSetupPaths(root, id));
-  const paths = changedPaths(root, strict).filter((p) => !setup.has(p));
+  const paths = changedPaths(root, strict, env).filter((p) => !setup.has(p));
   const relative = projectRelative(root, paths);
   return paths.filter((_, i) => !inside(relative[i] ?? '', ticketsRel));
 }

@@ -7,7 +7,7 @@ invariants: [INV-003]
 decisions: [ADR-001]
 ---
 ## Intent
-Each role owns one kind of file, so a stage cannot quietly do another role's work: the spec-writer writes the spec, the tester the tests, the implementer the code (and, in the build lane, which has no tester, the tests), and the reviewer nothing. `check-report` compares a done stage's uncommitted changes against HEAD with the config's `codeGlobs`, `testGlobs`, `specGlobs` and `protectedGlobs` and the spec root, and names each file to revert. Ticket files are written by the CLI itself, and what `worktreeSetup` made in the ticket's worktree belongs to no role, so neither ever counts.
+Each role owns one kind of file, so a stage cannot quietly do another role's work: the spec-writer writes the spec, the tester the tests, the implementer the code (and, in the build lane, which has no tester, the tests), and the reviewer nothing. `check-report` compares a done stage's uncommitted changes against HEAD using the stage's spec root and the base branch's path policy, and names each file to revert. Ticket files are written by the CLI itself, and what `worktreeSetup` made in the ticket's worktree belongs to no role, so neither ever counts.
 
 ## Behaviour
 ### S1: The implementer changes code only
@@ -121,6 +121,22 @@ Given an implementer of a task changes only a test file and format.Config.genera
 When check-report checks a valid done report
 Then it runs the stage's required checks without starting the generator (R8)
 
+### S21: The base branch decides who may edit model files
+Given the configured base's format.Config.testGlobs includes "models/**" and format.Config.specGlobs includes "models/**/*.invariants.ts"
+And a proposal's branch already contains a config edit that moves "models/workspace/turns.qnt" to format.Config.specGlobs, "models/run.ts" to format.Config.codeGlobs and leaves "models/workspace/turns.gate.json" under format.Config.testGlobs
+When otherwise valid reports are checked through pipeline.CheckReport or pipeline.AdvanceTicket for separate stage changes to those files
+Then before the config edit reaches the base branch, the spec-writer's Quint edit and the implementer's runner edit are refused, each naming the edited path (R1, R9)
+And after the base branch contains the new policy, the spec-writer's Quint edit and the implementer's runner edit are accepted, even when the ticket checkout still has the old globs (R5, R9)
+And under the new base policy a tester can edit the gate manifest, but changing the Quint file or changing an ordinary line of the runner without a stub is refused and names the edited path (R5, R9, PIP-006/R6)
+And under the new base policy an implementer's edit to the gate manifest on a full-lane proposal is refused and names the manifest (R1, R9)
+And for an otherwise valid tester report with a check-command failure naming only the runner, the old base policy refuses the report and names the failed command and the runner, and the new base policy accepts the report (R9, PIP-006/R7)
+
+### S22: A stage cannot use its own path policy when the base policy is unavailable
+Given an otherwise valid Git-backed stage with an uncommitted path to classify and a valid config in its checkout
+When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage and the configured base or its committed path policy cannot be read or is invalid
+Then the check reports that it could not establish the stage's path policy from the base, and pipeline.ReportCheck.ok is false (R9)
+And pipeline.AdvanceTicket returns pipeline.CheckCouldNotRun and keeps the stage running without using a report attempt (R9, PIP-022/R1)
+
 ## Rules
 - R8: After the pure checks pass, a stage with changes under codeGlobs that are neither test, spec nor generated paths must run format.Config.generated.command in the project root when configured. Run it before the test and check commands, including for an eligible implementer hand-off before its check commands (PIP-008/R13). Compare the tracked and unignored tree before and after the command. Restore any changed generated paths without changing the stage's index. If the outputs differ or the command fails, refuse and give the exact command so the role can rebuild and submit again. A command that touches an undeclared, spec-owned or protected path is refused and names the path. Only generated paths are restored; other edits are left for the role to inspect. This check grants no permission to edit files under R1 to R7.
 - R7: The implementer's path rules refuse a spec file (R2, R5), a file under `testGlobs` where R1 holds, and a protected file (INV-003); no other path is refused, so a file that is neither code, test nor spec is the implementer's to change, whatever its name. Code is not a category the check enforces: `codeGlobs` limits the tester's stubs (PIP-006/R6), not the implementer.
@@ -130,6 +146,7 @@ Then it runs the stage's required checks without starting the generator (R8)
 - R3: Files under the tickets folder are left out of every path rule.
 - R4: The untracked paths recorded when the ticket's worktree was set up (WSP-001) are left out of every path rule, and out of the stubs the implementer must replace; a ticket with no record leaves nothing out.
 - R5: format.Config.specGlobs adds governed paths to the spec root's ownership. A matching path counts as spec even if a test or code glob also matches it. Only a proposal's spec-writer may edit it, subject to protected paths (R2, INV-003). Treat it as spec on the build proof tree (PIP-024). The spec review sees it (PIP-012/R11).
+- R9: For changed-path permissions on a Git-backed ticket, both stage checking and stage recording use format.Config.codeGlobs, format.Config.testGlobs, format.Config.specGlobs and format.Config.protectedGlobs from the same committed base tip resolved for the check as in PIP-043/R2. Use that policy for a blocked implementer's hand-off and when classifying a path named by a failing tester check command (PIP-006/R7). A ticket's config edits take effect for these checks when they reach the configured base branch. If the required policy cannot be established, the check follows S22 and PIP-022/R1. Match the Git paths as in PIP-016/R3.
 
 ## Out of scope
 - Which code changes count as stubs (PIP-006)

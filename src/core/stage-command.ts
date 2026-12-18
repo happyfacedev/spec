@@ -1,14 +1,15 @@
 // FMT-002/R13: stage placeholders are shell words, not string interpolation.
-type Placeholder = 'report' | 'base' | 'files';
+type Placeholder = 'report' | 'base' | 'files' | 'testFiles';
 interface Slot {
   readonly name: Placeholder;
   readonly start: number;
   readonly end: number;
+  readonly quote?: "'" | '"';
 }
 
 const separator = (c: string) => c === '' || /[ \t\n;&|<>()]/.test(c);
 
-export function stageCommandSlots(command: string): Slot[] | null {
+export function stageCommandSlots(command: string, scenario = false): Slot[] | null {
   const slots: Slot[] = [];
   let word = false;
   let quote: '' | "'" | '"' | '\x60' | 'ansi-c' = '';
@@ -51,8 +52,14 @@ export function stageCommandSlots(command: string): Slot[] | null {
       if (match) {
         const name = match[1];
         const end = i + match[0].length;
-        if (word || quote !== '' || !separator(command[end] ?? '') || (name !== 'report' && name !== 'base' && name !== 'files')) return null;
-        slots.push({ name, start: i, end });
+        if (scenario && name === 'report') {
+          if (quote === 'ansi-c' || quote === '\x60') return null;
+          slots.push({ name, start: i, end, ...(quote ? { quote } : {}) });
+        } else {
+          if (word || quote !== '' || !separator(command[end] ?? '') ||
+            (scenario ? name !== 'testFiles' : name !== 'report' && name !== 'base' && name !== 'files')) return null;
+          slots.push({ name: name as Placeholder, start: i, end });
+        }
         i = end - 1;
         word = true;
         continue;
@@ -60,5 +67,6 @@ export function stageCommandSlots(command: string): Slot[] | null {
     }
     word = quote !== '' || !separator(c);
   }
-  return slots.some((slot) => slot.name === 'report') ? slots : null;
+  return slots.some((slot) => slot.name === 'report') &&
+    (!scenario || slots.filter((slot) => slot.name === 'testFiles').length === 1) ? slots : null;
 }

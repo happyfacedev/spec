@@ -59,7 +59,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const specDiff = r === 'spec-review' && ticket !== undefined ? specFolderDiff(ws, ticket) : null;
   const budgets = diff ? (diff.budget === undefined ? {} : { 'brief.reviewer': diff.budget }) : ws.config?.budgets;
   const advice = r === 'spec-writer' && ticket?.data.type === 'proposal' ? idsInFlight(ws, ticket) : [];
-  // Every role gets the models its ticket touches, with role-specific text (PIP-036/R1); the tester owns models/**.
+  // Every role gets the models its ticket touches, with instructions for its role (PIP-036/R1).
   const models = readModelImpact(ws.projectRoot);
   const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;
   return buildBrief({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });

@@ -285,7 +285,7 @@ describe('PIP-008/S29 The tester after a hand-off records whether the tests pass
     return out;
   };
 
-  it('PIP-008/S29 every test passing gives passed true and the reviewer next', async () => {
+  it('PIP-008/S29 a passing tester hand-off on a two-feature change goes to review', async () => {
     const fx = await atTester('handoff-s29-pass');
     const out = await advance(fx);
     expect(out.stdout.split('\n').slice(0, 2)).toEqual([`PROP-201 tester: Fixed the PRV-001/S3 test`, 'next: reviewer']);

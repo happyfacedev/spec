@@ -6,7 +6,7 @@ status: active
 invariants: [INV-022]
 ---
 ## Intent
-A change to one contract member does not make every user of the contract wait. When tickets identify the numbered parts of a feature they work on, touching the same feature or file does not by itself make them overlap. A ticket still waits when the parts intersect or when the evidence is too broad to separate the work.
+Compare the spec units that tickets declare or edit. Whole-unit edits cover their contained units. Direct overlap can hold a stage; graph reach is used by `spec impact`.
 
 ## Behaviour
 ### S1: Sibling members do not hold up a start
@@ -17,25 +17,20 @@ Then "TASK-901" is in tickets.PlanResult.now with no tickets.PlanEntry.after ite
 And `spec ticket start TASK-901 implementer` through pipeline.StartStage succeeds, or, from the same initial state, `spec next TASK-901 --format json` returns cli.Next.action "delegate" and starts the implementer without changing the running tester (PIP-002/R2)
 And an equivalent Claude Code stage request starts and delegates that same stage from the same initial state (INS-020/R1)
 
-### S2: A use of the changed member still holds up a start
-Given the running proposal in S1, and "TASK-902" is otherwise ready and touches only "OPT-003", whose only scenario "OPT-003/S1" reads "options.Settings.limit"
+### S2: A feature's use of the changed member does not hold up a start
+Given the running proposal in S1, and "TASK-902" is otherwise ready and touches only "OPT-003", whose only scenario "OPT-003/S1" reads "options.Settings.limit"; the tickets have no dependency or shared edited path
 When the session runs `spec plan --format json PROP-901 TASK-902` through tickets.Plan while "PROP-901" is running
-Then "TASK-902" is in tickets.PlanResult.later after "PROP-901", and the tickets.PlanEntry.after reason contains "reads options.Settings.limit" (R2, R3, TKT-011/R2)
-And `spec next TASK-902 --format json` returns cli.Next.action "waiting" with cli.Next.reason.kind "overlap" naming "PROP-901", and cli.Next.blockers contains the same member read; the no-ID startable wave omits "TASK-902" (PIP-002/R2)
-And `spec ticket start TASK-902 implementer` through pipeline.StartStage fails with pipeline.StageRefused naming "PROP-901" and the same member read; the equivalent Claude Code stage request also denies delegation and names "PROP-901" (PIP-002/R2, INS-020/R3)
-But a feature that reads "options.Settings" as a whole also waits for the member change, and its overlap reason names "options.Settings.limit" (R2)
-And if "PROP-901" removes "options.Settings.limit" instead of editing it, its user still waits and the reason names the removed member (R2)
-And if "PROP-901" changed the contract's own text or removed the contract, the sibling user in S1 waits too (R2)
+Then "TASK-902" is in tickets.PlanResult.now with no tickets.PlanEntry.after entry for "PROP-901", and the no-ID wave from `spec next` lists "TASK-902" as startable (R2, TKT-011/R2)
+And from the same initial state for each request, `spec ticket start TASK-902 implementer` through pipeline.StartStage succeeds, `spec next TASK-902 --format json` starts the implementer and returns cli.Next.action "delegate", and the equivalent Claude Code stage request starts and delegates that stage (PIP-002/R2, INS-020/R1)
+And the same plan and start results hold for a feature that reads "options.Settings" as a whole, or if "PROP-901" edits the contract's own text instead of the member (R2)
+But when "TASK-902" also explicitly names "options.Settings.limit" in touches, the plan holds it after "PROP-901" with reason "both change options.Settings.limit"; the direct start fails with pipeline.StageRefused and exit 1, and next returns cli.Next.action "waiting", exit 1 and cli.Next.reason.kind "overlap", both naming "PROP-901" and the same reason (R2, PIP-002/R2, CLI-009/R1)
 
-### S3: Known numbered scope narrows overlap, but unknown scope still waits
+### S3: Numbered scope does not turn a contract cite into a direct overlap
 Given the running proposal in S1, and "OPT-003/S1" reads "options.Settings.limit" and shows "OPT-003/R1", while "OPT-003/S2" reads only "options.Settings.timeout" and shows "OPT-003/R2"
 And the otherwise ready proposal "PROP-902" touches "OPT-003"; after its recorded spec stage, its branch's spec diff edits only "OPT-003/S2" and "OPT-003/R2", not the rest of the feature, even though tickets.Ticket.changed lists "OPT-003/S1"
 When the session runs `spec plan --format json PROP-901 PROP-902` through tickets.Plan or requests the next file-changing stage of "PROP-902" with `spec next PROP-902` from the same initial state
 Then the plan lists "PROP-902" in tickets.PlanResult.now with no after entry for "PROP-901", and the single-ticket request starts its stage (R1, R3, TKT-011/R2, PIP-002/R2)
-But if the branch's spec diff edits "OPT-003/S1" instead and tickets.Ticket.changed lists only "OPT-003/S2", the plan holds "PROP-902" after "PROP-901", and the single-ticket request waits with cli.Next.reason.kind "overlap" (R1, R3, INV-022)
-And the same hold applies if "PROP-902" instead edits "OPT-003/R1" and adds "OPT-003/S3", which shows that rule but does not itself read the contract (R3)
-And if "OPT-003/R2" itself names "options.Settings.limit", the plan and next also hold "PROP-902" for editing that rule, even though its showing scenario "OPT-003/S2" still reads only the sibling (R3)
-And if "PROP-902" has not recorded a spec stage and names only "OPT-003", it still waits because its whole feature is in scope and is reached (R1, R3)
+And the same result holds if the branch's spec diff edits "OPT-003/S1" or "OPT-003/R1" instead, if it inserts a new use of the changed member into "OPT-003/S2" or "OPT-003/R2", or if "PROP-902" has no recorded spec stage and only names "OPT-003" (R1, R3, INV-022)
 
 ### S4: Independent member additions do not hold up work
 Given "PROP-901" and "PROP-903" have recorded spec stages that add "options.Settings.limit" and "options.Settings.timeout" respectively to the same existing contract without changing its own text, and neither member is in the base spec
@@ -45,7 +40,7 @@ When the session runs `spec plan --format json PROP-901 PROP-903` through ticket
 Then tickets.PlanResult.now holds both with no after entry for either (R1, R2, TKT-011/R2)
 And while "PROP-901" runs tester, `spec ticket start PROP-903 tester` through pipeline.StartStage succeeds; from the same initial state, `spec next PROP-903 --format json` starts the tester and returns cli.Next.action "delegate" (PIP-002/R2)
 And if "PROP-903" independently adds a different member with the ID "options.Settings.limit" instead, the same plan and starts succeed; neither branch changes the other, and the shared new ID is handled when one of the branches syncs after the other lands (R2, TKT-011/R3, PIP-035/R1)
-And a ticket that works on a feature that reads the whole contract waits for the addition, with a reason naming the added member, while a ticket that works on a feature that only reads an existing sibling does not (R2)
+And a ticket that works only on a feature is startable whether that feature reads the whole contract or an existing sibling (R2)
 
 ### S5: Two proposals in one feature compare their numbered edits
 Given "PROP-901" and "PROP-903" touch "OPT-003", both have recorded spec stages and are ready for tester in separate clean worktrees with usable first-start evidence, and no dependency or other change holds either back
@@ -57,14 +52,14 @@ And if the second proposal independently adds its own "OPT-003/S3" instead of ed
 And if the second proposal instead has no recorded stage and only names "OPT-003", its spec-writer can start (R1, TKT-011/R3)
 But if the second proposal edits the existing "OPT-003/R1" instead of adding "OPT-003/R3", it waits after the first with the shared rule ID in the plan reason; while the first runs tester, the same next request returns cli.Next.reason.kind "overlap" naming "PROP-901" without starting the second (R3, TKT-011/R3, PIP-002/R2)
 
-### S6: A missing base cannot prove member scope
-Given the tickets in S1, except "PROP-901" declares only "options.Settings.limit" in tickets.Ticket.touches and the configured base branch is missing
-And "TASK-901" still works on "OPT-002", which uses only the sibling "options.Settings.timeout"
-When the session runs `spec plan --format json PROP-901 TASK-901` through tickets.Plan
-Then "TASK-901" is in tickets.PlanResult.later after "PROP-901", because the reach is that of "options.Settings" as a whole (R1, R2)
-And the same plan wait holds if the base exists but Git cannot read the spec diff for "PROP-901" (R1)
-And in that unreadable-diff case, if "PROP-903" has a readable recorded diff editing the contract's own text, it waits after "PROP-901" with the reason "both change options.Settings", not "both name options.Settings" (R1, TKT-011/R2)
-And with an unreadable diff for "PROP-902" in S3, the numbered scope falls back to all of "OPT-003" and the plan holds "PROP-902" after "PROP-901" (R1, R3)
+### S6: Unreadable recorded spec scope falls back to whole units
+Given the tickets in S1, except "PROP-901" declares only "options.Settings.limit" in tickets.Ticket.touches and "TASK-901" has a branch
+And the configured base exists and both branches have readable committed path lists with no shared eligible paths, but the committed spec contents needed to read the recorded spec diff for "PROP-901" are unreadable or malformed
+When the session runs `spec plan PROP-901 TASK-901 --format json` through tickets.Plan
+Then "TASK-901" is in tickets.PlanResult.now with no tickets.PlanEntry.after entry for "PROP-901" (R1, R2)
+And if an otherwise ready "PROP-903" instead has a readable recorded spec diff editing the text of the whole "options.Settings" contract and no shared eligible path, the plan holds it after "PROP-901" with reason "both change options.Settings" (R1, TKT-011/R2)
+And in S3, if the committed spec contents needed to read the recorded diff for "PROP-902" are unreadable while its committed paths remain readable, the plan still lists "PROP-902" in tickets.PlanResult.now (R1, R3)
+But if "PROP-901" also edits only "OPT-003/S1" within "OPT-003" in that case, the plan holds "PROP-902" after "PROP-901" with reason "both change OPT-003" (R1, R3, TKT-011/R2)
 
 ### S7: Disjoint numbers do not separate feature-wide edits
 Given "PROP-901" and "PROP-903" have recorded spec stages and are ready for tester in separate clean worktrees with usable first-start evidence and no dependency
@@ -78,9 +73,8 @@ Given "PROP-901" is running as in S1 and tickets.Ticket.changed includes "OPT-00
 And "OPT-004/S1" checks that write, "OPT-004/S2" does not use "options.Settings", and the proposal's spec diff edits neither scenario nor the feature's own text
 And the otherwise ready task "TASK-904" touches only "OPT-004/S2"
 When the session runs `spec plan --format json PROP-901 TASK-904` through tickets.Plan
-Then "TASK-904" is in tickets.PlanResult.now with no after entry for "PROP-901"; "OPT-004" is reached, but its unrelated scenario is not (R1, R3, PIP-008/R7)
-But when the task names "OPT-004/S1" instead, it waits after "PROP-901" (R3)
-And if a reached feature has a whole-contract link but no scenario cites that link, a task on any of its scenarios waits (R3)
+Then "TASK-904" is in tickets.PlanResult.now with no after entry for "PROP-901", because "PROP-901" does not work on "OPT-004" (R1, R3, PIP-008/R7)
+And the same result holds when the task names "OPT-004/S1" instead or the feature has a whole-contract link without a scenario that cites it (R3)
 
 ### S9: A sibling user can merge before the member change lands
 Given the tickets in S1, but "TASK-901" is done, its branch is unmerged and the normal merge checks pass
@@ -110,7 +104,7 @@ And the tasks are otherwise ready and have no dependency
 When the session runs `spec plan --format json PROP-901 TASK-901 TASK-902` through tickets.Plan
 Then the plan holds "TASK-901" after "PROP-901" as work on a whole edited feature, but lists "TASK-902" in tickets.PlanResult.now with no after entry for "PROP-901" (R1, TKT-011/R2)
 
-### S13: A new use of a member is not reached by its addition
+### S13: A new use of an unmerged member still needs to pass lint
 Given the earlier-started proposal "PROP-901" declares the whole contract "options.Settings", and its recorded unmerged spec diff only adds "options.Settings.limit", which does not exist in the base spec
 And "PROP-903" touches "OPT-002", whose only scenario reads the sibling "options.Settings.timeout" in the base; its recorded spec diff adds a read of "options.Settings.limit" to that scenario, without defining the member or using "options.Settings" as a whole
 When the session runs `spec plan --format json PROP-901 PROP-903` through tickets.Plan
@@ -118,10 +112,35 @@ Then the plan has no overlap after entry between them based on the new use (R2)
 And `spec lint` on the second branch reports L004 for the missing member; this check does not depend on an overlap wait (LNT-008/R2)
 And if "PROP-903" is nevertheless marked done while the member addition remains unmerged, `spec merge PROP-903` through workspace.Merge refuses it with workspace.MergedLintFails and leaves the base unchanged (WSP-006/S4)
 
+### S14: A shared committed code or test path holds a stage
+Given "TASK-901" and "TASK-902" are on separate branches, each with a done implementer stage and a reviewer verdict of "changes", usable first-start evidence, disjoint spec scope, and no dependencies or other blockers
+And "TASK-901" is running its next implementer stage, "TASK-902" has implementer next, and both have committed edits since their merge bases to "tests/app.test.ts", an eligible test path under PIP-027/R2
+When the session runs `spec plan TASK-901 TASK-902 --format json` through tickets.Plan
+Then "TASK-902" is in tickets.PlanResult.later in wave 2 with one after entry, id "TASK-901" and reason "both change tests/app.test.ts" (TKT-011/R2)
+And from that same state the direct start with pipeline.StartStage exits 1 with pipeline.StageRefused and stderr naming "TASK-901" and "both change tests/app.test.ts"; `spec next TASK-902 --format json` exits 1 and yields cli.Next.action "waiting" with cli.Next.reason.kind "overlap" naming that ticket and path (PIP-002/R2, CLI-009/R1)
+And replacing the shared path with an eligible code path gives the same results with that path in the reasons (TKT-011/R2)
+But when the only shared committed path is excluded under PIP-027/R2, or only one branch committed an edit to the eligible path and the other merely names it in ticket prose, the plan puts "TASK-902" in wave 1 with no after entry, and the same direct start and next requests can start the implementer (TKT-011/R2, INV-022)
+
+### S15: A direct spec unit match takes precedence over a shared path
+Given "PROP-901" is running implementer after its recorded spec stage changed the whole contract "providers.ProviderId" and has committed an edit to the eligible code path "src/app.ts"
+And "TASK-902" declares work on "providers.ProviderId" and has implementer next after an implementer stage that committed an edit to "src/app.ts" and a reviewer verdict of "changes"
+And there is usable first-start evidence for both tickets with no other holds
+When the session runs `spec plan PROP-901 TASK-902 --format json` through tickets.Plan
+Then "TASK-902" is in tickets.PlanResult.later in wave 2 with exactly one tickets.PlanEntry.after entry, for "PROP-901" with reason "both change providers.ProviderId" (R2, TKT-011/R2)
+And a direct start through pipeline.StartStage exits 1 with pipeline.StageRefused and the same overlap reason, and `spec next TASK-902 --format json` exits 1 with cli.Next.action "waiting", cli.Next.reason.kind "overlap" and the same overlap reason in cli.Next.blockers (PIP-002/R2, TKT-011/R2)
+
+### S16: A shared path holds a stage until the done ticket merges
+Given the earlier-started "TASK-901" has implementer next after a recorded stage and the later-started "TASK-902" has recorded its final stage and is done but unmerged
+And they have disjoint spec scope, no dependencies or other holds, usable first-start evidence, and committed edits to the same eligible code path "src/app.ts"
+When the session runs `spec plan TASK-901 TASK-902` through tickets.Plan in text or with `--format json`
+Then "TASK-901" is in tickets.PlanResult.later in wave 2 with a sole tickets.PlanEntry.after entry naming "TASK-902" and reason "TASK-902 is done; merge ticket/TASK-902 first" (TKT-011/R8, TKT-011/R9)
+And "TASK-902" takes no wave, with a tickets.PlanResult.mergeNotes entry for "TASK-902" in JSON and a line under Merge order in text, each with "TASK-901 waits on TASK-902; TASK-902 may merge first" (PIP-027/R1, TKT-011/R9)
+And a direct start of "TASK-901" through pipeline.StartStage exits 1 with pipeline.StageRefused and that same done-ticket wait diagnostic, and `spec next TASK-901 --format json` exits 1 with cli.Next.action "waiting", cli.Next.reason.kind "overlap", cli.Next.reason.tickets ["TASK-902"] and the done-ticket wait diagnostic in cli.Next.blockers (PIP-002/R2)
+
 ## Rules
-- R1: Compare a proposal's scope in this order. (1) After its spec-writer stage is recorded, read the committed spec diff of its ticket branch against its merge base with the configured base branch, as in PIP-014/R1. Do this for each recorded proposal being compared, regardless of tickets.Ticket.changed. Before that stage, a member named in `touches` names its whole contract for overlap and reach; it is not an edit (TKT-011/R2, TKT-011/R9). (2) Map the diff to added, edited or removed contract members, scenarios, rules and other spec units. A change outside a contract's member sections to the contract's own text, or removal of the contract, edits it as a whole. Any change in a feature file outside its numbered units edits the whole feature, including changes to its title, intent, frontmatter or other unnumbered text. An edited spec file in a module that cannot be mapped to an individual unit, such as the module's `_module.md`, counts as a whole-feature edit to every feature in that module. (3) Narrow a contract to members only if the diff confirms that its edits are confined to them; narrow a feature's work to numbered units only if the diff confirms its work there is confined to those units. A readable diff with no numbered change there establishes no numbered edits; it does not erase any declared work. A feature in scope only through reach, including a PIP-008/R7 addition, is not itself an edit. For a bug or task that works only on named scenarios or rules, compare those IDs as declared work, not spec edits. (4) If the recorded diff is unavailable or unreadable, including when the base branch is missing, count contract or member scope as a whole-contract edit and use the whole feature for feature, scenario or rule scope. Declared IDs and IDs in tickets.Ticket.changed can identify which contracts and features to include in this fallback, but never prove narrower scope or an empty edit list (INV-022). Before a spec stage is recorded use declared work; unknown numbers alone do not hold back a start (TKT-011/R3, TKT-011/R9).
-- R2: For a contract change confined to members, each edited or removed member reaches users of the same member or of the whole contract, whether named whole in a step or in frontmatter (GRF-008/R2). An added member reaches only whole-contract users of the existing spec, not a ticket whose only use of it is new on its own branch. A step that names a member missing from the spec being checked fails lint with L004 (LNT-008/R2), and the merge gate will not publish that unresolved cite (WSP-006/S4). Two tickets that independently add the same new member ID do not conflict on that ID alone (TKT-011/R3). Editing the contract's own text or removing the contract keeps its whole-contract reach, including users of any member. A ticket that still has the whole contract in its scope matches any edit to one of its members. A conflict over a member names that member in the reason, including for a whole-contract user. Direct member conflicts name the shared ID.
-- R3: When a change reaches a feature through a shared unit (TKT-011/R2), compare the reached scenarios and rules with the other ticket's numbered scope in that feature. The reached rules include rules shown by reached scenarios and rules that name the changed member, even if no scenario that shows the rule cites that member. Count a use in either the original or edited text of a numbered unit, except that a new use alone does not make an added member reach it (R2). When a contract or member reaches a feature but no scenario there is reached, it reaches every scenario there, as for an invariant in GRF-010/R1. If either the reached numbered units or the other ticket's numbered scope cannot be established, the reached feature still conflicts with work on it. Separately, proposals that edit or retire the same numbered ID conflict even if neither reaches the other through a shared unit (TKT-011/R3); name the shared ID when known. A newly added feature is not a whole-feature edit to another independently added feature with the same ID.
+- R1: Compare a proposal's scope in this order. (1) After its spec-writer stage is recorded, read the committed spec diff of its ticket branch against its merge base with the configured base branch, as in PIP-014/R1. Do this for each recorded proposal being compared, regardless of tickets.Ticket.changed. Before that stage, a member named in `touches` declares work on its whole contract for direct overlap (TKT-011/R2, TKT-011/R9). (2) Map the diff to added, edited or removed contract members, scenarios, rules and other spec units. A change outside a contract's member sections to the contract's own text, or removal of the contract, edits it as a whole. Any change in a feature file outside its numbered units edits the whole feature, including changes to its title, intent, frontmatter or other unnumbered text. An edited spec file in a module that cannot be mapped to an individual unit, such as the module's `_module.md`, counts as a whole-feature edit to every feature in that module. (3) Narrow a contract to members only if the diff confirms that its edits are confined to them; narrow a feature's work to numbered units only if the diff confirms its work there is confined to those units. A readable diff with no numbered change there establishes no numbered edits; it does not erase any declared work. Exclude features in scope only through reach, including PIP-008/R7 additions, from direct overlap. For a bug or task that works only on named scenarios or rules, compare those IDs as declared work, not spec edits. (4) If the configured base branch is missing, follow PIP-045/R1. With the base branch present, if the recorded spec diff is unavailable or unreadable, count contract or member scope as a whole-contract edit and use the whole feature for feature, scenario or rule scope. Declared IDs and IDs in tickets.Ticket.changed can identify which contracts and features to include in this fallback, but never prove narrower scope or an empty edit list (INV-022). Required committed code and test path evidence still follows PIP-045/R1. Before a spec stage is recorded use declared work; unknown numbers alone do not hold back a start (TKT-011/R3, TKT-011/R9).
+- R2: Compare contract work by its directly declared or edited units (R1). A whole contract in scope intersects each of its members, including a member added by the other ticket that is absent from the base spec. Distinct members are disjoint. When a whole-contract edit or declaration intersects a member, name that member in the reason (TKT-011/R2). Reading, writing or otherwise citing a contract or member in a feature, scenario or rule does not put the contract or member in the ticket's direct scope. Two tickets that independently add the same new member ID follow TKT-011/R3. A step that names a member missing from the spec being checked still fails lint with L004 (LNT-008/R2), and the merge gate does not publish that unresolved cite (WSP-006/S4).
+- R3: Compare features using the recorded edits and declared work under R1. A whole-feature edit overlaps work on the feature or any of its numbered units. Proposals that edit or retire the same numbered ID overlap; name the shared ID (TKT-011/R3). Disjoint numbered edits and two independent additions with the same new ID do not establish overlap. A contract cite in a numbered unit never creates an overlap through reach, including a cite newly added on one branch.
 
 ## Out of scope
 - The reach reported by `spec impact` (GRF-008)

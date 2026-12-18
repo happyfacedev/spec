@@ -26,7 +26,7 @@ Every finding, sorted by file, then line, then rule, then unit ID, then message,
 
 ### lint.RuleCode
 Kind: type · Status: active
-The code of a lint rule, stable across versions. L013 (cycle), L015 (overview-modules), L021 (compiled agents, X139) and L027 (dispatch allows) are retired and never reused. Type: "L001" | "L002" | "L003" | "L004" | "L005" | "L006" | "L007" | "L008" | "L009" | "L010" | "L011" | "L012" | "L014" | "L016" | "L017" | "L018" | "L019" | "L020" | "L022" | "L023" | "L024" | "L025" | "L026" | "L028" | "L029" | "L030" | "L031" | "L032" | "L033" | "L034" | "L035" | "L036" | "L037" | "L038" | "L039"
+The code of a lint rule, stable across versions. L013 (cycle), L015 (overview-modules), L021 (compiled agents, X139) and L027 (dispatch allows) are retired and never reused. Type: "L001" | "L002" | "L003" | "L004" | "L005" | "L006" | "L007" | "L008" | "L009" | "L010" | "L011" | "L012" | "L014" | "L016" | "L017" | "L018" | "L019" | "L020" | "L022" | "L023" | "L024" | "L025" | "L026" | "L028" | "L029" | "L030" | "L031" | "L032" | "L033" | "L034" | "L035" | "L036" | "L037" | "L038" | "L039" | "L040" | "L041"
 
 ### lint.Severity
 Kind: type · Status: active

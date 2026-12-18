@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { deltaScenarios } from '../core/delta';
-import { isBuildStage, nextStage } from '../core/pipeline';
+import { mergeHoldText } from '../core/merge-order';
+import { changesFiles, isBuildStage, nextStage } from '../core/pipeline';
 import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
 import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type Effort, type Role, type StageRole } from '../core/schemas';
@@ -14,6 +15,7 @@ import type { Ticket } from '../core/model';
 import type { ShownNext } from '../core/show';
 import { realPath, replaceFileSync } from '../io/fs';
 import { currentBranch, git } from '../io/git';
+import { selectionBase } from '../io/stage-selection';
 import { rebasingWorktree, ticketBranch, worktreeBranches } from '../io/ticket-git';
 import { loadStageStartRecord, rememberedModel, setupUnfinished } from '../io/ticket-state';
 import { busyCommand, lockOwner, startLockPath } from '../io/lock';
@@ -21,9 +23,10 @@ import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/works
 import { type Args, USAGE } from './args';
 import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
+import { stageBaseBranch } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
-import { mergeGitState, mergeOrderFor } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, overlapSpec, planFor, restartTicketStage, stageOverlap, startLockTimeout, startTicket } from './tickets';
+import { mergeGitState, missingOverlapBase } from './overlap';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -88,7 +91,7 @@ function markedWait(ticket: string, models: Workspace, role: StageRole, selectio
 /** The one sentence the review prompts ask for a class with (PIP-017/S13). */
 const CLASS_SENTENCE = `Give each finding a class, as class: <class>: ${Object.entries(FINDING_CLASS_LABELS).map(([id, label]) => `${id} ${label}`).join(', ')}, or other.`;
 
-function rolePrompt(ws: Workspace, role: StageRole): string | null {
+function rolePrompt(ws: Workspace, role: StageRole, ticket: string): string | null {
   const path = join(ws.specRoot, 'roles', `${role}.md`);
   // A project installed before the spec review has no prompt for it: this version's own is used, and not written (PIP-017/R8).
   const bundled = !existsSync(path) && role === 'spec-review';
@@ -99,7 +102,15 @@ function rolePrompt(ws: Workspace, role: StageRole): string | null {
   const expanded = expandRole(source, shared) ?? source;
   const parsed = parseRoleFile(`roles/${role}.md`, expanded).role;
   if (!parsed) return null;
-  let body = parsed.body.replace(/`spec (?=[a-z<])/g, `\`${projectCli(ws)} `);
+  let body = parsed.body;
+  if ((role === 'tester' || role === 'implementer') && body.includes('<!-- scenario-test-command')) {
+    const current = ws.tickets.tickets.find((t) => t.id === ticket);
+    const revision = selectionBase(ws.projectRoot, ws.specRoot, current === undefined ? ws.config?.baseBranch ?? 'main' : stageBaseBranch(ws, current, role), ticket);
+    const scoped = !('error' in revision) && revision.config?.scenarioTestCommand !== undefined;
+    body = body.replace(/^(- [^\r\n]+)\r?\n<!-- scenario-test-command\r?\n(- [^\r\n]+)\r?\n-->/gm,
+      (_block, legacy: string, selected: string) => scoped ? selected : legacy);
+  }
+  body = body.replace(/`spec (?=[a-z<])/g, `\`${projectCli(ws)} `);
   const promptWithoutReport = body.replace(/```report\r?\n[\s\S]*?\r?\n```/g, '');
   if (role === 'spec-writer' && !/(?:`checklist:`|checklist:)/.test(promptWithoutReport)) {
     body += "\n\nWork through every item of the brief's case checklist before finishing, and report each under checklist:. If you could not verify an external fact, end blocked with a blocker marked external: true.";
@@ -186,11 +197,12 @@ const reportFilePath = (ws: Workspace, worktree: string, ticket: string, role: S
   join(dirname(worktreeCheckout(ws, worktree)), `${ticket}-${role}-report.md`);
 
 function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null): string | null {
-  const prompt = rolePrompt(ws, role);
+  const prompt = rolePrompt(ws, role, ticket);
   if (prompt === null) return null;
   const current = ws.tickets.tickets.find((t) => t.id === ticket);
   const data = current?.data;
-  const edits = data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role)) ? ticketSpecEdits(ws) : undefined;
+  const edits = current && data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role))
+    ? ticketSpecEdits(ws, stageBaseBranch(ws, current, role)) : undefined;
   const report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
   let roleText = prompt
     .replace(/\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/, '')
@@ -298,11 +310,15 @@ function syncWait(target: Workspace, models: Workspace, ticket: string, sync: Sy
   return waitEntry(ticket, reason, [{ text }]);
 }
 
-async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number): Promise<NextEntry | Out> {
+async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number, deferScope = false): Promise<NextEntry | Out> {
   try {
     const checkout = stageCheckout(ws, ticket);
     if ('error' in checkout) return fail(checkout.error);
     let { project } = checkout;
+    if (project === null && changesFiles(role)) {
+      const baseError = missingOverlapBase(ws);
+      if (baseError !== undefined) return fail(baseError);
+    }
     // A checkout whose setup failed or never finished (a kill during the add) is set up again before a stage starts in it (WSP-001/R7).
     const tree = ws.ticketGit.current === ticket ? undefined : ws.ticketGit.worktrees.get(ticket);
     if (project === null || (tree !== undefined && setupUnfinished(ws.projectRoot, ticket, tree))) {
@@ -314,7 +330,8 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     const target = await workspaceAt(ws, project);
     const options = {
       model: selectionFor(models, harness, role).model,
-      committedGate: mode !== 'wave',
+      selectedSpec: mode === 'wave',
+      deferScope,
       prepare: (fresh: Workspace, branch: string) => {
         const entry = delegateEntry(fresh, ticket, role, project, harness, models, gate);
         return 'code' in entry ? { error: entry.stderr.trim() } : { entry: { ...entry, branch } };
@@ -332,7 +349,8 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
         return await runningEntry(target, ticket, started.runningTicket, started.error, mode === 'hook' && started.ticketLockBusy ? role : undefined);
       }
       if (started.gate !== undefined && started.gate.length > 0) {
-        return gateWait(ticket, started.gate, started.reason);
+        const wait = gateWait(ticket, started.gate, started.reason);
+        return started.undoWarning === undefined ? wait : { ...wait, blockers: [...started.gate, { text: started.undoWarning }] };
       }
       return started.reason === undefined ? fail(started.error) : waitEntry(ticket, started.reason, [{ text: started.error }]);
     }
@@ -393,11 +411,14 @@ function terminal(ws: Workspace, ticket: Ticket): OneNext {
   const id = ticket.id;
   const state = mergeGitState(ws);
   if (state.mergedIntoBase.has(id)) return { entry: { ticket: id, action: 'done' }, code: 0 };
-  const order = mergeOrderFor(ws, ticket, state);
+  const order = mergeOrderFor(ws, state)(ticket);
   if ('error' in order) return { failure: order.error, code: 1 };
+  if (order.dependencies.length > 0) {
+    return { entry: gateWait(id, order.dependencies, { kind: 'depends_on', tickets: order.dependencies.map((b) => b.id) }), code: 1 };
+  }
   const earlier = order.after[0];
   if (earlier !== undefined) {
-    return { entry: waitEntry(id, { kind: 'overlap', tickets: [earlier] }, [{ text: `merge ${earlier} first` }]), code: 1 };
+    return { entry: waitEntry(id, { kind: 'overlap', tickets: [earlier.id] }, [{ text: mergeHoldText(earlier) }]), code: 1 };
   }
   return { entry: { ticket: id, action: 'merge' }, code: 0 };
 }
@@ -454,7 +475,7 @@ function asOut(entries: readonly NextEntry[], args: Args, singular: boolean, cod
 export type OneNext = { entry: NextEntry; code: number } | { failure: string; code: number } | { unmodelled: StageRole };
 
 type NextMode = 'named' | 'restart' | 'hook' | 'preview';
-type NextDecision = OneNext | { role: StageRole; models: Workspace };
+type NextDecision = OneNext | { role: StageRole; models: Workspace; deferScope: boolean };
 
 /** Decide from the live ticket and committed gate without admitting or preparing a stage. */
 async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null, mode: NextMode): Promise<NextDecision> {
@@ -483,9 +504,10 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       if (data.status === 'done') return terminal(ws, ticket);
       if (data.status === 'in_progress') return { entry: await runningEntry(ws, id, ticket, undefined, undefined, preview), code: 1 };
     }
-    const spec = committedGateSpec(ws, id);
-    const gated = gateFor(ws, id, spec, ticket);
-    if (!gated?.gate.ready) return { entry: gateWait(id, gated?.gate.blockers ?? []), code: 1 };
+    const preflight = preview ? null : stagePreflight(ws, id, ticket);
+    const spec = preflight?.spec ?? committedGateSpec(ws, id);
+    const gated = preflight === null ? gateFor(ws, id, spec, ticket)?.gate : preflight.gate;
+    if (!gated?.ready) return { entry: gateWait(id, gated?.blockers ?? []), code: 1 };
     const next = nextStage(data.type, data.history, data.questions, data.lane);
     if ('blocked' in next) return { entry: waitEntry(id, { kind: 'question' }, [{ text: next.blocked }]), code: 1 };
     if (!restart && 'done' in next) return terminal(ws, ticket);
@@ -500,20 +522,21 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       const checkout = stageCheckout(ws, id);
       if ('error' in checkout) return { failure: checkout.error, code: 1 };
       const target = checkout.project === null ? { ...ws, spec } : await workspaceAt(ws, realPath(checkout.project));
+      const base = stageBaseBranch(ws, ticket, role);
       if (checkout.project !== null) {
-        const stopped = manualSync(target, id);
+        const stopped = manualSync(target, id, base);
         if (stopped !== null) {
           return stopped.sync === undefined ? { failure: stopped.error, code: 1 }
             : { entry: { ...syncWait(target, models, id, stopped.sync, stopped.error, false), role }, code: 1 };
         }
       }
-      const overlap = stageOverlap({ ...target, spec: overlapSpec(target, ticketBranch(id), ws.config?.baseBranch ?? 'main') }, ticket, role);
+      const overlap = stageOverlap(target, ticket, role);
       if (overlap !== null) {
         return overlap.reason === undefined ? { failure: overlap.error, code: 1 }
           : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };
       }
     }
-    return { role, models };
+    return { role, models, deferScope: preflight?.deferScope ?? false };
   } catch (err) {
     return { failure: err instanceof Error ? err.message : String(err), code: 1 };
   }
@@ -521,10 +544,14 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
 
 async function nextOne(ws: Workspace, id: string, harness: string | null, now: () => string, warnings: string[], gate: EffortGate, mode: Exclude<NextMode, 'preview'>, timeout: number): Promise<OneNext> {
   const ticket = ws.tickets.tickets.find((t) => t.id === id);
-  if (!ticket) return { failure: `Unknown ${id}.`, code: 2 };
+  if (!ticket) {
+    const invalid = gateFor(ws, id, ws.spec, null);
+    if (invalid !== null) return { entry: gateWait(id, invalid.gate.blockers), code: 1 };
+    return { failure: `Unknown ${id}.`, code: 2 };
+  }
   const decision = await decideNext(ws, ticket, harness, mode);
   if (!('models' in decision)) return decision;
-  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout);
+  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout, decision.deferScope);
   return 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: entry.action === 'waiting' ? 1 : 0 };
 }
 

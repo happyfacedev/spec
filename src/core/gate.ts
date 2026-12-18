@@ -61,7 +61,12 @@ export function scopeQuestions(index: UnitIndex, ticket: Ticket): OwnedQuestion[
  */
 export type MemberOnlyFor = (ticket: Ticket) => ReadonlySet<string> | undefined;
 
-export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | null, fileFindings: readonly Finding[], deps: Dependencies | null = null, memberOnly?: MemberOnlyFor): GateResult {
+interface GateOptions {
+  readonly deferScope?: boolean;
+  readonly ticketFile?: string;
+}
+
+export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | null, fileFindings: readonly Finding[], deps: Dependencies | null = null, memberOnly?: MemberOnlyFor, options: GateOptions = {}): GateResult {
   const blockers: GateBlocker[] = [];
   const schema = (f: Pick<Finding, 'message' | 'fix'>) => blockers.push({ kind: 'schema', id, text: `${f.message}: ${f.fix}` });
 
@@ -86,6 +91,7 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   for (const ref of [...new Set([...ticket.data.touches, ...ticket.data.violates])]) {
     const u = index.byId.get(ref);
     if (!u) {
+      if (options.deferScope) continue;
       const near = closestId(ref, known);
       blockers.push({ kind: 'unresolved', id: ref, text: `${ref} does not exist${near ? `; did you mean ${near}?` : ''}` });
     } else if (statusOf(u, index.byId) === 'removed') {
@@ -136,38 +142,45 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   }
 
   // 4. No scope gap.
-  let gaps = scopeGaps(spec, ticketScope(ticket.data));
-  // The recorded delta lists the parent for reporting, but a member-only edit does not
-  // require sibling writers. A whole contract explicitly in touches still does.
-  if (gaps.length > 0 && memberOnly && ticket.data.changed.some((id) => classifyId(id) === 'contract' && !ticket.data.touches.includes(id))) {
-    const narrow = memberOnly(ticket);
-    if (narrow?.size) gaps = scopeGaps(spec, ticketScope(ticket.data, narrow));
-  }
-  for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
-
-  // 5. Every ticket it depends on is done, and its work is in the base branch.
-  if (deps) {
-    for (const dep of ticket.data.depends_on) {
-      const st = deps.tickets.get(dep)?.status;
-      if (st === undefined) {
-        const near = closestId(dep, [...deps.tickets.keys()]);
-        blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which is not a ticket${near ? `; did you mean ${near}?` : ''}` });
-      } else if (st === 'absorbed') {
-        const end = absorptionEnd(dep, (id) => deps.tickets.get(id));
-        const reason = end.kind === 'ticket' ? `was absorbed into ${end.id}: depend on ${end.id} instead`
-          : end.kind === 'resolution' ? `was closed as resolved by ${end.id}: update depends_on`
-            : 'is absorbed with no valid destination: update depends_on';
-        blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which ${reason}` });
-      } else if (st !== 'done') blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}, which is ${st.replace('_', ' ')}` });
-      else if (!deps.landed.has(dep)) blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}: it is done, but ticket/${dep} is not merged into the base branch yet` });
+  if (!options.deferScope) {
+    let gaps = scopeGaps(spec, ticketScope(ticket.data), options.ticketFile);
+    // The recorded delta lists the parent for reporting, but a member-only edit does not
+    // require sibling writers. A whole contract explicitly in touches still does.
+    if (gaps.length > 0 && memberOnly && ticket.data.changed.some((id) => classifyId(id) === 'contract' && !ticket.data.touches.includes(id))) {
+      const narrow = memberOnly(ticket);
+      if (narrow?.size) gaps = scopeGaps(spec, ticketScope(ticket.data, narrow), options.ticketFile);
     }
+    for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
   }
 
+  if (deps) blockers.push(...dependencyBlockers(ticket, deps));
   return finish(id, blockers, preferences);
 }
 
+/** Every explicit dependency must be done and its work must be in the base branch. */
+export function dependencyBlockers(ticket: Ticket, deps: Dependencies): GateBlocker[] {
+  const blockers: GateBlocker[] = [];
+  for (const dep of ticket.data.depends_on) {
+    const st = deps.tickets.get(dep)?.status;
+    if (st === undefined) {
+      const near = closestId(dep, [...deps.tickets.keys()]);
+      blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which is not a ticket${near ? `; did you mean ${near}?` : ''}` });
+    } else if (st === 'absorbed') {
+      const end = absorptionEnd(dep, (id) => deps.tickets.get(id));
+      const reason = end.kind === 'ticket' ? `was absorbed into ${end.id}: depend on ${end.id} instead`
+        : end.kind === 'resolution' ? `was closed as resolved by ${end.id}: update depends_on`
+          : 'is absorbed with no valid destination: update depends_on';
+      blockers.push({ kind: 'unresolved', id: dep, text: `depends_on ${dep}, which ${reason}` });
+    } else if (st !== 'done') blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}, which is ${st.replace('_', ' ')}` });
+    else if (!deps.landed.has(dep)) blockers.push({ kind: 'dependency', id: dep, text: `waits for ${dep}: it is done, but ticket/${dep} is not merged into the base branch yet` });
+  }
+  return blockers.sort(compareBlockers);
+}
+
+const compareBlockers = (a: GateBlocker, b: GateBlocker) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || compareIds(a.id, b.id);
+
 function finish(ticket: string, blockers: GateBlocker[], preferences: GatePreference[]): GateResult {
-  blockers.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || compareIds(a.id, b.id));
+  blockers.sort(compareBlockers);
   preferences.sort((a, b) => compareIds(a.id, b.id));
   return { ticket, ready: blockers.length === 0, blockers, preferences };
 }

@@ -8,13 +8,12 @@ import { toPosix } from '../io/fs';
 import { filesAt, isRepo, mergeBase } from '../io/git';
 import type { Workspace } from '../io/workspace';
 
-export function ticketDelta(ws: Workspace): SpecDelta | null {
-  return ticketSpecEdits(ws)?.delta ?? null;
+export function ticketDelta(ws: Workspace, base: string): SpecDelta | null {
+  return ticketSpecEdits(ws, base)?.delta ?? null;
 }
 
-export function ticketSpecEdits(ws: Workspace) {
+export function ticketSpecEdits(ws: Workspace, base = ws.config?.baseBranch ?? 'main') {
   if (!isRepo(ws.projectRoot)) return null;
-  const base = ws.config?.baseBranch ?? 'main';
   const fork = mergeBase(ws.projectRoot, base, 'HEAD');
   if (!fork) return null;
   const files = filesAt(ws.projectRoot, fork, toPosix(relative(ws.projectRoot, ws.specRoot)));

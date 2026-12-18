@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { vi } from 'vitest';
 import { REPO, tempDir } from '../helpers';
 
+export { testRunClock as loadClock } from './stage-selection-fixture';
+
 export const loadPoll = 'SPEC_TEST_LOAD_POLL_INTERVAL_MS';
 export const loadNotice = 'SPEC_TEST_LOAD_NOTICE_INTERVAL_MS';
 export const loadLines = (stderr: string) => stderr.split('\n').filter((s) => /^(?:waiting for load |load wait limit reached )/.test(s));
@@ -24,11 +26,6 @@ export function virtualLoad(sample: () => [number, number, number], platform: No
     Object.defineProperty(process, 'platform', descriptor);
     syncBuiltinESMExports();
   };
-}
-
-export function loadClock() {
-  vi.useFakeTimers({ toFake: ['Date', 'performance', 'hrtime', 'setTimeout', 'clearTimeout'] });
-  return () => vi.useRealTimers();
 }
 
 export function childLoad(initial: [number, number, number]) {

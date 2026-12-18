@@ -6,7 +6,7 @@ import { tempDir } from '../helpers';
 import { JEST_INTERRUPTED, withRunLimit } from './early-run-fixture';
 import { documentationStage, readCheck, SET_TITLE } from './documents-fixture';
 import {
-  advance, append, check, checkJson, cli, config, failed, message, names, passed, pending, proposal,
+  advance, append, check, checkJson, cli, commit, config, failed, message, names, passed, pending, proposal,
   gitOk, put, quote, selectionFixture, start, tester, waitFor, PROP, PRV, SET, TASK, TIMEOUT, type Row, type Selection,
 } from './stage-selection-fixture';
 
@@ -286,21 +286,24 @@ it('PIP-032/S6 The stage keeps its turn across both commands', async () => {
 }, TIMEOUT);
 
 it('PIP-032/S7 Disabling the policy leaves the first result in force', async () => {
-  // The checked tree stays the same when only the config symlink's target content changes.
-  const target = join(tempDir('spec-rerun-policy-'), 'config.json');
-  const f = await stage({
+  const f = selectionFixture({
     select: false,
-    setup(dir) {
-      const file = join(dir, 'spec/config.json');
-      cpSync(file, target);
-      rmSync(file);
-      symlinkSync(target, file);
-    },
     configure(cfg, _selected, full) { cfg.testCommand = full.replace(" '{filter}'", ''); },
   });
+  // The ticket starts with a symlink so changing its target preserves the cache's Git tree.
+  gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
+  const file = join(f.fx.repo, 'spec/config.json');
+  const target = join(tempDir('spec-rerun-policy-'), 'config.json');
+  cpSync(file, target);
+  rmSync(file);
+  symlinkSync(target, file);
+  commit(f.fx, 'Set up the ticket config symlink');
+  await start(f, 'implementer');
+  append(f.fx.repo, 'src/app.ts', '\n// Save drafts\n');
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   checkAccepted(await check(f), [SAVE]);
   expect(f.modes()).toEqual(['full', 'full']);
+  expect(existsSync(f.kept(TASK))).toBe(true);
   config(f.fx.repo, (cfg) => { cfg.flakyRerun = false; });
   f.sequence('full', result(1, failed(SAVE)), result(0, passed(SAVE)));
   const before = f.fx.ticket(TASK)?.history;

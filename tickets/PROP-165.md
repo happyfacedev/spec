@@ -4,7 +4,7 @@ type: proposal
 title: A reviewer's changes that ask for new tests go to the tester first, without using an implementer hand-off
 status: open
 stage: null
-touches: [PIP-001, PIP-008]
+touches: [PIP-001, PIP-008, PIP-021, PIP-014]
 violates: []
 depends_on: []
 changed: []
@@ -34,3 +34,11 @@ Addendum to PROP-165 (2026-12-07, running spec on itself). In PROP-194 every cha
 What I want: when a done tester stage's documents cover every scenario in the ticket's changed list, and its proof run passed, the next stage is the reviewer. The reviewer brief says no implementer stage ran because every changed scenario was documented.
 
 Must still hold: a ticket with any changed scenario that is not documented goes to the implementer as today.
+
+From PROP-235: In the tests lane, a review finding about tests sends the ticket back to the tester and keeps the lane
+
+PIP-021/R8 moves a light-lane ticket to the full lane when the reviewer marks a finding as tests. In the tests lane that adds an implementer stage with nothing to do: on 2026-12-16 PROP-216 went tester → reviewer (changes, tests) → tester → implementer (no change) → reviewer. Want: in the tests lane a tests-marked finding (no spec finding) goes back to the tester and the ticket stays in the tests lane; a spec finding still leaves the lane. Docs and build lanes keep R8 as it is.
+
+From PROP-238: A reviewer finding marked tests goes to the tester even when it cites a tester-documented scenario
+
+Today PIP-001/R5 makes any finding that cites a scenario the tester documented a spec finding, whatever its marks, so it goes to the spec-writer; R6 sends a tests-marked finding to the tester only when none is a spec finding. Field repro (2026-12-07, PROP-193): a reviewer asked for changes with three tests-marked findings, one citing a documented scenario, and the ticket went to the spec-writer for a no-op stage and a spec-review round before the tester could fix the tests. Want: the documented-scenario route of R5 applies only to a finding with neither a spec nor a tests mark (as S36's When line already reads); a tests-marked finding on a documented scenario routes as any tests finding (R6), and a spec-marked one still goes to the spec-writer. Update R5, S36 and the stage-order model's intent checks that encode the current rule (models/pipeline/stage_order.invariants.ts 'documented citation beats tests mark', and the reviewRouting classification in stage_order.admission.invariants.ts). BUG-012 filed this as a bug, but R5 states today's behaviour, and the executable model held the code to it, so it is a rule change. BUG-012's tests and code change are kept on the branch archive/ticket-BUG-012-fix and in the stash "BUG-012 implementer: blocked" for reuse.

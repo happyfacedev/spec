@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { planAdvance, planInvalid, type AdvancePlan } from '../../src/core/advance';
 import { finishReport } from '../../src/core/finish-report';
 import { gateTicket } from '../../src/core/gate';
@@ -9,11 +12,13 @@ import {
 import type { HistoryEntry, Role, TicketFrontmatter } from '../../src/core/schemas';
 import type { Ticket } from '../../src/core/model';
 import type { TestRun } from '../../src/core/test-report';
-import { explore, type Action, type System } from '../explore';
+import { git } from '../../src/io/git';
+import { proofTests } from '../../src/io/proof-tests';
+import { explore, type Action, type System, type Witness } from '../explore';
 import { invariants, probes, witnesses } from './stage_order.invariants';
 import { invariants as admissionInvariants, moreProbes, witnesses as admissionWitnesses } from './stage_order.admission.invariants';
-import { faultsOf, intakes, invalids, messages, offstageWriter, recordsOf, type Check, type Intake } from './stage_order.faults';
-import { asTicket, at, context, initial, proofRun, reports, type Evidence, type Input, type State } from './stage_order.inputs';
+import { faultsOf, intakes, invalids, messages, offstageWriter, proofSourceCases, recordsOf, type Check, type Intake, type ProofSourceFixture } from './stage_order.faults';
+import { asTicket, at, context, documented, initial, proofRun, reports, type Evidence, type Input, type State } from './stage_order.inputs';
 
 export const outside = [
   'PIP-002/R4, PIP-021/R1, R11: start locks, selecting a worktree and restoring stashes; supply the in-progress record after real gateTicket and nextStage.',
@@ -123,15 +128,35 @@ function reopen(data: TicketFrontmatter): TicketFrontmatter {
   return { ...data, status: 'open', stage: null, history: [...data.history, entry] };
 }
 
-/** The model's proof-tree reader: a passing test qualifies a changed scenario only when its name ends ' changed'; no source is scanned (PIP-033). */
-const proofTests: ProofTests = {
+/** Admission faults without source fixtures supply the proof reader's evidence directly. */
+const suppliedProof: ProofTests = {
   match: (test, changed) => !changed || test.name.endsWith(' changed') ? 'qualified' : 'unchanged',
   isExpectedFailure: () => false,
   fileCovers: () => false,
 };
 
+function fixtureProof(root: string, fixture: ProofSourceFixture): ProofTests {
+  mkdirSync(root);
+  const gitOutput = (...args: string[]) => {
+    const result = git(root, args);
+    if (result.code !== 0) throw new Error('proof source fixture: git ' + args.join(' ') + ': ' + result.stderr);
+    return result.stdout.trim();
+  };
+  gitOutput('init', '-q');
+  for (const [tree, files] of [['base', fixture.base], ['proof', fixture.tree]] as const) {
+    for (const [file, contents] of Object.entries(files)) {
+      const path = join(root, tree, file);
+      mkdirSync(dirname(path), { recursive: true });
+      if (typeof contents === 'string' || Buffer.isBuffer(contents)) writeFileSync(path, contents);
+      else symlinkSync(contents.symlink, path);
+    }
+  }
+  gitOutput('add', '--', 'base', 'proof');
+  return proofTests(root, gitOutput('write-tree', '--prefix=base/'), gitOutput('write-tree', '--prefix=proof/'), ['tests/**', 'fixtures/**']);
+}
+
 /** The admission the CLI runs for one stage: checkReport, then the proof run of a tester's claims or a build stage. */
-function admit(ticket: Ticket, role: Role, ctx: StageContext, evidence: Evidence, final: string, proof?: TestRun | 'clean'): ReportCheck {
+function admit(ticket: Ticket, role: Role, ctx: StageContext, evidence: Evidence, final: string, proof?: TestRun | 'clean', source = suppliedProof): ReportCheck {
   const build = isBuildStage(ticket.data, role);
   const checked = checkReport(final, ctx);
   const report = checked.report;
@@ -142,18 +167,18 @@ function admit(ticket: Ticket, role: Role, ctx: StageContext, evidence: Evidence
   // The clean proof run fails every scenario the branch added on an assertion, and passes each one a claim documents (PIP-024/R3).
   const agreeing: TestRun = { exitCode: 1, error: null, tests: [...new Set([...added, ...claims.keys()])].map((s) =>
     claims.has(s) ? { name: s + ' fixture', status: 'passed' } : { name: s + ' fixture', status: 'failed', failureKind: 'assertion' }) };
-  const problems = proofProblems(added, claims, ctx.changedScenarios ?? [], proof === 'clean' ? agreeing : proof ?? proofRun(evidence), proofTests, build);
+  const problems = proofProblems(added, claims, ctx.changedScenarios ?? [], proof === 'clean' ? agreeing : proof ?? proofRun(evidence), source, build);
   return problems.length ? { ...checked, ok: false, problems } : checked;
 }
 
 const messageOf = (report: unknown) => '\x60\x60\x60report\n' + JSON.stringify(report) + '\n\x60\x60\x60';
 
 /** A direct `spec check-report`: the same admission, nothing recorded. */
-function check(state: State, input: Check): { after: State; output: Output } {
-  const run = (report: Check['report'], evidence: Evidence, over: Pick<Check, 'ctx' | 'ticket' | 'proof'>) => {
+function check(state: State, input: Check, readProofSource: (fixture: ProofSourceFixture) => ProofTests): { after: State; output: Output } {
+  const run = (report: Check['report'], evidence: Evidence, over: Pick<Check, 'ctx' | 'ticket' | 'proof' | 'proofSource'>) => {
     const ticket = asTicket({ ...state.data, status: 'in_progress', stage: input.stage, ...over.ticket });
     const ctx = { ...context(state, ticket, input.stage, evidence), ...over.ctx };
-    return admit(ticket, input.stage, ctx, evidence, messageOf(report), over.proof ?? 'clean');
+    return admit(ticket, input.stage, ctx, evidence, messageOf(report), over.proof ?? 'clean', over.proofSource && readProofSource(over.proofSource));
   };
   const result = run(input.report, input.evidence, input);
   const base = run(input.baseline.report, input.baseline.evidence, {});
@@ -240,9 +265,9 @@ function intake(input: Intake): Output {
     bound: result.bound, bounced: calls.bounced, keptCalls: calls.kept, checked: calls.checked };
 }
 
-function step(state: State, input: Input): { after: State; output: Output } {
+function step(state: State, input: Input, readProofSource: (fixture: ProofSourceFixture) => ProofTests): { after: State; output: Output } {
   if (input.kind === 'report') return finish(state, input);
-  if (input.kind === 'check') return check(state, input);
+  if (input.kind === 'check') return check(state, input, readProofSource);
   if (input.kind === 'intake') return { after: state, output: intake(input) };
   if (input.kind === 'invalid') {
     const ticket = asTicket({ ...state.data, status: 'in_progress', stage: input.role });
@@ -289,7 +314,23 @@ function key({ data: d, evidence, refusals }: State): string {
   ]);
 }
 
-const system: System<State, Input, Output> = {
+const proofSourceWitnesses: readonly Witness<State, Input, Output>[] = ([
+  ['non-source-fixtures', 'PIP-033/S23', 'proof comparison encounters non-source fixtures with a file identity'],
+  ['non-source-fixtures-suite-only', 'PIP-033/S23', 'proof comparison encounters non-source fixtures with only a suite identity'],
+  ['unreadable-source', 'PIP-033/S23', 'proof comparison encounters unreadable base source'],
+  ['unlisted-base-copy', 'PIP-033/S24', 'proof comparison encounters a base copy with an unlisted extension'],
+  ['unlisted-proof-path', 'PIP-033/S24', 'proof lookup encounters a reported symlink with an unlisted extension'],
+  ['listed-extension-changed', 'PIP-033/S25', 'proof comparison encounters a changed definition with an uppercase extension'],
+  ['listed-extension-unchanged', 'PIP-033/S25', 'proof comparison encounters an unchanged definition with an uppercase extension'],
+] as const).filter(([fault]) => Object.hasOwn(proofSourceCases, fault)).map(([fault, rule, name]) => ({
+  name,
+  rule,
+  reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'proof-source.' + fault
+    && input.proofSource !== undefined && output.kind === 'checked' && output.base.length === 0
+    && (output.ok || output.issues.some((issue) => issue.includes(`the documentation claim for ${documented} needs a passing test`))),
+}));
+
+const system: Omit<System<State, Input, Output>, 'step'> = {
   initial: [
     initial('proposal'), initial('proposal', 'full'), initial('proposal', 'docs'),
     initial('proposal', 'tests'), initial('proposal', 'build'),
@@ -297,16 +338,30 @@ const system: System<State, Input, Output> = {
     initial('proposal', 'build', 'delta'),
   ],
   describe: ({ data, evidence }) => [data.type, data.lane ?? 'default', ...(evidence === 'delta' ? ['scenario delta'] : [])].join(' '),
-  key, actions, step, invariants: [...invariants, ...admissionInvariants], witnesses: [...witnesses, ...admissionWitnesses],
+  key, actions, invariants: [...invariants, ...admissionInvariants], witnesses: [...witnesses, ...admissionWitnesses, ...proofSourceWitnesses],
   leaves: (state) => leaves(state),
   leafKey: (state) => leafKey(state),
 };
 
 export function stageOrder(failFast?: (name: string, shape: string) => boolean) {
-  return explore(system, {
-    depth: 5, randomDepth: 32, seeds: Array.from({ length: 96 }, (_, i) => 0x5902 + i * 0x9e3779b9),
-    probes: [...probes, ...moreProbes], failFast,
-  });
+  const root = mkdtempSync(join(tmpdir(), 'spec-proof-source-'));
+  const readers = new Map<ProofSourceFixture, ProofTests>();
+  const readProofSource = (fixture: ProofSourceFixture) => {
+    let reader = readers.get(fixture);
+    if (!reader) {
+      reader = fixtureProof(join(root, String(readers.size)), fixture);
+      readers.set(fixture, reader);
+    }
+    return reader;
+  };
+  try {
+    return explore({ ...system, step: (state, input) => step(state, input, readProofSource) }, {
+      depth: 5, randomDepth: 32, seeds: Array.from({ length: 96 }, (_, i) => 0x5902 + i * 0x9e3779b9),
+      probes: [...probes, ...moreProbes], failFast,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 export default { name: 'stage order', run: stageOrder, outside };

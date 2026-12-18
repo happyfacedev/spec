@@ -177,6 +177,10 @@
       "symbol": "ConfigSchema",
       "file": "src/core/schemas.ts"
     },
+    "format.Config.reviewRiskGlobs": {
+      "symbol": "ConfigSchema.reviewRiskGlobs",
+      "file": "src/core/schemas.ts"
+    },
     "format.Contract": {
       "symbol": "Contract",
       "file": "src/core/model.ts"
@@ -240,6 +244,10 @@
     "format.Module": {
       "symbol": "Module",
       "file": "src/core/model.ts"
+    },
+    "format.ProtocolCheckCommand": {
+      "symbol": "ConfigSchema.checkCommands",
+      "file": "src/core/schemas.ts"
     },
     "format.Rule": {
       "symbol": "FeatureRule",
@@ -689,6 +697,10 @@
       "symbol": "cmdTest",
       "file": "src/cli/report.ts"
     },
+    "pipeline.Problem": {
+      "symbol": "Problem",
+      "file": "src/core/report.ts"
+    },
     "pipeline.RecordFailed": {
       "symbol": "recordStage",
       "file": "src/cli/report.ts"
@@ -731,6 +743,14 @@
     },
     "pipeline.StageRecord": {
       "symbol": "HistoryEntry",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.StageRecord.reviewRequired": {
+      "symbol": "HistoryEntry.reviewRequired",
+      "file": "src/core/schemas.ts"
+    },
+    "pipeline.StageRecord.uncoveredScenarios": {
+      "symbol": "HistoryEntry.uncoveredScenarios",
       "file": "src/core/schemas.ts"
     },
     "pipeline.StageRefused": {
@@ -966,8 +986,8 @@
       "file": "src/cli/tickets.ts"
     },
     "tickets.TicketReason": {
-      "symbol": "Plan.blocked",
-      "file": "src/core/plan.ts"
+      "symbol": "TicketReason",
+      "file": "src/core/merge-order.ts"
     },
     "tickets.TicketStatus": {
       "symbol": "TicketFrontmatter",
@@ -1144,6 +1164,20 @@
     "workspace.WorktreeRow": {
       "symbol": "cmdWorktree",
       "file": "src/cli/worktree.ts"
+    }
+  },
+  "members": {
+    "format.Config.alwaysRunTestGlobs": {
+      "symbol": "ConfigSchema.alwaysRunTestGlobs",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Config.fullSuiteGlobs": {
+      "symbol": "ConfigSchema.fullSuiteGlobs",
+      "file": "src/core/schemas.ts"
+    },
+    "format.Config.scenarioTestCommand": {
+      "symbol": "ConfigSchema.scenarioTestCommand",
+      "file": "src/core/schemas.ts"
     }
   }
 }
