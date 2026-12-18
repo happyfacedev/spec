@@ -881,6 +881,10 @@
       "symbol": "StatsResult.briefs",
       "file": "src/core/stats.ts"
     },
+    "pipeline.StatsResult.mergesByDay": {
+      "symbol": "StatsResult.mergesByDay",
+      "file": "src/core/stats.ts"
+    },
     "pipeline.StatsTotals": {
       "symbol": "StatsTotals",
       "file": "src/core/stats.ts"
@@ -919,6 +923,10 @@
     },
     "pipeline.TicketStats": {
       "symbol": "TicketStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.TicketStats.lead_time_s": {
+      "symbol": "TicketStats.lead_time_s",
       "file": "src/core/stats.ts"
     },
     "pipeline.UnknownRole": {
