@@ -3,7 +3,7 @@ import { chmodSync, cpSync, existsSync, readFileSync, realpathSync, rmSync, writ
 import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { REPO, tempDir } from '../helpers';
-import { cli } from './stage-selection-fixture';
+import { cli, testRunClock } from './stage-selection-fixture';
 import {
   FIRST, LIMIT, SECOND, abandonedCandidate, fakeLock, finish, g, interceptGit, main, noCandidate, project, read, scratchTree,
   startCli, ticketTree, until, type Project,
@@ -21,7 +21,6 @@ const busy = (f: Project) => f.spec(['merge', FIRST]);
 const waiting = (f: Project, stderr?: (s: string) => void) => f.spec(['merge', SECOND], {
   env: { SPEC_MERGE_LOCK_TIMEOUT_MS: process.env.SPEC_MERGE_LOCK_TIMEOUT_MS }, stderr,
 });
-const clock = () => vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'performance', 'hrtime'] });
 const beginWait = (running: Promise<unknown>) => until(() => vi.getTimerCount() > 0 ? true : undefined, running, 'the waiting merge scheduled its first lock poll');
 
 function pair() {
@@ -39,12 +38,13 @@ it('WSP-011/S8 A waiting merge says who holds the lock', async () => {
     const running = startCli(f, ['merge', FIRST]);
     const holder = running.done;
     let waiter: ReturnType<typeof waiting> | undefined;
+    let stopClock: (() => void) | undefined;
     let stderr = '';
     try {
       const first = await until(() => f.events()[0], holder, 'the holder reached the tests step');
       const lock = read(dirname(f.lock), 'merge.lock');
       const holderCandidate = first.head;
-      clock();
+      stopClock = testRunClock();
       // The waiter starts seven seconds after the holder. Advance only the test clock.
       vi.setSystemTime(new Date(Date.now() + 7000));
       if (mode === 'lowered') vi.stubEnv('SPEC_MERGE_LOCK_TIMEOUT_MS', '100');
@@ -101,7 +101,7 @@ it('WSP-011/S8 A waiting merge says who holds the lock', async () => {
       await holder;
       if (waiter && vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1000);
       await waiter;
-      vi.useRealTimers();
+      stopClock?.();
       vi.unstubAllEnvs();
     }
   }
@@ -115,6 +115,7 @@ it('WSP-011/S10 Status works from another worktree during a merge', async () => 
   const started = Date.now();
   const holder = busy(f);
   let waiter: ReturnType<typeof waiting> | undefined;
+  let stopClock: (() => void) | undefined;
   const cleanup: SpawnSyncReturns<string>[] = [];
   const queryAtCleanup = () => spawnSync(process.execPath, ['--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'),
     join(REPO, 'src/cli/main.ts'), 'merge', '--status', '--root', join(observer, 'spec')],
@@ -122,7 +123,7 @@ it('WSP-011/S10 Status works from another worktree during a merge', async () => 
   try {
     await until(() => f.events()[0], holder, 'the holder is in the tests step');
     const before = Date.now();
-    clock();
+    stopClock = testRunClock();
     waiter = waiting(f);
     await beginWait(waiter);
     const active = await status(f, observer);
@@ -153,7 +154,7 @@ it('WSP-011/S10 Status works from another worktree during a merge', async () => 
     await holder;
     if (waiter && vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1000);
     await waiter;
-    vi.useRealTimers();
+    stopClock?.();
   }
   expect((await waiter).code).toBe(0);
   expect(await status(f)).toEqual({ stdout: idle, stderr: '', code: 0 });
@@ -164,7 +165,7 @@ it('WSP-011/S11 A legacy or unverifiable status cannot act as a merge', async ()
   fakeLock(f, process.pid);
   expect.soft(await status(f)).toEqual({ stdout: unknown, stderr: '', code: 0 });
   let notices = '';
-  clock();
+  const stopClock = testRunClock();
   const wait = waiting(f, (s) => { notices += s; });
   try {
     await beginWait(wait);
@@ -176,7 +177,7 @@ it('WSP-011/S11 A legacy or unverifiable status cannot act as a merge', async ()
     release(f);
     await vi.advanceTimersByTimeAsync(1000);
     await wait;
-    vi.useRealTimers();
+    stopClock();
   }
 
   f.state('hold-2');
