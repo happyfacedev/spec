@@ -15,7 +15,7 @@ Given a governed two-parent base merge cites `Spec-Ticket: <ID>`
 When history verifies the merge
 Then the merge ticket file exactly matches the second parent's done ticket and was not done at the first parent
 And every governed side commit independently validates and carries the same `Spec-Ticket: <ID>`
-And a missing, different or invalid side trailer, a merge-edited ticket file or a reused ticket makes the merge an offender (R1)
+And a missing, different or invalid side trailer, a merge-edited ticket file or a reused ticket makes a completion merge an offender (R1). History accepts resolved tickets in a landing with more than two parents and matching bypass evidence (R1, WSP-012/S1)
 
 ### S2: A trailerless pull merge validates incoming governed history
 Given `git pull` creates a two-parent base merge without a ticket or bypass trailer
@@ -48,7 +48,7 @@ When history compares the merge result with a clean merge of its parents
 Then each changed non-generated governed path must equal the clean merge result
 And extra files and hand-resolved conflicts are offenders with a bypass instruction
 And differences in generated paths are allowed
-And a valid one-use bypass record added in the merge commit authorizes otherwise non-clean governed content (R5)
+And a valid one-use bypass record added in the merge commit authorizes otherwise non-clean governed content, including the resolved closures in a landing with more than two parents (R5, WSP-012/S1)
 And on older Git, an incoming-only path must match parent two while a path changed by both parents needs a bypass (R5)
 And a failed merge-tree check returns a history error rather than a clean result
 
@@ -221,11 +221,11 @@ When the developer runs `spec config set enforce '{"edits":false}' --local` thro
 Then it exits 2 without waiting or writing, and stderr starts `--local is allowed only for delegation.<harness>.<role> and unavailableModels.<sonnet|opus|haiku|fable>` (R23, CLI-008/R5)
 
 ## Rules
-- R1: A ticket completion merge carries the exact done ticket file from its second parent; the first parent is not done, and every governed side commit carries the same valid ticket trailer. Completion IDs are single-use. Missing evidence and casual forgery are detected; a fabricated side branch with forged trailers remains a review risk.
+- R1: A two-parent ticket completion merge carries the exact done ticket file from its second parent; the first parent is not done, and every governed side commit carries the same valid ticket trailer. Completion IDs are single-use. Missing evidence and casual forgery are detected; a fabricated side branch with forged trailers remains a review risk. A bypass-authorized landing can have more than two parents and uses the bypass evidence of INS-015/R7 (WSP-012/R2 and R3).
 - R2: A trailerless two-parent pull merge is accepted only if all incoming governed commits independently validate as ticket-file-only, valid ticket completion (including same-ticket side commits), or one-use bypass commits. Squash, fast-forward and `git pull --rebase` delivery is unsupported.
 - R3: No-Git and bare checkouts have no editable base and permit edits; broken Git checks in a worktree deny governed edits. Detached HEAD compares to the configured base tip, and CI does not disable history verification.
 - R4: Upgrade warns when afterMerge is set while generatedGlobs is empty; no warning appears when afterMerge is absent or generatedGlobs is non-empty.
-- R5: A two-parent merge may change governed content only to the clean merge-tree result, except generated paths, which may differ. A one-use bypass record added in the merge commit authorizes other mismatches. Git before 2.38 falls back to parent-two equality for incoming-only paths and refuses paths changed by both parents.
+- R5: An ordinary two-parent merge may change governed content only to the clean merge-tree result, except generated paths, which may differ. Git before 2.38 falls back to parent-two equality for incoming-only paths and refuses paths changed by both parents. A matching one-use bypass record added in the merge commit authorizes other mismatches, including in a landing with more than two parents (INS-015/R7, WSP-012/R2), subject to R14.
 - R6: With Git enforcement hooks installed, pre-merge-commit permits a trailerless pull merge only when its incoming governed history and merge tree validate by the history rules.
 - R7: The repository used to classify an edit must be the project's own repository, not an unrelated parent repository; a parent with no project marker is treated as no Git and allows the edit.
 - R8: Before-edit refuses a shell write only when it plainly writes a file tracked in a ticket worktree (R16); that hook does not check shell writes to the base checkout or anywhere else. `spec config set` checks its own shared write (R20). With Git hooks installed, pre-commit and pre-merge-commit block governed base commits and verify-history catches commits that bypass hooks.

@@ -1,7 +1,8 @@
 // Runs format.Config.checkCommands (PIP-006/R7): the project's own lint and type checks, in a shell.
 import { gitEnvironment } from './git-environment';
-import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { isProjectRelativeGlob, matchesAny } from '../core/glob';
 import { PATTERNS } from '../core/ids';
 import { z } from 'zod';
@@ -26,6 +27,7 @@ interface PathChecks {
   readonly configPath: string;
   readonly expected: readonly string[];
   readonly citesInScope?: (id: string) => boolean;
+  readonly testerOwnsDiagnostic?: (path: string) => boolean;
 }
 
 function verifiedFailures(stdout: string, stderr: string, citesInScope: (id: string) => boolean): string[] | null {
@@ -64,6 +66,79 @@ function projectRelative(token: string, roots: readonly string[]): string | unde
     if (rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel.split(sep).join('/');
   }
   return undefined;
+}
+
+/** Verify the named entry without following a symlink at that entry or in any parent directory. */
+function diagnosticFile(root: string, path: string): boolean {
+  try {
+    let parent = root;
+    for (const part of path.split('/').slice(0, -1)) {
+      parent = join(parent, part);
+      if (!lstatSync(parent).isDirectory()) return false;
+    }
+    const entry = lstatSync(join(root, path));
+    return entry.isFile() || entry.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+const TSC_ERROR = /^(.+?)\(\d+,\d+\): error(?:[ \t]|$)/;
+const STYLISH_ROW = /^[ \t]*\d+:\d+[ \t]{2,}(error|warning)(?:[ \t]{2,}|$)/;
+const STYLISH_SUMMARY = /^✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)$/;
+const FIXABLE_SUMMARY = /^\d+ errors? and \d+ warnings? potentially fixable with the `--fix` option\.$/;
+const TSC_SUMMARY = /^Found \d+ errors?(?: in \d+ files?)?\.$/;
+const WARNING_LIMIT = 'ESLint found too many warnings (maximum: 0).';
+
+/** PIP-057/R1: classify the complete output before truncating a refusing command's problem. */
+function testerDiagnostics(root: string, stdout: string, stderr: string, testerOwns: (path: string) => boolean): boolean {
+  const roots = projectRoots(root);
+  const owned = (printed: string) => {
+    if (printed !== stripVTControlCharacters(printed) || printed.split(sep).includes('..')) return false;
+    const path = projectRelative(printed, roots);
+    return path !== undefined && isProjectRelativeGlob(path) && testerOwns(path) && diagnosticFile(root, path);
+  };
+  let errors = false;
+  let warnings = false;
+  let warningLimit = false;
+  for (const stream of [stdout, stderr]) {
+    let stylish: 'header' | 'rows' | undefined;
+    let tsc = false;
+    for (const line of stream.split(/\r?\n/)) {
+      const clean = stripVTControlCharacters(line);
+      const trimmed = clean.trim();
+      const row = STYLISH_ROW.exec(clean);
+      if (row) {
+        if (stylish === undefined) return false;
+        stylish = 'rows';
+        if (row[1] === 'error') errors = true;
+        else warnings = true;
+        continue;
+      }
+      if (stylish === 'header') return false;
+      const diagnostic = TSC_ERROR.exec(line);
+      if (diagnostic?.[1] !== undefined) {
+        if (!owned(diagnostic[1])) return false;
+        tsc = true;
+        stylish = undefined;
+        errors = true;
+        continue;
+      }
+      if (trimmed === WARNING_LIMIT) warningLimit = true;
+      else if (trimmed !== '' && !line.startsWith('> ') && !TSC_SUMMARY.test(line)
+        && !STYLISH_SUMMARY.test(trimmed) && !FIXABLE_SUMMARY.test(trimmed)) {
+        if (((tsc && clean === line) || stylish === 'rows') && /^ {2,}\S/.test(clean)) continue;
+        if (!owned(clean)) return false;
+        stylish = 'header';
+        tsc = false;
+        continue;
+      }
+      stylish = undefined;
+      tsc = false;
+    }
+    if (stylish === 'header') return false;
+  }
+  return errors || (warnings && warningLimit);
 }
 
 /**
@@ -109,6 +184,9 @@ export function runCheckCommands(
       continue;
     }
     passed = false;
+    if ((scope === 'legacy' || scope === 'all') && selection?.testerOwnsDiagnostic !== undefined
+      && r.error === undefined && r.status !== null && r.signal === null
+      && testerDiagnostics(projectRoot, r.stdout, r.stderr, selection.testerOwnsDiagnostic)) continue;
     if (scope === 'protocol') {
       const failures = citesInScope && r.status === 1 && r.error === undefined && r.signal === null
         ? verifiedFailures(r.stdout, r.stderr, citesInScope) : null;

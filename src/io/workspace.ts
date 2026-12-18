@@ -57,8 +57,8 @@ export function projectUsesLegacyCli(ws: Workspace): boolean {
 }
 
 /** The same workspace read again from disk, with the same ticket store. */
-export const reloadWorkspace = (ws: Workspace, local?: 'skip'): Promise<Workspace> =>
-  loadWorkspace(ws.specRoot, ws.store instanceof FileTicketStore ? ws.ticketsDir : null, ws.projectRoot, undefined, undefined, local);
+export const reloadWorkspace = (ws: Workspace, local?: 'skip', ticketView?: 'checkout'): Promise<Workspace> =>
+  loadWorkspace(ws.specRoot, ws.store instanceof FileTicketStore ? ws.ticketsDir : null, ws.projectRoot, undefined, undefined, local, ticketView);
 
 function loadSpecFiles(specRoot: string, unreadable: UnreadableEntry[]) {
   const localPath = resolve(specRoot, 'config.local.json');
@@ -67,7 +67,7 @@ function loadSpecFiles(specRoot: string, unreadable: UnreadableEntry[]) {
 
 export async function loadWorkspace(
   specRoot: string, ticketsFlag: string | null, cwd: string, projectRootOverride?: string,
-  ticketReadErrors?: Map<string, string>, localConfig?: 'skip',
+  ticketReadErrors?: Map<string, string>, localConfig?: 'skip', ticketView?: 'checkout',
 ): Promise<Workspace> {
   const cfgPath = resolve(specRoot, 'config.json');
   const config = existsSync(cfgPath) ? parseConfig('config.json', readFileSync(cfgPath, 'utf8')).config : null;
@@ -83,7 +83,7 @@ export async function loadWorkspace(
       : new FileTicketStore(ticketsFlag ? resolve(cwd, ticketsFlag) : resolve(projectRoot, t.adapter === 'files' ? t.dir : 'tickets'), projectRoot, base, config?.formatVersion);
   const ticketsRel = store.dirRel ?? TRACKER_DIR;
   const outside = store.dirRel !== null && store.dirRel.startsWith('..');
-  const ticketGit = outside ? NO_TICKET_GIT : ticketGitState(projectRoot, store.dirRel, base, ticketReadErrors);
+  const ticketGit = outside || ticketView === 'checkout' ? NO_TICKET_GIT : ticketGitState(projectRoot, store.dirRel, base, ticketReadErrors);
   const unreadable: UnreadableEntry[] = [];
   const specFiles = loadSpecFiles(specRoot, unreadable);
   const ticketSnapshot = store instanceof FileTicketStore ? store.snapshot(ticketGit, ticketReadErrors) : null;

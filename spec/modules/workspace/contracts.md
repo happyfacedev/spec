@@ -187,6 +187,10 @@ Output: workspace.MergeResult[] | cli.UsageError
 #### workspace.Merge.tickets
 The ticket IDs, at least one. Type: string[]
 
+### workspace.Land
+Kind: operation · Status: active
+`spec land <TICKET> [<TICKET>...]`: gate and publish one candidate for the named tickets' branches under an existing approved bypass, closing all the tickets in the same publication (WSP-012).
+
 ### workspace.MergeStatus
 Kind: operation · Status: active
 `spec merge --status`: report the repository's current merge without taking the merge lock or waiting; see WSP-011. Takes no ticket arguments.

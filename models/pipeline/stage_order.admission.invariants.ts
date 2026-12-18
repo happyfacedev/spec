@@ -706,7 +706,9 @@ function handoffJudged({ before, action, output }: { before: State; action: { in
   const history = before.data.history;
   const candidate = report.role === 'implementer' && report.result === 'blocked' && order(before.data.type, lane(before)).includes('tester')
     && report.blockers.length > 0 && report.blockers.every((b) => b.tests === true) && history.filter(isHandOff).length < 2;
-  // The checks a done implementer stage gets, but for the tests: paths, stubs and the project's check commands (PIP-008/R13).
+  // Check problems are already classified under PIP-057/R1. They include protocol and
+  // intent failures and diagnostics in protected files. Only qualifying, fully attributed
+  // failures in editable tester files are omitted. The path and stub checks still apply.
   const changed = (input.ctx?.changedPaths ?? []).filter((p) => p !== 'tickets' && !p.startsWith('tickets/'));
   const guarded = (input.ctx?.protectedGlobs?.length ?? 0) > 0 ? [] : changed.filter(isProtected);
   const problems: string[] = [];
@@ -967,7 +969,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
   },
   { name: 'a report refused for good blocks the ticket on a question listing the problems', rule: 'PIP-008/R4, R9, PIP-021/R2, R11', violations: invalidProblems },
   { name: 'a tester report is held to the documents claims of the spec-writer and of its own eligible list', rule: 'PIP-006/R10, R11, PIP-033/R1', violations: claimsJudged },
-  { name: 'a blocked report is a hand-off only on the terms of PIP-008/R13', rule: 'PIP-008/R13, S28, S31, PIP-005/R3', violations: handoffJudged },
+  { name: 'a blocked report is a hand-off only on the terms of PIP-008/R13', rule: 'PIP-008/R13, S28, S31, PIP-005/R3, PIP-057/R1', violations: handoffJudged },
   { name: 'a recorded stage holds the lane PIP-021 says', rule: 'PIP-021/R2–R4, R8', violations: recordedLane },
   { name: 'the fix after a review round returns to review', rule: 'PIP-001/R3, PIP-021/R8', violations: fixGoesToReview },
   { name: 'a reviewer\'s changes go where the findings send them', rule: 'PIP-001/R3, R5–R7, R12, PIP-014/R6', violations: reviewRouting },
@@ -1072,6 +1074,14 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
   { name: 'refusal reached: ' + 'a proof run shows what the build must change and what documents claim', rule: 'PIP-024/R3, PIP-033/R1, PIP-006/R10, R11', reached: groupReached(proofGroup) },
   { name: 'refusal reached: ' + 'a done spec-writer reports its checklist, removals and changed rules', rule: 'PIP-007/R1–R8, S1–S17', reached: groupReached(writerGroup) },
   { name: 'refusal reached: ' + 'a done stage has the test results it is owed', rule: 'PIP-006/R1, R4, R5, PIP-022/R1, PIP-023/R1', reached: groupReached(testsGroup) },
+  {
+    name: 'an unattributed check failure prevents an eligible hand-off',
+    rule: 'PIP-057/S2',
+    reached: ({ action: { input }, output }) => input.kind === 'check' && input.case === 'handoff.checks'
+      && output.kind === 'checked' && output.handoff?.candidate === true
+      && equal(output.handoff.problems, input.ctx?.checkProblems)
+      && output.handoff.problems.length > 0,
+  },
   {
     name: 'a blocked stage records its measured brief', rule: 'PIP-047/S6',
     reached: ({ after, action: { input }, output }) => {

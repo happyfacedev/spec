@@ -2,6 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Config } from '../core/schemas';
 import type { Ticket } from '../core/model';
+import { trailerFooter } from '../core/commit-trailers';
 import { realPath, toPosix } from '../io/fs';
 import { git, type GitResult } from '../io/git';
 import type { ShellResult } from '../io/test-command';
@@ -30,9 +31,11 @@ export function inside(path: string, dir: string): boolean {
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-export function shellIssue(result: ShellResult): string | null {
+export function shellIssue(result: ShellResult, includeFirst = false): string | null {
   if (result.status === 0 && result.error === null && !result.timedOut) return null;
-  return `${result.stdout}\n${result.stderr}`.split('\n').map((line) => line.trim()).filter(Boolean).slice(-3).map(mergeLine).join(' | ')
+  const lines = `${result.stdout}\n${result.stderr}`.split('\n').map((line) => line.trim()).filter(Boolean);
+  const shown = includeFirst && lines.length > 3 ? [lines[0], ...lines.slice(-3)] : lines.slice(-3);
+  return shown.map((line) => mergeLine(line ?? '')).join(' | ')
     || result.error || (result.timedOut ? 'command timed out' : result.signal ?? `exit ${result.status ?? '?'}`);
 }
 
@@ -83,6 +86,46 @@ export interface Candidate {
   readonly specRoot: string;
   readonly record: (commit: string) => GitResult;
   readonly remove: () => void;
+}
+
+interface LandingCommit {
+  readonly tickets: readonly { id: string; tip: string; fork: string }[];
+  readonly bypass: string;
+  readonly stage: () => string | null;
+}
+
+function landingConflict(path: string, merge: GitResult, conflicts: readonly string[], landing: LandingCommit): string {
+  // The octopus strategy can roll back its index before returning a refusal. Recover the
+  // paths it reported from the branch diffs in that case, using the same fixed tips.
+  const diagnostic = `${merge.stdout}\n${merge.stderr}`.split('\n').filter((line) => /conflict|^Added |^ERROR:/i.test(line));
+  const changed = landing.tickets.map(({ id, fork, tip }) => ({
+    id,
+    paths: mergeGit(path, ['diff', '--name-only', '--no-renames', '-z', fork, tip, '--']).stdout.split('\0').filter(Boolean),
+  }));
+  const paths = conflicts.length > 0 ? conflicts
+    : [...new Set(changed.flatMap((entry) => entry.paths))].filter((file) => diagnostic.some((line) =>
+      line.endsWith(` in ${file}`) || line.startsWith(`Added ${file} in both`) || line.startsWith(`ERROR: ${file}:`)
+      || line.endsWith(`conflict in ${file}`)));
+  const colliding = changed.filter((entry) => entry.paths.some((file) =>
+    paths.some((conflict) => file === conflict || file.startsWith(conflict + '/') || conflict.startsWith(file + '/'))));
+  const ids = (colliding.length > 0 ? colliding : changed).map(({ id }) => id).join(', ');
+  return paths.length > 0
+    ? `merge conflict for ${ids} in ${paths.map(mergeLine).join(', ')}`
+    : `could not merge ${ids}: ${mergeLine(gitDetail(merge))}`;
+}
+
+function commitLanding(candidate: Candidate, landing: LandingCommit): GitResult {
+  const staged = landing.stage();
+  if (staged !== null) return { code: 1, stderr: staged, stdout: '' };
+  const expected = mergeGit(candidate.path, ['write-tree']);
+  if (expected.code !== 0) return expected;
+  const ids = landing.tickets.map(({ id }) => id).join(', ');
+  const committed = mergeGit(candidate.path, ['commit', '-q', '-m', `Land ${ids}\n\nSpec-Bypass: ${landing.bypass}`]);
+  if (committed.code !== 0) return committed;
+  if (gitTip(candidate.path, 'HEAD^{tree}') !== expected.stdout.trim()) {
+    return { code: 1, stderr: 'the commit hook changed the staged landing tree', stdout: '' };
+  }
+  return committed;
 }
 
 export function createCandidate(ws: Workspace, id: string, before: string, write: (text: string) => void): Candidate | { error: string } {
@@ -148,27 +191,32 @@ export async function prepareCandidate(
   ws: Workspace, candidate: Candidate,
   attempt: { config: Config; ticket: Ticket; branch: string; before: string; tip: string },
   shell: PlainShell, checkGenerated: (merged: Workspace) => string | null,
+  landing?: LandingCommit,
 ): Promise<{ error: string } | { commit: string; workspace: Workspace; rebuilt: boolean }> {
   const { config, ticket, branch, before, tip } = attempt;
   const { path, root, specRoot } = candidate;
   if (config.worktreeSetup !== undefined) {
     const output = await shell(root, config.worktreeSetup, { ...process.env, SPEC_MAIN_ROOT: ws.projectRoot, SPEC_TICKET: ticket.id });
-    const issue = shellIssue(output) ?? restoreCandidate(candidate, before);
+    const issue = shellIssue(output, landing !== undefined) ?? restoreCandidate(candidate, before);
     if (issue !== null) return { error: `worktreeSetup failed in ${root}: ${issue}` };
   }
 
-  const merge = mergeGit(path, ['merge', '--no-ff', '--no-commit', '-q', tip]);
+  const tips = landing?.tickets.map((entry) => entry.tip) ?? [tip];
+  const merge = mergeGit(path, ['merge', '--no-ff', '--no-commit', '-q', ...tips]);
   if (!inside(realPath(specRoot), realPath(path)) || !inside(realPath(root), realPath(path))) {
     return { error: 'could not prepare the merge: the candidate project or spec root is outside its worktree' };
   }
-  const workspace = await loadWorkspace(specRoot, null, root, root, undefined, 'skip');
-  const effective = workspace.config === null ? { ...workspace, config: ws.config } : workspace;
+  const ticketsDir = landing ? join(root, ws.ticketsRel) : null;
+  const ticketView = landing ? 'checkout' : undefined;
+  const workspace = await loadWorkspace(specRoot, ticketsDir, root, root, undefined, 'skip', ticketView);
+  const effective = landing ? { ...workspace, config } : workspace.config === null ? { ...workspace, config: ws.config } : workspace;
   const conflicts = merge.code === 0 ? [] : conflictedPaths(path);
   const fromRoot = relative(path, root);
   const prefix = fromRoot === '' ? '' : toPosix(fromRoot) + '/';
   if (merge.code !== 0) {
     const other = conflicts.filter((file) => !file.startsWith(prefix) || !isGenerated(effective, file.slice(prefix.length)));
     if (conflicts.length === 0 || other.length > 0) {
+      if (landing) return { error: landingConflict(path, merge, other, landing) };
       return { error: `merging ${branch} conflicts in ${other.join(', ') || 'the tree'}; a person must merge it` };
     }
   }
@@ -189,17 +237,24 @@ export async function prepareCandidate(
   } catch (error) {
     return { error: `could not prepare the merge: could not copy the pinned CLI (${mergeLine(String(error))})` };
   }
-  const committed = commitWithToken({ ...effective, config }, { kind: 'merge', ticket: ticket.id },
-    ['commit', '-q', '-m', `Merge ${branch}: ${ticket.data.title.replace(/\s+/g, ' ').trim()}\n\nSpec-Ticket: ${ticket.id}`]);
+  const committed = landing ? commitLanding(candidate, landing)
+    : commitWithToken({ ...effective, config }, { kind: 'merge', ticket: ticket.id },
+      ['commit', '-q', '-m', `Merge ${branch}: ${ticket.data.title.replace(/\s+/g, ' ').trim()}\n\nSpec-Ticket: ${ticket.id}`]);
   if (committed.code !== 0) return { error: `git could not commit the merge: ${gitDetail(committed)}` };
-  const [commit, first, second, extra] = mergeGit(path, ['rev-list', '--parents', '-n', '1', 'HEAD']).stdout.trim().split(/\s+/);
-  if (!commit || first !== before || second !== tip || extra !== undefined) return { error: 'git could not commit the merge' };
+  const [commit, first, ...side] = mergeGit(path, ['rev-list', '--parents', '-n', '1', 'HEAD']).stdout.trim().split(/\s+/);
+  if (!commit || first !== before || side.length !== tips.length || side.some((parent, index) => parent !== tips[index])) {
+    return { error: landing ? 'git could not commit the merge with the expected parents' : 'git could not commit the merge' };
+  }
   const message = mergeGit(path, ['show', '-s', '--format=%B', commit]);
   const trailers = message.stdout.match(/^Spec-Ticket:.*$/gm);
-  if (message.code !== 0 || trailers?.length !== 1 || trailers[0] !== `Spec-Ticket: ${ticket.id}`) return { error: 'git could not commit the merge' };
+  const valid = landing
+    ? !/^Spec-Ticket\s*:/im.test(message.stdout)
+      && trailerFooter(message.stdout).match(/^Spec-Bypass\s*:.*$/gim)?.join('\n') === `Spec-Bypass: ${landing.bypass}`
+    : trailers?.length === 1 && trailers[0] === `Spec-Ticket: ${ticket.id}`;
+  if (message.code !== 0 || !valid) return { error: landing ? 'git could not commit the merge with the expected trailer' : 'git could not commit the merge' };
   const restored = restoreCandidate(candidate, commit);
   if (restored !== null) return { error: restored };
   const recorded = candidate.record(commit);
   if (recorded.code !== 0) return { error: `could not publish the merge: ${gitDetail(recorded)}` };
-  return { commit, workspace: await loadWorkspace(specRoot, null, root, root, undefined, 'skip'), rebuilt: conflicts.length > 0 };
+  return { commit, workspace: await loadWorkspace(specRoot, ticketsDir, root, root, undefined, 'skip', ticketView), rebuilt: conflicts.length > 0 };
 }

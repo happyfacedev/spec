@@ -529,7 +529,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     documentation = inputs;
     sourceProblems = documentationProblems(inputs, claims.keys(), facts.changedScenarios ?? []);
   }
-  const checks = stageCheckCommands(stage, ticket, role, use, policy, parsed, facts.index);
+  // PIP-057/R2: for a tester after a hand-off, the live stage tree includes the kept code and the repair.
+  const checks = stageCheckCommands(stage, ticket, role, use, policy, { report: parsed, index: facts.index });
   const checkProblems = checks.problems;
   const checkDiagnostics = [...checkProblems, ...checks.unavailable];
   const documentationChanged = () => documentation !== undefined && policy !== null &&
@@ -663,7 +664,7 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   if (stubsLeftIn(stage, ticket, fork).length > 0) {
     return refuseWith(check, 'stubs', ['the docs lane cannot add a SPEC-STUB; report lane: full if code must change'], true);
   }
-  const checks = stageCheckCommands(stage, ticket, 'tester', use, comparison, undefined, undefined, fork);
+  const checks = stageCheckCommands(stage, ticket, 'tester', use, comparison, { fork });
   let result = checks.passed ? check : refuseWith(check, 'checkCommands', checks.problems, true);
   const withChecks = (report: ReportCheck) => withUnavailableChecks(report, checks.unavailable);
   if (!config.testCommand.includes('{filter}')) {
@@ -740,11 +741,16 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
 
 /** PIP-008/R13: what stops a blocked implementer report from handing its work to the tester. */
 export function handoffBlocks(ws: Workspace, ticket: Ticket, use: TestRunUse, policy: TicketPolicy | null): { problems: string[]; unavailable: string[] } {
-  const ctx = stageContext(ws, ticket, 'implementer', true, [], ws.config, policy?.base);
+  const ctx = stageContext(ws, ticket, 'implementer', true, [], policy?.config ?? ws.config, policy?.base);
   const problems = handoffProblems(ctx);
   if (problems.length > 0) return { problems, unavailable: [] };
   const generated = stageGeneratedProblem(ws, ctx);
-  return generated === null ? stageCheckCommands(ws, ticket, 'implementer', use, policy) : { problems: [generated], unavailable: [] };
+  if (generated !== null) return { problems: [generated], unavailable: [] };
+  const setup = new Set(projectRelative(ws.projectRoot, loadSetupPaths(ws.projectRoot, ticket.id)));
+  const testerOwnsDiagnostic = (path: string) => matchesAny(path, ctx.testGlobs) && !matchesAny(path, ctx.protectedGlobs)
+    && !isSpecPath(path, ctx.specPrefix, ctx.specGlobs) && !setup.has(path)
+    && path !== ctx.ticketsPrefix && !path.startsWith(`${ctx.ticketsPrefix}/`);
+  return stageCheckCommands(ws, ticket, 'implementer', use, policy, { testerOwnsDiagnostic });
 }
 
 /**
@@ -890,8 +896,10 @@ function withUnavailableChecks(check: ReportCheck, unavailable: readonly string[
 }
 
 function stageCheckCommands(
-  ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined,
-  policy: TicketPolicy | null, report?: Report, index?: StageContext['index'], fork?: string,
+  ws: Workspace, ticket: Ticket, role: Role, use: TestRunUse | undefined, policy: TicketPolicy | null,
+  { report, index, fork, testerOwnsDiagnostic }: {
+    report?: Report; index?: StageContext['index']; fork?: string; testerOwnsDiagnostic?: (path: string) => boolean;
+  } = {},
 ): ReturnType<typeof runCheckCommands> {
   const root = ws.projectRoot;
   if (policy === null) return runCheckCommands(root, ws.config?.checkCommands ?? [], role, ws.config?.testGlobs ?? []);
@@ -917,7 +925,7 @@ function stageCheckCommands(
   return runCheckCommands(root, commands, role, config.testGlobs, base,
     { specRoot: ws.specRoot, ticket: ticket.id, baseBranch, config: policy.digest, reuse,
       ...(ticketsDir === undefined ? {} : { ticketsDir }) },
-    { paths, configPath, expected: report?.expectedModelFailures ?? [], ...(citesInScope ? { citesInScope } : {}) },
+    { paths, configPath, expected: report?.expectedModelFailures ?? [], citesInScope, testerOwnsDiagnostic },
     project);
 }
 
