@@ -169,6 +169,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-052 Reserve new spec IDs before authoring
 - PIP-053 Check report-file freshness and the review's starting tip
 - PIP-054 Limit test load on this machine
+- PIP-057 Hand off lint and typecheck failures in tester-owned files
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.

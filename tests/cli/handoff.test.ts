@@ -1,12 +1,14 @@
 // PROP-076: an implementer blocked only on tests hands its committed work to the tester (PIP-008/R13,
 // R14, R15). Through the CLI in real git repositories: chat-mini's PROP-201 with its earlier stages
 // seeded in the ticket file, and a test command that copies a report this file writes.
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { expandRole } from '../../src/core/roles';
 import { inScopeScenarios } from '../../src/core/report';
+import type { Config } from '../../src/core/schemas';
 import { REPO, gitFixture, loadFixture, report, ticketOf, tempDir } from '../helpers';
+import { checkJson, config, gitOk, put, quote } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -41,8 +43,9 @@ const testerReport = report('role: tester\nticket: PROP-201\nresult: done\nsumma
 let counter = 0;
 interface Setup {
   history?: string[];
-  checkCommands?: string[];
+  checkCommands?: Config['checkCommands'];
   generated?: { globs: string[]; command: string };
+  setup?: (dir: string) => void;
 }
 type Staged = Fx & { reportFile: string; marker: string };
 /** PROP-201 with `history` seeded, its `role` stage started, and a test run that passes. */
@@ -58,6 +61,7 @@ async function atStage(prefix: string, role: string, o: Setup = {}): Promise<Sta
       if (o.checkCommands) cfg.checkCommands = o.checkCommands;
       if (o.generated) cfg.generated = o.generated;
       writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
+      o.setup?.(dir);
       const file = join(dir, 'tickets/PROP-201.md');
       writeFileSync(file, readFileSync(file, 'utf8').replace(/^history: \[\]$/m, `history:\n${(o.history ?? BEFORE).join('\n')}`));
     },
@@ -88,6 +92,8 @@ function stashHolds(fx: Fx): [string[], string[]] {
 const last = (fx: Fx) => fx.ticket('PROP-201')?.history.at(-1) as Record<string, unknown> | undefined;
 const committed = (fx: Fx) => fx.git('show', '--name-only', '--format=', 'HEAD').stdout.trim().split('\n').filter(Boolean).sort();
 const clean = (fx: Fx) => fx.git('status', '--porcelain', '--untracked-files=all').stdout;
+const tscError = (path: string, line = 1) => `${path}(${line},7): error TS2322: Type 'string' is not assignable to type 'number'.`;
+const print = (output: string) => `printf '%s\\n' ${quote(output)}`;
 
 describe('PIP-008/S28 An implementer blocked only on tests hands its work to the tester', () => {
   it('PIP-008/S28 the work is committed, no question is raised and the tester is next', async () => {
@@ -191,10 +197,11 @@ describe('PIP-008/S28 An implementer blocked only on tests hands its work to the
 describe('PIP-008/S31 A hand-off whose code fails an implementer check is an ordinary block', () => {
   const NOT_HANDED = 'not handed to the tester: ';
   const TESTS_PROBLEM = 'on a proposal the tests are the tester\'s and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong';
-  const CMD = "echo 'src/app.ts:3 type error'; exit 1";
+  const SOURCE_ERROR = tscError('src/app.ts', 3);
+  const CMD = `${print(SOURCE_ERROR)}; exit 1`;
 
   /** Runs a hand-off report over a tree `mutate` leaves, and checks it was recorded as an ordinary block for `problem`. */
-  async function refused(prefix: string, problem: string, mutate: (fx: Fx) => void, o: Setup = {}): Promise<{ fx: Fx; out: { stdout: string } }> {
+  async function refused(prefix: string, problem: string, mutate: (fx: Fx) => void, o: Setup = {}): Promise<{ fx: Staged; out: { stdout: string } }> {
     const fx = await atImplementer(prefix, o);
     work(fx);
     mutate(fx);
@@ -219,9 +226,10 @@ describe('PIP-008/S31 A hand-off whose code fails an implementer check is an ord
     expect(stashHolds(fx)).toEqual([['src/app.ts', 'tests/PRV-001.test.ts'], ['src/extra.ts']]);
   }, 120_000);
 
-  it('PIP-008/S31 a check command that exits 1 is refused with that command\'s problem', async () => {
-    const { fx } = await refused('handoff-s31-command', `${CMD} fails (exit 1): src/app.ts:3 type error`, () => undefined, { checkCommands: [CMD] });
+  it('PIP-008/S31 A hand-off whose code fails an implementer check is an ordinary block (source diagnostic)', async () => {
+    const { fx } = await refused('handoff-s31-command', `${CMD} fails (exit 1): ${SOURCE_ERROR}`, () => undefined, { checkCommands: [CMD] });
     expect(stashHolds(fx)).toEqual([['src/app.ts'], ['src/extra.ts']]);
+    expect(existsSync(fx.marker)).toBe(false);
   }, 120_000);
 
   it('PIP-008/S31 stale generated outputs refuse a hand-off before the check commands', async () => {
@@ -336,6 +344,202 @@ describe('PIP-008/S29 The tester after a hand-off records whether the tests pass
   }, 120_000);
 });
 
+const PROVIDER_TEST = 'tests/provider.test.ts';
+const PROVIDER_FIXTURE = 'fixtures/provider.ts';
+const PROVIDER_HARNESS = 'models/provider.explore.ts';
+const VERIFY_A = 'npm run --silent verify-a';
+const VERIFY_B = 'npm run --silent verify-b';
+
+function stylish(files: string[], severity: 'error' | 'warning' = 'error', count = files.length): string {
+  const rows = files.map((file) => `${file}\n  2:7  ${severity}  'status' is assigned a value but never used  @typescript-eslint/no-unused-vars`);
+  const errors = severity === 'error' ? count : 0;
+  const warnings = severity === 'warning' ? count : 0;
+  return `\n${rows.join('\n\n')}\n\n✖ ${count} problems (${errors} errors, ${warnings} warnings)\n`;
+}
+
+function failWith(stdout: string, stderr?: string): string {
+  return [print(stdout), ...(stderr === undefined ? [] : [print(stderr) + ' >&2']), 'exit 1', ''].join('\n');
+}
+
+interface DiagnosticChecks {
+  lint?: (dir: string) => string;
+  types?: (dir: string) => string;
+  nonSilent?: boolean;
+  linkedTest?: boolean;
+  commands?: Config['checkCommands'];
+  setup?: Setup['setup'];
+}
+
+async function atDiagnosticHandoff(prefix: string, options: DiagnosticChecks = {}) {
+  const log = join(scratch, `checks-${counter}.log`);
+  const fx = await atImplementer(prefix, {
+    checkCommands: options.commands ?? [
+      options.nonSilent ? 'npm run verify-a' : VERIFY_A,
+      { command: options.nonSilent ? 'npm run verify-b' : VERIFY_B, stages: 'all' },
+    ],
+    setup(dir) {
+      config(dir, (cfg) => { cfg.testGlobs = ['tests/**', 'fixtures/**', 'models/**/*.explore.ts']; });
+      if (options.linkedTest) symlinkSync('../src/app.ts', join(dir, PROVIDER_TEST));
+      else put(dir, PROVIDER_TEST, 'export {};\n');
+      put(dir, PROVIDER_FIXTURE, 'export {};\n');
+      put(dir, PROVIDER_HARNESS, 'export {};\n');
+      put(dir, 'package.json', JSON.stringify({
+        name: 'chat-mini', version: '1.0.0',
+        scripts: { 'verify-a': 'sh verify-a.sh', 'verify-b': 'sh verify-b.sh' },
+      }));
+      put(dir, 'verify-a.sh', `${print('verify-a')} >> ${quote(log)}\n${options.lint?.(dir) ?? failWith(stylish([PROVIDER_TEST, PROVIDER_FIXTURE]))}`);
+      put(dir, 'verify-b.sh', `${print('verify-b')} >> ${quote(log)}\n${options.types?.(dir) ?? failWith(tscError(PROVIDER_HARNESS))}`);
+      options.setup?.(dir);
+    },
+  });
+  work(fx);
+  return { fx, log };
+}
+
+it('PIP-057/S1 File diagnostics the tester can fix allow a hand-off', async () => {
+  const continuation = `${PROVIDER_HARNESS}(1,7): error TS2322: Type '{ status: string; }' is not assignable to type '{ status: number; }'.\n`
+    + "  Types of property 'status' are incompatible.\n    Type 'string' is not assignable to type 'number'.";
+  const variants: [string, DiagnosticChecks][] = [
+    ['relative paths and a continuation', { types: () => failWith(continuation) }],
+    ['absolute paths', {
+      lint: (dir) => failWith(stylish([join(dir, PROVIDER_TEST), join(dir, PROVIDER_FIXTURE)])),
+      types: (dir) => failWith(tscError(join(dir, PROVIDER_HARNESS))),
+    }],
+    ['only typecheck fails', { lint: () => 'exit 0\n' }],
+    ['only lint fails', { types: () => 'exit 0\n' }],
+    ['warning limit', {
+      lint: () => failWith(stylish([PROVIDER_TEST, PROVIDER_FIXTURE], 'warning'), 'ESLint found too many warnings (maximum: 0).'),
+    }],
+    ['summary count mismatch', { lint: () => failWith(stylish([PROVIDER_TEST, PROVIDER_FIXTURE], 'error', 4)) }],
+    ['npm script banners', { nonSilent: true }],
+    ['tester-owned symlink to code', {
+      linkedTest: true, lint: () => 'exit 0\n', types: () => failWith(tscError(PROVIDER_TEST)),
+    }],
+  ];
+  for (const [label, options] of variants) {
+    const { fx, log } = await atDiagnosticHandoff('handoff-file-checks', options);
+    const questions = fx.ticket('PROP-201')?.questions;
+    const out = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201', '--format', 'json');
+    expect(out.code, `${label}: ${out.stderr}`).toBe(0);
+    const outcome: unknown = JSON.parse(out.stdout);
+    expect.soft(outcome, label).toEqual({ ticket: 'PROP-201', next: 'tester', status: 'open', problems: [] });
+    expect(readFileSync(log, 'utf8'), label).toBe('verify-a\nverify-b\n');
+    expect(existsSync(fx.marker), label).toBe(false);
+    if (fx.ticket('PROP-201')?.status !== 'open') continue;
+    expect(committed(fx), label).toEqual(['src/app.ts', 'src/extra.ts', 'tickets/PROP-201.md']);
+    expect(clean(fx), label).toBe('');
+    expect(fx.git('stash', 'list').stdout, label).toBe('');
+    expect(fx.ticket('PROP-201')?.questions, label).toEqual(questions);
+    expect(last(fx), label).toMatchObject({ role: 'implementer', result: 'blocked', blockers: [TEST_BLOCKER] });
+  }
+}, 180_000);
+
+it('PIP-057/S2 A failing check must account for every error in a tester-owned file', async () => {
+  const fiveErrors = Array.from({ length: 5 }, (_, i) => tscError(PROVIDER_HARNESS, i + 1)).join('\n');
+  const prettyError = `\x1b[96m${PROVIDER_HARNESS}\x1b[0m:\x1b[93m1\x1b[0m:\x1b[93m7\x1b[0m - \x1b[91merror\x1b[0m\x1b[90m TS2322: \x1b[0mType 'string' is not assignable to type 'number'.`;
+  const interrupted = `${print(tscError(PROVIDER_HARNESS))}; kill -TERM $$`;
+  const variants: { label: string; checks: DiagnosticChecks; refusing?: string; branchWidens?: boolean }[] = [
+    { label: 'a source diagnostic past the fifth line', checks: { types: () => failWith(fiveErrors, tscError('src/app.ts')) } },
+    { label: 'unattributed output before a diagnostic', checks: { types: () => failWith(`Cannot open project for ${PROVIDER_TEST}\n${fiveErrors}`) } },
+    { label: 'tsc pretty output', checks: { types: () => failWith(`${fiveErrors}\n${prettyError}`) } },
+    { label: 'no diagnostic', checks: { types: () => failWith('') } },
+    { label: 'missing tester file', checks: { types: () => failWith(tscError('tests/missing.test.ts')) } },
+    { label: 'interrupted check', checks: { commands: [interrupted] }, refusing: interrupted },
+    { label: 'only the ticket lets the tester edit the source', checks: { types: () => failWith(fiveErrors, tscError('src/app.ts')) }, branchWidens: true },
+    { label: 'spec-owned model harness', checks: {
+      setup(dir) { config(dir, (cfg) => { cfg.specGlobs = [PROVIDER_HARNESS]; }); },
+    } },
+    { label: 'protected test', checks: {
+      types: () => failWith(tscError(PROVIDER_TEST)),
+      setup(dir) { config(dir, (cfg) => { cfg.protectedGlobs = [PROVIDER_TEST]; }); },
+    } },
+    ...(['protocol', 'intent'] as const).map((stages) => ({
+      label: `${stages} check names a tester-owned file`,
+      checks: {
+        commands: [{ command: VERIFY_B, stages, protocolGlobs: ['src/**'] }],
+        types: () => failWith(tscError(PROVIDER_TEST)),
+      },
+    })),
+  ];
+  for (const { label, checks, refusing = VERIFY_B, branchWidens } of variants) {
+    const { fx } = await atDiagnosticHandoff('handoff-refusing-check', checks);
+    if (branchWidens) {
+      config(fx.repo, (cfg) => { cfg.testGlobs = ['tests/**', 'fixtures/**', 'models/**/*.explore.ts', 'src/app.ts']; });
+      gitOk(fx, 'add', '--', 'spec/config.json');
+      gitOk(fx, 'commit', '-qm', 'Widen tester ownership on the ticket branch');
+    }
+    const out = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
+    expect(out.code, `${label}: ${out.stderr}`).toBe(0);
+    const lines = out.stdout.trimEnd().split('\n');
+    expect(lines[0], label).toBe(`PROP-201 implementer: ${SUMMARY}`);
+    expect(lines[1], label).toBe('status: blocked');
+    expect(lines[2], label).toMatch(/^not handed to the tester: /);
+    expect(lines[2], label).toContain(`${refusing} fails (exit `);
+    expect(lines[3], label).toBe('stash: PROP-201 implementer: blocked');
+    expect(stashHolds(fx), label).toEqual([['src/app.ts'], ['src/extra.ts']]);
+    expect(committed(fx), label).toEqual(['tickets/PROP-201.md']);
+    const ticket = fx.ticket('PROP-201');
+    expect(ticket?.status, label).toBe('blocked');
+    expect(ticket?.questions.at(-1), label).toMatchObject({ kind: 'blocker', raised_by: 'implementer' });
+    expect(ticket?.questions.at(-1)?.text, label).toContain(`${refusing} fails (exit `);
+    expect(last(fx), label).not.toHaveProperty('blockers');
+    expect(existsSync(fx.marker), label).toBe(false);
+  }
+}, 180_000);
+
+it('PIP-057/S3 The tester checks its repair with the code from the hand-off', async () => {
+  function checkHarness(oldLine: string, newLine: string, failure: string): (dir: string) => string {
+    return () => `if grep -Fq "providerStatus(): string" src/app.ts; then
+  grep -Fq ${quote(newLine)} ${PROVIDER_HARNESS} && exit 0
+else
+  grep -Fq ${quote(oldLine)} ${PROVIDER_HARNESS} && exit 0
+fi
+${failWith(failure)}`;
+  }
+  const oldLint = 'providerStatus().toFixed(0)';
+  const newLint = 'providerStatus().toUpperCase()';
+  const oldType = 'const status: number = providerStatus();';
+  const newType = 'const status: string = providerStatus();';
+  const harness = (lint: string, type: string) => `import { providerStatus } from '../src/app';\nexport ${type}\nexport const label = ${lint};\n`;
+  const { fx } = await atDiagnosticHandoff('handoff-repaired-harness', {
+    lint: checkHarness(oldLint, newLint, `\n${PROVIDER_HARNESS}\n  3:36  error  Unsafe call of a type that could not be resolved  @typescript-eslint/no-unsafe-call\n\n✖ 1 problem (1 error, 0 warnings)\n`),
+    types: checkHarness(oldType, newType, tscError(PROVIDER_HARNESS, 2)),
+    setup(dir) {
+      appendFileSync(join(dir, 'src/app.ts'), 'export function providerStatus(): number { return 200; }\n');
+      put(dir, PROVIDER_HARNESS, harness(oldLint, oldType));
+    },
+  });
+  const app = join(fx.repo, 'src/app.ts');
+  writeFileSync(app, readFileSync(app, 'utf8').replace('providerStatus(): number { return 200; }', "providerStatus(): string { return 'created'; }"));
+  const handed = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
+  expect(handed.code, handed.stderr).toBe(0);
+  expect(handed.stdout.split('\n')[1], handed.stdout).toBe('next: tester');
+  expect(existsSync(fx.marker)).toBe(false);
+  const started = await fx.spec('', 'ticket', 'start', 'PROP-201', 'tester');
+  expect(started.code, started.stderr).toBe(0);
+
+  for (const { lint, type, command } of [
+    { lint: oldLint, type: newType, command: VERIFY_A },
+    { lint: newLint, type: oldType, command: VERIFY_B },
+  ]) {
+    put(fx.repo, PROVIDER_HARNESS, harness(lint, type));
+    const checked = await fx.spec(testerReport, 'check-report', 'tester', 'PROP-201', '--format', 'json');
+    expect(checked.code, checked.stdout + checked.stderr).toBe(1);
+    const result = checkJson(checked);
+    expect(result.ok).toBe(false);
+    expect(result.problems.filter((problem) => problem.startsWith(`${command} fails`))).toContainEqual(expect.stringContaining(PROVIDER_HARNESS));
+  }
+
+  put(fx.repo, PROVIDER_HARNESS, harness(newLint, newType));
+  const checked = await fx.spec(testerReport, 'check-report', 'tester', 'PROP-201', '--format', 'json');
+  expect(checked.code, checked.stdout + checked.stderr).toBe(0);
+  expect(checkJson(checked).ok).toBe(true);
+  const advanced = await fx.spec(testerReport, 'ticket', 'advance', 'PROP-201');
+  expect(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
+  expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: true });
+  expect(existsSync(fx.marker)).toBe(true);
+}, 180_000);
+
 describe('Hand-off role prompts', () => {
   type Entry = { role: string; worktree: string; task: string };
 
@@ -375,7 +579,7 @@ describe('Hand-off role prompts', () => {
     expect(handoff).toMatch(/cit\w* the scenario whose test is wrong/i);
     const refusal = instructions.filter((line) => /hand-off[^.]*refused|refuse[^.]*hand-off/i.test(line)).join('\n');
     expect(refusal).toMatch(/touch[^.]*test (?:or|and) spec files?/i);
-    expect(refusal).toMatch(/fail[^.]*check command/i);
+    expect(refusal).toMatch(/fail[^.\n]*\bchecks?\b/i);
     expect(refusal).toMatch(/leave[^.]*SPEC-STUB/);
     expect(form(implementer).find((line) => line.startsWith('blockers:'))).toContain('tests: true');
 
@@ -387,5 +591,7 @@ describe('Hand-off role prompts', () => {
     expect(text).toMatch(/(?:code|work)[^.\n]*committed[^.\n]*branch/i);
     expect(text).toMatch(/fix only[^.\n]*\b(?:cit\w*|nam\w*)\b[^.\n]*\b(?:disagree\w*|contradict\w*)\b[^.\n]*\bspec\b/i);
     expect(text).toMatch(/\brun\w*\b[^.\n]*against (?:that|the committed|the implementer's) code/i);
+
+    expect(refusal).toMatch(/(?:under|defined (?:in|by)) [^.\n]*\b(?:R13|PIP-057\/R1)\b|(?:except|unless|outside|other than)[^.\n]*(?:tester.owned|(?:the )?tester (?:owns|(?:can|may) (?:edit|fix))|owned by the tester)/i);
   }, 120_000);
 });
