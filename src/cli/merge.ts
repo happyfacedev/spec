@@ -9,7 +9,7 @@ import { archiveTickets } from './ticket-storage';
 import { flakyNotices, singleLineDiagnostic, testRunPassed, testStartLoadLine, type TestRun } from '../core/test-report';
 import { realPath, toPosix } from '../io/fs';
 import { collectFullReport } from '../io/full-test-reports';
-import { changedPaths, currentBranch, ignoresCase } from '../io/git';
+import { changedPaths, checkedOutLocalBranch, currentBranch, ignoresCase, resolveLocalBase } from '../io/git';
 import { lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { branchMoved, rebasingWorktree, ticketBranch, ticketGitState, worktreeBranches } from '../io/ticket-git';
 import { clearSetupMarkers } from '../io/ticket-state';
@@ -21,7 +21,7 @@ import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace'
 import { type Args, parseArgs, USAGE } from './args';
 import { cmdLint } from './commands';
 import { commitWithToken } from './enforcement';
-import { cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
+import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
 import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
 import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError } from './merge-publish';
 import { type Out, json, ok, usageError } from './output';
@@ -169,14 +169,14 @@ interface MergeBase {
 
 function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   const root = ws.projectRoot;
-  const base = currentBranch(root)?.startsWith('ticket/') === true
+  const name = checkedOutLocalBranch(root)?.startsWith('ticket/') === true
     ? projectBaseBranch(ws) : ws.config?.baseBranch ?? 'main';
-  const baseRef = `refs/heads/${base}`;
   if (!ws.config) return { error: 'config.json has no testCommand to run on the merged result' };
+  const resolved = resolveLocalBase(root, name, { env: GIT_LOCALE });
+  if ('error' in resolved) return resolved;
+  const { branch: base, ref: baseRef, tip: before } = resolved;
   const preflight = branchIssue(root, base) ?? indexLockIssue(root);
   if (preflight !== null) return { error: preflight };
-
-  const before = gitTip(root, baseRef);
   if (!before) return { error: publishError(`could not read ${baseRef}`) };
   const configPath = toPosix(relative(root, join(ws.specRoot, 'config.json')));
   const configBlob = mergeGit(root, ['show', `${before}:./${configPath}`]);

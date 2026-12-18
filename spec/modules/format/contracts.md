@@ -69,7 +69,7 @@ The project the spec describes, relative to the spec root. Default: the spec roo
 Where tickets live. Default: the `files` store in `tickets`. Type: format.TicketsConfig?
 
 #### format.Config.baseBranch
-The branch finished tickets merge into. Default: "main". Type: string?
+The configured Git base name. Only the readers listed in PIP-045/R2 use its shared resolution rule. Merge publication and commands that commit ticket changes on the base require a local branch (WSP-007/R6, WSP-004/R2). Default: "main". Type: string?
 
 #### format.Config.checkCommands
 Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand runs at tester and implementer checks when a changed path matches its globs, and on every merge candidate (PIP-036/R4). `spec merge` uses the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?

@@ -6,7 +6,7 @@ import { parseTicket } from '../core/parse/tickets';
 import { FORMAT_VERSION } from '../core/schemas';
 import { EVENTS_SUFFIX, eventPath, splitInlineHistory } from '../core/ticket-events';
 import { isReplacementFile, loadDir, replaceFileSync } from '../io/fs';
-import { currentBranch, git, isRepo, resolveCommit } from '../io/git';
+import { git, isRepo, resolveCommit } from '../io/git';
 import { lockPath, tryLock } from '../io/lock';
 import { applyArchive, archivePlan } from '../io/ticket-archive';
 import { ticketAttributeUpdate } from '../io/ticket-attributes';
@@ -14,7 +14,7 @@ import type { Workspace } from '../io/workspace';
 import { FileTicketStore } from '../io/ticket-store';
 import { type Args, USAGE } from './args';
 import { setJsonPath } from './config-set';
-import { commitWithToken } from './enforcement';
+import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { type Out, json, ok, usageError } from './output';
 import { isRealDay } from './stats';
 
@@ -106,8 +106,10 @@ export function archiveTickets(ws: Workspace, now: string, before: string | null
   if (!(ws.store instanceof FileTicketStore)) return { error: 'ticket archive requires a file ticket store' };
   const root = ws.projectRoot;
   const inRepo = ws.ticketsInRepo && isRepo(root);
-  const base = ws.config?.baseBranch ?? 'main';
-  if (inRepo && currentBranch(root) !== base) return { error: `run spec ticket archive from ${base}` };
+  if (inRepo) {
+    const base = ticketBaseCheckout(ws, 'archive');
+    if ('error' in base) return base;
+  }
   // Automatic archive runs inside the existing merge lock.
   const lockFile = !mergeLockHeld && inRepo ? lockPath(root, 'merge.lock') : null;
   const lock = lockFile === null ? null : tryLock(lockFile);
