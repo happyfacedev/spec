@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-036]
 violates: []
 depends_on: []
-changed: [PIP-036/R5, PIP-036/R9, PIP-036/R10, PIP-036/S22, PIP-036/S23, PIP-036/S24]
+changed: [INS-001, PIP-022/R1, PIP-022/S4, PIP-036, PIP-036/R2, PIP-036/R4, PIP-036/R5, PIP-036/R9, PIP-036/R10, PIP-036/S22, PIP-036/S23, PIP-036/S24, PIP-036/S25, PIP-036/S26, WSP-011/R2, WSP-011/S1, format.Config, format.Config.checkCommands, format.ProtocolCheckCommand, format.ProtocolCheckCommand.protocolGlobs, format.ProtocolCheckCommand.stages]
 questions: []
 ---
 D15/I91: PROP-270 edited a TypeScript model invariant; stage checks run only protocol models (D6), so the unapproved weakening was found only by the final reviewer, and CI compares intent only against the previous commit (an archive tip vs its first parent misses the ticket merge). Specify: when *.invariants.ts, approvals or model manifests change, the stage check runs the intent guard alone (no Quint) against the stage base and refuses an unapproved weakening; CI compares intent against the previously pushed SHA.
