@@ -2,7 +2,7 @@
 id: PROP-254
 type: proposal
 title: Every stage-config read that decides how much checking a change gets uses the base revision
-status: open
+status: blocked
 stage: null
 touches: [PIP-024, PIP-034, PIP-026]
 violates: []
@@ -16,5 +16,12 @@ questions:
     cites: [PIP-041/S20, PIP-041/R5, PIP-026/R1, PIP-034/R1, format.Config.testCommand, format.Config.testTimeout, FMT-002/S30, PIP-043/S8]
     answer: "Owner decision (D13, fail closed): when the base revision's committed config is missing, unreadable or invalid, the stage refuses with a configuration problem and runs NO test command. It must not fall back to the branch's own config for testCommand or testTimeout. Update PIP-041/S20 and R5, FMT-002/S30, and any companion fallback rule (PIP-026/R1, PIP-034/R1) to that behaviour. PIP-043/S8 already fails closed for review policy; make test policy consistent with it."
     raised_by: spec-writer
+  - id: Q2
+    kind: blocker
+    text: the spec-review asked for changes 3 times; a person must decide. How should PROP-254 proceed?
+    default: null
+    cites: []
+    answer: null
+    raised_by: overseer
 ---
 (I34, I53; PROP-249 final review): every stage-config read that decides how much checking a change gets uses the base revision: PIP-024/R2, PIP-034/R1, PIP-026/R1, stage `baseBranch`, testTimeout. An unreadable base config fails closed. Add a lint or guard that flags `?? ws.config` fallbacks in gate code. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
