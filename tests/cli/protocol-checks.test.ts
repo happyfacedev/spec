@@ -369,14 +369,30 @@ it.each([
   }
 }, TIMEOUT);
 
+const intentConfig = { command: 'run-intent', stages: 'intent' };
+it.each([
+  ['valid', { ...intentConfig, protocolGlobs: ['locks/**'] }, true],
+  ['omitted', intentConfig, false],
+  ['empty list', { ...intentConfig, protocolGlobs: [] }, false],
+  ['non-list', { ...intentConfig, protocolGlobs: 'locks/**' }, false],
+  ['empty glob', { ...intentConfig, protocolGlobs: [''] }, false],
+  ['out-of-project glob', { ...intentConfig, protocolGlobs: ['../locks/**'] }, false],
+] as const)('PIP-036/R4 Intent entries require valid project-relative globs (%s)', async (_kind, command, valid) => {
+  const fx = gitFixture('intent-config', { setup(dir) { config(dir, (cfg) => { cfg.checkCommands = [command]; }); } });
+  const out = await fx.spec('', 'lint', '--format', 'json');
+  const { findings } = JSON.parse(out.stdout) as { findings: { rule: string; message: string }[] };
+  expect.soft(out.code, output(out)).toBe(valid ? 0 : 1);
+  if (!valid) expect(findings.some(({ rule, message }) => rule === 'L001' && message.includes('protocolGlobs'))).toBe(true);
+}, TIMEOUT);
+
 it.each(['src/io/test-run-turn.ts', 'models/workspace/turns.gate.json', completeness, 'models/pipeline/stage_order.faults.ts'] as const)(
   'PIP-036/S6 The automatic model command checks three protocol manifests (%s)',
   async (change) => {
     const repositoryConfig = JSON.parse(readFileSync(new URL('../../spec/config.json', import.meta.url), 'utf8')) as {
-      checkCommands: { command: string }[];
+      checkCommands: (string | { command: string; stages: string })[];
     };
     const f = protocolStage({
-      checks: () => repositoryConfig.checkCommands.filter((entry) => typeof entry === 'object' && entry.command.includes(' models ')),
+      checks: () => repositoryConfig.checkCommands.filter((entry) => typeof entry === 'object' && entry.stages === 'protocol'),
       setup(dir) {
         const path = join(dir, 'package.json');
         const pkg = JSON.parse(readFileSync(path, 'utf8')) as { scripts: Record<string, string> };
