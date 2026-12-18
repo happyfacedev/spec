@@ -23,10 +23,12 @@ const remember = (output: string) => output.match(/after merging ticket\/TASK-10
 
 it('WSP-011/S1 Only the tested commit lands', async () => {
   const f = project({ configure(cfg) {
-    cfg.checkCommands = ['sh check-a.sh', protocol('sh check-p.sh', ['locks/**']), 'sh check-b.sh'];
+    cfg.checkCommands = ['sh check-a.sh', protocol('sh check-p.sh', ['locks/**']),
+      { command: 'sh check-i.sh', stages: 'intent', protocolGlobs: ['locks/**'] }, 'sh check-b.sh'];
   } });
   f.write('check-a.sh', `${f.command('check-a')}\n`);
   f.write('check-p.sh', `${f.command('check-p')}\n`);
+  f.write('check-i.sh', `${f.command('check-i')}\n`);
   f.write('check-b.sh', `${f.command('check-b')}\n`);
   g(f.repo, 'add', '-A');
   g(f.repo, 'commit', '-qm', 'Configure checks');

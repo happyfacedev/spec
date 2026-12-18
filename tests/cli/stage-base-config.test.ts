@@ -1,8 +1,10 @@
-import { rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { report } from '../helpers';
+import { testGitEnv } from '../git-environment';
+import { REPO, report, tempDir } from '../helpers';
 import { safeJson } from './build-lane-fixture';
 import { protocolStage } from './protocol-check-fixture';
 import { TIMEOUT, commit, config, gitOk, put } from './stage-selection-fixture';
@@ -94,4 +96,46 @@ it('PIP-036/S21 A stage check cannot run without readable base config (outside G
   expect.soft(checked.code, output(checked)).toBe(0);
   expect.soft(safeJson(checked.stdout), output(checked)).toMatchObject({ ok: true });
   expect(f.events()).toHaveLength(1);
+}, TIMEOUT);
+
+it('PIP-036/R4 An older CLI refuses a committed config with an intent check without counting a refusal', () => {
+  const f = protocolStage({
+    role: 'reviewer', recordedBase: 'main', checks: (marker) => [marker('legacy'), { command: marker('all'), stages: 'all' }],
+  });
+  gitOk(f.fx, 'switch', '-q', 'main');
+  config(f.fx.repo, (cfg) => {
+    cfg.checkCommands = [
+      { command: 'touch .git/intent-ran', stages: 'intent', protocolGlobs: ['models/**/*.invariants.ts'] },
+      ...(cfg.checkCommands as unknown[]),
+    ];
+  });
+  commit(f.fx, 'Enable the intent check on main only');
+  gitOk(f.fx, 'switch', '-q', 'ticket/' + f.ticket);
+
+  // The committed bundle predates intent checks and already has the R4 base-policy outcome.
+  const bundle = 'fd61cb213f481fa765ebd04fed61aab16bb6c345:.spec/bin/spec.cjs';
+  const scratch = tempDir('pre-intent-pin-');
+  put(scratch, 'spec.cjs', gitOk(f.fx, '-C', REPO, 'show', bundle));
+  const pinned = (stdin: string, ...args: string[]) => spawnSync(process.execPath, [
+    join(scratch, 'spec.cjs'), ...args, '--root', join(f.fx.repo, 'spec'), '--format', 'json',
+  ], { cwd: f.fx.repo, input: stdin, encoding: 'utf8', env: testGitEnv({ ...process.env, SPEC_CLI_DELEGATED: '1' }) });
+
+  const head = gitOk(f.fx, 'rev-parse', 'HEAD');
+  const before = f.fx.ticket(f.ticket);
+  const checked = pinned(f.message(), 'check-report', 'reviewer', f.ticket);
+  expect.soft(checked.status, output(checked)).toBe(1);
+  const check = safeJson<{ problems: string[] }>(checked.stdout);
+  expect.soft(check, output(checked)).toMatchObject({ ok: false });
+  expect.soft(check?.problems).toContain(unreadable[1]);
+  const advanced = pinned(f.message(), 'ticket', 'advance', f.ticket, '--report', '-');
+  expect.soft(advanced.status, output(advanced)).toBe(3);
+  const advance = safeJson<{ problems: string[] }>(advanced.stdout);
+  expect.soft(advance, output(advanced)).toMatchObject({ ticket: f.ticket, status: 'in_progress', next: null });
+  expect.soft(advance?.problems).toContain(unreadable[1]);
+  expect.soft(f.events()).toEqual([]);
+  expect.soft(existsSync(join(f.fx.repo, '.git/intent-ran'))).toBe(false);
+  expect.soft(gitOk(f.fx, 'status', '--porcelain=v1')).toBe('');
+  expect.soft(gitOk(f.fx, 'rev-parse', 'HEAD')).toBe(head);
+  expect.soft(f.fx.ticket(f.ticket)).toMatchObject({ stage: 'reviewer', history: before?.history });
+  expect(loadReportRefusals(f.fx.repo, f.ticket, 'reviewer')).toBe(0);
 }, TIMEOUT);

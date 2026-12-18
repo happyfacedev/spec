@@ -160,6 +160,27 @@ function printQuintAccounting(gate: Awaited<ReturnType<typeof quintGates>>): voi
     : `Known-invariant staleness: ${gate.knownCompleted} completed, none stale`);
 }
 
+async function runIntentOnly(args: readonly string[]): Promise<number> {
+  const [mode, baseRef] = args.filter((arg) => arg !== '--intent-only');
+  if (args.length !== 3 || mode !== '--guard' || !baseRef || baseRef.startsWith('--')) {
+    throw new Error('usage: npm run models -- --guard <base-ref> --intent-only');
+  }
+  const { compareIntent, readIntent, revision } = await import('./guard');
+  const cwd = process.cwd();
+  let intent;
+  try {
+    const base = revision(baseRef, cwd);
+    intent = compareIntent(readIntent(cwd, base, false), readIntent(cwd));
+  } catch (error) {
+    console.error(`Model intent comparison unavailable: ${terminalLine(error instanceof Error ? error.message : String(error))}`);
+    return 3;
+  }
+  for (const line of intent.lines.filter((line) => line.includes('[approval required;'))) {
+    console.error(`Model intent FAILED: ${terminalLine(line)}`);
+  }
+  return intent.failed ? 1 : 0;
+}
+
 async function main(args: readonly string[]): Promise<boolean> {
   const flags = new Set(args);
   const protocols = flags.has('--protocols');
@@ -221,7 +242,8 @@ async function runProtocols(
 }
 
 try {
-  process.exitCode = Number(await main(process.argv.slice(2)));
+  const args = process.argv.slice(2);
+  process.exitCode = args.includes('--intent-only') ? await runIntentOnly(args) : Number(await main(args));
 } catch (error) {
   console.error(`Model check: ${terminalLine(error instanceof Error ? error.message : String(error))}`);
   process.exitCode = 1;
