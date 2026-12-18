@@ -1,5 +1,5 @@
 // PIP-008: one test per scenario of spec ticket advance, through the CLI in real git repositories.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
@@ -305,10 +305,24 @@ describe('spec ticket advance, refusals and sources', () => {
   it('PIP-008/S14 A fenced report on stdin wins', async () => {
     const g = fresh('adv-s14');
     expect((await g.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
-    saveReport(g.repo, 'TASK-103', implReport('TASK-103', 'The stored one'));
+    const stored = implReport('TASK-103', 'The stored one');
+    saveReport(g.repo, 'TASK-103', stored);
     const out = await g.spec(implReport('TASK-103', 'The one on stdin'), 'ticket', 'advance', 'TASK-103');
+    expect(out.code, out.stderr).toBe(0);
     expect(out.stdout.split('\n')[0]).toBe('TASK-103 implementer: The one on stdin');
+    expect(g.ticket('TASK-103')?.history.at(-1)).toMatchObject({ summary: 'The one on stdin' });
     expect(loadReport(g.repo, 'TASK-103')).toBeNull();
+
+    const fileStage = fresh('adv-s14-file');
+    expect((await fileStage.spec('', 'ticket', 'start', 'TASK-103', 'implementer')).code).toBe(0);
+    saveReport(fileStage.repo, 'TASK-103', stored);
+    const stale = join(fileStage.repo, '.git', 'stale.md');
+    writeFileSync(stale, implReport('TASK-103', 'The stale file'));
+    const beforeStart = new Date('2026-10-27T11:59:59.000Z');
+    utimesSync(stale, beforeStart, beforeStart);
+    const refused = await fileStage.spec('', 'ticket', 'advance', 'TASK-103', '--report-file', stale);
+    expect.soft(refused.code, refused.stdout + refused.stderr).toBe(3);
+    expect.soft(loadReport(fileStage.repo, 'TASK-103')).toBe(stored);
   }, 60_000);
 
   it('PIP-008/S15 Only this ticket\'s files are committed', async () => {
