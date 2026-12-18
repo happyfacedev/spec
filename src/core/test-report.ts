@@ -325,7 +325,7 @@ function xmlFailureMessage(xml: string, tag: XmlTag, end: number): string | unde
 }
 
 /** Reads only one complete JUnit document; a known root that never closes is an early end. */
-function parseJUnit(xml: string): ParsedReport {
+function parseJUnit(xml: string, selection: boolean): ParsedReport {
   const invalid = { error: 'the XML test report is not a complete JUnit report' };
   const cutoff = () => earlyEnd('the JUnit report ended before its root element closed');
   let i = skipSpace(xml, 0);
@@ -341,13 +341,18 @@ function parseJUnit(xml: string): ParsedReport {
   const entries: ReportEntry[] = [];
   const durations = new Map<string, number>();
   let suiteExecutionFailed: true | undefined;
-  const suiteIdentity = (suite: XmlTag | undefined) => identityOf('suite', suite && attribute(suite, 'name'));
+  const suiteIdentity = (suite: XmlTag | undefined, test?: XmlTag): TestIdentity | undefined => {
+    if (!suite) return undefined;
+    const file = selection ? (test && attribute(test, 'file')) ?? attribute(suite, 'file') : undefined;
+    const identity = identityOf('suite', attribute(suite, 'name') ?? file);
+    return identity && file ? { ...identity, path: file } : identity;
+  };
   const closeTag = (tag: XmlTag, end: number) => {
     const parent = stack.at(-1);
     if (tag.name === 'testcase') {
       const name = attribute(tag, 'name');
       const suite = stack.findLast((entry) => entry.name === 'testsuite');
-      const identity = suiteIdentity(suite);
+      const identity = suiteIdentity(suite, tag);
       if (name !== undefined) tests.push({ name, ...(tag.result ?? { status: 'passed' }), ...(identity ? { identity } : {}) });
     } else if (tag.name === 'error' || tag.name === 'failure') {
       if (parent?.name === 'testcase' && parent.result?.status !== 'failed') {
@@ -432,9 +437,9 @@ function parseJUnit(xml: string): ParsedReport {
 }
 
 /** Reads a report file's text in whichever supported format it is. */
-export function parseTestReport(text: string, proof = false): ParsedReport {
+export function parseTestReport(text: string, proof = false, selection = false): ParsedReport {
   const t = text.trimStart();
-  if (t.startsWith('<')) return parseJUnit(t);
+  if (t.startsWith('<')) return parseJUnit(t, selection);
   // Parse complete JSON first so a test name or nested property cannot be mistaken for a Dart event.
   let raw: unknown;
   try {

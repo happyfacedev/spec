@@ -608,10 +608,6 @@
       "class": "internal-helper",
       "reason": "reached from startTicket (pipeline.StageRefused)"
     },
-    "src/cli/tickets.ts#overlapSpec": {
-      "class": "internal-helper",
-      "reason": "reached from startTicket (pipeline.StageRefused)"
-    },
     "src/cli/tickets.ts#planFor": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
@@ -1492,10 +1488,6 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/core/pipeline.ts#LIGHT_PIPELINES": {
-      "class": "internal-helper",
-      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
-    },
     "src/core/pipeline.ts#MAX_HANDOFFS": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
@@ -1608,10 +1600,6 @@
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
     },
-    "src/core/plan.ts#mergeOrder": {
-      "class": "internal-helper",
-      "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
-    },
     "src/core/plan.ts#renderPlan": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
@@ -1665,10 +1653,6 @@
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
     "src/core/report.ts#PROBLEM_CLASSES": {
-      "class": "internal-helper",
-      "reason": "reached from ReportCheck (pipeline.ReportCheck)"
-    },
-    "src/core/report.ts#Problem": {
       "class": "internal-helper",
       "reason": "reached from ReportCheck (pipeline.ReportCheck)"
     },
@@ -2707,6 +2691,10 @@
     "src/io/lock.ts#withLockDetails": {
       "class": "internal-helper",
       "reason": "reached from cmdAdvance (pipeline.AdvanceTicket)"
+    },
+    "src/io/model-impact.ts#citedRuleIds": {
+      "class": "internal-helper",
+      "reason": "reads rule and scenario annotations for protocol failure evidence in models/guard.ts"
     },
     "src/io/model-impact.ts#readModelImpact": {
       "class": "internal-helper",

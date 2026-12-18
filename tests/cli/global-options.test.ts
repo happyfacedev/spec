@@ -1,15 +1,26 @@
 // CLI-003: the global options, read before any command runs. One test per scenario, through the CLI entry point run.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { USAGE } from '../../src/cli/args';
 import { run } from '../../src/cli/run';
 import { FIXTURE, FIXTURE_SPEC, REPO, gitFixture, tempDir } from '../helpers';
+import { config } from './stage-selection-fixture';
 
 /** A command line through cli.Run in `cwd`, with the environment given. */
 const cli = (argv: string[], cwd: string = REPO, env: Record<string, string> = {}) => run({ argv, env, cwd, scriptPath: undefined });
-/** A command line with the chat-mini fixture spec as the spec root. */
-const onFixture = (...argv: string[]) => cli(argv, REPO, { SPEC_ROOT: FIXTURE_SPEC });
+let lintSpec: string;
+beforeAll(() => {
+  const fx = gitFixture('cli-003-lint', {
+    setup: (dir) => {
+      config(dir, (cfg) => { cfg.reviewRiskGlobs = ['src/providers/fallback.ts']; });
+    },
+  });
+  lintSpec = join(fx.repo, 'spec');
+});
+
+/** A command line on chat-mini with only the ticket lint warning under test. */
+const onFixture = (...argv: string[]) => cli(argv, REPO, { SPEC_ROOT: lintSpec });
 /** A command line refused before any command ran: nothing on stdout, exit 2. */
 function expectRefused(out: { stdout: string; code: number }) {
   expect(out.stdout).toBe('');
@@ -170,7 +181,7 @@ describe('CLI-003 Read the global options', () => {
   it('CLI-003/S17 A relative --tickets is resolved against the working folder', async () => {
     const work = tempDir('cli-003-cwd-');
     mkdirSync(join(work, 't'));
-    const out = await cli(['lint', '--tickets', 't'], work, { SPEC_ROOT: FIXTURE_SPEC });
+    const out = await cli(['lint', '--tickets', 't'], work, { SPEC_ROOT: lintSpec });
     expect(out.stdout).toBe('lint clean\n');
   });
 

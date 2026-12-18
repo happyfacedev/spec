@@ -3,3 +3,5 @@ Follow the patterns of the existing tests in `tests/` and reuse `tests/helpers.t
 Before you finish, run `npm run lint` and `npm run typecheck` and fix everything they report in your test files: the implementer may not change test files, so a lint error you leave blocks the ticket.
 
 The allowed shell commands in this project are the full spec path (`.spec/bin/spec`), `npm test`, `npm run lint`, `npm run typecheck`, `npx vitest run …`, `git status`, `git diff` and `git log`. Change files only with your edit tools, never through the shell.
+
+Test scope: while you work, run only the tests of the scenarios you write or change, with `.spec/bin/spec test <scenario ID>` (or `npx vitest run <test file>`). Do not run the whole suite yourself (`spec test` with no argument, `npm test` or a bare `npx vitest run`): the stage check runs it once when your stage is recorded, and every extra full run queues for this machine's single test turn.

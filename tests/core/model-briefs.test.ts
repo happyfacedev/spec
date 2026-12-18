@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type BriefInput, type ModelImpact, buildBrief, estimateTokens } from '../../src/core/brief';
 import { readModelImpact } from '../../src/io/model-impact';
-import { loadFixture } from '../helpers';
+import { gitFixture, loadFixture } from '../helpers';
+import { config, put } from '../cli/stage-selection-fixture';
 import { tempDir } from '../tmp';
 
 const fx = loadFixture();
@@ -26,29 +27,72 @@ const group = (text: string, name: string) => new RegExp(`(?:^|\\n)## ${name}\\n
 const LINE = '- models/workspace/lock.qnt (gate models/workspace/lock.gate.json): PRV-001/S1, S2; SET-001';
 
 describe('PIP-036 executable models in a brief', () => {
-  const ROLE_LINES: Readonly<Record<string, RegExp>> = {
-    'spec-writer': /^These models cite features this ticket touches\. Update the invariants and witnesses in their \*\.invariants\.ts files with the spec change, and state in your report the behaviour the models must follow/,
-    tester: /^These models cite features this ticket touches\. Update the model so it matches the intended behaviour: the variant .*known findings and runs.*witnesses.*Run `npm run models`\.$/,
-    implementer: /^These models cite features this ticket touches\. Keep `npm run models` green with your change\. A model that no longer matches the code or the spec is a blocker: name it in your report\.$/,
-    'spec-review': /^These models cite features this ticket touches\. Check that the model change matches the spec change .*the guard's Review list: `npm run models -- --guard <base>`\.$/,
-    reviewer: /^These models cite features this ticket touches\. Check that the model change matches the spec change .*the guard's Review list: `npm run models -- --guard <base>`\.$/,
-  };
-
-  it('PIP-036/S1 A ticket that touches a modelled feature is told which models to update, in the words of each role', () => {
+  it('PIP-036/S1 A ticket that touches a modelled feature is told which models to update, in the words of each role', async () => {
+    const project = gitFixture('model-brief-roles', {
+      setup(dir) {
+        put(dir, 'models/workspace/lock.qnt', '// PRV-001/S1, S2 and SET-001\nmodule lock {}\n');
+        put(dir, 'models/workspace/lock.gate.json', '{}\n');
+        put(dir, 'models/order.invariants.ts', "export const invariants = [check('a', 'CNV-003/R2', () => true)];\n");
+      },
+    });
+    const fullBriefs = new Map<string, string>();
+    const lines = new Map<string, string>();
     for (const role of ['spec-writer', 'spec-review', 'tester', 'implementer', 'reviewer']) {
-      const text = brief(role, 'PROP-201', { models: index });
+      const out = await project.spec('', 'brief', role, 'PROP-201');
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+      const text = out.stdout;
+      fullBriefs.set(role, text);
       const groups = groupsOf(text);
-      expect(groups.slice(-3), role).toEqual(['Executable models', 'Neighbours', 'Expand']);
+      const position = groups.indexOf('Executable models');
+      expect(groups.slice(position, position + 2), role).toEqual(['Executable models', 'Neighbours']);
       const models = group(text, 'Executable models');
-      expect(models.split('\n')[0], role).toMatch(ROLE_LINES[role] as RegExp);
-      expect(models.split('\n').slice(1).filter((l) => l !== ''), role).toEqual([LINE]);
-      expect(models).not.toContain('order.invariants.ts\n');
-      expect(models).not.toContain('- models/order.invariants.ts');
+      const [instruction = '', ...entries] = models.trimEnd().split('\n');
+      expect(instruction, role).toMatch(/^These models cite features this ticket touches\./);
+      expect(entries, role).toEqual([LINE]);
+      lines.set(role, instruction);
     }
+
+    const specWriter = lines.get('spec-writer');
+    expect.soft(specWriter).toMatch(/spec-owned.*(?:model|intent)/i);
+    expect.soft(specWriter).toMatch(/Quint.*definitions?/i);
+    expect.soft(specWriter).toMatch(/\*\.invariants\.ts/);
+    expect.soft(specWriter).toMatch(/predicates|invariants and witnesses/i);
+    expect.soft(specWriter).toMatch(/report.*behaviour the models must follow/i);
+
+    const tester = lines.get('tester');
+    expect.soft(tester).toMatch(/test-owned.*inputs?/i);
+    expect.soft(tester).toMatch(/gate manifests?/i);
+    expect.soft(tester).toMatch(/witness fixtures?/i);
+    expect.soft(tester).toMatch(/\brun\b.*(?:applicable|selected).*protocol/i);
+    expect.soft(tester).toMatch(/verified.*expectedModelFailures/i);
+    expect.soft(tester).not.toMatch(/in the Quint model/i);
+
+    const implementer = lines.get('implementer');
+    expect.soft(implementer).toMatch(/(?:code-owned.*tools|model tools.*owned as code)/i);
+    expect.soft(implementer).toMatch(/\bpass\b.*(?:applicable|selected).*protocol/i);
+    expect.soft(implementer).toMatch(/(?:mismatch|no longer matches)/i);
+    expect.soft(implementer).toMatch(/(?:another role|spec-owned)/i);
+    for (const [role, line] of [['tester', tester], ['implementer', implementer]]) {
+      expect.soft(line, role).toContain('*.qnt');
+      expect.soft(line, role).toContain('*.invariants.ts');
+      expect.soft(line, role).toMatch(/blocker/i);
+      expect.soft(line, role).toMatch(/nam(?:e|es|ing).*model file/i);
+      expect.soft(line, role).toMatch(/cit(?:e|es|ing).*rule/i);
+      expect.soft(line, role).toContain('spec ticket answer <TICKET> <Q> <text> --back spec-writer');
+    }
+
+    for (const role of ['spec-review', 'reviewer']) {
+      expect(lines.get(role), role).toMatch(/check that the model change matches the spec change/i);
+      expect(lines.get(role), role).toMatch(/read the guard's Review list.*npm run models -- --guard <base>/i);
+    }
+
     // A brief over its budget keeps the group whole: no step of PIP-013 touches it.
     for (const role of ['implementer', 'tester']) {
-      const full = brief(role, 'PROP-201', { models: index });
-      const cut = brief(role, 'PROP-201', { models: index, budgets: { [`brief.${role}`]: estimateTokens(full) - 400 } });
+      const full = fullBriefs.get(role) ?? '';
+      config(project.repo, (cfg) => { cfg.budgets = { [`brief.${role}`]: estimateTokens(full) - 400 }; });
+      const out = await project.spec('', 'brief', role, 'PROP-201');
+      expect(out.code, out.stdout + out.stderr).toBe(0);
+      const cut = out.stdout;
       expect(cut.length, role).toBeLessThan(full.length);
       expect(group(cut, 'Executable models'), role).toBe(group(full, 'Executable models'));
     }
@@ -59,7 +103,7 @@ describe('PIP-036 executable models in a brief', () => {
       .map((role) => group(brief(role, 'PROP-201', { models: index }), 'Executable models').split('\n')[0]);
     // Each of the five roles reads a different line.
     expect(new Set(lines).size).toBe(5);
-    expect(lines[2]).toContain('npm run models');
+    expect(lines[2]).toContain('expectedModelFailures');
     expect(lines[0]).toContain('*.invariants.ts');
     expect(lines[3]).toContain('blocker');
     expect(lines[1]).toContain("guard's Review list");

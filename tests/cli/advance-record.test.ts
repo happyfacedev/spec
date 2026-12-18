@@ -237,7 +237,7 @@ describe('the stage record', () => {
     expect(JSON.parse(readFileSync(stageFile(handoff, 'BUG-301'), 'utf8'))).toEqual({ stage: 'implementer', started: STARTED });
   }, 120_000);
 
-  it('PIP-025/S2 A transcript\'s model wins', async () => {
+  it('PIP-025/S2 A transcript supplied at recording wins', async () => {
     const makeStage = async (prefix: string) => {
       const fx = await startedAs('BUG-301', 'tester', prefix);
       remembered(fx, 'BUG-301', 'tester', 'claude-opus-5-5');
@@ -270,6 +270,13 @@ describe('the stage record', () => {
     saveReport(stored.repo, 'BUG-301', blockedTester('BUG-301'), storedTranscript);
     expect((await at(stored, ENDED, '', 'ticket', 'advance', 'BUG-301')).code).toBe(0);
     expect(stored.ticket('BUG-301')?.history.at(-1)).toMatchObject({ model: 'claude-sonnet-5-5', cost_usd: 0.42 });
+
+    const override = await makeStage('spec-model-s2-override');
+    saveReport(override.repo, 'BUG-301', blockedTester('BUG-301'), storedTranscript);
+    const replacement = transcript([{ type: 'result', total_cost_usd: 0.21 }]);
+    const advanced = await at(override, ENDED, '', 'ticket', 'advance', 'BUG-301', '--transcript', replacement);
+    expect(advanced.code, advanced.stderr).toBe(0);
+    expect(override.ticket('BUG-301')?.history.at(-1)).toMatchObject({ cost_usd: 0.21 });
   }, 120_000);
 
   it('PIP-025/S3 A remembered model belongs to one stage', async () => {

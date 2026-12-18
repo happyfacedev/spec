@@ -2,13 +2,14 @@
 // report. They are leaf actions (models/explore): every distinct kind of state judges each of them,
 // and none is explored further. The expected outcome of each is asserted, from the rule text, in
 // stage_order.admission.invariants.ts under the case name given here.
+import { gzipSync } from 'node:zlib';
 import type { Finding } from '../../src/core/findings';
 import { isBuildStage } from '../../src/core/pipeline';
 import type { StageContext } from '../../src/core/report';
 import type { Question, Report, Role, TicketFrontmatter } from '../../src/core/schemas';
 import type { Recording } from './stage_order.inputs';
 import type { FileHunks } from '../../src/core/stubs';
-import type { TestCase, TestRun } from '../../src/core/test-report';
+import type { TestCase, TestIdentity, TestRun } from '../../src/core/test-report';
 import type { Action } from '../explore';
 import {
   absent, blocker, checklist, documented, feature, finding, invariant, mutation, rule, scenarios, testBlocker, undocumented,
@@ -28,6 +29,14 @@ export const lintFinding = (n: number, severity: Finding['severity'] = 'error'):
   rule: 'L008', severity, file: `modules/f${n}.md`, line: n, id: documented, message: `broken ${n}`, fix: 'fix it',
 });
 
+type ProofFile = string | Buffer | { readonly symlink: string };
+
+export interface ProofSourceFixture {
+  readonly base: Readonly<Record<string, ProofFile>>;
+  readonly tree: Readonly<Record<string, ProofFile>>;
+  readonly identity: TestIdentity;
+}
+
 export interface Check {
   readonly kind: 'check';
   /** The name the expected outcome is looked up by. */
@@ -42,6 +51,7 @@ export interface Check {
   readonly ticket?: Partial<TicketFrontmatter>;
   /** The proof run for tester claims and build stages, when it is not the evidence's. */
   readonly proof?: TestRun;
+  readonly proofSource?: ProofSourceFixture;
   /** Also ask whether the report is a candidate for a hand-off to the tester, and what stops one (PIP-008/R13). */
   readonly handoff?: true;
   /** Also ask which scenarios the report's claims document (PIP-006/R10, R11). */
@@ -91,6 +101,7 @@ interface Extra {
   readonly ctx?: Partial<StageContext>;
   readonly ticket?: Partial<TicketFrontmatter>;
   readonly proof?: TestRun;
+  readonly proofSource?: ProofSourceFixture;
   readonly handoff?: true;
   readonly claims?: true;
 }
@@ -120,6 +131,69 @@ const failing = (name: string, line?: string): TestCase =>
   ({ name, status: 'failed', failureKind: 'assertion', ...(line === undefined ? {} : { firstErrorLine: line }) });
 const passing = (name: string): TestCase => ({ name, status: 'passed' });
 const hunks = (path: string, ...added: string[]): FileHunks => ({ path, hunks: [{ removed: [], added }] });
+const baseDefinition = "test('EXP-001/S1', () => { expect(6).toBeGreaterThan(0); });";
+const proofDefinition = "test('EXP-001/S1', () => { expect(6).toBe(6); });";
+const renderPath = 'tests/render.test.tsx';
+const movedPath = 'tests/moved.test.ts';
+const jsx = "const view = <span>Don't</span>; ";
+const regexAndDivision = 'const quote = /"/; const n = (12) / 3 / 2; ';
+const normalBase = { [testPath]: baseDefinition };
+const normalProof = { [testPath]: proofDefinition };
+const fixtures = {
+  'fixtures/pinned.cjs.gz': gzipSync(proofDefinition),
+  'fixtures/copied-test.txt': proofDefinition,
+};
+const unlisted = 'tests/a.test.rb';
+const upperCaseSource = 'tests/a.test.TS';
+const proofPath = (name = testPath, path = name): TestIdentity => ({ kind: 'file', name, path });
+export const proofSourceCases: Readonly<Record<string, ProofSourceFixture>> = {
+  'regex-or-division': {
+    base: { [testPath]: regexAndDivision + baseDefinition },
+    tree: { [testPath]: regexAndDivision + proofDefinition }, identity: proofPath(),
+  },
+  'regex-title': {
+    base: normalBase, tree: { [testPath]: String.raw`export default /test('EXP-001\/S1', () => {})/;` }, identity: proofPath(),
+  },
+  'unchanged-moved-test': {
+    base: { [testPath]: 'const quote = /"/; ' + proofDefinition },
+    tree: { [movedPath]: proofDefinition }, identity: proofPath(movedPath),
+  },
+  'unrelated-base': {
+    base: { ...normalBase, [renderPath]: jsx + "test('Other', () => {});" }, tree: normalProof, identity: proofPath(),
+  },
+  'same-path': {
+    base: { [testPath]: ') /x/;' }, tree: normalProof, identity: proofPath(),
+  },
+  'possible-title': {
+    base: { ...normalBase, [renderPath]: jsx + String.raw`test('EXP-001/S1', () => {});` }, tree: normalProof, identity: proofPath(),
+  },
+  'possible-retitled-copy': {
+    base: { ...normalBase, [renderPath]: jsx + "test('Old title', () => { expect(6).toBe(6); });" }, tree: normalProof, identity: proofPath(),
+  },
+  'non-source-fixtures': {
+    base: { ...normalBase, ...fixtures }, tree: { ...normalProof, ...fixtures }, identity: proofPath(),
+  },
+  'non-source-fixtures-suite-only': {
+    base: { ...normalBase, ...fixtures }, tree: { ...normalProof, ...fixtures }, identity: { kind: 'suite', name: 'unit' },
+  },
+  'unreadable-source': {
+    base: { ...normalBase, ...fixtures, 'tests/unreadable.test.ts': Buffer.from([0xff]) },
+    tree: { ...normalProof, ...fixtures }, identity: proofPath(),
+  },
+  'unlisted-base-copy': {
+    base: { ...normalBase, [unlisted]: proofDefinition }, tree: { ...normalProof, [unlisted]: proofDefinition }, identity: proofPath(),
+  },
+  'unlisted-proof-path': {
+    base: { ...normalBase, [unlisted]: proofDefinition },
+    tree: { ...normalProof, [unlisted]: { symlink: 'a.test.ts' } }, identity: proofPath(unlisted, testPath),
+  },
+  'listed-extension-changed': {
+    base: { [upperCaseSource]: baseDefinition }, tree: { [upperCaseSource]: proofDefinition }, identity: proofPath(upperCaseSource),
+  },
+  'listed-extension-unchanged': {
+    base: { [upperCaseSource]: proofDefinition }, tree: { [upperCaseSource]: proofDefinition }, identity: proofPath(upperCaseSource),
+  },
+};
 
 /** The fault inputs of a running stage, for the ticket in `state`. */
 export function faultsOf(state: State, stage: Role): Action<Input>[] {
@@ -134,6 +208,7 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
       report: statedReport(state, stage, { ...base.fields, ...fields }),
       ...(extra.ctx ? { ctx: extra.ctx } : {}), ...(extra.ticket ? { ticket: extra.ticket } : {}),
       ...(extra.proof ? { proof: extra.proof } : {}),
+      ...(extra.proofSource ? { proofSource: extra.proofSource } : {}),
       ...(extra.handoff ? { handoff: true as const } : {}),
       ...(extra.claims ? { claims: true as const } : {}),
     },
@@ -232,6 +307,20 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
     'two-spec': [specPath, 'spec/modules/example/y.md'], 'two-test': [testPath, 'tests/b.test.ts'], 'two-doc': [docPath, 'docs/b.md'],
     'two-protected': [protectedPath, 'protected/j.ts'], 'spec-root': ['spec'], 'tickets-root': ['tickets'], 'spec-lookalike': ['specs/x.md'], 'tickets-lookalike': ['tickets-x/y.md'],
   })) add('paths.' + name, {}, { ctx: { changedPaths: paths } });
+  const intent = 'models/workspace/turns.qnt';
+  const manifest = 'models/workspace/turns.gate.json';
+  const runner = 'models/run.ts';
+  const modelPathPolicy = {
+    specGlobs: ['models/**/*.qnt', 'models/**/*.invariants.ts'],
+    testGlobs: ['tests/**', 'models/**/*.gate.json'],
+    codeGlobs: ['src/**', runner],
+  };
+  add('model-paths.intent', {}, { ctx: { ...modelPathPolicy, changedPaths: [intent] } });
+  add('model-paths.manifest', {}, { ctx: { ...modelPathPolicy, changedPaths: [manifest] } });
+  add('model-paths.runner', {}, { ctx: {
+    ...modelPathPolicy, changedPaths: [runner], codeChanges: [hunks(runner, 'return 1;')],
+  } });
+
   add('paths.spec-writer-bad-type', {}, { ctx: { changedPaths: [specPath] } });
   add('paths.stub-left', {}, { ctx: { stubsLeft: [stubPath] } });
   add('paths.stub-left-two', {}, { ctx: { stubsLeft: [stubPath, 'src/other.ts'] } });
@@ -355,6 +444,13 @@ export function faultsOf(state: State, stage: Role): Action<Input>[] {
     add('proof.claim-changed-ok', claim, { proof: proofRun([passing(s1), passing(s1 + ' changed'), failing(s2)]), ctx: { changedScenarios: [documented] } });
     add('proof.claim-fails-changed', claim, { proof: proofRun([failing(s1), failing(s2)]), ctx: { changedScenarios: [documented] } });
     add('proof.claim-unchanged', claim, { proof: proofRun([passing(s1), failing(s2)]), ctx: { changedScenarios: [undocumented] } });
+    for (const [name, proofSource] of Object.entries(proofSourceCases)) {
+      add('proof-source.' + name, claim, {
+        ctx: { changedScenarios: [documented] },
+        proof: proofRun([{ ...passing(documented), identity: proofSource.identity }], { exitCode: 0 }),
+        proofSource,
+      });
+    }
   }
   if (stage === 'implementer' && delta && isBuildStage(data, stage)) {
     add('proof.build-ok', {}, { proof: proofRun([failing(s1), failing(s2)]) });

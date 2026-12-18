@@ -161,15 +161,16 @@ export interface StageStartRecord {
   readonly started: string;
   readonly model?: unknown;
   readonly entries?: unknown;
+  readonly routingBase?: string | undefined;
 }
 
 /** Remembers the stage start and any bounded model selected for it (PIP-025/R2). */
-export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number): void {
+export function saveStageStart(cwd: string, ticket: string, stage: string, started: string, model?: string | null, entries?: number, routingBase?: string): void {
   const dir = stateDir(cwd, 'stages');
   if (dir === null) return;
   mkdirSync(dir, { recursive: true });
   const remembered = isRecordedModel(model) && entries !== undefined && Number.isInteger(entries) && entries >= 0 ? { model, entries } : {};
-  const record = { stage, started, ...remembered };
+  const record = { stage, started, ...remembered, routingBase };
   writeFileSync(join(dir, `${ticket}.json`), `${JSON.stringify(record)}\n`);
 }
 
@@ -190,7 +191,7 @@ export function loadStageStartRecord(cwd: string, ticket: string, stage?: string
   const file = dir === null ? null : join(dir, `${ticket}.json`);
   if (file === null || !existsSync(file)) return null;
   try {
-    const r = z.object({ stage: z.string(), started: z.string(), model: z.unknown().optional(), entries: z.unknown().optional() }).safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    const r = z.object({ stage: z.string(), started: z.string(), model: z.unknown().optional(), entries: z.unknown().optional(), routingBase: z.string().optional() }).safeParse(JSON.parse(readFileSync(file, 'utf8')));
     return r.success && (stage === undefined || r.data.stage === stage) ? r.data : null;
   } catch {
     return null;

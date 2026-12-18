@@ -150,12 +150,25 @@ And when that commit is made anyway, as with `git commit --no-verify`, `spec ver
 And the same holds for a "Spec-Roles: 0.1.0" commit that adds "spec/roles/reviewer.local.md", one that also touches a path outside "spec/roles/", one that holds 0.1.0's exact reviewer prompt under the trailer "Spec-Roles: 0.0.9", and one under a version the manifest does not list, such as "Spec-Roles: 9.9.9" (R5)
 And neither check runs any file from the commit or its history: a commit that also changes ".spec/bin/spec.cjs" is an offender, and the checking CLI's own code is unchanged by it (R5)
 
+### S23: Delegated tasks expand shared role text
+Given an installed stage role contains the `{shared}` marker
+When the user runs `spec next` to prepare a task for that role
+Then the task includes the text from `spec/roles/_shared.md` at the marker, using empty text when the file is absent (R6)
+And a project without `spec/roles/spec-review.md` receives the bundled spec-review prompt with the bundled shared text even if the project has its own `spec/roles/_shared.md` (R6, PIP-017/R8)
+
+### S24: Shared role text can omit role frontmatter
+Given `spec/roles/_shared.md` contains shared instructions without role frontmatter
+When the user runs `spec lint --ci`
+Then the role prompt checks do not report the shared file as an invalid role prompt (R6)
+
 ## Rules
 - R1: Without `--yes`, `--update-roles` writes no differing stage-role prompt, but it removes an obsolete generated overseer prompt only when its contents exactly match the old prompt; edited obsolete prompts are kept and reported.
 - R2: `--name` must match `^[a-z][a-z0-9_-]*$`, as INS-002/R1 says for init, and is checked before anything is read or written
 - R3: For each differing role prompt, install.RoleChange.extra is every non-blank line of the installed file that is not a line of this version's prompt for that role, in file order. Without `--yes`, when it is not empty, the text output lists those lines after the diff, each indented two spaces, under "<path> has lines this version's prompt lacks:", followed by the line naming `spec/roles/<role>.local.md` as where project additions belong. The lines are listed, never moved: deciding which are project additions and which are older shipped text is the person's
 - R4: `--update-roles` never reads, writes, changes or removes a `spec/roles/<role>.local.md`, with or without `--yes`. A person writes it, and it is governed like any other file under the spec root: on the base branch it changes through a ticket or a bypass (INS-015/R1)
 - R5: When `--yes` writes a role prompt in a git repository whose current branch is format.Config.baseBranch, the role prompts it wrote, and nothing else, are committed together, with the subject "spec: update role prompts to <version>" and the trailer "Spec-Roles: <version>", <version> being the pinned CLI's, under a spec-owned role-update marker bound to exactly those files (INS-015/R4). The CLI carries a shipped-prompt manifest: for every version of spec, the sha256 of each stage-role prompt that version shipped, never pruned, and always listing the current version's prompts. Pre-commit and `spec verify-history` accept a `Spec-Roles: <version>` commit only when every path it touches is a stage-role prompt `<spec root>/roles/<role>.md` whose committed content's sha256 is listed in the running CLI's manifest for that role under <version> (INS-015/R6). They read the commit's files as data and run nothing from the commit or its history, so a commit made by an older version stays valid after upgrades. The manifest is that of the project's pinned CLI that runs the check, also when the plugin launches it (INS-014/S8): pre-commit, a plugin session and CI, which runs `.spec/bin/spec verify-history` without the plugin, give one verdict, and a plugin whose version differs from the pin never changes it. A version the manifest does not list, a forged trailer, an edited prompt, a `.local.md`, a removed file or any other path makes the commit refused or an offender. Nothing else staged goes into it; an obsolete overseer prompt removed by R1 is left uncommitted. On any other branch, or outside git, nothing is committed. When git or a hook refuses, the command fails with install.RolesCommitRefused and every file is put back
+
+- R6: `spec/roles/_shared.md` supplies text for the `{shared}` marker when `spec next` prepares a delegated role prompt. Missing shared text is empty. The bundled fallback spec-review prompt uses its own bundled shared text. The CI role prompt check excludes the shared file.
 
 ## Out of scope
 - Merging a project's edits into the new role prompts, or moving them into `spec/roles/<role>.local.md`: the person does that by hand from the listed lines

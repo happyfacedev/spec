@@ -28,6 +28,12 @@ interface HookEnvironment {
 
 const hookEnvironment = new AsyncLocalStorage<HookEnvironment>();
 
+function removeHandoverValues(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  delete env.SPEC_CLI_DELEGATED;
+  delete env.SPEC_PLUGIN_VERSION;
+  return env;
+}
+
 function readLocation(cwd: string, option: string, env: NodeJS.ProcessEnv): string | null {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   const r = spawnSync('git', ['rev-parse', option], { cwd, env, encoding: 'utf8' });
@@ -36,11 +42,12 @@ function readLocation(cwd: string, option: string, env: NodeJS.ProcessEnv): stri
 
 /** Git hooks run at the worktree root. Anchor any relative paths before serving a nested project. */
 export function withGitHookEnvironment<T>(cwd: string, inherited: NodeJS.ProcessEnv, command: () => T): T {
-  const clean = gitEnvironment('target', inherited);
-  if (Object.keys(inherited).length === Object.keys(clean).length) return command();
-  const root = readLocation(cwd, '--show-toplevel', inherited);
+  // The saved incoming environment still contains the handover values removed at startup.
+  const env = removeHandoverValues({ ...inherited });
+  const clean = gitEnvironment('target', env);
+  if (Object.keys(env).length === Object.keys(clean).length) return command();
+  const root = readLocation(cwd, '--show-toplevel', env);
   if (root === null) return command();
-  const env = { ...inherited };
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE']) {
     const path = env[name];
     if (path) env[name] = resolve(cwd, path);
@@ -61,12 +68,12 @@ export function gitProcessEnvironment(
     if (same === undefined) {
       const rel = relative(hook.root, dir);
       const inside = rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-      same = inside && readLocation(cwd, '--absolute-git-dir', gitEnvironment('target')) === hook.gitDir;
+      same = inside && readLocation(cwd, '--absolute-git-dir', removeHandoverValues(gitEnvironment('target'))) === hook.gitDir;
       hook.matches.set(dir, same);
     }
     if (same) return { ...gitEnvironment('hook', hook.env), ...overrides };
   }
-  return Object.assign(gitEnvironment('target', inherited), overrides);
+  return Object.assign(removeHandoverValues(gitEnvironment('target', inherited)), overrides);
 }
 
 /** Scope repository-fact reuse to one CLI invocation. */
@@ -357,8 +364,8 @@ export function dirtyPaths(cwd: string, strict = false, env?: Readonly<Record<st
 }
 
 /** Paths with uncommitted changes against HEAD, untracked files included. */
-export function changedPaths(cwd: string, strict = false): string[] {
-  const { tracked, untracked } = dirtyPaths(cwd, strict);
+export function changedPaths(cwd: string, strict = false, env?: Readonly<Record<string, string>>): string[] {
+  const { tracked, untracked } = dirtyPaths(cwd, strict, env);
   return [...tracked, ...untracked].sort();
 }
 

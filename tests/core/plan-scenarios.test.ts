@@ -11,8 +11,9 @@ import { buildIndex } from '../../src/core/units';
 import { loadDir } from '../../src/io/fs';
 import { LINT_BASE, fixtureWith, gitFixture, loadFixture, syntheticTicket, tempDir } from '../helpers';
 import { feature, scenario } from '../cli/member-overlap-fixture';
+import { DONE, EARLIER, admittedAfter, configPair, releasedBy } from '../cli/merge-order-fixture';
 import { commit, g, invoke, replace, ticketPath, tree } from '../cli/next-waits-fixture';
-import { history, plan as cliPlan } from '../cli/overlap-fixture';
+import { PROVIDER_CONTRACTS, changeProviderId, history, plan as cliPlan } from '../cli/overlap-fixture';
 import { expectedChatMiniPlan } from './expected-chat-mini-plan';
 import { fixtureStartOf } from './plan-start-evidence';
 
@@ -23,6 +24,13 @@ const plan = (set: TicketSet, ...ids: string[]) => buildPlan(fx.spec, fx.index, 
 const setStatus = (set: TicketSet, id: string, status: 'done' | 'in_progress', stage: 'tester' | null = null): TicketSet => ({
   ...set,
   tickets: set.tickets.map((x) => (x.id === id ? { ...x, data: { ...x.data, status, stage } } : x)),
+});
+const addTouches = (set: TicketSet, additions: Record<string, string[]>): TicketSet => ({
+  ...set,
+  tickets: set.tickets.map((ticket) => ({
+    ...ticket,
+    data: { ...ticket.data, touches: [...new Set([...ticket.data.touches, ...(additions[ticket.id] ?? [])])] },
+  })),
 });
 const waits = (e: { after: readonly { id: string; reason: string }[] } | undefined) => e?.after.map((a) => [a.id, a.reason]);
 /** The proposals with a recorded spec-writer stage, so their reach is what their touches say (R9). */
@@ -41,10 +49,13 @@ const testerReady = (set: TicketSet, ...ids: string[]): TicketSet => ({
     : x),
 });
 
-type PlanRow = { id: string; after: { id: string }[] };
+type PlanRow = { id: string; type: string; stage: string; wave: number; after: { id: string; reason: string }[] };
 type PlanGroup = { ids: string[]; type: string; module: string; contract: string; reach: number; command: string };
 
 const cli = gitFixture('spec-plan-scenarios');
+const chatMiniWaveOne = ['BUG-301', 'PROP-201', 'PROP-202', 'PROP-205', 'TASK-101', 'TASK-102', 'TASK-103']
+  .map((id) => ({ id, wave: 1, after: [] }));
+const waveAndWaits = ({ id, wave, after }: PlanRow) => ({ id, wave, after });
 const scratch: string[] = [];
 afterAll(() => {
   cli.cleanup();
@@ -101,49 +112,36 @@ function bigSpec(scenarios: number) {
 describe('spec plan scenarios', () => {
   it('TKT-011/S1 The whole plan', async () => {
     const out = await cli.spec('', 'plan');
+    expect(out.code, out.stderr).toBe(0);
     expect(out.stdout).toBe(expectedChatMiniPlan);
-    expect(out.code).toBe(0);
-    // No proposal has had its spec stage, so PROP-202 and PROP-205 conflict only with PROP-201; PROP-201 waits in wave 2, so they fit wave 1 by first fit although they come after it by ID (R5, R9).
-    const now = out.stdout.slice(out.stdout.indexOf('## Start now'), out.stdout.indexOf('## Later'));
-    expect(now).toBe(
-      [
-        '## Start now, in parallel (6)',
-        '- BUG-301 bug · next tester · Fallback moves on to a third provider',
-        '- PROP-202 proposal · next spec-writer · List enabled providers in the model picker',
-        '- PROP-205 proposal · next spec-writer · Add a copy-message action',
-        '- TASK-101 task · next implementer · Extract provider selection into its own module',
-        '- TASK-102 task · next implementer · Record which provider produced each message',
-        '- TASK-103 task · next implementer · Simplify the fallback code',
-        '',
-        '',
-      ].join('\n'),
-    );
-    // PROP-201 is the only ticket in Later, in wave 2 after the six (R2, R3, R5).
-    const later = out.stdout.slice(out.stdout.indexOf('## Later'), out.stdout.indexOf('## Could run together'));
-    expect(later).toBe(
-      [
-        '## Later (1)',
-        '- PROP-201 proposal · wave 2, next spec-writer · Add a "gemini" fake provider',
-        '  after BUG-301: BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-        '  after PROP-202: PROP-202 works on SET-001, which PROP-201 reaches (reads providers.ProviderConfig (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-        '  after PROP-205: PROP-205 works on CNV-001, which PROP-201 reaches (observes settings.ApiKey (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-        '  after TASK-101: TASK-101 works on PRV-001, which PROP-201 reaches (emits providers.RateLimited (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-        '  after TASK-102: TASK-102 works on CNV-002, which PROP-201 reaches (writes conversation.Message.meta (uses providers.ProviderId) ← providers.ProviderId)',
-        '  after TASK-103: TASK-103 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)',
-        '',
-        '',
-      ].join('\n'),
-    );
-    // R9: no after line in the plan says "may reach".
-    expect(out.stdout).not.toContain('may reach');
   }, 30_000);
 
-  it('TKT-011/S2 A proposal reaches what another ticket works on', () => {
-    const p = plan(fx.tickets, 'PROP-201', 'BUG-301');
-    const e = p.later.find((x) => x.id === 'BUG-301');
-    expect(e).toMatchObject({ stage: 'tester', wave: 2 });
-    expect(waits(e)).toEqual([['PROP-201', 'BUG-301 works on PRV-002, which PROP-201 reaches (emits providers.FallbackTriggered (whole) (uses providers.ProviderId) ← providers.ProviderId)']]);
-  });
+  it('TKT-011/S2 Reach alone adds no wait or note', async () => {
+    const repo = gitFixture('plan-reach-alone');
+    const ids = ['PROP-201', 'BUG-301'];
+    const check = async (stage: string) => {
+      const { out, result } = await cliPlan(repo.repo, ...ids);
+      expect(out.code, out.stderr).toBe(0);
+      expect.soft(result.now.map(({ id, wave, after }) => ({ id, wave, after }))).toEqual([
+        { id: 'BUG-301', wave: 1, after: [] }, { id: 'PROP-201', wave: 1, after: [] },
+      ]);
+      expect.soft(result.now.find(({ id }) => id === 'PROP-201')?.stage).toBe(stage);
+      expect.soft(result.later).toEqual([]);
+      expect.soft(result).not.toHaveProperty('mergeNotes');
+      const text = await repo.spec('', 'plan', ...ids);
+      expect(text.code, text.stderr).toBe(0);
+      expect.soft(text.stdout).toContain('## Start now, in parallel (2)');
+      expect.soft(text.stdout).toContain('## Later (0)\nNone');
+      expect.soft(text.stdout).not.toMatch(/\breach(?:es)?\b|^ {2}after |^## Merge order/m);
+    };
+    await check('spec-writer');
+
+    const prop = tree(repo, 'PROP-201', join(tempDir('plan-reach-alone-trees-'), 'PROP-201'));
+    changeProviderId(prop);
+    replace(prop, ticketPath('PROP-201'), 'history: []', 'history: ' + JSON.stringify(history('PROP-201', 'spec-writer', 'spec-review')));
+    commit(prop, 'Record the approved provider ID edit', ticketPath('PROP-201'), PROVIDER_CONTRACTS);
+    await check('tester');
+  }, 30_000);
 
   it('TKT-011/S3 Two proposals sharing a feature or a new invariant ID', () => {
     const proposals = ['PROP-201', 'PROP-202'].map((id) =>
@@ -155,7 +153,7 @@ describe('spec plan scenarios', () => {
     expect(p.later).toEqual([]);
   });
 
-  it('PIP-031/S3 Known numbered scope narrows overlap, but unknown scope still waits — keep reach from both edited members', () => {
+  it('PIP-031/S3 Numbered scope does not turn a contract cite into a direct overlap — two edited members', () => {
     const content = 'conversation.Message.content';
     const meta = 'conversation.Message.meta';
     const featureId = 'CNV-003';
@@ -172,11 +170,10 @@ describe('spec plan scenarios', () => {
       const result = buildPlan(spec.spec, spec.index, set, noDeps(set), [proposal.id, ...tasks.map((task) => task.id)], fixtureStartOf,
         (ticket) => ticket.id === proposal.id ? { units, added: new Set(), texts: new Map(), numbered: new Map() } : null,
       );
-      for (const id of ['TASK-901', 'TASK-902']) {
-        expect.soft(result.later.find((row) => row.id === id)?.after.map((row) => row.id) ?? [], `${id} with ${units.join(', ')}`)
-          .toContain(proposal.id);
-      }
-      expect(result.now.map((row) => row.id)).toContain('TASK-903');
+      expect.soft(result.now.map(({ id, wave, after }) => ({ id, wave, after })), units.join(', ')).toEqual(
+        [proposal, ...tasks].map(({ id }) => ({ id, wave: 1, after: [] })),
+      );
+      expect.soft(result.later).toEqual([]);
     }
   });
 
@@ -186,7 +183,7 @@ describe('spec plan scenarios', () => {
     expect(p.later).toEqual([]);
   });
 
-  it('TKT-011/S5 A proposal that changes no shared unit reaches nothing', () => {
+  it('TKT-011/S5 Work in disjoint features can start together', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'PROP-205', 'BUG-301').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205']);
   });
 
@@ -198,9 +195,10 @@ describe('spec plan scenarios', () => {
   });
 
   it('TKT-011/S19 A ticket in conflict with one that waits for a person', () => {
-    const bug = syntheticTicket('id: BUG-950\ntype: bug\ntitle: Waits\nstatus: open\nviolates: [PRV-002/S3]\ndepends_on: [PROP-206]');
+    const bug = syntheticTicket('id: BUG-950\ntype: bug\ntitle: Waits\nstatus: open\ntouches: [INV-001]\nviolates: [PRV-002/S3]\ndepends_on: [PROP-206]');
     const task = syntheticTicket('id: TASK-961\ntype: task\ntitle: After PROP-201\nstatus: open\ntouches: [CNV-003]\ndepends_on: [PROP-201]');
-    const p = plan({ tickets: [bug, task, ...fx.tickets.tickets], findings: [] });
+    const set = addTouches({ tickets: [bug, task, ...fx.tickets.tickets], findings: [] }, { 'PROP-201': ['INV-001'] });
+    const p = plan(set);
     expect(p.blocked).toContainEqual({ id: 'BUG-950', reason: 'waits for PROP-206, which needs a person' });
     expect(p.blocked).toContainEqual({ id: 'PROP-201', reason: 'waits for BUG-950, which waits for a person' });
     expect(p.blocked).toContainEqual({ id: 'TASK-961', reason: 'waits for PROP-201, which waits for a person' });
@@ -228,41 +226,80 @@ describe('spec plan scenarios', () => {
   });
 
   it('TKT-011/S8 The order asked decides who goes first', () => {
-    const p = plan(fx.tickets, 'PROP-201', 'BUG-301');
-    expect(p.now.map((e) => e.id)).toEqual(['PROP-201']);
-    expect(p.later.map((e) => e.id)).toEqual(['BUG-301']);
+    const set = addTouches(fx.tickets, { 'PROP-201': ['INV-001'], 'BUG-301': ['INV-001'] });
+    for (const [first, second] of [['PROP-201', 'BUG-301'], ['BUG-301', 'PROP-201']] as const) {
+      const p = plan(set, first, second);
+      expect.soft(p.now.map(({ id, wave }) => [id, wave]), `first requested: ${first}`).toEqual([[first, 1]]);
+      expect.soft(p.later.map(({ id, wave }) => [id, wave]), `second requested: ${second}`).toEqual([[second, 2]]);
+      expect.soft(waits(p.later[0]), `wait after ${first}`).toEqual([[first, 'both name INV-001']]);
+    }
   });
 
   it('TKT-011/S9 Independent tickets start together', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'BUG-301', 'PROP-205', 'TASK-103').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205', 'TASK-103']);
   });
 
-  it('TKT-011/S10 A running ticket holds its place', () => {
-    const p = plan(setStatus(testerReady(fx.tickets, 'PROP-201', 'PROP-205'), 'PROP-201', 'in_progress', 'tester'), 'BUG-301', 'PROP-205');
+  it('TKT-011/S10 A running ticket holds its place', async () => {
+    const repo = gitFixture('plan-running-whole-features', {
+      setup(dir) {
+        replace(dir, ticketPath('PROP-205'), 'history: []', 'history: ' + JSON.stringify(history('PROP-205', 'spec-writer', 'spec-review')));
+      },
+    });
+    const prop = tree(repo, 'PROP-201', join(tempDir('plan-running-whole-features-trees-'), 'PROP-201'));
+    const features = [
+      'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md',
+      'spec/modules/conversation/features/CNV-001-send-a-message.md',
+    ];
+    replace(prop, ticketPath('PROP-201'), /^touches: .*$/m, 'touches: [PRV-002, CNV-001]');
+    replace(prop, ticketPath('PROP-201'), 'history: []', 'history: ' + JSON.stringify(history('PROP-201', 'spec-writer', 'spec-review')));
+    for (const path of features) replace(prop, path, '## Intent\n', '## Intent\nClarify the expected behavior.\n');
+    commit(prop, 'Record the approved edits to both feature intents', ticketPath('PROP-201'), ...features);
+    const started = await invoke(prop, ['ticket', 'start', 'PROP-201', 'tester']);
+    expect(started.code, started.stderr).toBe(0);
+
+    const { out, result: p } = await cliPlan(repo.repo, 'BUG-301', 'PROP-205');
+    expect(out.code, out.stderr).toBe(0);
+    expect(p.blocked).toEqual([]);
     expect(p.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['PROP-201', 'tester', 1]]);
     expect(p.now).toEqual([]);
-    expect(p.later.map((e) => [e.id, e.stage, e.wave, e.after.map((a) => a.id)])).toEqual([
-      ['BUG-301', 'tester', 2, ['PROP-201']],
-      ['PROP-205', 'tester', 2, ['PROP-201']],
+    expect(p.later.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }))).toEqual([
+      { id: 'BUG-301', stage: 'tester', wave: 2, after: [{ id: 'PROP-201', reason: 'both change PRV-002' }] },
+      { id: 'PROP-205', stage: 'tester', wave: 2, after: [{ id: 'PROP-201', reason: 'both change CNV-001' }] },
     ]);
-  });
+  }, 30_000);
 
   it('TKT-011/S11 First fit', () => {
     // The proposals' spec reviews have approved and their branches are merged, so neither is in flight.
-    const set = setStatus(testerReady(fx.tickets, 'PROP-201', 'PROP-205'), 'BUG-301', 'in_progress', 'tester');
+    const touches = {
+      'PROP-201': ['INV-001', 'providers.ProviderId', 'INV-002'],
+      'BUG-301': ['INV-001'],
+      'PROP-205': ['providers.ProviderId'],
+      'TASK-103': ['INV-002'],
+    };
+    const set = setStatus(testerReady(addTouches(fx.tickets, touches), 'PROP-201', 'PROP-205'), 'BUG-301', 'in_progress', 'tester');
     const merged = new Set(['PROP-201', 'PROP-205']);
-    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
-    expect(p.now.map((e) => e.id)).toEqual(['PROP-205', 'TASK-103']);
-    expect(p.later.find((e) => e.id === 'PROP-201')?.after.map((a) => a.id)).toEqual(['BUG-301', 'PROP-205', 'TASK-103']);
+    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf,
+      (ticket) => merged.has(ticket.id) ? { units: [], added: new Set(), texts: new Map(), numbered: new Map() } : null,
+    );
+    expect(p.now.map(({ id, wave }) => [id, wave])).toEqual([['PROP-205', 1], ['TASK-103', 1]]);
+    expect(p.later.map(({ id, wave, after }) => [id, wave, after.map((entry) => entry.id)])).toEqual([
+      ['PROP-201', 2, ['BUG-301', 'PROP-205', 'TASK-103']],
+    ]);
   });
 
   it('TKT-011/S27 A ticket held in flight keeps its place ahead of tickets with no recorded stage', async () => {
-    const repo = gitFixture('plan-held-in-flight');
+    const repo = gitFixture('plan-held-in-flight', {
+      setup(dir) {
+        replace(dir, ticketPath('BUG-301'), 'touches: []', 'touches: [INV-001]');
+        replace(dir, ticketPath('TASK-102'), 'touches: [', 'touches: [INV-002, ');
+        replace(dir, ticketPath('PROP-201'), 'touches: [', 'touches: [INV-001, INV-002, ');
+      },
+    });
     const dir = tempDir('plan-held-in-flight-trees-');
     const prop = tree(repo, 'PROP-201', join(dir, 'PROP-201'));
     const bug = tree(repo, 'BUG-301', join(dir, 'BUG-301'));
     replace(prop, ticketPath('PROP-201'), 'history: []', 'history: ' + JSON.stringify(history('PROP-201', 'spec-writer', 'spec-review')));
-    commit(prop, 'Record the approved spec', ticketPath('PROP-201'));
+    commit(prop, 'Record approved stages without changing the spec', ticketPath('PROP-201'));
     const started = await invoke(bug, ['ticket', 'start', 'BUG-301', 'tester'], { now: '2026-10-28T08:00:00.000Z' });
     expect(started.code, started.stderr).toBe(0);
     const planFlight = () => cliPlan(repo.repo, 'PROP-201', 'TASK-102');
@@ -280,6 +317,7 @@ describe('spec plan scenarios', () => {
     g(repo.repo, 'merge', '-q', 'ticket/PROP-201');
     const afterMerge = await planFlight();
     expect(afterMerge.out.code).toBe(0);
+    expect(afterMerge.result.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['BUG-301', 'tester', 1]]);
     expect(afterMerge.result.now.map((e) => [e.id, e.wave])).toEqual([['TASK-102', 1]]);
     expect(afterMerge.result.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([['PROP-201', 2, ['BUG-301', 'TASK-102']]]);
   }, 60_000);
@@ -333,7 +371,7 @@ describe('spec plan scenarios', () => {
     expect(out.code).toBe(2);
   }, 30_000);
 
-  it('TKT-011/S17 Done tickets with no merge-order hold are left out', async () => {
+  it('TKT-011/S17 A done ticket without a merge hold takes no wave', async () => {
     const repo = gitFixture('plan-done-no-hold');
     const task = tree(repo, 'TASK-101', join(tempDir('plan-done-no-hold-tree-'), 'TASK-101'));
     replace(task, ticketPath('TASK-101'), 'status: open', 'status: done');
@@ -343,21 +381,41 @@ describe('spec plan scenarios', () => {
     expect(out.code).toBe(0);
     const ids = [...p.running, ...p.now, ...p.later, ...p.blocked].map((e) => e.id);
     expect(ids).not.toContain('TASK-101');
+    const text = await invoke(repo.repo, ['plan']);
+    expect(text.code).toBe(0);
+    expect(text.stdout).not.toMatch(/^- TASK-101\b/m);
+
+    const reached = configPair('done-takes-no-wave');
+    const separate = await cliPlan(reached.repo);
+    expect(separate.out.code).toBe(0);
+    const { running, now, later, blocked, mergeNotes } = separate.result;
+    expect([...running, ...now, ...later, ...blocked].map(({ id }) => id)).not.toContain(DONE);
+    expect(later.find(({ id }) => id === EARLIER)).toMatchObject({ wave: 2, after: [admittedAfter(DONE)] });
+    expect(mergeNotes).toContainEqual(releasedBy(EARLIER, DONE, DONE));
+    const separateText = await invoke(reached.repo, ['plan']);
+    expect(separateText.code).toBe(0);
+    const sections = separateText.stdout.split(/^## /m);
+    expect(sections.find((section) => section.startsWith('Later'))).toContain(admittedAfter(DONE).reason);
+    expect(sections.find((section) => section.startsWith('Merge order'))).toContain(releasedBy(EARLIER, DONE, DONE).reason);
+    expect(sections.filter((section) => !section.startsWith('Merge order')).join('\n')).not.toMatch(/^- PROP-193\b/m);
+
+    const reachOnly = configPair('reach-only-takes-no-wave', [], false);
+    const { out: reachOut, result } = await cliPlan(reachOnly.repo);
+    expect(reachOut.code, reachOut.stderr).toBe(0);
+    expect.soft(result.now.find(({ id }) => id === EARLIER)).toMatchObject({ wave: 1, after: [] });
+    expect.soft(result).not.toHaveProperty('mergeNotes');
+    const reachText = await invoke(reachOnly.repo, ['plan']);
+    expect(reachText.code, reachText.stderr).toBe(0);
+    expect.soft(reachText.stdout).not.toMatch(/^## Merge order$/m);
   }, 60_000);
 
   it('TKT-011/S18 The JSON result', async () => {
     const out = await cli.spec('', 'plan', '--format', 'json');
-    const p = JSON.parse(out.stdout) as {
-      now: { id: string; wave: number; after: unknown[] }[];
-      later: { id: string; type: string; stage: string; wave: number; after: { id: string; reason: string }[] }[];
-    };
-    const e = p.later.find((x) => x.id === 'PROP-201');
-    expect(e).toMatchObject({ type: 'proposal', stage: 'spec-writer', wave: 2 });
-    const after = [...expectedChatMiniPlan.matchAll(/^ {2}after ([^:]+): (.*)$/gm)].map(([, id, reason]) => ({ id, reason }));
-    expect(after).toHaveLength(6);
-    expect(e?.after).toEqual(after);
-    // R5, R9: before their spec stage PROP-202 and PROP-205 conflict only with PROP-201, which asked later, so they take wave 1.
-    for (const id of ['PROP-202', 'PROP-205']) expect(p.now.find((x) => x.id === id)).toMatchObject({ wave: 1, after: [] });
+    expect(out.code, out.stderr).toBe(0);
+    const p = JSON.parse(out.stdout) as { now: PlanRow[]; later: PlanRow[] };
+    expect(p.now.map(waveAndWaits)).toEqual(chatMiniWaveOne);
+    expect(p.now.find((entry) => entry.id === 'PROP-201')).toMatchObject({ type: 'proposal', stage: 'spec-writer' });
+    expect(p.later).toEqual([]);
   }, 30_000);
 
   it('TKT-011/S24 Absorbed tickets are left out', async () => {
@@ -382,7 +440,7 @@ describe('spec plan scenarios', () => {
   }, 60_000);
 
 
-  it('TKT-011/S25 A widely used contract neither holds a proposal back nor groups tickets', () => {
+  it('TKT-011/S25 A widely used contract does not group tickets', () => {
     const a = syntheticTicket('id: PROP-960\ntype: proposal\ntitle: Change AAA-001\nstatus: open\ntouches: [AAA-001]');
     const b = syntheticTicket('id: PROP-961\ntype: proposal\ntitle: Change AAA-002\nstatus: open\ntouches: [AAA-002]');
     const set: TicketSet = { tickets: [a, b], findings: [] };
@@ -393,31 +451,33 @@ describe('spec plan scenarios', () => {
 
     // 40 active features, 12 read out.Result.code (more than a tenth, at least 10): it groups nothing.
     const wide = run(12, 40);
-    expect(wide.now.map((e) => e.id)).toEqual(['PROP-960', 'PROP-961']);
     expect(wide.together).toEqual([]);
 
-    // Only 9 read it, or 130 active features (12 is not more than a tenth): it groups the two, and still holds neither back.
+    // Only 9 read it, or 130 active features (12 is not more than a tenth): it groups the two.
     for (const [codeReaders, features] of [[9, 40], [12, 130]] as const) {
       const narrow = run(codeReaders, features);
       expect(narrow.together).toHaveLength(1);
       expect(narrow.together[0]).toMatchObject({ ids: ['PROP-960', 'PROP-961'], type: 'proposal', contract: 'out.Result' });
-      expect(narrow.now.map((e) => e.id)).toEqual(['PROP-960', 'PROP-961']);
-      expect(narrow.later).toEqual([]);
     }
   });
 
   it('TKT-011/S26 Tickets that could run together', async () => {
     const out = await cli.spec('', 'plan');
+    expect(out.code, out.stderr).toBe(0);
     const text = out.stdout;
     const lines = [
       '- PROP-201 + PROP-202 · proposal · module settings, contract providers.ProviderConfig · re-verify 13 scenarios · spec ticket combine PROP-201 PROP-202',
       '- TASK-101 + TASK-102 + TASK-103 · task · module providers, contract conversation.Message · re-verify 4 scenarios · spec ticket combine TASK-101 TASK-102 TASK-103',
     ];
     const at = text.indexOf('## Could run together (2)\n');
-    expect(at).toBeGreaterThan(text.indexOf('## Later (1)'));
-    expect(text.slice(at)).toMatch(new RegExp(`^## Could run together \\(2\\)\\n${lines.map((l) => l.replace(/[+·]/g, '\\$&')).join('\\n')}\\n\\n## Needs a person`));
+    const later = text.indexOf('## Later (');
+    expect(later).toBeGreaterThanOrEqual(0);
+    expect(at).toBeGreaterThan(later);
+    expect(text.slice(at, text.indexOf('## Needs a person'))).toBe(['## Could run together (2)', ...lines, '', ''].join('\n'));
 
-    const json = JSON.parse((await cli.spec('', 'plan', '--format', 'json')).stdout) as { now: PlanRow[]; later: (PlanRow & { wave: number })[]; together: PlanGroup[] };
+    const jsonOut = await cli.spec('', 'plan', '--format', 'json');
+    expect(jsonOut.code, jsonOut.stderr).toBe(0);
+    const json = JSON.parse(jsonOut.stdout) as { now: PlanRow[]; later: PlanRow[]; together: PlanGroup[] };
     expect(json.together).toEqual([
       { ids: ['PROP-201', 'PROP-202'], type: 'proposal', module: 'settings', contract: 'providers.ProviderConfig', reach: 13, command: 'spec ticket combine PROP-201 PROP-202' },
       { ids: ['TASK-101', 'TASK-102', 'TASK-103'], type: 'task', module: 'providers', contract: 'conversation.Message', reach: 4, command: 'spec ticket combine TASK-101 TASK-102 TASK-103' },
@@ -425,8 +485,8 @@ describe('spec plan scenarios', () => {
     // PROP-206 (Needs a person), PROP-205 and BUG-301 are in no group.
     expect(json.together.flatMap((g) => g.ids)).toEqual(['PROP-201', 'PROP-202', 'TASK-101', 'TASK-102', 'TASK-103']);
     // Advice only: waves and after lines are S1's.
-    expect(json.now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-202', 'PROP-205', 'TASK-101', 'TASK-102', 'TASK-103']);
-    expect(json.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([['PROP-201', 2, ['BUG-301', 'PROP-202', 'PROP-205', 'TASK-101', 'TASK-102', 'TASK-103']]]);
+    expect(json.now.map(waveAndWaits)).toEqual(chatMiniWaveOne);
+    expect(json.later).toEqual([]);
   }, 60_000);
 
   it('TKT-011/S26 A group stays at most 60 scenarios to re-verify; with no group the section says None', () => {

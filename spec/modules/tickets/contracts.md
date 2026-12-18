@@ -105,7 +105,7 @@ Type: "files"
 The folder, relative to the project root. Type: string
 
 #### tickets.FilesStore.archiveOnMerge
-Archive a ticket after its completion merge. Defaults to true in format 3. Type: bool?
+The `archiveOnMerge` key inside the `tickets` object in `config.json` (`tickets.archiveOnMerge`) controls whether to archive a ticket after its completion merge. To set it with `spec config set`, supply the whole `tickets` object (CLI-008/R4). Defaults to true in format 3. Type: bool?
 
 ### tickets.CommandStore
 Kind: type · Status: active
@@ -417,7 +417,7 @@ Kind: operation · Status: active
 Output: tickets.PlanResult | tickets.UnknownTicket
 
 #### tickets.Plan.tickets
-The tickets to plan, in priority order. Without any, consider all tickets in ID order, omitting absorbed tickets and done tickets with no merge-order hold or first-start evidence error (TKT-011/R1). Type: string[]
+The tickets to plan, in priority order. Without any, consider all tickets in ID order. Apply the inclusion rules in TKT-011/R1. Type: string[]
 
 ### tickets.PlanResult
 Kind: type · Status: active
@@ -433,13 +433,16 @@ Tickets in progress, always in wave 1. Type: tickets.PlanEntry[]
 Free to start now, all at once. Type: tickets.PlanEntry[]
 
 #### tickets.PlanResult.later
-Waiting for an earlier wave, an earlier running review, a dependency to merge, or an earlier overlap to land before merging. Sort by wave then ID, with entries that have no wave last, by ID (TKT-011/R8). Type: tickets.PlanEntry[]
+Waiting for an earlier wave, a live start or dependency wait, or a merge predecessor. Sort by wave then ID, with entries that have no wave last, by ID (TKT-011/R8). Type: tickets.PlanEntry[]
 
 #### tickets.PlanResult.blocked
 Waiting for a person, by ID. Type: tickets.TicketReason[]
 
 #### tickets.PlanResult.together
 Tickets that could be combined into one, by first ID: advice that changes no wave. Type: tickets.PlanGroup[]
+
+#### tickets.PlanResult.mergeNotes
+One explanation per pair whose overlap does not hold a merge (TKT-011/R9). Each tickets.TicketReason.id is the done ticket and each tickets.TicketReason.reason names the earlier ticket and the reason it can go later. Omitted when there are no notes. Type: tickets.TicketReason[]?
 
 ### tickets.PlanGroup
 Kind: type · Status: active
@@ -480,7 +483,7 @@ Type: string
 Running: the stage in progress. Otherwise the next stage. Type: pipeline.Role | null
 
 #### tickets.PlanEntry.wave
-1 is now; each later wave starts once the earlier ones land. Null for an entry waiting on an earlier running review or on a ticket that review holds back (TKT-011/R8). Type: int | null
+1 is now. A numbered wait takes one more than its latest blocker wave, counting an omitted done admission blocker as wave 1. Null when TKT-011/R8 gives no wave. Type: int | null
 
 #### tickets.PlanEntry.after
 The tickets it waits for, each with why. Type: tickets.TicketReason[]
@@ -525,7 +528,7 @@ The question belongs to a spec unit, not to the ticket. Exits 1.
 
 ### tickets.StoreRefused
 Kind: error · Status: active
-The store did not save the ticket: the ID is taken, the tracker refused, or the tickets command failed. Prints why on stderr, exits 1 and changes nothing.
+The store did not save the ticket. Possible causes include a taken ID, a refused file-store update, a tracker refusal, or a failed tickets command. Prints why on stderr, exits 1 and changes nothing.
 
 ### tickets.NotOnBaseBranch
 Kind: error · Status: active

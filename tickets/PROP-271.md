@@ -1,0 +1,13 @@
+---
+id: PROP-271
+type: proposal
+title: A run whose own turn keeps failing the ownership check backs off and gives up instead of spinning
+status: open
+stage: null
+touches: [PIP-039, PIP-009]
+violates: []
+depends_on: []
+changed: []
+questions: []
+---
+From BUG (PIP-009/S32 on Linux CI): when the launch ownership check rejects a run's freshly written turn (for example a wall-clock jump makes the estimated boot time later than the record's mtime), src/io/test-run-turn.ts reacquires in a tight loop with no sleep once the load budget is spent, starting a registration shell each time and exhausting process slots. Specify a bounded retry with backoff and a named could-not-run outcome after N consecutive self-rejections, and make the staleness check robust to wall-clock jumps (compare against a monotonic or boot-id source where available). Also covers the PROP-230 reviewer follow-up that ordering depends on /bin/ps with a 1 s timeout.

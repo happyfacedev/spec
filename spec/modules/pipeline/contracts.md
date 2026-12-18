@@ -55,6 +55,9 @@ Tester and build stage (PIP-021/R9) only: for each scenario the tests cover, a p
 #### pipeline.Report.lane
 Any role, done or blocked: "full" when the stage found that the ticket needs a stage its light lane skips, so the ticket leaves its lane for good (PIP-021/R4). Only "full" is accepted: no report can make a ticket's lane lighter. Left out, the lane stays as it is. Type: "full"?
 
+#### pipeline.Report.expectedModelFailures
+A done tester's list of verified failures for invariants or witnesses added by the branch before the first implementer stage (PIP-036/R6, PIP-036/R7). Each string is one failure ID from a protocol command. Omit the list when there are no expected failures. Type: string[]?
+
 ### pipeline.Mutation
 Kind: type · Status: active
 A wrong implementation a test is written to catch. Any other key is refused.
@@ -188,7 +191,7 @@ Formerly selected-stage test history. It is not written and makes no decision. T
 Names of tests that failed and then passed on the stage check's rerun (PIP-032). Left out when none were found or no stage was accepted. Ignore a malformed value without a lint error (PIP-020/R11). Data only, never test evidence for another gate. Type: string[]?
 
 #### pipeline.StageRecord.mergeFailures
-Only on an implementer "reopened" entry for a refused merge under WSP-010. The unresolved and new failed test names followed by failed files or suites and their diagnostics from the finished merge reports, as WSP-010/R2 specifies; duplicates are kept. Type: string[]?
+Only on a spec-writer or implementer "reopened" entry for a refused merge under WSP-010. The unresolved and new failed test names followed by failed files or suites and their diagnostics from the finished merge reports, as WSP-010/R2 specifies; duplicates are kept. Type: string[]?
 
 #### pipeline.StageRecord.mergeFailedTests
 Status: removed
@@ -200,8 +203,17 @@ Done tester stages, and done build stages that stay in their lane (PIP-021/R9, R
 #### pipeline.StageRecord.blockers
 Implementer stages that handed their work to the tester only (PIP-008/R13): the report's blockers, kept whole, so the stage order and the tester's brief know it. An implementer record that holds it is a hand-off; any other record leaves it out. Type: pipeline.Blocker[]?
 
+#### pipeline.StageRecord.expectedModelFailures
+Verified IDs of expected protocol model failures on an accepted done tester report (PIP-036/R6), in report order. Left out when the report has none. These IDs describe the completed stage. Later checks use their own results. Type: string[]?
+
 #### pipeline.StageRecord.passed
-Done tester stages that follow a hand-off only (PIP-008/R14): true only when the tree, the implementer's committed code with the tester's tests, passes the hand-off checks: the full test command on the stage tree passed after applying PIP-032, every command of format.Config.checkCommands exits 0, and no "SPEC-STUB" line the branch added is left; false otherwise. It decides whether the reviewer or the implementer runs next (PIP-001). Left out on every other record. Type: bool?
+Done tester stages that follow a hand-off only (PIP-008/R14): true only when the hand-off checks pass, among them the authoritative stage-tree run under PIP-026/R4 (PIP-041/R6). True goes to the final review decision (PIP-043), and false goes to the implementer (PIP-001). Left out on every other record. Type: bool?
+
+#### pipeline.StageRecord.reviewRequired
+The final review decision for an accepted implementation or a passed tester hand-off (PIP-043/R3). True schedules review and false makes that stage the last one before merge. Left out for all other records, including histories from before the decision was recorded. Type: bool?
+
+#### pipeline.StageRecord.uncoveredScenarios
+Only on an accepted spec-review approval that stays in the "docs" lane. The scenario IDs needing tests after that approval. [] means the ticket finishes at approval (PIP-044/R2). Type: string[]?
 
 #### pipeline.StageRecord.lane
 The ticket's first record holds the light lane the ticket started in, "docs", "tests" or "build", read from tickets.Ticket.lane, and from then on the order reads the lane from here alone (PIP-021/R2). Any record holds "full" when recording it moved the ticket out of a light lane: the report asked for it, or the CLI found the ticket needs a stage the lane skips (PIP-021/R3); from that record on, the ticket runs the full order of its type. Left out on every other record, and a first record without it means the full lane. Type: tickets.Lane?
@@ -277,7 +289,7 @@ The path as given. Type: string
 
 ### pipeline.ReportCheck
 Kind: type · Status: active
-What `spec check-report --format json` prints.
+What `spec check-report --format json` prints. Its `found` array holds one pipeline.Problem for each entry in `problems`, in the same order.
 
 #### pipeline.ReportCheck.ok
 True when there are no problems. Type: bool
@@ -287,6 +299,18 @@ Each problem with the stage report or its checks. Early-end problems come first,
 
 #### pipeline.ReportCheck.report
 The parsed report, or null when none could be read. Type: pipeline.Report | null
+
+### pipeline.Problem
+Kind: type · Status: active
+An entry in `found` from `spec check-report --format json`. It gives the problem's `kind`, its `class` as determined by that kind, and its `text` as printed in the corresponding `problems` entry.
+
+#### pipeline.Problem.kind
+The kind determines the class used by PIP-037/R1.
+
+- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, and `checklist`.
+- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, `proof`, and `unavailableEvidence`.
+
+Type: string
 
 ### pipeline.AdvanceTicket
 Kind: operation · Status: active
@@ -323,7 +347,7 @@ A blocked stage, or a build stage that gives up its lane, only: the git stash th
 
 ### pipeline.RunTests
 Kind: operation · Status: active
-`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Every run of the test command spec starts first waits for its turn, shared by the main checkout and every worktree of the repository, and says on stderr whose run it waits for.
+`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Eligible waiting merge runs take precedence over other eligible runs, with requests within each priority served in their recorded order (PIP-039/R1). A run that discovers it lost its own turn at the last ownership check takes a new turn before starting (PIP-039/R2).
 Output: pipeline.TestRun | pipeline.InvalidScenarioFilter | pipeline.NoTestResults | pipeline.MissingTestCommand
 
 #### pipeline.RunTests.scenario
@@ -353,22 +377,34 @@ Caller-supplied interval in milliseconds between notices while waiting for load.
 
 ### pipeline.TestRunTurn
 Kind: type · Status: active
-One held turn: the JSON object in the file "<git folder>/spec-test-runs/<pid>". Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
+A test turn's state in the repository's common Git directory after resolving symlinks. A waiting request is "<git folder>/spec-test-requests/<pid>". It becomes visible whole and stays there while it waits (PIP-039/R1). A held turn's JSON record is "<git folder>/spec-test-runs/<pid>". An ordering-aware CLI writes exactly `pid`, `command`, `ticket`, `startedAt` and `location` in this record, the shape accepted by the pinned CLI at `c91e3647`. Holders are ordered by those records' modification times. A held-turn file that is unreadable, invalid or names a pid other than its file name leaves that turn free (PIP-009/R3).
 
 #### pipeline.TestRunTurn.pid
-The holder's process number, the same as the file's name. Type: int
+The requesting or holding process number, equal to the decimal file name. A held turn's file is under `spec-test-runs` in the repository's Git directory; when that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
 
 #### pipeline.TestRunTurn.command
-Which of the five commands holds the turn, for example "spec check-report"; any other text is shown as an unknown run. Type: string
+The command that requested or holds the turn. A request requires one of the five commands in PIP-009/R3. A held turn with any other text is shown as an unknown run. Type: string
 
 #### pipeline.TestRunTurn.ticket
 The ticket whose worktree the run is in, or null. Type: string | null
 
 #### pipeline.TestRunTurn.startedAt
-When the turn was taken, an ISO 8601 time. Type: string
+When the turn was taken, an ISO 8601 time. Held turns include it. Waiting requests omit it. Type: string?
 
 #### pipeline.TestRunTurn.location
-Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "worktree" (a worktree without a ticket); left out, the holder is shown as an unknown run. Type: ("ticket" | "main" | "worktree")?
+Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "worktree" (a worktree without a ticket). Required in a request. A held turn with this member omitted is shown as an unknown run. Type: ("ticket" | "main" | "worktree")?
+
+#### pipeline.TestRunTurn.requestedAt
+The whole millisecond on the machine's shared monotonic clock when the waiting request becomes visible. It stays fixed for that request. Required for requests and omitted for held turns. Type: int?
+
+#### pipeline.TestRunTurn.maxTestRuns
+The requesting run's effective limit from format.Config.maxTestRuns, including its default (PIP-009/R5). Required for requests and omitted for held turns. Type: int?
+
+#### pipeline.TestRunTurn.requestId
+A fresh identifier for each request, including when the same process asks again. Required for requests and omitted for held turns. Type: string?
+
+#### pipeline.TestRunTurn.acquisitionId
+A fresh identifier assigned each time an ordering-aware run takes a turn. It is stored as text in the sibling file "<git folder>/spec-test-runs/<pid>.acquisition", which the run publishes with the held record (PIP-039/R2). The held record and waiting request both omit this member. A valid held record without the acquisition file counts toward capacity as a pre-PIP-039 holder (PIP-039/R1). An ordering-aware run recognizes its own held turn by its pid and matching acquisition ID, and still requires a valid held record under PIP-009/R3. Changing only the held record's modification time within the current boot preserves ownership. Type: string?
 
 ### pipeline.TestStatus
 Kind: type · Status: active
@@ -455,7 +491,7 @@ Kind: error · Status: active
 
 ### pipeline.StageRefused
 Kind: error · Status: active
-`spec ticket start` will not begin the stage. stderr holds the reason; exit 1. The ticket and branch are left as they were except when a sync or stash conflict blocks the ticket (PIP-002/R5, PIP-002/R6), or a sync cannot be undone safely after a refusal at admission (PIP-002/R6).
+`spec ticket start` will not begin the stage. stderr holds the reason and the exit code is 1. A failed gate read, gate refusal or admission refusal after sync uses the guarded undo in PIP-002/R6, including its checkout handling. A sync or stash conflict can block the ticket as in PIP-002/R5 and PIP-002/R6.
 
 ### pipeline.InvalidReport
 Kind: error · Status: active
@@ -467,7 +503,7 @@ No report reached `spec ticket advance`: nothing is recorded and the stage keeps
 
 ### pipeline.CheckCouldNotRun
 Kind: error · Status: active
-`spec ticket advance` could not check the report because a required run gave no results, including when it ended early (PIP-022/R2), and there is no independent reason to refuse it: nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last line tells the driver to run the same command again; exit 3.
+`spec ticket advance` could not establish the evidence for a required check under PIP-022/R1, and there is no independent reason to refuse the report: nothing is recorded and no refusal is counted (INV-015). After any test-running or waiting notices, stderr gives one line per problem in pipeline.Advanced.problems order, each "the check could not run: <problem>", with no separate heading. The finish hook uses the same problem lines for its reason (INS-020/R8). The last line tells the driver to run the same command again; exit 3.
 
 ### pipeline.NoStageRunning
 Kind: error · Status: active
