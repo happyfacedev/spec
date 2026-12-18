@@ -214,7 +214,7 @@ Steps write contract and screen IDs verbatim, for example `providers.RateLimited
 
 ## Case checklist
 Work through every item before you finish, and report each under checklist: as { item, outcome, ids, reason }. The outcome is scenarios, invariant or question, with the IDs that cover the item, or na, with the reason it does not apply.
-- C1 neighbours: run spec impact PROP-205; for each feature it reaches, cite a scenario that shows the change keeps it working, or changes it with it.
+- C1 neighbours: run spec impact PROP-205; for each feature it reaches, cite a scenario that shows the change keeps it working, or changes it with it. Use the re-verify flags from the spec and proposal scope at the merge base with the configured base branch. Leave those scenarios unchanged unless the proposal body at that merge base explicitly asks to change or remove their behaviour. For each exception, list the ID under changed and in C1 and give one line of reason naming the ID and the behaviour change the body explicitly asks for. Spec review checks each exception.
 - C2 environment axes: paths (symlinks, case, relative and absolute), install layouts and versions, platforms, and an upgrade from every older state.
 - C3 concurrency and ordering: for each state shared across an await or a process boundary, a scenario of the form: while X is in progress, a second Y happens.
 - C4 trust boundaries: for each input that crosses one, an invariant: who can set it, what happens if it is forged, and which side decides.

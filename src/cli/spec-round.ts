@@ -107,7 +107,7 @@ function approvedTree(cwd: string, folder: string, excluded: readonly string[], 
  * removes is cited by a counted finding recorded after the approve, or sits in a feature or
  * contract that holds a cited unit. Null whenever the full delta applies (R15).
  */
-export function narrowedSpecDiff(cwd: string, ticket: Ticket, base: string, folder: string, excluded: readonly string[]): ReviewDiff | null {
+export function narrowedSpecDiff(cwd: string, ticket: Ticket, base: string, folder: string, excluded: readonly string[]): (ReviewDiff & { from: string }) | null {
   const history = ticket.data.history;
   // The approval is the committed stage record; the working-tree history only confirms it (INV-009).
   const stage = approveStage(cwd, ticket);
@@ -135,5 +135,5 @@ export function narrowedSpecDiff(cwd: string, ticket: Ticket, base: string, fold
   const diff = git(cwd, ['diff', '--no-renames', '--no-color', tree, 'HEAD', '--', folder, ...excluded]);
   if (diff.code !== 0 || diff.stdout === '') return null;
   const short = git(cwd, ['rev-parse', '--short', commit]);
-  return { base, paths: [folder], text: diff.stdout, error: null, since: short.code === 0 ? short.stdout.trim() : commit };
+  return { base, from: tree, paths: [folder], text: diff.stdout, error: null, since: short.code === 0 ? short.stdout.trim() : commit };
 }

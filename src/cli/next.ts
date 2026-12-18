@@ -218,6 +218,16 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   } else if (role === 'reviewer') {
     roleText = roleText.replace('is a finding marked `spec: true`, even when', 'is a finding marked `spec: true` with verdict `changes`, even when');
   }
+  // PIP-007/S29: only a prompt that still speaks of the re-verify ring without the C1 exception needs the sentence (as PIP-017/R6 adds only what a prompt lacks).
+  if (role === 'spec-writer' && data?.type === 'proposal' && /re-verify/i.test(roleText) && !roleText.includes('Follow C1 in the brief for flagged re-verify scenarios')) {
+    // PIP-007/S29: before the PIP-017/R6 checklist paragraph, which must stay the prompt's last paragraph (PIP-017/S8).
+    const reverify = "Follow the brief's C1 re-verify instructions if the installed role prompt forbids any change to a flagged scenario.";
+    const checklist = "Work through every item of the brief's case checklist before finishing, and report each under checklist:. If you could not verify an external fact, end blocked with a blocker marked external: true.";
+    const trimmed = roleText.trimEnd();
+    roleText = trimmed.endsWith(`\n\n${checklist}`)
+      ? `${trimmed.slice(0, -checklist.length)}${reverify}\n\n${checklist}`
+      : `${trimmed}\n\n${reverify}`;
+  }
   const cli = projectCli(ws);
   const rooted = `${cli} --root ${shellQuote(worktreeSpecRoot(ws, worktree))}`;
   const brief = briefFor(ws, role, ticket, null, '', edits);

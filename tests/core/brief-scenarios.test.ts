@@ -234,7 +234,7 @@ None
 
   it("PIP-012/S13 The spec-writer's re-verify ring, modules and conventions", () => {
     const text = brief('spec-writer', 'PROP-201');
-    expect(group(text, 'Re-verify')).toContain('These depend on what changes. Keep their flagged scenarios true.');
+    expect(group(text, 'Re-verify')).toContain('See C1 in the case checklist for the rules on changing flagged re-verify scenarios.');
     expect(group(text, 'Neighbours')).toContain('### CNV-001: Send a message\n');
     // The features "## Neighbours" quotes are not listed again; the invariants and screens it does not quote are.
     expect(group(text, 'Neighbours')).toContain('### PRV-003: Track token usage per message\n');
