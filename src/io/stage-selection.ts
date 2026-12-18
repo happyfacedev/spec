@@ -5,7 +5,6 @@ import { classifyId } from '../core/ids';
 import { computeImpact } from '../core/impact';
 import type { Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
-import { parseConfig } from '../core/parse/tickets';
 import { activeMergeFailures } from '../core/pipeline';
 import { inScopeScenarios } from '../core/report';
 import type { Config } from '../core/schemas';
@@ -26,7 +25,6 @@ export interface StageSelection {
   readonly mode: 'selected' | 'full';
   /** Project's repo-relative directory, including its trailing slash when nonempty. */
   readonly prefix: string;
-  readonly configUnavailable?: true;
   readonly scenario?: {
     readonly files: readonly string[];
     readonly changed: readonly string[];
@@ -41,15 +39,14 @@ interface SelectionBase {
   readonly prefix: string;
   readonly spec: string;
   readonly path: string;
-  readonly config: Config | null;
   readonly ref: string;
 }
 
 export function selectionBase(
-  root: string, specRoot: string, baseBranch: string, ticket: string, knownBase?: Pick<SelectionBase, 'base' | 'config'>,
+  root: string, specRoot: string, baseBranch: string, ticket: string, tip: string,
 ): SelectionBase | { error: string } {
   const ref = 'refs/heads/ticket/' + ticket;
-  const bases = git(root, ['merge-base', '--all', '--', ref, baseBranch]);
+  const bases = git(root, ['merge-base', '--all', '--', ref, tip]);
   const base = bases.stdout.trim();
   if (bases.code !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) {
     return { error: 'stageTestCommand needs exactly one merge base of ' + ref + ' and ' + baseBranch };
@@ -61,10 +58,7 @@ export function selectionBase(
   const prefix = project.stdout.replace(/\n$/, '');
   const spec = toPosix(relative(realPath(cwd), realPath(specRoot)));
   const path = toPosix(join(spec, 'config.json'));
-  if (knownBase?.base === base) return { base, cwd, prefix, spec, path, config: knownBase.config, ref };
-  const blob = spec === '..' || spec.startsWith('../') ? null : git(cwd, ['cat-file', 'blob', `${base}:${path}`]);
-  const config = blob?.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
-  return { base, cwd, prefix, spec, path, config, ref };
+  return { base, cwd, prefix, spec, path, ref };
 }
 
 function gitPaths(cwd: string, args: string[]): Buffer | null {
@@ -79,12 +73,12 @@ const diffPaths = (cwd: string, from: string, to: string) =>
   gitPaths(cwd, ['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-commit-id', from, to]);
 
 export function selectionContext(
-  ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
-  knownBase?: Pick<SelectionBase, 'base' | 'config'>,
+  ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, tip: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
 ): StageRunContext | { error: string } | null {
   const root = ws.projectRoot;
-  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id, knownBase);
+  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id, tip);
   const legacy = context.role === 'spec-writer' ? undefined : config.stageTestCommand;
+  const scenarioCommand = config.scenarioTestCommand;
   if ('error' in revision) {
     if (legacy !== undefined || config.scenarioTestCommand !== undefined) {
       return { error: legacy === undefined ? revision.error.replace('stageTestCommand', 'scenarioTestCommand') : revision.error };
@@ -92,9 +86,8 @@ export function selectionContext(
     return runContext(root, context, ticketsDir);
   }
   const { base, cwd, prefix } = revision;
-  const scenarioCommand = revision.config?.scenarioTestCommand;
   const snapshot = runContext(root, {
-    ...context, configRevision: base, ...(scenarioCommand === undefined ? {} : { retainFull: true }),
+    ...context, mergeBase: base, ...(scenarioCommand === undefined ? {} : { retainFull: true }),
   }, ticketsDir);
   const command = scenarioCommand ?? legacy;
   if (command === undefined) return snapshot;
@@ -105,16 +98,14 @@ export function selectionContext(
   const inside = (p: Buffer) => p.length > prefixBytes.length && p.subarray(0, prefixBytes.length).equals(prefixBytes);
   const selection = {
     command, base, paths: paths.toString('base64'), prefix, mode: 'full' as const,
-    ...(!revision.config ? { configUnavailable: true as const } : {}),
   };
   const full = { ...snapshot, selection };
-  if (!revision.config || all.some((p) => p.equals(Buffer.from(revision.path))) || !all.every(inside)) return full;
+  if (all.some((p) => p.equals(Buffer.from(revision.path))) || !all.every(inside)) return full;
   if (scenarioCommand === undefined) return all.length === 0 ? full : { ...snapshot, selection: { ...selection, mode: 'selected' } };
   const changedPaths = projectPaths(paths, prefixBytes);
   if (!changedPaths) return full;
-  const baseConfig = revision.config;
-  if (changedPaths.some((path) => matchesAny(path, baseConfig.fullSuiteGlobs ?? []))) return full;
-  const scenario = scenarioFiles(ws, ticket, revision, baseConfig, snapshot.checkedTree, changedPaths);
+  if (changedPaths.some((path) => matchesAny(path, config.fullSuiteGlobs ?? []))) return full;
+  const scenario = scenarioFiles(ws, ticket, revision, config, snapshot.checkedTree, changedPaths);
   if (!scenario) return full;
   return {
     ...snapshot,

@@ -204,8 +204,8 @@ const tagRefs = 'refs/tags/';
 type BaseRef = { ref: string; tip: string; branch: string | null };
 type BaseRefError = { error: string };
 
-/** PIP-045/R2: select an exact ref before resolving its object to a commit. */
-export function resolveBaseRef(root: string, name: string, env?: NodeJS.ProcessEnv): BaseRef | BaseRefError {
+/** PIP-045/R2: select an exact ref before resolving it. A caller can supply a pinned tip for that ref. */
+export function resolveBaseRef(root: string, name: string, env?: NodeJS.ProcessEnv, resolveRef?: (ref: string) => string | null): BaseRef | BaseRefError {
   const local = localRefs + name;
   const remote = remoteRefs + name;
   const tag = tagRefs + name;
@@ -226,7 +226,7 @@ export function resolveBaseRef(root: string, name: string, env?: NodeJS.ProcessE
   const ref = full ? name : refs.has(local) ? local : remote;
   const object = refs.get(ref);
   if (object === undefined) return !full && refs.has(tag) ? tagError : missing;
-  const tip = resolveCommit(root, object, env);
+  const tip = resolveRef === undefined ? resolveCommit(root, object, env) : resolveRef(ref);
   if (tip === null) return missing;
   return { ref, tip, branch: ref.startsWith(localRefs) ? ref.slice(localRefs.length) : null };
 }

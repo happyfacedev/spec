@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect } from 'vitest';
 import { cli, commit, gitOk, names, passed, put, selectionFixture, setTicket, TASK, type Mode, type Row, type Selection } from './stage-selection-fixture';
@@ -75,6 +75,20 @@ export function records(f: Selection) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((entry) => entry.endsWith('.json')).map((entry) =>
     JSON.parse(readFileSync(join(dir, entry), 'utf8')) as unknown);
+}
+
+/** Re-emit a finished cache entry using the fields an older pin could have written. */
+export function omitKeptPolicy(path: string) {
+  const { finished, at, run, full, context } = JSON.parse(readFileSync(path, 'utf8')) as {
+    finished: unknown; at: unknown; run: unknown; full?: unknown; context: Record<string, unknown>;
+  };
+  const { specRoot, ticket, role, testCommand, flakyRerun, tree, excludedTickets, selection, namePattern, fullRun, retainFull,
+    base, worktreeSetup, scopedProof } = context;
+  writeFileSync(path, JSON.stringify({
+    finished, at, run, full,
+    context: { specRoot, ticket, role, testCommand, flakyRerun, tree, excludedTickets, selection, namePattern, fullRun, retainFull,
+      base, worktreeSetup, scopedProof },
+  }));
 }
 
 export function callsSince(f: Selection, offset: number, modes: Mode[], args?: string[]) {

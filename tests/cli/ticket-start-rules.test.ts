@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture } from '../helpers';
-import { PROP, SECOND, commit, invoke, next, noStage, replace, ticket, ticketPath, wait } from './next-waits-fixture';
+import { PROP, SECOND, commit, invoke, next, noStage, replace, ticket, ticketPath, wait, write } from './next-waits-fixture';
 import { CONTRACT, PROVIDER_CONTRACTS, changeProviderId, history, overlapRepo } from './overlap-fixture';
 import { TICKET_USAGE } from './ticket-usage-fixture';
 
@@ -264,12 +264,13 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     expect(JSON.parse(out.stdout)).toMatchObject({ ticket: task, stage: 'reviewer' });
 
     prepare(PROP, [
-      timed('spec-writer', '2026-10-28T09:30:00.000Z', 1800),
+      timed('spec-writer', '2026-10-28T09:30:00.000Z', 1800).replace(' }', ', routingBase: main }'),
       timed('spec-review', '2026-10-28T10:10:00.000Z', 60, 'approve'),
     ], (text) => text.replace('status: in_progress', 'status: open').replace('stage: spec-writer', 'stage: null')
       .replace('changed: []', 'changed: [providers.ProviderId]'))(propTree);
     changeProviderId(propTree);
     commit(propTree, 'Record the spec change and approval', ticketPath(PROP), PROVIDER_CONTRACTS);
+    write(f.repo, `.git/spec/stages/${PROP}.routing`, 'recorded\n');
     const refused = await inTree(f, PROP, '2026-10-28T10:11:00.000Z', 'ticket', 'start', PROP, 'tester');
     expect(refused.code).toBe(1);
     expect(refused.stderr).toMatch(/^PROP-201 must wait for TASK-101, which is running: /);

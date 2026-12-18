@@ -3,12 +3,13 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { REPO, gitFixture } from '../helpers';
 import { safeJson } from './build-lane-fixture';
+import { tree } from './next-waits-fixture';
 import {
   advance, append, approved, check, checkJson, cli, commit, config, entry, gitOk, message, put, setTicket,
   start, testsDone, withHistory, PROP, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import {
-  callsSince, CONFIG, FIRST, runningBaseline, scenarioCommand, scenarioFixture, seed,
+  callsSince, CONFIG, FIRST, omitKeptPolicy, runningBaseline, scenarioCommand, scenarioFixture, seed,
 } from './scenario-selection-fixture';
 
 type Finding = { rule: string; message: string; file: string };
@@ -28,7 +29,10 @@ it.each(['omitted', 'globs only', 'branch command', 'branch globs', 'both comman
     if (variant.startsWith('branch')) gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
     if (variant === 'branch command') config(f.fx.repo, (cfg) => { cfg.scenarioTestCommand = scenarioCommand(f.selected); });
     if (variant === 'branch globs') config(f.fx.repo, (cfg) => { cfg.alwaysRunTestGlobs = ['tests/PRV-002.test.ts']; });
-    if (variant.startsWith('branch')) commit(f.fx, 'Configure selection on the ticket branch');
+    if (variant.startsWith('branch')) {
+      commit(f.fx, 'Configure selection on the ticket branch');
+      gitOk(f.fx, 'switch', '-q', 'main');
+    }
     await start(f, 'implementer');
     append(f.fx.repo, 'src/app.ts', '\n// Stage change.\n');
     const lint = await f.fx.spec('', 'lint', '--format', 'json');
@@ -66,22 +70,17 @@ it.each([
 }, TIMEOUT);
 
 it('FMT-002/S30 Bad scenario selection config is a configuration error (invalid base only)', async () => {
-  const f = scenarioFixture({
-    configure(cfg) {
-      // The checked tree will replace this invalid base configuration before starting the stage.
-      cfg.scenarioTestCommand = 'run-tests {report}';
-      cfg.fullSuiteGlobs = [];
-    },
-  });
-  gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
-  config(f.fx.repo, (cfg) => { cfg.scenarioTestCommand = scenarioCommand(f.selected); });
-  commit(f.fx, 'Repair only the ticket configuration');
+  const f = scenarioFixture();
   await start(f, 'implementer');
+  const base = join(f.scratch, 'base');
+  gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+  config(base, (cfg) => { cfg.scenarioTestCommand = 'run-tests {report}'; });
+  commit(f.fx, 'Change only the committed base to an invalid selection command', base);
   const out = await check(f);
-  // The invalid base policy also leaves the final review undecided (PIP-043/S8), but only the full command runs.
   expect.soft(out.code, out.stdout + out.stderr).toBe(1);
-  expect.soft(out.stdout).toContain('final review: cannot determine ticket changes: the committed config.json is missing or invalid');
-  callsSince(f, 0, ['full'], []);
+  expect.soft(checkJson(out).problems[0]).toBe('cannot read stage policy from committed config spec/config.json on main');
+  expect.soft(out.stdout).toContain('final review: cannot determine ticket changes');
+  callsSince(f, 0, []);
 }, TIMEOUT);
 
 it.each(['omitted', 'empty', 'nonempty', 'command absent', 'ticket only'] as const)(
@@ -114,7 +113,7 @@ const local = 'Local instructions for this project: inspect the fixture report.'
 
 async function delegatedPrompt(role: Role, variant: 'opted in' | 'branch removes' | 'old installed' | 'omitted' | 'branch adds' | 'unreadable') {
   const old = variant === 'old installed';
-  const baseEnabled = variant === 'opted in' || variant === 'branch removes' || old || variant === 'unreadable';
+  const baseEnabled = variant === 'omitted' || variant === 'branch removes' || old || variant === 'unreadable';
   const rolePath = `spec/roles/${role}.md`;
   const fx = gitFixture('scoped-stage-prompt', { setup(dir) {
     const shipped = readFileSync(join(REPO, 'roles', role + '.md'), 'utf8');
@@ -130,19 +129,31 @@ async function delegatedPrompt(role: Role, variant: 'opted in' | 'branch removes
       if (baseEnabled) cfg.scenarioTestCommand = 'scenario-tests {testFiles} {report}';
     });
   } });
-  const branch = 'ticket/' + PROP;
-  gitOk(fx, 'switch', '-qc', branch);
+  const wt = tree(fx, PROP);
   if (variant === 'branch adds' || variant === 'branch removes') {
-    config(fx.repo, (cfg) => {
+    config(wt, (cfg) => {
       if (variant === 'branch adds') cfg.scenarioTestCommand = 'scenario-tests {testFiles} {report}';
       else delete cfg.scenarioTestCommand;
     });
-    commit(fx, 'Change selection on the ticket branch');
+    commit(fx, 'Change selection on the ticket branch', wt);
   }
   if (variant === 'unreadable') {
     // Keep an independently readable branch config when the historical blob is unavailable.
-    append(fx.repo, CONFIG, '\n');
-    commit(fx, 'Write a distinct config blob on the ticket branch');
+    append(wt, CONFIG, '\n');
+    commit(fx, 'Write a distinct config blob on the ticket branch', wt);
+  }
+  const movesBase = variant === 'opted in' || variant === 'omitted';
+  const running = movesBase || variant === 'unreadable';
+  if (running) {
+    const started = await cli(wt, 'spec', '', ['ticket', 'start', PROP, role]);
+    expect(started.code, started.stdout + started.stderr).toBe(0);
+  }
+  if (movesBase) {
+    config(fx.repo, (cfg) => {
+      if (variant === 'opted in') cfg.scenarioTestCommand = 'scenario-tests {testFiles} {report}';
+      else delete cfg.scenarioTestCommand;
+    });
+    commit(fx, 'The base tip changes opt-in after the stage starts');
   }
   const hash = gitOk(fx, 'rev-parse', 'main:' + CONFIG);
   const blob = join(fx.repo, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
@@ -150,11 +161,13 @@ async function delegatedPrompt(role: Role, variant: 'opted in' | 'branch removes
   const installed = readFileSync(join(fx.repo, rolePath), 'utf8');
   if (variant === 'unreadable') renameSync(blob, parked);
   try {
-    const out = await fx.spec('', 'next', PROP, '--format', 'json');
-    expect.soft(out.code, out.stdout + out.stderr).toBe(0);
+    const out = await cli(wt, 'spec', '', ['next', PROP, '--format', 'json']);
+    expect.soft(out.code, out.stdout + out.stderr).toBe(running ? 1 : 0);
     const task = safeJson<{ task: string; worktree: string; role: string; action: string }>(out.stdout);
-    expect.soft(task, out.stdout).toMatchObject({ role, action: 'delegate' });
-    expect.soft(readFileSync(join(task?.worktree ?? fx.repo, rolePath), 'utf8')).toBe(installed);
+    expect.soft(task, out.stdout).toMatchObject(running
+      ? { role, action: 'waiting', reason: { kind: 'running' } }
+      : { role, action: 'delegate' });
+    expect.soft(readFileSync(join(task?.worktree ?? wt, rolePath), 'utf8')).toBe(installed);
     return (task?.task ?? '').split('\n## Working folder\n')[0] ?? '';
   } finally {
     if (variant === 'unreadable') renameSync(parked, blob);
@@ -177,7 +190,7 @@ it.each(['tester', 'implementer'] as const)('PIP-017/S24 Opted-in tester and imp
   }
   const old = await delegatedPrompt(role, 'old installed');
   expect.soft(old).toContain(local);
-  expect.soft(old).toContain(legacyLine[role].replaceAll('`spec test', '`.spec/bin/spec test'));
+  expect.soft(old).toContain(legacyLine[role].replaceAll('`spec test', '`.claude/skills/chat-spec/scripts/spec test'));
   expect.soft(old).not.toMatch(scoped);
 }, TIMEOUT);
 
@@ -199,10 +212,14 @@ it.each([
 it.each(['file', 'stdin', 'stored', 'hook'] as const)('PIP-026/S1 Both stage check entry points use the selected command (%s)', async (intake) => {
   const f = scenarioFixture();
   await seed(f);
+  config(f.fx.repo, (cfg) => { delete cfg.scenarioTestCommand; });
+  commit(f.fx, 'Fork with changed-path selection only');
   const next = await f.fx.spec('', 'next', TASK, '--format', 'json');
   const worktree = safeJson<{ worktree: string }>(next.stdout)?.worktree;
   expect(worktree, next.stdout + next.stderr).toBeDefined();
   if (!worktree) return;
+  config(f.fx.repo, (cfg) => { cfg.scenarioTestCommand = scenarioCommand(f.selected); });
+  commit(f.fx, 'Add the scenario command at the diverged base tip');
   append(worktree, 'src/app.ts', '\n// Stage change.\n');
   const input = message('implementer');
   const reportPath = join(f.scratch, 'final.md');
@@ -227,9 +244,15 @@ it.each(['file', 'stdin', 'stored', 'hook'] as const)('PIP-026/S1 Both stage che
 
 it('PIP-026/S3 Changed-path selection needs changed paths', async () => {
   const f = scenarioFixture();
+  await seed(f);
+  config(f.fx.repo, (cfg) => { delete cfg.scenarioTestCommand; });
+  commit(f.fx, 'Fork config has changed-path selection only');
   await start(f, 'implementer');
   runningBaseline(f);
-  await seed(f);
+  const base = join(f.scratch, 'base');
+  gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+  config(base, (cfg) => { cfg.scenarioTestCommand = scenarioCommand(f.selected); });
+  commit(f.fx, 'The resolved policy opts in to scenario selection', base);
   const before = f.calls().length;
   const checked = await check(f);
   expect.soft(checkJson(checked).ok, checked.stdout + checked.stderr).toBe(true);
@@ -255,7 +278,7 @@ it('PIP-026/S1 Both stage check entry points use the selected command (a legacy-
   callsSince(f, before, ['full'], []);
 }, TIMEOUT);
 
-it.each(['same', 'same contents at another revision', 'older entry'] as const)(
+it.each(['same', 'unrelated base commit', 'changed base budget', 'older entry'] as const)(
   'PIP-008/S26 Anything that differs runs the tests again (full fallback, %s)', async (variant) => {
     const f = scenarioFixture({ configure(cfg) {
       delete cfg.scenarioTestCommand;
@@ -263,27 +286,26 @@ it.each(['same', 'same contents at another revision', 'older entry'] as const)(
     } });
     await start(f, 'implementer');
     runningBaseline(f);
-    gitOk(f.fx, 'commit', '--allow-empty', '-qm', 'A different commit with identical contents');
-    const second = gitOk(f.fx, 'rev-parse', 'HEAD');
     const before = f.calls().length;
     const checked = await check(f);
     expect.soft(checkJson(checked).ok, checked.stdout + checked.stderr).toBe(true);
     callsSince(f, before, ['full']);
-    if (variant === 'same contents at another revision') gitOk(f.fx, 'update-ref', 'refs/heads/main', second);
+    if (variant === 'unrelated base commit' || variant === 'changed base budget') {
+      const base = join(f.scratch, 'base');
+      gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+      if (variant === 'unrelated base commit') put(base, 'base-note.txt', 'Unrelated base change\n');
+      else config(base, (cfg) => { cfg.budgets = { 'size.feature': 240 }; });
+      commit(f.fx, 'Move the base without changing the merge base', base);
+    }
     if (variant === 'older entry') {
-      expect.soft(existsSync(f.kept(TASK))).toBe(true);
-      if (existsSync(f.kept(TASK))) {
-        const kept = safeJson<Record<string, unknown>>(readFileSync(f.kept(TASK), 'utf8')) ?? {};
-        const context = kept['context'];
-        if (typeof context === 'object' && context !== null) Reflect.deleteProperty(context, 'configRevision');
-        Reflect.deleteProperty(kept, 'configRevision');
-        put(f.fx.repo, '.git/spec/test-runs/' + TASK + '.json', JSON.stringify(kept));
-      }
+      expect(existsSync(f.kept(TASK))).toBe(true);
+      omitKeptPolicy(f.kept(TASK));
     }
     const after = f.calls().length;
     const out = await advance(f);
     expect.soft(out.code, out.stdout + out.stderr).toBe(0);
-    callsSince(f, after, variant === 'same' ? [] : ['full']);
-    if (variant === 'same') expect.soft(out.stderr).toMatch(/^tests: reused /m);
+    const reuse = variant === 'same' || variant === 'unrelated base commit';
+    callsSince(f, after, reuse ? [] : ['full']);
+    if (reuse) expect.soft(out.stderr).toMatch(/^tests: reused /m);
     else expect.soft(out.stderr).not.toMatch(/^tests: reused /m);
   }, TIMEOUT);

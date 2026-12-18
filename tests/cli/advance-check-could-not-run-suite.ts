@@ -19,7 +19,7 @@ import { startLockPath } from '../../src/io/lock';
 import { observeAdvance } from './advance-lock-observer';
 import { config, waitFor } from './stage-selection-fixture';
 import { editBase } from './short-route-fixture';
-import { gitFixture, report, testerMutations, validTesterMutations, tempDir } from '../helpers';
+import { gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations, tempDir } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 type Mode = 'pass' | 'fail' | 'red' | 'noreport' | 'garbage' | 'timeout' | 'nostart' | 'hold' | 'paused';
@@ -454,15 +454,18 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     expect(out.code).toBe(1);
   }, 120_000);
 
-  it('PIP-022/S4 A project with no testCommand is still refused', async () => {
+  it('PIP-022/S4 A missing checked-tree config is a counted lint refusal', async () => {
     const e = make('pip022-s4-bare');
-    expect((await e.fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer')).code).toBe(0);
+    const started = await e.fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
+    expect(started.code, started.stderr).toBe(0);
     rmSync(join(e.fx.repo, 'spec/config.json'));
-    writeFileSync(join(e.fx.repo, '.git/report.md'), implementerDone);
-    const out = await advanceFile(e);
+    const writer = report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Finished the spec\n' + validSpecWriterChecklist());
+    writeFileSync(join(e.fx.repo, '.git/report.md'), writer);
+    const out = await e.fx.spec('', 'ticket', 'advance', 'PROP-201', '--report-file', '.git/report.md');
     expect(verdictLines(out.stderr)).toContain('report refused (attempt 1 of 3):');
-    expect(out.stderr).toContain('- the test command gave no results: config.json has no testCommand');
+    expect(out.stderr).toMatch(/L001.*the spec has no config\.json/);
     expect(out.code).toBe(1);
+    expect(e.runs()).toBe(0);
   }, 120_000);
 
   it('PIP-022/S4 A report with another problem is still refused when the test command times out', async () => {

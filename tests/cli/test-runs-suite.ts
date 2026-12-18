@@ -7,6 +7,7 @@ import { run } from '../../src/cli/run';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { REPO, gitFixture, report, tempDir, trackChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
+import { commit, config, gitOk } from './stage-selection-fixture';
 import { limit as orderedTurnLimit, observed as orderedTurnObserved, notice as orderedTurnNotice, passed as orderedTurnPassed, turnFixture } from './ordered-turn-fixture';
 import { childLoad, loadLines, loadNotice, loadPoll } from './test-load-fixture';
 import { partitionedDescribe, partitionedIt } from './partitioned-it';
@@ -902,6 +903,23 @@ describe('PIP-009: test-command turns', () => {
       expect(existsSync(join(fx.repo, 'ran'))).toBe(false);
       expect(existsSync(join(fx.repo, '.git', 'spec-test-runs'))).toBe(false);
       expect(out.stderr).not.toContain('waiting for a test run to finish');
+
+      const staged = fixture('touch ran; cp passing.json "{report}"');
+      const started = await staged.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
+      expect(started.code, started.stderr).toBe(0);
+      const scratch = tempDir('invalid-stage-test-turn-');
+      const base = join(scratch, 'base');
+      gitOk(staged, 'worktree', 'add', '-q', base, 'main');
+      config(base, (cfg) => { cfg.maxTestRuns = value; });
+      commit(staged, 'Set only the committed stage base turn limit to an invalid value', base);
+      const path = join(scratch, 'report.md');
+      writeFileSync(path, report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Finished'));
+      const refused = await startSpec(staged, staged.repo, 'check-report', 'implementer', 'TASK-101', '--report-file', path).done;
+      expect.soft(refused.code, refused.stdout + refused.stderr).toBe(1);
+      expect.soft(refused.stdout + refused.stderr).toContain('cannot read stage policy from committed config spec/config.json on main');
+      expect.soft(existsSync(join(staged.repo, 'ran'))).toBe(false);
+      expect.soft(existsSync(turnDirectory(staged.repo))).toBe(false);
+      expect.soft(refused.stderr).not.toContain('waiting for a test run to finish');
     }
   });
 

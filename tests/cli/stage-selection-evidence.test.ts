@@ -159,8 +159,16 @@ it('PIP-026/S6 A build still checks the full inventory and its proof', async () 
 
 it('PIP-034/S2 Stage checks use the same limit for selected, full and proof runs', async () => {
   const limits = (cfg: Record<string, unknown>) => Object.assign(cfg, { testTimeout: 1200, mergeTestTimeout: 1800 });
-  for (const command of ['check-report', 'advance'] as const) {
-    const f = await proposal('implementer', { lane: 'build', setup: { configure: limits } });
+  for (const [command, branchEdit] of [['check-report', false], ['advance', false], ['check-report', true]] as const) {
+    const f = await proposal('implementer', { lane: 'build', setup: { configure(cfg) { cfg.testTimeout = 60; } } });
+    const baseRoot = join(f.scratch, 'base');
+    gitOk(f.fx, 'worktree', 'add', '-q', baseRoot, 'main');
+    config(baseRoot, limits);
+    commit(f.fx, 'Set new stage time limits at the base tip', baseRoot);
+    if (branchEdit) {
+      config(f.fx.repo, (cfg) => { cfg.testTimeout = 75; });
+      commit(f.fx, 'Ticket also edits its test timeout');
+    }
     f.fx.apply('reference/PROP-201.tester.patch');
     f.fx.apply('reference/PROP-201.implementer.patch');
     put(f.scratch, 'use-proof', '');
@@ -171,17 +179,20 @@ it('PIP-034/S2 Stage checks use the same limit for selected, full and proof runs
     const input = withMutations().replace('role: tester', 'role: implementer');
     const out = await (command === 'check-report' ? check : advance)(f, 'implementer', PROP, input);
     expect.soft(out.code, out.stdout + out.stderr).toBe(0);
-    expect.soft(f.modes().sort()).toEqual(['full', 'proof', 'selected']);
-    expect.soft(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual(['1200000', '1200000', '1200000']);
+    expect.soft(f.modes().sort()).toEqual(branchEdit ? ['full', 'proof'] : ['full', 'proof', 'selected']);
+    expect.soft(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual(Array<string>(branchEdit ? 2 : 3).fill('1200000'));
     const proof = f.calls().find(({ mode }) => mode === 'proof');
     if (proof) expect(proof.cwd).not.toBe(realpathSync(f.fx.repo));
   }
 
-  for (const fromPrimary of [false, true]) {
-    const f = selectionFixture();
+  for (const [fromPrimary, baseHasLimit] of [[false, true], [true, true], [true, false]] as const) {
+    const f = selectionFixture({ configure(cfg) {
+      if (baseHasLimit) limits(cfg);
+      else delete cfg.testTimeout;
+    } });
     gitOk(f.fx, 'switch', '-qc', 'ticket/' + TASK);
-    config(f.fx.repo, limits);
-    commit(f.fx, 'Configure the stage limits');
+    config(f.fx.repo, (cfg) => { cfg.testTimeout = 60; });
+    commit(f.fx, 'Configure a different timeout in the ticket');
     gitOk(f.fx, 'switch', '-q', 'main');
     const next = await f.fx.spec('', 'next', TASK, '--format', 'json');
     expect(next.code, next.stdout + next.stderr).toBe(0);
@@ -191,7 +202,7 @@ it('PIP-034/S2 Stage checks use the same limit for selected, full and proof runs
       const cwd = fromPrimary ? f.fx.repo : worktree;
       const out = await cli(cwd, 'spec', message('implementer'), ['ticket', 'advance', TASK, '--report', '-']);
       expect.soft(out.code, out.stdout + out.stderr).toBe(0);
-      expect.soft(f.calls()).toMatchObject([{ mode: 'full', cwd: realpathSync(worktree), timeoutMs: '1200000' }]);
+      expect.soft(f.calls()).toMatchObject([{ mode: 'full', cwd: realpathSync(worktree), timeoutMs: baseHasLimit ? '1200000' : '600000' }]);
     } finally {
       gitOk(f.fx, 'worktree', 'remove', '--force', worktree);
       rmSync(f.fx.repo + '.worktrees', { recursive: true, force: true });
@@ -204,7 +215,7 @@ function commitObject(f: ReturnType<typeof selectionFixture>, tree: string, text
 }
 
 it('PIP-026/S7 Unavailable or unusable evidence cannot pass a check', async () => {
-  for (const kind of ['unrelated', 'ambiguous', 'paths', 'config']) {
+  for (const kind of ['unrelated', 'ambiguous', 'paths', 'config', 'unavailable policy']) {
     const f = selectionFixture();
     await start(f, 'implementer');
     const commitTree = gitOk(f.fx, 'rev-parse', 'HEAD^{tree}');
@@ -220,6 +231,11 @@ it('PIP-026/S7 Unavailable or unusable evidence cannot pass a check', async () =
     } else if (kind === 'config') {
       config(f.fx.repo, (cfg) => { cfg.stageTestCommand = 'run-tests "{report}"'; });
       commit(f.fx, 'Invalid selection configuration');
+    } else if (kind === 'unavailable policy') {
+      const base = join(f.scratch, 'base');
+      gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+      rmSync(join(base, 'spec/config.json'));
+      commit(f.fx, 'The stage policy was removed from the base', base);
     }
     addCode(f.fx.repo);
     const index = join(f.fx.repo, '.git/index');
@@ -228,7 +244,8 @@ it('PIP-026/S7 Unavailable or unusable evidence cannot pass a check', async () =
     try {
       const out = await check(f);
       expect(out.code).toBe(1);
-      const problem = kind === 'config' ? /stageTestCommand/ : kind === 'paths' ? /changed paths|path list|index/i : /merge.base/i;
+      const problem = kind === 'config' ? /stageTestCommand/ : kind === 'paths' ? /changed paths|path list|index/i
+        : kind === 'unavailable policy' ? /cannot read stage policy from committed config/ : /merge.base/i;
       expect(out.stdout + out.stderr).toMatch(problem);
       expect(f.modes()).toEqual([]);
       expect(f.checkCount()).toBe(0);
@@ -323,11 +340,13 @@ it('PIP-026/S8 A checked result is reused only for the same selection', async ()
     }
     if (change === 'tree') put(f.fx.repo, 'tests/new.test.ts', '// A different path to select\n');
     if (change === 'command' || change === 'opt-in' || change === 'opt-out') {
-      config(f.fx.repo, (cfg) => {
+      const base = join(f.scratch, 'base');
+      gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+      config(base, (cfg) => {
         if (change === 'opt-out') delete cfg.stageTestCommand;
         else cfg.stageTestCommand = f.selected + (change === 'command' ? ' changed-command' : '');
       });
-      commit(f.fx, 'Change the mode or configured command');
+      commit(f.fx, 'Change the mode or configured command at the base tip', base);
     }
     const out = await advance(f, 'tester', PROP, withMutations());
     expect(out.code, out.stdout + out.stderr).toBe(0);
@@ -339,8 +358,9 @@ it('PIP-026/S8 A checked result is reused only for the same selection', async ()
     } else {
       expect(out.stderr).not.toMatch(reuse);
       expect(f.modes().slice(initial.length).sort()).toEqual(
-        ['command', 'opt-in', 'opt-out'].includes(change) ? ['full'] : ['full', 'selected'],
+        change === 'opt-out' ? ['full'] : ['full', 'selected'],
       );
+      if (change === 'command') expect(f.calls().findLast(({ mode }) => mode === 'selected')?.args).toContain('changed-command');
     }
   }
 }, TIMEOUT);
@@ -418,9 +438,11 @@ it('PIP-006/S38 A documented test left failing cannot pass the implementer', asy
 }, TIMEOUT);
 
 it('PIP-008/S29 The tester after a hand-off records whether the tests pass', async () => {
-  const f = await proposal('tester', { history: [testsDone, entry('implementer', {
+  const handoff = entry('implementer', {
     result: 'blocked', blockers: [{ text: 'Fix the expected status', cites: ['PRV-001/S4'], tests: true }],
-  })] });
+  });
+  const options = { history: [testsDone, handoff], handoffCode: true };
+  const f = await proposal('tester', options);
   const inventory = names(f.fx.repo, ['PRV-001', 'SET-001']);
   f.results('selected', inventory.map(passed));
   f.results('full', inventory.map((name) => name === PRV ? failed(name) : passed(name)), { code: 1 });
@@ -430,9 +452,7 @@ it('PIP-008/S29 The tester after a hand-off records whether the tests pass', asy
   expect(f.fx.ticket(PROP)?.history.at(-1)).toMatchObject({ role: 'tester', result: 'done', passed: false });
   expect(f.modes().sort()).toEqual(['full', 'full', 'selected']);
 
-  const recovered = await proposal('tester', { history: [testsDone, entry('implementer', {
-    result: 'blocked', blockers: [{ text: 'Fix the expected status', cites: ['PRV-001/S4'], tests: true }],
-  })] });
+  const recovered = await proposal('tester', options);
   recovered.results('selected', inventory.map(passed));
   recovered.sequence('full',
     { code: 1, body: jsonReport(...inventory.map((name) => name === PRV ? failed(name) : passed(name))) },

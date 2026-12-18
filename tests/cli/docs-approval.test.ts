@@ -124,6 +124,9 @@ async function docsTester(uncovered = UNCOVERED, changes: (dir: string) => void 
   branch(f, DOCS);
   changes(f.fx.repo);
   if (gitOk(f.fx, 'status', '--porcelain')) commit(f.fx, 'Approved documentation and uncovered scenario list');
+  put(f.fx.repo, `.git/spec/stages/${DOCS}.json`, JSON.stringify({
+    stage: 'tester', started: '2026-10-27T12:00:00.000Z', routingBase: 'main',
+  }));
   return f;
 }
 

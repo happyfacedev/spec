@@ -756,9 +756,12 @@ function intaken(input: Extract<Input, { kind: 'intake' }>, id: string): Taken |
   }
   if (named === null) return refusedAt(['the final message has no ```report block; end with exactly one'], input.attempt, terminal, input.bound);
   if (input.problems.length === 0 && input.unsaid !== true) return { unchecked: false, ok: true, issues: [], attempt: null, kept: false, bounced: 0, keptCalls: 0, checked: 1 };
-  // PIP-022/R1: only when every problem is that a required run gave no results, and a test command is set.
+  // PIP-022/R1: unavailable base policy can leave the stage unchecked even before a test command
+  // is known. A checked-tree config lint error is an independent refusal (PIP-022/S4).
+  const unavailableBasePolicy = input.case === 'could-not-run-base-policy';
   const noResults = input.problems.length > 0 && input.problems.every((problem) => problem.startsWith('the test command gave no results: '));
-  const could = input.couldNotRun === 'none' ? false : input.couldNotRun === true ? true : input.couldNotRun === 'real' && (input.hasTestCommand ?? true) && noResults;
+  const could = input.couldNotRun === 'none' ? false : input.couldNotRun === true ? true : input.couldNotRun === 'real'
+    && (unavailableBasePolicy || ((input.hasTestCommand ?? true) && noResults));
   if (could) return { unchecked: true, ok: false, issues: input.problems, attempt: null, kept: false, bounced: 0, keptCalls: 0, checked: 1 };
   return refusedAt(input.problems, input.attempt, terminal, input.bound, 1);
 }
@@ -956,7 +959,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     },
   },
   {
-    name: 'intake binds a report to its run, counts refusals and keeps the third', rule: 'PIP-018/R2, R3, PIP-022/R1, S2–S4',
+    name: 'intake binds a report to its run, counts refusals and keeps the third', rule: 'PIP-018/R2, R3, PIP-022/R1, S2–S4, PIP-046/R3',
     violations: intakeProblems,
   },
   { name: 'a report refused for good blocks the ticket on a question listing the problems', rule: 'PIP-008/R4, R9, PIP-021/R2, R11', violations: invalidProblems },
@@ -1036,6 +1039,11 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [{
   name: 'a colon in a one-line summary is recovered', rule: 'PIP-003/R7, S19',
   reached: ({ action, output }) => action.input.kind === 'message' && action.input.case === 'colon-summary' && output.kind === 'messaged' && output.ok,
 },
+  {
+    name: 'unavailable base policy leaves the report unchecked', rule: 'PIP-005/S22, PIP-022/S4, PIP-046/R3',
+    reached: ({ action, output }) => action.input.kind === 'intake' && action.input.case === 'could-not-run-base-policy'
+      && output.kind === 'intaken' && output.unchecked && output.attempt === null && output.bounced === 0,
+  },
   { name: 'refusal reached: ' + 'a report names its stage and its ticket', rule: 'PIP-004/R1, S4–S6', reached: groupReached(frameGroup) },
   { name: 'refusal reached: ' + 'a blocked stage has a blocker and a done one has none', rule: 'PIP-004/R2, S7–S9', reached: groupReached(blockersGroup) },
   { name: 'refusal reached: ' + 'a blocked review sets no verdict and no findings, by report', rule: 'PIP-004/R14, S13, S31', reached: groupReached(blockedReviewGroup) },
