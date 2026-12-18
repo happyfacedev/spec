@@ -99,8 +99,10 @@ async function couldNotRun(c: Case, way: Way): Promise<void> {
   const before = { git: snapshot(c.fx), ticket: readFileSync(ticketFile, 'utf8'), history: history(c).length, folders: proofFolders(c).length };
   way.arm(c);
   const advance = () => c.fx.spec(c.implementer(), 'ticket', 'advance', c.id, '--report', '-');
+  // Proof setup logs the new folder after the stage-tree run has released its turn.
+  const proofStarted = () => proofFolders(c).length > before.folders;
   const out = await (way === TIMEOUT ? timeOutProofRuns(c, advance)
-    : way === REJECTED_TURNS ? withRejectedLaunches(c.fx.repo, advance, () => c.runCount() === 1) : advance());
+    : way === REJECTED_TURNS ? withRejectedLaunches(c.fx.repo, advance, proofStarted) : advance());
   if (way === REJECTED_TURNS) {
     expect.soft(c.runCount(), 'only the stage-tree command started').toBe(1);
     expect.soft(lines(out.stderr, NOT_RUN)).toEqual([NOT_RUN + TURN_REJECTION]);
