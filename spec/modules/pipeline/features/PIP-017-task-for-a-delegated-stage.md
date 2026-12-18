@@ -185,12 +185,12 @@ And each task still includes the scoped instruction if the ticket branch removes
 But when the project's installed prompts predate S24, each task still uses its installed role prompt and any local text, and the role files remain unchanged until the project updates them (R14, R20)
 
 ### S25: Tester and implementer tasks keep their instructions without opt-in
-Given the project uses this version's shipped tester and implementer prompts and its base revision's config omits format.Config.scenarioTestCommand
+Given the project uses this version's shipped tester and implementer prompts and its merge-base config omits format.Config.scenarioTestCommand
 When a tester or implementer stage task is prepared
 Then the tester's shipped task text still says "Run `spec test` to see the results." with the project's CLI path (R20)
 And the implementer's still gives `spec test` and `spec test <scenario ID>` with the project's CLI path and says "All tests must pass before you finish." (R20)
 And neither task adds the test scope instruction of S24, even if the changed-path command or the glob lists are configured (R20)
-And the same instructions appear if the ticket branch alone adds the scenario command, or if its config sets the command and the base revision's config is unreadable (R20)
+And the same instructions appear if the ticket branch alone adds the scenario command, or if its config sets the command and the merge-base config is unreadable (R20)
 
 ## Rules
 - R20: Render the working test scope of S24 in this version's shipped tester and implementer prompts only if format.Config.scenarioTestCommand is set in the valid base revision's config from PIP-041/R1. Otherwise render the existing instructions of S25, including if that config or its revision is unavailable. The tester uses the old code for its required red evidence, and the ordinary-lane implementer builds against the tests without editing them (PIP-005/R1, PIP-006). Stage checks and proofs use their configured mode (PIP-026, PIP-041, PIP-024). Older installed prompts keep their text until `spec init --update-roles` (R14). Append project-local prompt text under R11 in either case.

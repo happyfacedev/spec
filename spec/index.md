@@ -85,6 +85,7 @@ How every `spec` command is invoked and answers: finding the spec root, global o
 - CLI-007 Prepare a pipeline stage for the main session to delegate
 - CLI-008 Detect the current project and set its config
 - CLI-009 Report and resume stage waits
+- CLI-010 Validate the session-start hint version
 
 ### install · INS
 Putting spec into a repository and keeping the Claude Code plugin in step with it: the pinned project CLI, stage role prompts, plugin skills, hooks, manifest and the happyface marketplace registration.
@@ -156,10 +157,12 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-036 Tell a role which executable models its ticket touches
 - PIP-037 Order stage checks and reuse successful commands
 - PIP-038 Refuse a spec-writer report whose changed list or neighbour answer the stage contradicts
+- PIP-039 Serve test-turn requests in priority order
 - PIP-041 Select a stage's test files by scenario
 - PIP-042 Refuse when the stash lock is unavailable
 - PIP-043 Run the final reviewer for risky code changes
 - PIP-044 Finish a spec-only proposal in the docs lane
+- PIP-045 Require committed path evidence for overlap decisions
 - PIP-046 Check stages with the base revision's config
 
 ### tickets · TKT

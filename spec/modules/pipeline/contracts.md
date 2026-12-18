@@ -347,7 +347,7 @@ A blocked stage, or a build stage that gives up its lane, only: the git stash th
 
 ### pipeline.RunTests
 Kind: operation · Status: active
-`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Every run of the test command spec starts first waits for its turn, shared by the main checkout and every worktree of the repository, and says on stderr whose run it waits for.
+`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Eligible waiting merge runs take precedence over other eligible runs, with requests within each priority served in their recorded order (PIP-039/R1). A run that discovers it lost its own turn at the last ownership check takes a new turn before starting (PIP-039/R2).
 Output: pipeline.TestRun | pipeline.InvalidScenarioFilter | pipeline.NoTestResults | pipeline.MissingTestCommand
 
 #### pipeline.RunTests.scenario
@@ -377,22 +377,34 @@ Caller-supplied interval in milliseconds between notices while waiting for load.
 
 ### pipeline.TestRunTurn
 Kind: type · Status: active
-One held turn, recorded as a JSON object in its turn file. Holders are ordered by the files' modification times. A file that is not such an object, or whose pid is not the file's name, cannot be read and its turn is free.
+A test turn's state in the repository's common Git directory after resolving symlinks. A waiting request is "<git folder>/spec-test-requests/<pid>". It becomes visible whole and stays there while it waits (PIP-039/R1). A held turn's JSON record is "<git folder>/spec-test-runs/<pid>". An ordering-aware CLI writes exactly `pid`, `command`, `ticket`, `startedAt` and `location` in this record, the shape accepted by the pinned CLI at `c91e3647`. Holders are ordered by those records' modification times. A held-turn file that is unreadable, invalid or names a pid other than its file name leaves that turn free (PIP-009/R3).
 
 #### pipeline.TestRunTurn.pid
-The holder's process number, which names the file under `spec-test-runs` in the repository's Git directory. When that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
+The requesting or holding process number, equal to the decimal file name. A held turn's file is under `spec-test-runs` in the repository's Git directory; when that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
 
 #### pipeline.TestRunTurn.command
-Which of the five commands holds the turn, for example "spec check-report"; any other text is shown as an unknown run. Type: string
+The command that requested or holds the turn. A request requires one of the five commands in PIP-009/R3. A held turn with any other text is shown as an unknown run. Type: string
 
 #### pipeline.TestRunTurn.ticket
 The ticket whose worktree the run is in, or null. Type: string | null
 
 #### pipeline.TestRunTurn.startedAt
-When the turn was taken, an ISO 8601 time. Type: string
+When the turn was taken, an ISO 8601 time. Held turns include it. Waiting requests omit it. Type: string?
 
 #### pipeline.TestRunTurn.location
-Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "worktree" (a worktree without a ticket); left out, the holder is shown as an unknown run. Type: ("ticket" | "main" | "worktree")?
+Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "worktree" (a worktree without a ticket). Required in a request. A held turn with this member omitted is shown as an unknown run. Type: ("ticket" | "main" | "worktree")?
+
+#### pipeline.TestRunTurn.requestedAt
+The whole millisecond on the machine's shared monotonic clock when the waiting request becomes visible. It stays fixed for that request. Required for requests and omitted for held turns. Type: int?
+
+#### pipeline.TestRunTurn.maxTestRuns
+The requesting run's effective limit from format.Config.maxTestRuns, including its default (PIP-009/R5). Required for requests and omitted for held turns. Type: int?
+
+#### pipeline.TestRunTurn.requestId
+A fresh identifier for each request, including when the same process asks again. Required for requests and omitted for held turns. Type: string?
+
+#### pipeline.TestRunTurn.acquisitionId
+A fresh identifier assigned each time an ordering-aware run takes a turn. It is stored as text in the sibling file "<git folder>/spec-test-runs/<pid>.acquisition", which the run publishes with the held record (PIP-039/R2). The held record and waiting request both omit this member. A valid held record without the acquisition file counts toward capacity as a pre-PIP-039 holder (PIP-039/R1). An ordering-aware run recognizes its own held turn by its pid and matching acquisition ID, and still requires a valid held record under PIP-009/R3. Changing only the held record's modification time within the current boot preserves ownership. Type: string?
 
 ### pipeline.TestStatus
 Kind: type · Status: active

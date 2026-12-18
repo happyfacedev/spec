@@ -49,13 +49,13 @@ And the error for "TASK-102" is downgraded as in S1 (R1)
 
 ### S7: A configured lint command still refuses on another ticket's error
 Given "TASK-101" is in its implementer stage with a valid done report and passing tests
-And the resolved base revision's format.Config.checkCommands runs standalone `spec lint` and the only lint error is the dependency error for "TASK-102" from S1
+And format.Config.checkCommands runs standalone `spec lint` and the only lint error is the dependency error for "TASK-102" from S1
 When the caller names "TASK-101" in pipeline.CheckReport
 Then that lint command reports the error and exits 1 (R1, LNT-001/R1)
 And the implementer's report is refused for the check command's failure (PIP-006/R7)
 
 ## Rules
-- R1: This scope applies only to the lint step run by `spec check-report` and `spec ticket advance` themselves. Use the resolved base revision's format.Config.budgets and ticket path policy (PIP-046/R2). A ticket file is the stage's own if it is named for the command's `<TICKET>` argument (`<tickets dir>/<TICKET>.md`, or the tracker's copy for that ID) or if it declares that ID. Neither the report's ticket nor IDs mentioned in a finding's text set the scope. Only errors from another ticket's file are downgraded. Each is written to stderr as "warning: <ticket>: <message> (another ticket; not this stage's problem)", using the file path in place of <ticket> when the finding has no ticket ID. A downgraded error does not refuse the report or cost an attempt. Existing warnings keep their normal handling without that line. A failed tickets command still refuses. A `spec lint` or `spec lint --ci` invoked by format.Config.checkCommands is standalone lint, with its usual findings and exit status (LNT-001/R1, PIP-006/R7).
+- R1: This scope applies only to the lint step run by `spec check-report` and `spec ticket advance` themselves. A ticket file is the stage's own if it is named for the command's `<TICKET>` argument (`<tickets dir>/<TICKET>.md`, or the tracker's copy for that ID) or if it declares that ID. Neither the report's ticket nor IDs mentioned in a finding's text set the scope. Only errors from another ticket's file are downgraded. Each is written to stderr as "warning: <ticket>: <message> (another ticket; not this stage's problem)", using the file path in place of <ticket> when the finding has no ticket ID. A downgraded error does not refuse the report or cost an attempt. Existing warnings keep their normal handling without that line. A failed tickets command still refuses. A `spec lint` or `spec lint --ci` invoked by format.Config.checkCommands is standalone lint, with its usual findings and exit status (LNT-001/R1, PIP-006/R7).
 
 ## Out of scope
 - Standalone lint and CI: LNT-001 and LNT-003

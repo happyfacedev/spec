@@ -5,7 +5,7 @@ import { loadReportRefusals } from '../../src/io/report-store';
 import { gitFixture, tempDir } from '../helpers';
 import { withRunLimit } from './early-run-fixture';
 import { finish, FIRST, main, project, readMergeTicket } from './merge-candidate-fixture';
-import { append, cli, config, gitOk, message, quote, TASK, TIMEOUT, waitFor } from './stage-selection-fixture';
+import { append, cli, config, gitOk, message, quote, TASK, testRunClock, TIMEOUT, waitFor } from './stage-selection-fixture';
 
 const RETRY = 'timed out after 2s; retrying once';
 const TIMING = /^ran \d+(?:\.\d{0,2}[1-9])?s of a 2s limit$/gm;
@@ -94,11 +94,6 @@ function alive(pid: number) {
 
 // Watch OS readiness with real timers. Advance the command's virtual clock only after
 // the runner and any descendants have installed their handlers and written their PID files.
-function virtualClock() {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance', 'hrtime'] });
-  return () => vi.useRealTimers();
-}
-
 it('PIP-034/S6 A timeout retry has its own time and keeps the turn', async () => {
   const p = probe('filtered');
   const fx = gitFixture('spec-retry-turn', { setup(dir) {
@@ -109,7 +104,7 @@ it('PIP-034/S6 A timeout retry has its own time and keeps the turn', async () =>
   const other = tempDir('spec-retry-waiter-');
   gitOk(fx, 'worktree', 'add', '-q', '--detach', other, 'HEAD');
   const turn = join(fx.repo, '.git/spec-test-runs', String(process.pid));
-  const stopClock = virtualClock();
+  const stopClock = testRunClock();
   try {
     await withRunLimit('2000', async () => {
       let stderr = '';
@@ -169,7 +164,7 @@ it('PIP-034/S8 One timeout refuses merge without reopening', async () => {
     const base = main(f);
     const ticket = readMergeTicket(f.repo, FIRST);
     expect(ticket.status).toBe('done');
-    const stopClock = virtualClock();
+    const stopClock = testRunClock();
     try {
       await withRunLimit('2000', async () => {
         const run = f.spec(['merge', FIRST]);
@@ -216,7 +211,7 @@ it.each([
   const original = readFileSync(join(fx.repo, 'src/app.ts'), 'utf8');
   const before = fx.ticket(TASK);
   const kept = join(fx.repo, '.git/spec/test-runs', TASK + '.json');
-  const stopClock = virtualClock();
+  const stopClock = testRunClock();
   try {
     await withRunLimit('2000', async () => {
       const args = command === 'check-report' ? [command, 'implementer', TASK] : ['ticket', command, TASK, '--report', '-'];

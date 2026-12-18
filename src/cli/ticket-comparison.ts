@@ -31,13 +31,13 @@ export function configAt(ws: Workspace, commit: string): Config | null {
 }
 
 /** Legacy stages can still sync and run their existing checks using the project base. */
-export function projectBaseBranch(ws: Workspace): string {
+export function projectBaseBranch(ws: Workspace, readConfig = (branch: string) => configAt(ws, `refs/heads/${branch}`)): string {
   const root = ws.projectRoot;
   const primary = ws.ticketGit.primaryWorktree
     ?? git(root, ['worktree', 'list', '--porcelain', '-z']).stdout.split('\0', 1)[0]?.match(/^worktree (.+)$/s)?.[1];
   const branch = currentBranch(primary ?? root);
   if (branch !== null && !branch.startsWith('ticket/')) {
-    const config = configAt(ws, `refs/heads/${branch}`);
+    const config = readConfig(branch);
     if (config && !config.baseBranch.startsWith('ticket/')) return config.baseBranch;
   }
   const remote = git(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).stdout.trim();
@@ -51,19 +51,28 @@ export function stageBaseBranch(ws: Workspace, ticket: Ticket, role?: Role): str
   return (role === undefined ? undefined : firstRoutingBase(ws, ticket, role)) ?? ws.config?.baseBranch ?? 'main';
 }
 
-/** A short route needs the base captured at admission or in the first history entry. */
-export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role): TicketPolicy | { error: string } {
+/** Older stages can check path ownership using the project base. Routing decisions require a recorded base. */
+export function resolveTicketPolicy(ws: Workspace, ticket: Ticket, role: Role, requireRecordedBase: boolean): TicketPolicy | TicketPolicyFailure {
   const root = ws.projectRoot;
-  const baseBranch = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
-  if (baseBranch === undefined) return { error: 'no recorded base for this ticket' };
-  const base = resolveCommit(root, `refs/heads/${baseBranch}`);
-  if (!base) return { error: `could not resolve ${baseBranch}` } as const;
-  const config = configAt(ws, base);
-  if (!config) return { error: 'the committed config.json is missing or invalid' } as const;
+  const recordedBase = routingBase(ticket.data.history) ?? firstRoutingBase(ws, ticket, role);
+  if (recordedBase === undefined && requireRecordedBase) return { error: 'no recorded base for this ticket', baseBranch: null, base: null };
+  const revisions = new Map<string, { base: string | null; config: Config | null }>();
+  const readBranch = (branch: string) => {
+    const known = revisions.get(branch);
+    if (known) return known;
+    const base = resolveCommit(root, `refs/heads/${branch}`);
+    const revision = { base, config: base === null ? null : configAt(ws, base) };
+    revisions.set(branch, revision);
+    return revision;
+  };
+  const baseBranch = recordedBase ?? projectBaseBranch(ws, (branch) => readBranch(branch).config);
+  const { base, config } = readBranch(baseBranch);
+  if (!base) return { error: `could not resolve ${baseBranch}`, baseBranch, base };
+  if (!config) return { error: 'the committed config.json is missing or invalid', baseBranch, base };
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
   const specPrefix = specFolder({ ...ws, projectRoot: project });
   const ticketsPrefix = config.tickets.adapter === 'files' ? toPosix(relative(project, resolve(project, config.tickets.dir))) || '.' : '';
-  return { base, config, project, specPrefix, ticketsPrefix };
+  return { baseBranch, base, config, project, specPrefix, ticketsPrefix };
 }
 
 export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolicy): TicketComparison | { error: string } {
@@ -99,16 +108,22 @@ export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolic
       || (statusOf(unit, before.index.byId) !== 'removed' && statusOf(now, after.index.byId) === 'removed');
   }).map((unit) => unit.id);
 
-  return { base, fork, tree, project, config, configChanged, codePaths, isTest, before, after, delta, editedDefinitions,
-    specPrefix, ticketsPrefix };
+  return { ...policy, fork, tree, configChanged, codePaths, isTest, before, after, delta, editedDefinitions };
 }
 
-interface TicketPolicy {
+export interface TicketPolicy {
+  readonly baseBranch: string;
   readonly base: string;
   readonly project: string;
   readonly config: Config;
   readonly specPrefix: string;
   readonly ticketsPrefix: string;
+}
+
+export interface TicketPolicyFailure {
+  readonly baseBranch: string | null;
+  readonly base: string | null;
+  readonly error: string;
 }
 
 export interface TicketComparison extends TicketPolicy {

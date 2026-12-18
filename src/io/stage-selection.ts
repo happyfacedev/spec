@@ -45,7 +45,9 @@ interface SelectionBase {
   readonly ref: string;
 }
 
-export function selectionBase(root: string, specRoot: string, baseBranch: string, ticket: string): SelectionBase | { error: string } {
+export function selectionBase(
+  root: string, specRoot: string, baseBranch: string, ticket: string, knownBase?: Pick<SelectionBase, 'base' | 'config'>,
+): SelectionBase | { error: string } {
   const ref = 'refs/heads/ticket/' + ticket;
   const bases = git(root, ['merge-base', '--all', '--', ref, baseBranch]);
   const base = bases.stdout.trim();
@@ -59,6 +61,7 @@ export function selectionBase(root: string, specRoot: string, baseBranch: string
   const prefix = project.stdout.replace(/\n$/, '');
   const spec = toPosix(relative(realPath(cwd), realPath(specRoot)));
   const path = toPosix(join(spec, 'config.json'));
+  if (knownBase?.base === base) return { base, cwd, prefix, spec, path, config: knownBase.config, ref };
   const blob = spec === '..' || spec.startsWith('../') ? null : git(cwd, ['cat-file', 'blob', `${base}:${path}`]);
   const config = blob?.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
   return { base, cwd, prefix, spec, path, config, ref };
@@ -77,9 +80,10 @@ const diffPaths = (cwd: string, from: string, to: string) =>
 
 export function selectionContext(
   ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
+  knownBase?: Pick<SelectionBase, 'base' | 'config'>,
 ): StageRunContext | { error: string } | null {
   const root = ws.projectRoot;
-  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id);
+  const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id, knownBase);
   const legacy = context.role === 'spec-writer' ? undefined : config.stageTestCommand;
   if ('error' in revision) {
     if (legacy !== undefined || config.scenarioTestCommand !== undefined) {

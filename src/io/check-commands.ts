@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isProjectRelativeGlob, matchesAny } from '../core/glob';
 import { PATTERNS } from '../core/ids';
 import { z } from 'zod';
+import protocolControls from '../../models/completeness/protocol-controls.json' with { type: 'json' };
 import type { Config, Role } from '../core/schemas';
 import { type StageCheckCache, withKeptCheck } from './check-command-store';
 
@@ -12,10 +13,6 @@ const TIMEOUT_MS = 10 * 60 * 1000;
 const FIRST_LINES = 5;
 const FAILURE_PREFIX = 'SPEC_MODEL_FAILURES ';
 const REPORT_MISMATCH = 'expectedModelFailures must match the verified new protocol model failures';
-const CONTROL_PATHS = new Set([
-  'spec/config.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'models/run.ts', 'models/guard.ts',
-  'models/quint.ts', 'models/approvals.json', 'models/workspace/check.sh', 'models/workspace/check.ts', 'models/workspace/run.sh',
-]);
 
 const failureEvidence = z.array(z.strictObject({
   id: z.string().min(1),
@@ -31,9 +28,9 @@ interface ProtocolChecks {
   readonly citesInScope?: (id: string) => boolean;
 }
 
-function verifiedFailures(stdout: string, citesInScope: (id: string) => boolean): string[] | null {
+function verifiedFailures(stdout: string, stderr: string, citesInScope: (id: string) => boolean): string[] | null {
   const [line, ...extra] = stdout.split(/\r?\n/).filter((line) => line.startsWith(FAILURE_PREFIX));
-  if (line === undefined || extra.length > 0) return null;
+  if (line === undefined || extra.length > 0 || stderr.split(/\r?\n/).some((line) => line.startsWith(FAILURE_PREFIX))) return null;
   try {
     const result = failureEvidence.safeParse(JSON.parse(line.slice(FAILURE_PREFIX.length)));
     if (!result.success || !result.data.every(({ id, kind, cites }) => {
@@ -76,14 +73,14 @@ function projectRelative(token: string, roots: readonly string[]): string | unde
  */
 export function runCheckCommands(
   projectRoot: string, commands: NonNullable<Config['checkCommands']>, role: Role, testGlobs: readonly string[], base: string | null = null,
-  cache?: StageCheckCache, protocol?: ProtocolChecks,
+  cache?: StageCheckCache, protocol?: ProtocolChecks, testRoot = projectRoot,
 ): { problems: string[]; passed: boolean } {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   const problems: string[] = [];
   const verified = new Set<string>();
   let duplicate = false;
   let protocolRefused = false;
-  const citesInScope = protocol?.paths?.some((path) => path === protocol.configPath || CONTROL_PATHS.has(path))
+  const citesInScope = protocol?.paths?.some((path) => path === protocol.configPath || matchesAny(path, protocolControls))
     ? undefined : protocol?.citesInScope;
   let passed = true;
   for (const [slot, check] of commands.entries()) {
@@ -106,7 +103,7 @@ export function runCheckCommands(
     passed = false;
     if (scope === 'protocol') {
       const failures = citesInScope && r.status === 1 && r.error === undefined && r.signal === null
-        ? verifiedFailures(r.stdout, citesInScope) : null;
+        ? verifiedFailures(r.stdout, r.stderr, citesInScope) : null;
       if (failures !== null) {
         for (const id of failures) {
           if (verified.has(id)) duplicate = true;
@@ -123,12 +120,15 @@ export function runCheckCommands(
       continue;
     }
     const roots = projectRoots(projectRoot);
+    const testRoots = testRoot === projectRoot ? roots : projectRoots(testRoot);
     const files: string[] = [];
     for (const line of lines) {
       // The token pattern stops at ":", so a trailing ":<line>[:<col>]" is already dropped.
       for (const token of line.match(/[\w@./-]+/g) ?? []) {
-        const file = projectRelative(token, roots);
-        if (file !== undefined && matchesAny(file, testGlobs) && !files.includes(file)) files.push(file);
+        const testPath = projectRelative(resolve(projectRoot, token), testRoots);
+        if (testPath === undefined || !matchesAny(testPath, testGlobs)) continue;
+        const file = projectRelative(token, roots) ?? testPath;
+        if (!files.includes(file)) files.push(file);
       }
     }
     if (files.length === 0) continue;

@@ -57,7 +57,7 @@ Then it waits through the end of the first command and the rerun, and starts onl
 And if the stage check is itself nested under a holder, both its commands use the holder's turn without taking or releasing it, and the other worktree still waits for the holder (R6, PIP-009/R3)
 
 ### S7: Disabling the policy leaves the first result in force
-Given the resolved base config sets format.Config.flakyRerun to false and an implementer test fails that would pass on its next invocation
+Given config.json sets format.Config.flakyRerun to false and an implementer test fails that would pass on its next invocation
 When the report is checked through pipeline.CheckReport or pipeline.AdvanceTicket
 Then the original failure refuses, with no rerun and no flaky notice or stage history entry for the flake (R1, R5)
 And a kept check made under a different setting cannot be used to pass the stage (R5)

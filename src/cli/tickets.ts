@@ -10,7 +10,7 @@ import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
 import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, uncoveredForDocs } from '../core/pipeline';
-import { admissionOverlap, buildPlan, directFootprint, renderPlan, stageOverlaps } from '../core/plan';
+import { admissionError, admissionOverlap, buildPlan, directFootprint, renderPlan, stageOverlaps } from '../core/plan';
 import { buildQueue, renderQueue } from '../core/queue';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
@@ -38,7 +38,7 @@ import { gateReason, syncConflict, type NextReason, type SyncConflict } from './
 import type { DelegateEntry } from './next';
 import { branchEditsFor, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
-import { commitWithToken, offBase } from './enforcement';
+import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
 import { stageBaseBranch } from './ticket-comparison';
 
@@ -82,12 +82,13 @@ export function planFor(ws: Workspace, only: readonly string[] | null = null) {
   const state = mergeGitState(ws);
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
   const index = buildIndex(ws.spec);
-  const editsFor = branchEditsFor(ws, state);
+  const evidence = branchEditsFor(ws, state);
   let mergeOrder: ReturnType<typeof mergeOrderFor> | undefined;
   return buildPlan(ws.spec, index, ws.tickets, deps, only,
     (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t), {
-      pathsFor: (t) => editsFor(t)?.paths,
-      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state, editsFor))(t, notes),
+      baseError: evidence.baseError,
+      pathsFor: evidence.pathsFor,
+      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state, evidence))(t, notes),
       gateIndex: (t, scope) => {
         const added = new Set([...(scope?.added ?? [])].filter((id) => !index.byId.has(id)));
         if (![...t.data.touches, ...t.data.violates].some((id) => added.has(id))) return index;
@@ -330,11 +331,12 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
   }
 }
 
-function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws), editsFor?: ReturnType<typeof branchEditsFor>) {
+function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
   const overlaps = stageOverlaps(
     [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])], (t) => startOf(ws.projectRoot, t),
-    (t) => directFootprint(t, recordedScope(ws, t), (editsFor ??= branchEditsFor(ws, state))(t)?.paths),
+    (t) => directFootprint(t, recordedScope(ws, t), () => evidence.pathsFor(t)),
     dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
+    evidence.baseError,
   );
   return overlaps(ticket, role);
 }
@@ -342,10 +344,12 @@ function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = me
 export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role): StartRefusal | null {
   if (!changesFiles(role)) return null;
   const { id } = ticket;
-  const hold = admissionOverlap(liveStageOverlaps(ws, ticket, role));
+  const overlaps = liveStageOverlaps(ws, ticket, role);
+  const error = admissionError(overlaps);
+  if (error !== undefined) return no(error);
+  const hold = admissionOverlap(overlaps);
   if (hold === undefined) return null;
   const [other, wait] = hold;
-  if (wait.kind === 'evidence') return no(wait.reason);
   const reason = wait.kind === 'done' ? wait.reason
     : `${id} must wait for ${other}, which is running: ${wait.reason}. Start ${id} once ${other} is done and merged.`;
   return no(reason, {
@@ -353,13 +357,13 @@ export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role): StartRe
   });
 }
 
-export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), editsFor = branchEditsFor(ws, state)) {
+export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
-  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps, editsFor), state, editsFor);
+  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps, evidence), state, evidence);
 }
 
 /** Snapshot the checks for an idle predecessor without taking a start lock or changing a checkout. */
-function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies, editsFor: ReturnType<typeof branchEditsFor>): Admission {
+function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies, evidence: ReturnType<typeof branchEditsFor>): Admission {
   const { id, data } = ticket;
   try {
     const spec = committedGateSpec(ws, id);
@@ -375,10 +379,10 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
     const branch = ticketBranch(id);
     const base = stageBaseBranch(ws, ticket, next.stage);
-    const overlaps = liveStageOverlaps(ws, ticket, next.stage, state, editsFor);
-    for (const [other, wait] of overlaps) if (wait.kind !== 'evidence') waits.push(other);
-    const evidence = admissionOverlap(overlaps)?.[1];
-    if (evidence?.kind === 'evidence') return { waits, error: evidence.reason };
+    const overlaps = liveStageOverlaps(ws, ticket, next.stage, state, evidence);
+    waits.push(...overlaps.waits.keys());
+    const error = admissionError(overlaps);
+    if (error !== undefined) return { waits, error };
     const lock = startLockPath(ws.projectRoot, id);
     if (lock === null) throw new Error('start lock path is unavailable');
     const owner = lockOwner(lock);
@@ -627,7 +631,7 @@ async function markRunning(ws: Workspace, id: string, branch: string, base: stri
     if (baseTip !== null && !holdsBase(root, branch, base, baseTip)) {
       return no(`${base} moved before admission; run it again`, { restoreCheckout: true });
     }
-    const ticketGit = ticketGitState(root, null, base);
+    const ticketGit = ticketGitState(root, null, ws.config?.baseBranch ?? 'main');
     const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role);
     if (refusal) return refusal;
     const entries = live.data.history.length;
@@ -885,8 +889,10 @@ async function ticketCombine(ws: Workspace, args: Args): Promise<Out> {
   if (problems.length > 0) return { stdout: '', stderr: `${problems.join('\n')}\n`, code: 1 };
 
   const repo = ws.ticketsInRepo && isRepo(ws.projectRoot);
-  const off = repo ? offBase(ws, 'combine') : null;
-  if (off !== null) return fail(off);
+  if (repo) {
+    const base = ticketBaseCheckout(ws, 'combine');
+    if ('error' in base) return fail(base.error);
+  }
   const plan = planCombine(into, named.filter((t) => t.id !== into.id));
 
   // Where each ticket's live copy is: a file in this tree is committed here; one on a branch or in
@@ -961,8 +967,8 @@ export async function cmdTicketClose(specRoot: string, root: string, config: Wor
   const start = tryLock(path, { details: CLOSE_LOCK_COMMAND });
   if (!start.ok) return fail(`${id} is already busy; run the close again when the start lock is released`);
   try {
-    const off = offBase({ projectRoot: root, config }, 'close');
-    if (off !== null) return fail(off);
+    const base = ticketBaseCheckout({ projectRoot: root, config }, 'close');
+    if ('error' in base) return fail(base.error);
     const merge = tryLock(mergePath);
     if (!merge.ok) return fail('a merge is running; run the close again when it ends');
     try {
@@ -977,10 +983,9 @@ export async function cmdTicketClose(specRoot: string, root: string, config: Wor
 
 function closeLocked(ws: Workspace, format: Args['format'], id: string, by: string | null, resolvedBy: string | null): Out {
   const { projectRoot: root, ticketsRel } = ws;
-  const off = offBase(ws, 'close');
-  if (off !== null) return fail(off);
-  const base = ws.config?.baseBranch ?? 'main';
-  const parent = resolveCommit(root, `refs/heads/${base}`);
+  const checkout = ticketBaseCheckout(ws, 'close');
+  if ('error' in checkout) return fail(checkout.error);
+  const { branch: base, tip: parent } = checkout;
   const ticket = ws.tickets.tickets.find((t) => t.id === id);
   if (!ticket) return unknownTicket(ws, id);
   if (parent === null) return fail(`${id} has no valid file on ${base}`);
@@ -1041,8 +1046,8 @@ function closeLocked(ws: Workspace, format: Args['format'], id: string, by: stri
     // Revalidate the checked parent and the clean checkout after the stash, just before the commit.
     const clean = git(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--untracked-files=all', '--', file, eventPath(file)]);
     const entry = lstatSync(abs, { throwIfNoEntry: false });
-    const off = offBase(ws, 'close');
-    if (off !== null) refused = off;
+    const checkout = ticketBaseCheckout(ws, 'close');
+    if ('error' in checkout) refused = checkout.error;
     else if (resolveCommit(root, 'HEAD') !== parent) refused = branchMoved(base);
     else if (clean.code !== 0 || clean.stdout !== '' || !entry?.isFile()) {
       refused = `${base} or ${file} changed during the close; run the close again; nothing was saved`;
@@ -1118,8 +1123,10 @@ async function ticketNew(ws: Workspace, args: Args, stdin: string, cwd: string):
     return ok(`${id} would be created (dry run; nothing saved)\n\n${renderGate(gate, null)}`);
   }
   const repo = ws.ticketsInRepo && isRepo(ws.projectRoot);
-  const off = repo ? offBase(ws, 'new') : null;
-  if (off !== null) return fail(off);
+  if (repo) {
+    const base = ticketBaseCheckout(ws, 'new');
+    if ('error' in base) return fail(base.error);
+  }
   const saved = await ws.store.create(id, r.text);
   if (!saved.ok) return fail(saved.error);
   if (saved.file && repo) {

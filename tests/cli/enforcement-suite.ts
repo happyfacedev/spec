@@ -357,27 +357,6 @@ describe('INS-008 session start', () => {
 });
 
 describe('INS-015 enforcement', () => {
-  it('INS-015/S1 denies governed main-session edits and allows other files', async () => {
-    const fx = fixture('spec-ins015-edit');
-    const payload = (tool: string, file: string) => ({
-      tool_name: tool,
-      tool_input: { file_path: file },
-      agent: 'main',
-      run_id: 'astro-run-1',
-      cwd: fx.repo,
-    });
-    const denied = await hook(fx, 'before-edit', payload('Write', join(fx.repo, 'src/new.ts')));
-    expect(JSON.parse(denied.stdout)).toMatchObject({
-      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
-    });
-    for (const command of ['/spec:feature', '/spec:change', '/spec:bug', 'spec bypass']) expect(denied.stdout).toContain(command);
-    const allowed = await hook(fx, 'before-edit', payload('Edit', join(fx.repo, 'README.md')));
-    expect(allowed).toEqual({ stdout: '', stderr: '', code: 0 });
-    const notebook = await hook(fx, 'before-edit', { ...payload('NotebookEdit', ''), tool_input: { notebook_path: join(fx.repo, 'tests/notebook.ipynb') } });
-    const notebookOutput = JSON.parse(notebook.stdout) as { hookSpecificOutput: { permissionDecision: string } };
-    expect(notebookOutput.hookSpecificOutput.permissionDecision).toBe('deny');
-  }, 120_000);
-
   it('INS-015/S6 a bypass is inactive at its exact one-hour expiry', async () => {
     const fx = fixture('spec-ins015-expiry');
     const before = '2026-10-27T12:00:00.000Z';

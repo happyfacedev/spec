@@ -315,6 +315,16 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     const checkout = stageCheckout(ws, ticket);
     if ('error' in checkout) return fail(checkout.error);
     let { project } = checkout;
+    if (project === null) {
+      // Creating the branch would change the committed path evidence used for admission.
+      const live = ws.tickets.tickets.find(({ id }) => id === ticket);
+      if (live !== undefined) {
+        const overlap = stageOverlap(ws, live, role);
+        if (overlap !== null) {
+          return overlap.reason === undefined ? fail(overlap.error) : waitEntry(ticket, overlap.reason, [{ text: overlap.error }]);
+        }
+      }
+    }
     // A checkout whose setup failed or never finished (a kill during the add) is set up again before a stage starts in it (WSP-001/R7).
     const tree = ws.ticketGit.current === ticket ? undefined : ws.ticketGit.worktrees.get(ticket);
     if (project === null || (tree !== undefined && setupUnfinished(ws.projectRoot, ticket, tree))) {

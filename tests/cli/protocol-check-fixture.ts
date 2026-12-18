@@ -4,7 +4,7 @@ import { gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutat
 import { config, entry, failed, gitOk, passed, put, quote, setTicket, withHistory } from './stage-selection-fixture';
 
 type Role = 'spec-writer' | 'spec-review' | 'tester' | 'implementer' | 'reviewer';
-type Lane = 'tests' | 'build';
+type Lane = 'full' | 'tests' | 'build';
 export const invariantId = 'models/workspace/turns.qnt#invariant/inv_held';
 export const witnessId = 'models/workspace/turns.qnt#witness/w_waiter';
 export const failureIds = [invariantId, witnessId];
@@ -53,6 +53,7 @@ export function protocolStage(options: {
           history.push(entry('spec-writer', lane === 'tests' ? { lane } : {}));
         }
         if (role !== 'spec-review' && ticket === 'PROP-205' && lane !== 'tests') history.push(entry('spec-review', { verdict: 'approve' }));
+        if (role === 'implementer' && lane === 'full') history.push(entry('tester'));
         if (role === 'reviewer' || afterImplementer) history.push(entry('implementer'));
         return withHistory(text.replace(/^status: open$/m, 'status: in_progress')
           .replace(/^stage: null$/m, `stage: ${role}${lane ? `\nlane: ${lane}` : ''}`), history);

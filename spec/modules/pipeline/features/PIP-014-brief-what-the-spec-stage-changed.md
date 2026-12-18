@@ -9,7 +9,7 @@ On a proposal, the tester, implementer and reviewer each work from what the spec
 
 ## Behaviour
 ### S1: The tester is told what is new
-Given the spec-writer of "PROP-201" added "PRV-001/S4", titled "Streams from gemini", on its branch, and the project's resolved base is "main" even though the ticket config names a different branch
+Given the spec-writer of "PROP-201" added "PRV-001/S4", titled "Streams from gemini", on its branch
 When `spec brief tester PROP-201` runs through pipeline.Brief
 Then the brief holds "## New in the spec", then "This ticket's spec stage added or changed these, compared with main. Write their tests before any code changes. They describe behaviour the code does not have yet, so at least one must fail now. Where a test would not compile, add a stub that throws, marked SPEC-STUB."
 And the line "- PRV-001/S4 Streams from gemini (added)" (R1)
@@ -98,7 +98,7 @@ Then the brief flags both scenarios under "Token check: candidates for documents
 - R6: On a proposal's reviewer brief, list the IDs in pipeline.StageRecord.documents of the latest eligible done tester stage after the latest done spec-writer stage, if any (PIP-006/R11, PIP-033/R1), under the heading in S11. A later implementer stage does not hide the list.
 - R5: In a build stage (PIP-021/R9) the implementer's brief has the text of S10 in place of the one that leaves the tests alone, marks each scenario documented by the latest done spec-writer stage, and gives both lines about removed scenarios.
 - R4: The docs tester's "## New in the spec" keeps the delta and removed-scenario instructions of R1. The test instructions for current scenarios go in "## Uncovered scenarios" under PIP-044/R3, immediately after "## New in the spec" and before "## Features in scope". Otherwise, in the tester's brief of a ticket with no "implementer" stage in its history, a scenario in pipeline.StageRecord.documents of the latest done spec-writer stage in the ticket's history (PIP-006/R10) keeps its "added" or "changed" label and adds "; documents current behaviour, so its test must pass now" inside the parentheses; when every listed unit is such a scenario, the group uses the lead text in S8 instead of asking for a test to fail. The marks are provisional, not proof (PIP-033/R1). Once the implementer has run (PIP-006/R9), the brief says nothing special for documented scenarios: they are listed and described like any other added or changed scenario, since their tests are held like any test (PIP-006/S37).
-- R1: Each later role's brief on a proposal lists what the branch added, changed or reworded, compared with the merge base of HEAD and the base revision resolved for the ticket (PIP-046/R1), with the one line of what that role does about it, and the scenarios it removed with what to do about them.
+- R1: Each later role's brief on a proposal lists what the branch added, changed or reworded, compared with the merge base of HEAD and the config's `baseBranch`, with the one line of what that role does about it, and the scenarios it removed with what to do about them.
 - R2: A scenario whose steps and their data are unchanged, or a screen whose states and copy are unchanged, is "reworded", never "changed".
 - R3: The group appears only on a proposal, only for the tester, implementer and reviewer, and only when there is something to list.
 

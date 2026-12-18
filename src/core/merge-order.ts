@@ -48,7 +48,7 @@ function sharedUnit(a: RecordedScope, b: RecordedScope): string | undefined {
   return [...units].sort(compareIds)[0];
 }
 
-const unavailableEdits = (id: string) => ({ error: `${id}: committed branch edits are unavailable` });
+export const unavailableEdits = (id: string) => ({ error: `${id}: committed branch edits are unavailable` });
 
 export function firstSharedPath(a: ReadonlySet<string>, b: ReadonlySet<string>): string | undefined {
   return [...a].filter((path) => b.has(path)).sort(compareStrings)[0];
