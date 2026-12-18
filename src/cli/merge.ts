@@ -288,6 +288,7 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle): 
   life.progress.step('lint');
   if (cmdLint(merged, parseArgs(['lint']), candidate.root).code !== 0) return no(`after merging ${branch} the spec has lint errors; ${branch} stays unmerged`);
   for (const check of config.checkCommands ?? []) {
+    if (typeof check !== 'string' && check.stages === 'intent') continue;
     const command = typeof check === 'string' ? check : check.command;
     const env = typeof check === 'string' ? process.env : { ...process.env, SPEC_CHECK_BASE: before };
     life.progress.step('check', command);
