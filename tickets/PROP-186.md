@@ -2,7 +2,7 @@
 id: PROP-186
 type: proposal
 title: Allow ticket-authorized changes to flagged re-verify scenarios
-status: blocked
+status: open
 stage: null
 touches: [PIP-007, PIP-012]
 violates: []
@@ -14,7 +14,7 @@ questions:
     text: 'Lint requires spec/roles/spec-writer.md to match the expanded shipped prompt. The spec-writer must copy the updated re-verify line from roles/spec-writer.md because PIP-005/R7 bars implementer edits under spec/. Its changes are kept in git stash "PROP-186 implementer: blocked"; the next implementer stage gets them back.'
     default: null
     cites: [PIP-007/S29, PIP-005/R7]
-    answer: null
+    answer: "Owner: the spec-writer copies the updated re-verify line from the shipped roles/spec-writer.md into the installed spec/roles/spec-writer.md (PIP-029/R1 sync); no other change."
     raised_by: implementer
 ---
 Field findings from running spec on itself, 2026-12-06. The owner is away; decisions are written here.
