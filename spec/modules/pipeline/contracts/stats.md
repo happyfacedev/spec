@@ -2,7 +2,7 @@
 
 ### pipeline.Stats
 Kind: operation · Status: active
-`spec stats [<TICKET>...] [--since <date>]`: how many stages each ticket took against the fewest its type needs, how often they blocked, were reopened or had a report refused (pending or recorded), the role and used attempts of any running stage, how many questions a person answered, the verdicts of each review in order and the findings per class, with totals; counts of flaky tests recorded by stage checks, by ticket and by name (PIP-020/R11); each ticket's recorded time and lead time to publication (PIP-020/R12); merges per UTC day (PIP-020/R13); and per role, its stages, their total and median recorded time and their total recorded cost. A recorded time is elapsed time from a stage's start to its recording, waiting for a test-run turn included (PIP-020/R8). It reads tickets.Ticket.history, tickets.Ticket.questions, tickets.Ticket.status, tickets.Ticket.stage, the running stage's refusal count from report intake (PIP-018) and the existing publication evidence (PIP-020/R13). It changes nothing. Exits 0.
+`spec stats [<TICKET>...] [--since <date>]`: how many stages each ticket took against the fewest its type needs, how often they blocked, were reopened or had a report refused (pending or recorded), the role and used attempts of any running stage, how many questions a person answered, the verdicts of each review in order and the findings per class, with totals; counts of flaky tests recorded by stage checks, by ticket and by name (PIP-020/R11); each ticket's recorded time and lead time to completion merge creation (PIP-020/R12); merges per UTC day (PIP-020/R13); and per role, its stages, their total and median recorded time and their total recorded cost. A recorded time is elapsed time from a stage's start to its recording, waiting for a test-run turn included (PIP-020/R8). It reads tickets.Ticket.history, tickets.Ticket.questions, tickets.Ticket.status, tickets.Ticket.stage, the running stage's refusal count from report intake (PIP-018) and the configured base's first-parent history (PIP-020/R13). It changes nothing. Exits 0.
 Output: pipeline.StatsResult | tickets.UnknownTicket | cli.UsageError
 
 #### pipeline.Stats.tickets
@@ -25,7 +25,7 @@ One entry per ticket measured, in ID order. Type: pipeline.TicketStats[]
 Across those tickets. Type: pipeline.StatsTotals
 
 #### pipeline.StatsResult.mergesByDay
-Counts of observed local completion merges of the measured tickets, keyed by UTC day as YYYY-MM-DD. Days without a counted merge have no key (PIP-020/R13). Type: map<string, int>
+Counts of completion merges of the measured tickets, keyed by the UTC day of their committer time as YYYY-MM-DD. Days without a counted merge have no key (PIP-020/R13). Type: map<string, int>
 
 #### pipeline.StatsResult.flakyTests
 Counts by exact flaky test name across the measured tickets, empty when none was recorded (PIP-020/R11). Type: map<string, int>
@@ -123,7 +123,7 @@ The sum of pipeline.StageRecord.duration_s over the ticket's stages that have on
 How many of the ticket's stages have a recorded duration (PIP-020/R8). Type: int
 
 #### pipeline.TicketStats.lead_time_s
-Elapsed whole seconds from the first stage's reconstructed start to publication of the ticket's completion merge, or null when the interval is unavailable (PIP-020/R12). Type: int | null
+Elapsed seconds rounded down from the first stage's reconstructed start to the completion merge's committer time, or null when the interval is unavailable or negative (PIP-020/R12). The committer time marks candidate creation, so the measure excludes the merge gate and its test-turn wait. Type: int | null
 
 #### pipeline.TicketStats.minimum
 The fewest stages the ticket's type needs: 5 for a proposal, 3 for a bug, 2 for a task; 4 for a proposal whose history holds a done tester stage and no spec-review stage, as one recorded before the spec review existed. A proposal in the docs or tests lane has 3 and one in the build lane has 4, taking precedence over the legacy minimum; one that has left its light lane has 5. With no history the lane is tickets.Ticket.lane (full if left out); with history the lane is read from history (PIP-020/R2, PIP-021/R2). Type: int
