@@ -7,17 +7,18 @@ import { type BranchEdits, type Admission, mergeOrder } from '../core/merge-orde
 import type { Spec, Ticket } from '../core/model';
 import { type PathEvidence, type RecordedScope, conflict, directFootprint } from '../core/plan';
 import { memberOnlyContracts, specDelta } from '../core/delta';
-import { parseConfig } from '../core/parse/tickets';
+import type { Config } from '../core/schemas';
 import type { UnitIndex } from '../core/units';
 import { classifyId } from '../core/ids';
 import { toPosix } from '../io/fs';
-import { commonDir, git, gitContext, resolveBaseRef, resolveCommit, catFiles } from '../io/git';
+import { commonDir, git, gitContext, resolveBaseRef, resolveCommit } from '../io/git';
 import { occupiedIds } from '../core/spec-additions';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 import { ticketGitState } from '../io/ticket-git';
 import { loadStageStart } from '../io/ticket-state';
 import type { Workspace } from '../io/workspace';
 import { isGenerated } from './generated';
+import { configAt, type TicketPolicy } from './ticket-comparison';
 
 const timestamp = z.iso.datetime({ offset: true, local: true });
 const millis = (value: string | null): number =>
@@ -124,10 +125,8 @@ function readRecordedScope(project: string, root: string, tip: string, location:
   return { units, added: new Set(delta.added.filter((id) => !taken.has(id))), memberOnlyContracts: memberOnly };
 }
 
-function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string) {
-  const configPath = folder === '.' ? 'config.json' : folder + '/config.json';
-  const blob = catFiles(ws.projectRoot, [`${base}:./${configPath}`])[0];
-  const config = blob == null ? null : parseConfig('config.json', new TextDecoder().decode(blob)).config;
+function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, pinned?: Config) {
+  const config = pinned === undefined ? configAt(ws, base).config : pinned;
   const baseSpec = committedSpec(ws.projectRoot, folder, base);
   const spec = baseSpec?.spec ?? ws.spec;
   const baseWorkspace = { ...ws, spec, config };
@@ -146,8 +145,8 @@ function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: str
 }
 
 /** Committed branch edits classified using the base revision's path configuration. */
-export function branchEditsFor(ws: Workspace, state = mergeGitState(ws)) {
-  const resolved = configuredBase(ws);
+export function branchEditsFor(ws: Workspace, state = mergeGitState(ws), policy?: TicketPolicy) {
+  const resolved = policy === undefined ? configuredBase(ws) : { tip: policy.base };
   const base = 'error' in resolved ? null : resolved.tip;
   const folder = specFolder(ws);
   const noGit = state.repoTop === null && gitContext(ws.projectRoot) === 'none';
@@ -169,7 +168,7 @@ export function branchEditsFor(ws: Workspace, state = mergeGitState(ws)) {
     if (top === null) return null;
     const ancestors = commonAncestors(ws.projectRoot, base, tip);
     const specPrefix = state.prefix + (folder === '.' ? '' : folder + '/');
-    const isEligible = eligible ??= basePathPolicy(ws, base, folder, state.prefix);
+    const isEligible = eligible ??= basePathPolicy(ws, base, folder, state.prefix, policy?.config);
     const versions = ancestors.map((ancestor) => {
       const diff = git(top, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', ancestor, tip]);
       if (diff.code !== 0) return null;
