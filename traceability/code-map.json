@@ -829,6 +829,10 @@
       "symbol": "StageStartRecord.routingBase",
       "file": "src/io/ticket-state.ts"
     },
+    "pipeline.StageStartRecord.routingEvidence": {
+      "symbol": "rememberRecordedRouting",
+      "file": "src/io/ticket-state.ts"
+    },
     "pipeline.StageStarted": {
       "symbol": "ticketStart",
       "file": "src/cli/tickets.ts"

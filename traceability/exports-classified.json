@@ -3068,10 +3068,6 @@
       "class": "internal-helper",
       "reason": "reached from FileTicketStore (tickets.FilesStore)"
     },
-    "src/io/ticket-state.ts#StageStartRecord": {
-      "class": "internal-helper",
-      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
-    },
     "src/io/ticket-state.ts#clearSetupFailed": {
       "class": "internal-helper",
       "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"

@@ -517,6 +517,7 @@ function stagePolicyProblems(failure: TicketPolicyFailure, needsPaths: boolean, 
   const pathProblem = "could not establish the stage's path policy from the base";
   const problems = [error];
   if (baseBranch !== null && base !== null) problems.push(`cannot read stage check commands from the committed config on ${baseBranch}`);
+  if (baseBranch !== null && error === `base ref ${baseBranch} does not exist`) problems.push(`could not resolve ${baseBranch}`);
   if (needsPaths) problems.push(`${pathProblem}: ${error}`);
   if (wantsRisk) problems.push(reviewComparisonProblem(error));
   if (approval) problems.push(`docs lane: ${error}`);
