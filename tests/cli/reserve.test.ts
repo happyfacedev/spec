@@ -2,8 +2,8 @@ import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync
 import { join, relative, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import * as locks from '../../src/io/lock';
-import { commit, g, invoke, read, ticket, treeState, write } from './next-waits-fixture';
-import { finishedHistory, head, history, setState, start } from './overlap-fixture';
+import { commit, g, invoke, read, ticket, ticketPath, treeState, write } from './next-waits-fixture';
+import { finishedHistory, head, history, overlapTicket, setState, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
 import {
   ALP, INVARIANTS, LEFT, RIGHT, TIMEOUT, alp, alphaFeature, group, renumberTrailers, revise, rule1, scene,
@@ -178,7 +178,8 @@ it('PIP-052/S4 Close or drop releases ownership without making the number reusab
   // Restore the live ticket states to check that the releases survive recovery of the branches.
   g(fx.repo, 'reset', '--hard', beforeLanding);
   for (const [dir, id, n] of [[landing, LEFT, 5], [closing, RIGHT, 6]] as const) {
-    setState(dir, id, { touches: ['ALP-001'] });
+    const state = { touches: ['ALP-001'] };
+    if (read(dir, ticketPath(id)) !== overlapTicket(id, state)) setState(dir, id, state);
     addScenario(dir, ALP, n, 'A restored ticket uses the old number');
     expect((await lint(dir)).reservations).toMatchObject([{ id: `ALP-001/S${n}` }]);
   }
