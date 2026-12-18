@@ -97,7 +97,7 @@ An old config key accepted for compatibility; it is ignored since X139 and lint 
 The most tickets `spec next --start` prepares at once when called without an ID: a whole number of 1 or more. Default: no cap. Type: int?
 
 #### format.Config.maxTestRuns
-The project's ceiling on simultaneous runs of the test command across its checkouts: a whole number of 1 or more. Any other value makes the config not match the schema. Apply the machine limit and default under PIP-048/R2. Type: int?
+The project's ceiling on simultaneous runs of the test command across its checkouts: a whole number of 1 or more. Any other value makes the config not match the schema. Apply the machine limit and default under PIP-054/R2. Type: int?
 
 #### format.Config.flakyRerun
 Whether test gates can clear a failure on one rerun (PIP-032, WSP-010). False skips stage reruns and keeps merge's diagnostic-only rerun. A present value other than a boolean makes the config not match the schema. Default: true. Type: bool?
@@ -119,7 +119,7 @@ The test command's base time limit in seconds for stage runs, `spec test` and `s
 The base time limit in seconds for each test run of the merge gate: a whole number from 60 through 7200. Read from the attempt's base revision; when absent, use that revision's effective format.Config.testTimeout before environment settings. Type: int?
 
 #### format.Config.testLoad
-Project fallback for the load wait (PIP-048/R2, PIP-009/R6, WSP-011/R8). Default: no wait. Type: format.TestLoadConfig?
+Project fallback for the load wait (PIP-054/R2, PIP-009/R6, WSP-011/R8). Default: no wait. Type: format.TestLoadConfig?
 
 #### format.Config.stageTestCommand
 An optional shell command for changed-path selection in ticket stage checks. The runner receives changed paths and writes the same kind of report as format.Config.testCommand. Eligible when the valid base revision's config omits format.Config.scenarioTestCommand and PIP-026/R1 allows selection. Type: string?
@@ -242,7 +242,7 @@ The reasoning effort; left out, spec sets none. Type: format.Effort?
 
 ### format.LocalConfig
 Kind: entity · Status: active
-`spec/config.local.json` in the primary checkout: one person's settings on one machine, ignored by git. Unknown keys are errors (PIP-048/R3).
+`spec/config.local.json` in the primary checkout: one person's settings on one machine, ignored by git. Unknown keys are errors (PIP-054/R3).
 
 #### format.LocalConfig.delegation
 Overrides format.Config.delegation role by role. Type: map<string, map<format.StageRole, string | format.ModelChoice[]>>?
@@ -251,13 +251,13 @@ Overrides format.Config.delegation role by role. Type: map<string, map<format.St
 Claude Code aliases (sonnet, opus, haiku, fable) this machine cannot use, each mapped to true; false or left out means usable. Type: map<string, bool>?
 
 #### format.LocalConfig.maxTestRuns
-Optional local ceiling on simultaneous test runs of this repository, a whole number of 1 or more, applied with format.Config.maxTestRuns (PIP-048/R2). Type: int?
+Optional local ceiling on simultaneous test runs of this repository, a whole number of 1 or more, applied with format.Config.maxTestRuns (PIP-054/R2). Type: int?
 
 #### format.LocalConfig.maxWorkers
-Optional local ceiling on workers within one test invocation, a whole number of 1 or more (PIP-048/R2). Type: int?
+Optional local ceiling on workers within one test invocation, a whole number of 1 or more (PIP-054/R2). Type: int?
 
 #### format.LocalConfig.testLoad
-Optional replacement for the project's whole load wait policy (PIP-048/R2). Type: format.TestLoadConfig?
+Optional replacement for the project's whole load wait policy (PIP-054/R2). Type: format.TestLoadConfig?
 
 ### format.Effort
 Kind: type · Status: active

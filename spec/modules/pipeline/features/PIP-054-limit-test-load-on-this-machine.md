@@ -1,5 +1,5 @@
 ---
-id: PIP-048
+id: PIP-054
 title: Limit test load on this machine
 module: pipeline
 status: active

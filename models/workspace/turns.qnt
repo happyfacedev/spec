@@ -1,4 +1,4 @@
-// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5, PIP-048/R2 and INV-016.
+// Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5, PIP-054/R2 and INV-016.
 // Admission publishes the held record before its acquisition file. Release unlinks the record
 // first, and reaping under the gate unlinks the acquisition file first. Operations on these two
 // files are separate actions so a crash can leave one without the other.
@@ -234,7 +234,7 @@ module turnProtocol {
   }
 
   // PIP-009/S25: a failed look at a missing directory can recreate it before admission.
-  // In the machine profile, access can also be restored while a run waits (PIP-048/R2).
+  // In the machine profile, access can also be restored while a run waits (PIP-054/R2).
   action restoreFolder(p: int): bool = all {
     startReady(st.procs.get(p)),
     st.dir == "absent" or (st.machineLimit > 0 and Set("readonly", "unreadable").contains(st.dir)),
