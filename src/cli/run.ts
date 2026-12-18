@@ -8,7 +8,7 @@ import { loadWorkspace } from '../io/workspace';
 import { realPath } from '../io/fs';
 import { currentBranch, gitProcessEnvironment, withCommandGitCache, withGitHookEnvironment } from '../io/git';
 import { gitEnvironment } from '../io/git-environment';
-import { type Args, CLOSE_COMMAND, COMMANDS, HELP_USAGE, SPLIT_COMMAND, USAGE, parseArgs } from './args';
+import { type Args, CLOSE_COMMAND, COMMANDS, HELP_USAGE, RESERVE_COMMAND, SPLIT_COMMAND, USAGE, parseArgs } from './args';
 import { cmdBrief } from './brief';
 import { cmdBuild, cmdFind, cmdImpact, cmdLint } from './commands';
 import { cmdShow } from './show';
@@ -22,6 +22,7 @@ import { cmdAdvance, cmdCheckReport, cmdTest } from './report';
 import { cmdArchiveTickets, cmdMigrateTickets } from './ticket-storage';
 import { cmdStats } from './stats';
 import { cmdSplit } from './split';
+import { cmdReserve, reservationRefused } from './reservations';
 import { cmdGate, cmdPlan, cmdQueue, cmdTicket, cmdTicketClose, unknownTicketCommand } from './tickets';
 import { cmdConfirm, cmdGaps } from './adopt';
 import { cmdMerge, cmdMergeStatus } from './merge';
@@ -224,6 +225,7 @@ async function runInCommand(e: RunEnv): Promise<Out> {
       ? withGitHookEnvironment(e.cwd, { ...process.env, ...e.env }, command)
       : command());
   } catch (err) {
+    if (args.command === 'reserve') return reservationRefused(err instanceof Error ? err.message : String(err));
     // A shell command runs whatever goes wrong in spec, from locating the spec root to loading the workspace; an edit is still stopped (INS-016/R17, INV-014).
     if (read && args.command === 'hook' && args.positionals[0] === 'claude-code' && args.positionals[1] === 'before-edit') {
       try {
@@ -267,6 +269,7 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
     isBrief ? ok(`${message}\n\n${USAGE}`) : args.command === 'next' && args.format === 'json' ? nextFailure(args, message, args.positionals[0] ?? '', code) : usageError(message, USAGE, code);
   const closing = args.command === 'ticket' && args.positionals[0] === 'close';
   const splitting = args.command === 'split';
+  const reserving = args.command === 'reserve';
   if (args.errors.length > 0) {
     const message = args.errors.join('\n');
     if (isBrief) return refuse(message, 2);
@@ -275,12 +278,13 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
       return nextFailure(args, `${message}\nspec next does not accept report options`);
     }
     const closeUsage = closing && args.errors.some((error) => !error.startsWith('unknown option '));
-    const commandUsage = splitting ? SPLIT_COMMAND : closeUsage ? CLOSE_COMMAND : null;
+    const commandUsage = splitting ? SPLIT_COMMAND : reserving ? RESERVE_COMMAND : closeUsage ? CLOSE_COMMAND : null;
     return usageError(`${commandUsage ? `usage: ${commandUsage}\n` : ''}${message}`, USAGE);
   }
   if (splitting && (args.positionals.length < 2 || args.into === null)) {
     return usageError(`usage: ${SPLIT_COMMAND}`, USAGE);
   }
+  if (reserving && args.positionals.length !== 1) return usageError(`usage: ${RESERVE_COMMAND}`, USAGE);
   if (args.command === 'merge' && args.bypassStatus && args.positionals.length > 0) return usageError('usage: spec merge --status', USAGE);
   // init creates the spec root, so it runs before one is looked for.
   if (args.command === 'init') return cmdInit(args, e.cwd, e.scriptPath);
@@ -302,12 +306,13 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
       includeSymlinkedConfig: args.command === 'config' && !args.local,
     });
   } catch (err) {
-    if (err instanceof InvalidSkillPointer) return args.command === 'hook' ? ok('') : refuse(err.message, rootCode);
+    if (err instanceof InvalidSkillPointer) return args.command === 'hook' ? ok('') : reserving ? reservationRefused(err.message) : refuse(err.message, rootCode);
     throw err;
   }
   if (!root || !existsSync(root)) {
     if (args.command === 'hook') return ok('');
-    return refuse(root ? `spec root ${root} does not exist` : NO_ROOT, rootCode);
+    const message = root ? `spec root ${root} does not exist` : NO_ROOT;
+    return reserving ? reservationRefused(message) : refuse(message, rootCode);
   }
   const canDefer = canDeferToProjectCli(e, args);
   if (configSet) {
@@ -332,7 +337,8 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
   if (bundled !== null) return deferToProjectCli(e, args, projectRoot, bundled);
   if (args.command === 'merge' && args.bypassStatus) return cmdMergeStatus(projectRoot);
   if (closing) return cmdTicketClose(root, projectRoot, config, args, e.cwd);
-  const ticketReadErrors = args.command === 'show' && PATTERNS.ticket.test(args.positionals[0] ?? '') ? new Map<string, string>() : undefined;
+  const ticketReadErrors = reserving || args.command === 'lint' || args.command === 'brief'
+    || args.command === 'show' && PATTERNS.ticket.test(args.positionals[0] ?? '') ? new Map<string, string>() : undefined;
   const ws = await loadWorkspace(root, args.tickets, e.cwd, undefined, ticketReadErrors);
   const readStdin = e.stdin ?? (() => Promise.resolve(''));
   const advancing = args.command === 'ticket' && args.positionals[0] === 'advance';
@@ -349,6 +355,8 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
       return cmdShow(ws, args, e.env, ticketReadErrors);
     case 'split':
       return cmdSplit(ws, args.positionals[0] ?? '', args.positionals.slice(1), args.into ?? '');
+    case 'reserve':
+      return cmdReserve(ws, args.positionals[0] ?? '', args.format);
     case 'impact':
       return cmdImpact(ws, args);
     case 'gate':

@@ -45,6 +45,7 @@ commands:
   show <ID>                           one unit as stored with backlinks, or a ticket summary
   find <words>                        search IDs, titles and glossary terms
   impact <ID|TICKET> [--depth n]      reach of a change
+  reserve <scope>                     reserve a spec ID for this ticket branch
   split <feature> <scenario or rule IDs...> --into <new feature title>  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
@@ -244,7 +245,6 @@ And Git operations on the checkout's index use the temporary index (INS-015/R4)
 - R5: Refuse an unknown `spec ticket` subcommand with cli.UnknownTicketCommand before looking for the spec root. Suggest `spec show` for exactly "show"; otherwise suggest the supported ticket subcommand with the fewest single-character insertions, deletions or substitutions, comparing case as given and breaking ties by alphabetical subcommand name. Append any remaining positional words in order, separated by spaces. Print one diagnostic line with the unknown word and the suggested invocation as JSON-quoted strings, then a blank line and the ticket usage once; never run the suggestion.
 - R6: On process startup, the CLI saves its incoming environment for that invocation and removes cli.Run.SPEC_CLI_DELEGATED and cli.Run.SPEC_PLUGIN_VERSION from its process environment. Programs that inherit that process environment and Git subprocesses from `spec hook git` receive neither value. Git hooks use the Git environment for their own checkout (INS-015/R4). For a command handover, the plugin explicitly supplies both values to the pinned CLI (INS-014/R2).
 - R7: The receiving CLI considers cli.Run.SPEC_PLUGIN_VERSION for the `spec hook claude-code session-start` upgrade hint only when the whole value meets CLI-010/R1. Compare the numeric major, minor and patch in that order, ignoring the prerelease suffix for comparison. A newer version adds the hint from INS-014/S9 to the hook's `hookSpecificOutput.additionalContext` string, using the complete accepted version. An absent, empty, malformed, equal or older value leaves the output unchanged. On a plugin handover of this hook, a plugin that finds an older pinned CLI uses its own version and the reported pinned version for the hint. In either case, append the hint when none is present, or replace the first existing plugin upgrade hint line in place. Other commands and hook output without a context string are unchanged.
-
 ## Out of scope
 - What each command does with its own arguments: the module that owns the command
 - `spec init` itself: install

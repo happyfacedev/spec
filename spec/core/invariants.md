@@ -5,7 +5,7 @@ One `### INV-<NNN>: <title>` per rule that always holds, with a few lines, an `A
 ### INV-001: An ID is never reused
 Status: active
 Applies to: format.Unit.id
-Once a unit has an ID, no other unit ever takes it. A removed scenario or rule stays in its feature's `retired:` list; every other removed unit stays as a tombstone with status removed. A spec stage that deletes a unit any other way, takes a number off `retired:`, or makes a removed unit live again is refused. Against its base branch, `spec lint --base` and `--ci` report an ID that a branch and its base each added, after they parted, with different meanings, and a unit the branch dropped without retiring its number or keeping a tombstone.
+Once a unit has an ID, no other unit ever takes it. The CLI alone issues and releases shared reservations for the actual ticket branch (PIP-052). A ticket, report or authored definition cannot prove ownership. An issued number stays unavailable to later allocations after release. A removed scenario or rule stays in its feature's `retired:` list; every other removed unit stays as a tombstone with status removed. A spec stage that deletes a unit any other way, takes a number off `retired:`, or makes a removed unit live again is refused. Against its base branch, `spec lint --base` and `--ci` report an ID that a branch and its base each added, after they parted, with different meanings, and a unit the branch dropped without retiring its number or keeping a tombstone.
 
 ### INV-002: The base branch receives a ticket only after the merged result passes
 Status: active
