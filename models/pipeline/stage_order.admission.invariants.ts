@@ -925,16 +925,7 @@ const groupReached = (group: Group) => ({ before, action, output }: { before: St
   return want !== null && want.length > 0 && judge(group, before, input, output).length === 0;
 };
 
-const isBindingCheck = (input: Input) => input.kind === 'check' && input.case.startsWith('binding-');
-
 export const invariants: readonly Invariant<State, Input, Output>[] = [
-  {
-    name: 'check-report rejects unusable binding and accepts the matching baseline',
-    rule: 'PIP-053/R2, R3, R4, R5, INV-032',
-    violations: ({ action, output }) => !isBindingCheck(action.input)
-      || (output.kind === 'checked' && !output.ok && output.issues.length > 0 && output.base.length === 0)
-      ? [] : ['report binding was not rejected against a clean baseline'],
-  },
   { name: 'a report names its stage and its ticket', rule: 'PIP-004/R1, S4–S6', violations: groupViolations(frameGroup) },
   { name: 'a blocked stage has a blocker and a done one has none', rule: 'PIP-004/R2, S7–S9', violations: groupViolations(blockersGroup) },
   { name: 'a blocked review sets no verdict and no findings, by report', rule: 'PIP-004/R14, S13, S31', violations: groupViolations(blockedReviewGroup) },
@@ -1042,11 +1033,6 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
 ];
 
 export const witnesses: readonly Witness<State, Input, Output>[] = [{
-  name: 'a fresh review naming a previous revision is rejected',
-  rule: 'PIP-053/S3',
-  reached: ({ action, output }) => action.input.kind === 'check' && action.input.case === 'binding-older-revision'
-    && output.kind === 'checked' && !output.ok && output.issues.length > 0 && output.base.length === 0,
-}, {
   name: 'a message with two report blocks is refused', rule: 'PIP-003/S4',
   reached: ({ action, output }) => action.input.kind === 'message' && action.input.case === 'two' && output.kind === 'messaged' && !output.ok,
 }, {

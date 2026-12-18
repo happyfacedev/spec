@@ -18,11 +18,6 @@ const finalReview = (h: HistoryEntry | undefined) => h?.role === 'reviewer' && h
 const handoff = (h: HistoryEntry | undefined) => h?.role === 'implementer' && h.result === 'blocked' && !!h.blockers?.length;
 const records = (edge: Step) => edge.after.data.history.length === edge.before.data.history.length + 1;
 const accepted = (edge: Step) => edge.output.kind === 'admitted';
-const hasUnusableBinding = ({ action }: Step) => action.input.kind === 'report' && [
-  'binding-stale-file', 'binding-prior-run', 'binding-older-revision', 'binding-moved-tip', 'binding-unavailable',
-].includes(action.input.case ?? '');
-const leavesRunInPlace = ({ before, after, output }: Step) =>
-  output.kind === 'unchecked' && output.attempt === null && output.plan === undefined && equal(after, before);
 const review = (edge: Step, role: 'reviewer' | 'spec-review', verdict: 'approve' | 'changes') => {
   const entry = last(edge.after);
   return accepted(edge) && entry?.role === role && entry.result === 'done' && entry.verdict === verdict;
@@ -132,8 +127,6 @@ function recordedReport(edge: Step): boolean {
 }
 
 export const invariants: readonly Invariant<State, Input, Output>[] = [
-  check('unusable report binding leaves the running stage and its budget in place', 'PIP-053/R5, INV-032', (edge) =>
-    !hasUnusableBinding(edge) || leavesRunInPlace(edge)),
   check('done only on reviewer approval', 'PIP-001/S4, S9', ({ after }) =>
     after.data.status !== 'done' || finalReview(last(after)) && equal(next(after), { done: true })),
   check('open has a permitted next stage', 'PIP-001/R1–R9, PIP-021/R1, R8', ({ after }) => {
@@ -209,7 +202,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     return h?.passed === undefined;
   }),
   { name: 'test first', rule: 'PIP-001 intent, PIP-021/R9–R10, WSP-010/R2', violations: testFirstShape },
-  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3', (edge) => {
+  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3; PIP-053/R5', (edge) => {
     if (edge.action.input.kind !== 'report' || !('problems' in edge.output)) return true;
     const { before, after, output } = edge;
     const problem = knownRefusal(edge);
@@ -301,10 +294,6 @@ function straight(type: TicketType, expected: readonly Role[], selected: Lane | 
 }
 
 export const witnesses: readonly Witness<State, Input, Output>[] = [
-  seen('a report from a previous run leaves the fresh run available', 'PIP-053/S2', (edge) =>
-    edge.action.input.kind === 'report' && edge.action.input.case === 'binding-prior-run' && leavesRunInPlace(edge)),
-  seen('a review whose tip moved cannot record a verdict', 'PIP-053/S4', (edge) =>
-    edge.action.input.kind === 'report' && edge.action.input.case === 'binding-moved-tip' && leavesRunInPlace(edge)),
   seen('full proposal order with default lane', 'PIP-001/R1, R9', straight('proposal', full.proposal, undefined)),
   seen('full proposal order with explicit full lane', 'PIP-001/R1, R9', straight('proposal', full.proposal, 'full')),
   seen('full bug order', 'PIP-001/R1', straight('bug', full.bug, undefined)),

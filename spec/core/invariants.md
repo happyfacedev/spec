@@ -162,8 +162,8 @@ Status: active
 Applies to: pipeline.StageRecord.reviewRequired, pipeline.StageRecord.uncoveredScenarios
 The CLI records both decisions without accepting either from a role report. The resolved base revision supplies all classification and test policy inputs. Final review considers the ticket's net change, and docs approval matches completed base coverage evidence against the ticket's scenarios. Missing evidence cannot justify skipping a required stage.
 
-### INV-032: A stage accepts evidence for its own run and revision
+### INV-032: Report-file checks use the file and the live stage
 Status: active
-Applies to: pipeline.AdvanceTicket, pipeline.CheckReport, pipeline.StageStartRecord.reportRun
-The role supplies the run and review claims. The report-file writer can change the bytes and file time. The CLI decides from the current shared stage-start record, the selected file and Git's live ticket ref. A forged, missing or stale value that differs from those sources cannot record a verdict or spend the current run's attempts (PIP-053). Branch text and report prose cannot supply the authoritative values. A process with local write access can alter shared stage state, and someone who can construct a report with all current values can misstate what they reviewed. The binding establishes correspondence with the run and revision, with no claim of author authentication.
+Applies to: pipeline.AdvanceTicket, pipeline.StageStartRecord.ticketTip
+The caller supplies the report file and can change its modification time, including by copying old content into a new file. The CLI compares the file's modification time with the shared stage start and, for review stages, Git's live ticket ref with the revision saved at that start. Report text and committed ticket history cannot substitute for either comparison (PIP-053). The time check concerns the file's metadata. A process with write access to shared Git state can alter that state (INV-017).
 
