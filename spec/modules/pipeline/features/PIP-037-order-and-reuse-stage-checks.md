@@ -10,7 +10,7 @@ Refuse a stage before any command when the report itself is wrong, report every 
 
 ## Behaviour
 ### S1: A report with a structural problem runs no command
-Given the base policy for an implementer stage configures a test command, a string check command and an all-stage check command
+Given an implementer stage configures a test command, a string check command and an all-stage check command
 When a done report gives a blocker
 Then check-report exits 1 without starting any configured command, and ticket advance does the same when it takes that report through "--report -" (R1)
 And a reviewer finding with no class gives the refusal in PIP-004/R8 before the all-stage check starts because pipeline.Problem.kind classifies the problem as structural (R1)
@@ -20,10 +20,11 @@ Given an implementer report passes an all-stage format.Config.checkCommands entr
 When ticket advance checks the report, and the next reviewer stage checks and records its report on the same tree with the same base and config
 Then the command runs once across all four checks (R2)
 And the same reuse applies to a spec-review stage on an identical tree (R2)
+And if only the base tip moves by an unrelated commit between check-report and advance, keeping the config and comparison base equal, advance still reuses the successful check command (R2, PIP-008/R12)
 
 ### S3: A command without a reliable matching success runs again
 Given the passing check command of S2
-When a stage checks it after its command, config, base or Git tree changes, or the kept result becomes unreadable
+When a stage checks it after its command, committed base config, comparison base or Git tree changes, or the kept result becomes unreadable
 Then the command runs again (R2)
 And a fresh check that fails, ends early or changes its inputs leaves no success for advance to reuse (R2)
 
@@ -37,16 +38,17 @@ And the work refusal exits 1 and lists the path problem, the check command failu
 Given a done implementer report passes an all-stage format.Config.checkCommands entry, and the project's file ticket store is configured in a subdirectory of the repository
 When pipeline.AdvanceTicket records the implementer report and the reviewer starts, checks and records its report, with only files in the ticket directory changed
 Then the command runs once across all four checks under the default format.Config.checkCache policy (R2, PIP-008/R12)
-But with the base revision's format.Config.checkCache set to "strict", the reviewer check runs the command again and the reviewer advance reuses that success (R2)
+But with format.Config.checkCache set to "strict", the reviewer check runs the command again and the reviewer advance reuses that success (R2)
 
 ### S6: A reviewer refusal needs only the applicable check commands
 Given a reviewer stage configures a test command and an all-stage model guard
 When check-report checks a reviewer report with an approval and the guard fails
 Then the report is refused with the guard failure without starting the test command (R1)
+And when the base config is unreadable but the checked tree's config is valid, neither command starts. Advance returns pipeline.CheckCouldNotRun with the stage still running and its refusal count unchanged (R1, PIP-005/S22).
 
 ## Rules
-- R1: Check the report's own fields before running a project command. Use pipeline.Problem.kind to classify each problem as structural or work. A well-formed checklist answer contradicted by the branch's impact is a work problem (PIP-038/R2). Check-report and ticket advance return a structural refusal without starting check commands or test runs. For a report eligible to run the stage's commands, work problems do not prevent the applicable commands from running. Refuse unavailable required base policy (PIP-046/R3) or an invalid required test selection before starting a check command or a test command (PIP-026/S7). Run the applicable format.Config.checkCommands entries before starting or reusing the role’s test run. For a tester or implementer, print refusing check-command failures on stderr before the test run and still collect its evidence. One refusal holds the work problems, the check-command failures and the test problems together, and one attempt is counted (PIP-018/R3). A role with no required test run can refuse as soon as its check commands finish. The tests-lane and hand-off decisions use the same check-command outcomes, requiring every command to have succeeded (PIP-021/R7, PIP-008/R14). A hand-off whose paths or stubs already disqualify it starts no check command (PIP-008/R13).
-- R2: A stage keeps each format.Config.checkCommands entry's finished exit-zero result locally in the repository's common Git directory. Advance and read-only stage checks reuse the success only for the same project and spec root, ticket, configured command entry, base config revision, effective config, supplied comparison base and Git tree as PIP-008/R12 defines it. The role may differ when the entry applies to both roles. A fresh check keeps a success only when the inputs still match after the command. A missing, unreadable, mismatching or unsuccessful entry runs the command again with its normal role policy (PIP-006/R7). A fresh check-report of a role allowed to edit runs the commands again. The cache uses the local-process trust assumptions of PIP-026/R6 and is never merge evidence.
+- R1: Check the report's own fields before running a project command. Use pipeline.Problem.kind to classify each problem as structural or work. A well-formed checklist answer contradicted by the branch's impact is a work problem (PIP-038/R2). Check-report and ticket advance return a structural refusal without starting check commands or test runs. For a report eligible to run the stage's commands, work problems do not prevent the applicable commands from running. An unavailable required base policy gives the PIP-005/S22 outcome (PIP-046/R3). An invalid config in the checked tree or an invalid required test selection also stops the check before any project command (PIP-022/S4, PIP-026/S7). Run the applicable format.Config.checkCommands entries before starting or reusing the role’s test run. For a tester or implementer, print refusing check-command failures on stderr before the test run and still collect its evidence. One refusal holds the work problems, the check-command failures and the test problems together, and one attempt is counted (PIP-018/R3). A role with no required test run can refuse as soon as its check commands finish. The tests-lane and hand-off decisions use the same check-command outcomes, requiring every command to have succeeded (PIP-021/R7, PIP-008/R14). A hand-off whose paths or stubs already disqualify it starts no check command (PIP-008/R13).
+- R2: A stage keeps each format.Config.checkCommands entry's finished exit-zero result locally in the repository's common Git directory. Advance and read-only stage checks reuse the success only for the same project and spec root, ticket and configured command entry, with matching policy, comparison and tree inputs under PIP-008/R12. The role may differ when the entry applies to both roles. A fresh check keeps a success only when the inputs still match after the command. A missing, unreadable, mismatching or unsuccessful entry runs the command again with its normal role policy (PIP-006/R7). A fresh check-report of a role allowed to edit runs the commands again. The cache uses the local-process trust assumptions of PIP-026/R6 and is never merge evidence.
 
 ## Out of scope
 - Which test commands a stage must run (PIP-006, PIP-026) and how merge checks candidates (WSP-006)

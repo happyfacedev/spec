@@ -233,6 +233,16 @@ What the stage cost in US dollars, as the role's transcript reports it: a finite
 #### pipeline.StageRecord.refusals
 How many of this stage's reports were refused at intake (PIP-018/R3), including a third refusal that blocked it; left out when none was. Type: int?
 
+#### pipeline.StageRecord.routingBase
+The history copy of pipeline.StageStartRecord.routingBase, written on the first stage record. PIP-046/R1 checks it for consistency with the authoritative value. A ticket's history cannot provide the authoritative ref. Type: string?
+
+### pipeline.StageStartRecord
+Kind: type · Status: active
+The CLI's JSON record for a ticket in "spec/stages/<ID>.json" in the repository's common Git directory (PIP-025/R2).
+
+#### pipeline.StageStartRecord.routingBase
+The ref used for the ticket's first stage admission. The CLI writes it at that start and retains it for later stages (PIP-046/R1). This record is outside the ticket branch. A same-user process with access to the common Git directory can write it (INV-017). Older records may omit the member. Type: string?
+
 ### pipeline.StartStage
 Kind: operation · Status: active
 `spec ticket start <TICKET> <role>`: checks that the stage may begin, switches to the ticket's branch and marks the stage running.

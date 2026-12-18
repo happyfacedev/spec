@@ -176,12 +176,12 @@ And the spec-writer form contains the case checklist entries with a place for ea
 And a review giving changes with a finding filled in as shown passes the same structure checks (R19)
 
 ### S24: Opted-in tester and implementer prompts ask for the ticket's tests
-Given the project's format.Config.scenarioTestCommand is set at the merge base and the project uses this version's shipped tester and implementer prompts
+Given the project uses this version's shipped tester and implementer prompts and only the base tip after the split sets format.Config.scenarioTestCommand
 When a tester or implementer stage task is prepared
 Then each role's task tells it to run only the ticket's scenario tests while working, using "spec test <scenario ID>" with the project's CLI path, or the test files for those scenarios (R20)
 And the tester is told to show required red evidence before the implementation and the implementer to make the required tests pass with the implementation (R20, PIP-006/R2, PIP-006/R3, PIP-006/R5)
 And the shipped part of each prompt omits its unfiltered test instruction and the task still appends any local prompt text under R11 (R20)
-And each task still includes the scoped instruction if the ticket branch removes the key from its config.json (R20)
+And if the scenario command was instead already set at the merge base and the ticket removes it while the base retains it, each task still includes the scoped instruction (R20)
 But when the project's installed prompts predate S24, each task still uses its installed role prompt and any local text, and the role files remain unchanged until the project updates them (R14, R20)
 
 ### S25: Tester and implementer tasks keep their instructions without opt-in

@@ -64,7 +64,7 @@ When it is checked through pipeline.CheckReport
 Then the test command does not run (R5)
 
 ### S11: A tester's stub marked SPEC-STUB is accepted
-Given "PROP-205" is in its "tester" stage, "src/app.ts" matches the base revision’s codeGlobs and gains one hunk whose added lines include "    throw new Error('SPEC-STUB PROP-205');", and "CNV-001/S3 Copy a message" fails
+Given "PROP-205" is in its "tester" stage, "src/app.ts" gains one hunk whose added lines include "    throw new Error('SPEC-STUB PROP-205');", and "CNV-001/S3 Copy a message" fails
 When the tester's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true (R6)
 
@@ -88,7 +88,7 @@ Then the only problem is "the tester changes test files only; revert src/provide
 Given "PROP-205" is in its "implementer" stage, every test passes, and a line its branch added to "src/app.ts" since it left "main" still holds "SPEC-STUB", committed or not
 When the implementer's done report is checked through pipeline.CheckReport
 Then the only problem is "SPEC-STUB is still in src/app.ts; replace every stub with the real code" (R6)
-And a file holding "SPEC-STUB" that the branch added and git does not track yet is named the same way
+And a file holding "SPEC-STUB" that the branch added and git does not track yet is named the same way. The committed stub also still refuses if the ticket config names a different base ref that already contains that stub (R6, PIP-046/R1).
 
 ### S16: Test first in Dart
 Given a Dart project on a proposal, and the tester added a test "CRT-001/S3 Remove an item" that calls a method the code does not have
@@ -108,7 +108,7 @@ Then pipeline.ReportCheck.ok is true (R6)
 And a line that held "SPEC-STUB" on "main" and that the branch only edited is no stub either
 
 ### S19: A lint error in a tester's own test file is refused
-Given the resolved base revision's format.Config.checkCommands is ["npm run lint"], "PROP-205" is in its "tester" stage, and "npm run lint" exits 1 with the line "test/cnv_001.test.ts:12 no-unused-vars" in its output, a file under testGlobs
+Given format.Config.checkCommands is ["npm run lint"], "PROP-205" is in its "tester" stage, and "npm run lint" exits 1 with the line "test/cnv_001.test.ts:12 no-unused-vars" in its output, a file under testGlobs
 When the tester's done report is checked through pipeline.CheckReport
 Then the only problem is "npm run lint fails on test/cnv_001.test.ts: test/cnv_001.test.ts:12 no-unused-vars; fix it before the implementer starts" (R7)
 And with the project at "/work/app" and the output's line "/work/app/test/cnv_001.test.ts" on its own, above "12:5 error no-unused-vars", the only problem is "npm run lint fails on test/cnv_001.test.ts: /work/app/test/cnv_001.test.ts; fix it before the implementer starts", an absolute path being read as its form relative to the project (R7)
@@ -171,8 +171,8 @@ When the tester's done report is checked through pipeline.CheckReport
 Then the problems are "no test covers SET-001/S4; name it \"SET-001/S4 <scenario title>\"" and "the test \"PRV-001/S4 Streams from gemini\" fails, but the spec-writer listed PRV-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites PRV-001/S4" (R1, R10)
 
 ### S30: A spec-writer may list only added or changed scenarios
-Given "PROP-201" is in its "spec-writer" stage, and compared with the merge base with the resolved base revision the branch added "PRV-001/S4", changed the steps of "PRV-001/S1" and left "PRV-001/S2" unchanged
-When the spec-writer's done report is checked through pipeline.CheckReport
+Given "PROP-201" is in its "spec-writer" stage, and the branch added "PRV-001/S4", changed the steps of "PRV-001/S1" and left "PRV-001/S2" unchanged
+When pipeline.CheckReport checks the spec-writer's done report both with the original config and after the ticket changes format.Config.baseBranch to a ref at its own HEAD
 Then pipeline.ReportCheck.ok is true with the provisional pipeline.Report.documents ["PRV-001/S4", "PRV-001/S1"] (R11)
 But also listing "PRV-001/S2", which the branch neither added nor changed, and "PRV-001/S9", which is not in the spec, gives one problem per ineligible ID saying the branch did not add or change it (R11); neither check runs the test command (R5)
 

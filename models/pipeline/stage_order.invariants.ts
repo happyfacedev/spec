@@ -202,14 +202,14 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     return h?.passed === undefined;
   }),
   { name: 'test first', rule: 'PIP-001 intent, PIP-021/R9–R10, WSP-010/R2', violations: testFirstShape },
-  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3', (edge) => {
+  check('report checks precede recording', 'PIP-004/R2–R9, R13; PIP-018/R3; PIP-022/R1; PIP-046/R3', (edge) => {
     if (edge.action.input.kind !== 'report' || !('problems' in edge.output)) return true;
     const { before, after, output } = edge;
     const problem = knownRefusal(edge);
     if (problem && !equal(output.problems, [problem])) return false;
     if (edge.action.label.endsWith('approve follow-up') && !accepted(edge)) return false;
     if (output.kind === 'admitted') return output.attempt === null && output.problems.length === 0;
-    if (output.kind === 'unchecked') return output.attempt === null && !records(edge) && after.refusals === before.refusals;
+    if (output.kind === 'unchecked') return output.attempt === null && equal(after.data, before.data) && after.refusals === before.refusals;
     if (output.attempt !== before.refusals + 1 || !output.problems.length) return false;
     if (output.kind === 'refused') return after.data.status === 'in_progress' && !records(edge)
       && output.attempt < 3 && after.refusals === output.attempt && equal(after.data.questions, before.data.questions);

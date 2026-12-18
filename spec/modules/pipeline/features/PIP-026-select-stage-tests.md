@@ -18,7 +18,7 @@ And the same selection applies when the finish hook checks the report, or the ma
 But when the selected test fails and the base tip alone sets format.Config.flakyRerun to false after the split, the report is refused without a rerun, including when advance runs from the primary checkout (R1, PIP-032/R1)
 And when only the ticket disables format.Config.flakyRerun, its config edit forces a full run and a named failure on that run can still clear on the base-authorized rerun (R1, PIP-041/R5, PIP-032/R1)
 And a docs approval reads the retained base report without starting any test command, even when format.Config.stageTestCommand or format.Config.scenarioTestCommand is set (R1, PIP-044/R2)
-And when the base revision's config also sets format.Config.scenarioTestCommand and config.json is unchanged on the stage tree, all those entry points use PIP-041 and make no changed-path run (R1)
+And when the base tip alone adds format.Config.scenarioTestCommand after the branches split, the ticket's config stays unchanged and all those entry points use PIP-041 without a changed-path run (R1)
 
 ### S2: The runner receives the merge base and each changed path as data
 Given "ticket/TASK-101" and the configured base branch have diverged, both after their one common merge base
@@ -35,7 +35,7 @@ Given only format.Config.stageTestCommand is set for selection, it uses "{files}
 When the implementer report is checked through pipeline.CheckReport
 Then only the full format.Config.testCommand runs, without a filter, and it still has to give passing results (R1, R2, INV-004)
 And a proposal or bug still cannot pass with a required scenario missing from the full results (R3)
-But when the base revision's config also sets format.Config.scenarioTestCommand and the ticket has a usable in-scope selection from its full report, the empty changed-path list does not force the full command (R1, R2, PIP-041/R5)
+But when the selected policy also sets format.Config.scenarioTestCommand and the ticket has a usable in-scope selection from its full report, the empty changed-path list does not force the full command (R1, R2, PIP-041/R5)
 
 ### S4: Selected results must cover the implementer's required scenarios
 Given a proposal's selected run exits 0 with passing tests for only one of its two added scenarios
@@ -71,9 +71,9 @@ But a completed full result that independently refuses the stage still does so, 
 
 ### S8: A checked result is reused only for the same selection
 Given pipeline.CheckReport got finished selected and full results for a done tester report and kept them with "finished" true
-When pipeline.AdvanceTicket checks that same stage with the same tree, merge base, config revision, path arguments and commands
+When pipeline.AdvanceTicket checks that same stage with matching cache context under PIP-008/R12 and the same path arguments and commands
 Then it reuses both runs, checks the results again and evaluates format.Config.checkCommands independently under PIP-037/R2 (R6, PIP-008/R12)
-But if the stage command or mode changes, the merge base, resolved base revision or path arguments change, or a required kept result is missing or unreadable or the entry lacks "finished" true, it runs the required commands again instead of reusing the incomplete check (R6)
+But if the stage command or mode changes, the cache context or path arguments change, or a required kept result is missing or unreadable or the entry lacks "finished" true, it runs the required commands again instead of reusing the incomplete check (R6)
 And neither a full-only run nor a run from a former selection can stand in for a new selected run (R6, INV-023)
 
 ### S9: Stage checks and full tests share a turn
@@ -118,7 +118,7 @@ And if both commands and their timeout retries run past the same time limit, tha
 - R3: When changed-path selection runs, an implementer needs a passing selected report (PIP-006/R5), and an ordinary proposal or bug must show PIP-023/R1 coverage in that report; absence cannot be excused as unselected. A changed task with a finished selected report listing no executed test must also pass the full command under changed-path selection, or use the full result as its stage-tree evidence under scenario selection (PIP-041/R5). The selection never relaxes PIP-011's name matching. Tests remain separate even when their names repeat. For build or recovery with changed-path selection, coverage is read from that full report, but a full run never excuses an unresolved failure in selection (PIP-032).
 - R4: When PIP-041 supplies the stage-tree result, including a full fallback, use that result for the tester, tests lane, hand-off and build stage, with a separate proof where required. No extra full inventory run is required. A tester using changed-path selection must also run the full test command with no filter. The full results decide PIP-006/R1 to R4, R8 and R10: scope coverage, tests claiming absent scenarios, required failing or passing tests and errors instead of assertions. Results are checked per test, not collapsed by title. The original full stage-tree result supplies the tester's required failing evidence; required stage-tree passes can clear failures under PIP-032. Documentation claims still need the separate full proof run (PIP-033/R1). Without scenario selection the full result after applying PIP-032 also decides any tests-lane or hand-off shortcut (PIP-021/R7, PIP-008/R14). Without scenario selection a build stage also needs a passing full run on its stage tree to decide scope coverage and tests claiming absent scenarios (PIP-024/R1). Its proof run remains full under PIP-024/R2; it is not evidence that a test ran on the stage tree. Check commands and stub checks are unchanged.
 - R5: An unavailable base policy follows PIP-046/R3. An invalid config or command, or another unavailable required selection input, gives a configuration or selection problem before either test command. A required run that gives no interpretable results, including a selected or full run that ended early (PIP-022/R2), makes the check one that could not run under PIP-022; a passing run of the other command cannot replace it. A change to selection inputs during checking has the same outcome. An independent problem with the report, including one established by another finished required run, still refuses it.
-- R6: In addition to PIP-008/R12, advance reuses stage test results only as a complete set of finished runs in an entry with "finished" true, for the same test modes, configured commands, merge base, config revision under PIP-041/R1 and exact path arguments, comparing the tree and its selection inputs before and after checking against the same resolved base tip (PIP-046/R1). When these inputs differ during checking, the results are not kept. The kept run is a local cache under the same local-process trust assumptions as INV-016, not independent evidence and never a substitute for the merge run.
+- R6: In addition to PIP-008/R12, advance reuses stage test results only as a complete set of finished runs in an entry with "finished" true, for the same test modes, configured commands and exact path arguments, comparing the tree and its selection inputs before and after checking against the same resolved base tip (PIP-046/R1). When these inputs differ during checking, the results are not kept. The kept run is a local cache under the same local-process trust assumptions as INV-016, not independent evidence and never a substitute for the merge run.
 
 ## Out of scope
 - Merging and recovering from a failed full test run (WSP-010)

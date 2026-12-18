@@ -11,7 +11,7 @@ A test that must pass for a stage can fail once under load without costing a rep
 
 ## Behaviour
 ### S1: Several failing tests pass a single name-filtered rerun
-Given a valid done implementer report and a required format.Config.testCommand with a "{filter}" placeholder, and config.json leaves out format.Config.flakyRerun
+Given a valid done implementer report and a required format.Config.testCommand with a "{filter}" placeholder, and the base tip alone drops format.Config.flakyRerun after the split while false remains set in the ticket and at the merge base
 And the original run reports "opens a draft" and "saves a draft" failing and "lists drafts" passing
 When the report is checked through pipeline.CheckReport or through pipeline.AdvanceTicket with no kept run
 Then there is exactly one rerun using the same command with one selection for both failed tests and not "lists drafts", and it reports both failed tests passing (R1, R2)

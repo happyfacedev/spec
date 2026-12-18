@@ -61,6 +61,7 @@ module turnProtocol {
     (not(s.procs.get(p).ordered) or
       (s.acquisitions.get(p) > 0 and s.acquisitions.get(p) == s.procs.get(p).acquisition))
   pure def ownActive(s: State, p: int): bool = active(s.procs.get(p)) and s.procs.get(p).turn == p
+  // Effective policy comes from the caller. A stage caller supplies the committed base limit (PIP-046/R2).
   pure def configuredLimit(s: State, p: int): int =
     if (s.overrides.get(p) == 0) s.limit else s.overrides.get(p)
   pure def liveCount(s: State): int = PIDS.filter(p => live(s, p)).size()
@@ -951,13 +952,20 @@ module turns {
     .then(countSlots(2)).then(publish(2)).then(unlock(2)).then(start(2))
     .then(all { not(w_reapMalformed), ours(st, 2), not(present(st, 1)), inv_capacity, st' = st })
 
-  // PIP-009/R5: each run reads the limit of its own checkout. A run of a checkout with limit 2 takes
-  // the turn next to a holder of a checkout with limit 1. This is the rule as written, not a defect.
+  // PIP-009/R5: standalone runs can have different checkout limits even in the same repository.
+  // A standalone run with limit 2 takes a turn alongside a holder whose own limit was 1.
   run mixedCheckoutLimitsTest = (st' = initial(1, "none", "normal", false)
     .with("overrides", PIDS.mapBy(p => if (p == 2) 2 else 0)))
     .then(arrive(1)).then(admit(1)).then(start(1))
     .then(arrive(2)).then(admit(2)).then(start(2))
     .then(all { not(inv_capacity), activeTurnRuns == 2, ours(st, 1), ours(st, 2), st' = st })
+
+  // PIP-046/S5: both stage callers supply the base limit of 1, even if a ticket edit says 2.
+  run stagesShareBaseLimitTest = setup(1, "none")
+    .then(arrive(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(all { st.procs.get(2).phase == "waiting", ownActive(st, 1), not(present(st, 2)), st' = st })
+    .then(finish(1)).then(release(1)).then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), not(present(st, 1)), inv_capacity, st' = st })
 
   run removedGatePrefixTest = setup(1, "none")
     .then(arriveLegacy(1)).then(enterGate(1)).then(countSlots(1))

@@ -137,12 +137,12 @@ And `spec test` through pipeline.RunTests refuses that invalid config before tak
 And a pinned CLI that predates format.Config.testLoad rejects it as an unknown key; older configs without the key need no change (R17)
 
 ### S29: Scenario file selection is opt-in and accepts a report destination
-Given the project's config.json matches the base revision and the merge base, format.Config.stageTestCommand is valid and format.Config.scenarioTestCommand is omitted
+Given the project's config.json matches the merge base, format.Config.stageTestCommand is valid and format.Config.scenarioTestCommand is omitted
 When spec reads the config and checks a stage
 Then the prior stage mode applies and both format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs default to empty (R18, PIP-026)
-And setting only the glob lists in the base revision's config does not enable scenario selection (R18)
+And setting only the glob lists does not enable scenario selection (R18)
 And when the ticket alone adds format.Config.scenarioTestCommand or format.Config.alwaysRunTestGlobs, scenario selection stays disabled and the config edit forces only the unfiltered format.Config.testCommand (R18, PIP-041/R1, PIP-041/R5)
-But when the base revision and the checked config set the command to 'run-tests {testFiles} --outputFile="{report}"' and config.json is unchanged from the merge base, lint accepts it and an eligible stage uses it instead of the changed-path command (R18, PIP-041/R1)
+But when the base tip, merge base and checked config set the command to 'run-tests {testFiles} --outputFile="{report}"' and config.json is unchanged from the merge base, lint accepts it and an eligible stage uses it instead of the changed-path command (R18, PIP-041/R1)
 And with the command set and format.Config.fullSuiteGlobs still empty, lint warns as in LNT-003/S34 (R18)
 
 ### S30: Bad scenario selection config is a configuration error
