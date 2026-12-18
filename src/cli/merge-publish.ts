@@ -75,12 +75,12 @@ function checkoutHead(root: string): { ref: string | null; label: string } {
   return { ref, label: ref.replace(/^refs\/heads\//, '') };
 }
 
-export function branchIssue(root: string, base: string, id?: string): string | null {
+export function branchIssue(root: string, base: string, id?: string, retry = `spec merge ${id}`): string | null {
   const head = checkoutHead(root);
   if (head.ref === `refs/heads/${base}`) return null;
   const branch = head.label === 'detached HEAD' ? 'no branch' : head.label;
   return id === undefined ? `merging happens on ${base}; this tree has ${branch} checked out`
-    : `the base checkout has ${branch} checked out, not ${base}; check out ${base} and run spec merge ${id} again`;
+    : `the base checkout has ${branch} checked out, not ${base}; check out ${base} and run ${retry} again`;
 }
 
 export function pathsInCheckout(root: string, scratch?: string) {
@@ -112,11 +112,11 @@ const quote = (arg: string): string => `'${arg.replaceAll("'", "'\\''")}'`;
 
 export function publishCandidate(
   ws: Workspace, candidate: Workspace, scratch: string, id: string, base: string, before: string, commit: string,
-  write: (text: string) => void,
+  write: (text: string) => void, landing?: { retry: string; recheckBypass: () => string | null },
 ): { kind: 'published' | 'moved' } | { error: string } {
   const root = ws.projectRoot;
   const baseRef = `refs/heads/${base}`;
-  const branch = branchIssue(root, base, id);
+  const branch = branchIssue(root, base, id, landing?.retry);
   if (branch !== null) return { error: branch };
   const checkout = pathsInCheckout(root, scratch);
   const added = addedPaths(root, `${before}..${commit}`);
@@ -125,10 +125,12 @@ export function publishCandidate(
     return [...tracked, ...checkout.added(untracked, added), ...checkout.generated(ws, untracked), ...checkout.generated(candidate, untracked)];
   };
   const dirty = blockers();
-  const recheck = branchIssue(root, base, id);
+  const recheck = branchIssue(root, base, id, landing?.retry);
   if (recheck !== null) return { error: recheck };
   if (gitTip(root, baseRef) !== before) return { kind: 'moved' };
   if (dirty.length > 0) return { error: dirtyMessage(base, dirty) };
+  const bypass = landing?.recheckBypass();
+  if (bypass) return { error: bypass };
   // Git has no atomic checkout-branch assertion for merge. Verify both HEAD and the base ref after the call.
   const out = mergeGit(root, ['merge', '--ff-only', commit]);
   if (out.code !== 0) {

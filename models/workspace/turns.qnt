@@ -5,7 +5,7 @@
 module turnProtocol {
   const EXPLICIT_GATE: bool
   const WAIT_FOR_LOAD: bool // PIP-009/R6: a load wait belongs to the turn holder, before each invocation
-  const ORDER_REQUESTS: bool // PIP-039/R1: verified eligible merges first, then request order within each priority
+  const ORDER_REQUESTS: bool // PIP-039/R1, WSP-012/R2: verified eligible merges and landings share priority and the same record shape
   const CHECK_OWNERSHIP: bool // PIP-039/R2: each invocation must authorize its start against the current held turn
   pure val PIDS = Set(1, 2, 3)
   pure val EMPTY: Record = { incarnation: 0, form: "absent", duringRemoval: false }

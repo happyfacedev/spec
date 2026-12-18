@@ -25,7 +25,7 @@ import { cmdSplit } from './split';
 import { cmdReserve, reservationRefused } from './reservations';
 import { cmdGate, cmdPlan, cmdQueue, cmdTicket, cmdTicketClose, unknownTicketCommand } from './tickets';
 import { cmdConfirm, cmdGaps } from './adopt';
-import { cmdMerge, cmdMergeStatus } from './merge';
+import { cmdLand, cmdMerge, cmdMergeStatus } from './merge';
 import { cmdWorktree } from './worktree';
 import { cmdNext, nextFailure } from './next';
 import { BYPASS_REASON_LIMIT, cmdBypass, cmdGitHook, cmdVerifyHistory } from './enforcement';
@@ -326,7 +326,7 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
       } : undefined,
     });
   }
-  if (closing || args.command === 'merge' || (args.command === 'next' && args.positionals.length === 1) || (args.command === 'hook' && args.positionals[0] === 'claude-code' && args.positionals[1] === 'before-agent')) root = realPath(root);
+  if (closing || args.command === 'merge' || args.command === 'land' || (args.command === 'next' && args.positionals.length === 1) || (args.command === 'hook' && args.positionals[0] === 'claude-code' && args.positionals[1] === 'before-agent')) root = realPath(root);
   const config = configForSpec(root);
   const projectRoot = resolveProjectRoot(root, config?.projectRoot);
   if (args.command === 'hook' && pluginLauncher(e.scriptPath, e.cwd) && existsSync(join(root, 'config.json')) && !existsSync(join(projectRoot, '.spec/bin/spec.cjs'))) {
@@ -337,6 +337,7 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
   if (bundled !== null) return deferToProjectCli(e, args, projectRoot, bundled);
   if (args.command === 'merge' && args.bypassStatus) return cmdMergeStatus(projectRoot);
   if (closing) return cmdTicketClose(root, projectRoot, config, args, e.cwd);
+  if (args.command === 'land') return cmdLand(root, projectRoot, config, args, e.cwd, e.env, e.stderr);
   const ticketReadErrors = reserving || args.command === 'lint' || args.command === 'brief'
     || args.command === 'show' && PATTERNS.ticket.test(args.positionals[0] ?? '') ? new Map<string, string>() : undefined;
   const advancing = args.command === 'ticket' && args.positionals[0] === 'advance';
