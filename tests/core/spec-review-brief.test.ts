@@ -81,12 +81,14 @@ describe("PIP-012 the spec-writer's checklist in the spec review's brief", () =>
       { item: 'C8', outcome: 'question', ids: ['PROP-201#Q1'] },
       { item: 'C2', outcome: 'na', ids: [], reason: 'no path is read' },
       { item: 'C6', outcome: 'scenarios', ids: ['PRV-001/S1', 'PRV-001/S2'] },
-      { item: 'C1', outcome: 'scenarios', ids: ['PRV-001/S4'] },
+      { item: 'C1', outcome: 'scenarios', ids: ['PRV-001/S4'], reason: '\nPRV-001/S4: The proposal removes the second retry.\n\nCheck the remaining retry.\n' },
       { item: 'C4', outcome: 'invariant', ids: ['INV-002'] },
     ];
     const text = group(brief(SPEC_REVIEW, [written(checklist)]), "Spec-writer's checklist");
     expect(text.trim().split('\n')).toEqual([
       '- C1 neighbours: scenarios PRV-001/S4',
+      '  - PRV-001/S4: The proposal removes the second retry.',
+      '  - Check the remaining retry.',
       '- C2 environment axes: na: no path is read',
       '- C4 trust boundaries: invariant INV-002',
       '- C6 preserved behaviour: scenarios PRV-001/S1, PRV-001/S2',

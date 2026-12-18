@@ -38,7 +38,7 @@ function addQuestions(dir: string, questions: string) {
   writeFileSync(path, readFileSync(path, 'utf8').replace('questions: []', 'questions:\n' + questions));
 }
 
-function fixture(prefix: string, stages: Record<string, string> = {}, failedTest: string | null = null): Fx {
+function fixture(prefix: string, stages: Record<string, string> = {}, failedTest: string | null = null, setup?: (dir: string) => void): Fx {
   const fx = gitFixture(prefix, {
     setup: (dir) => {
       const configPath = join(dir, 'spec/config.json');
@@ -51,6 +51,7 @@ function fixture(prefix: string, stages: Record<string, string> = {}, failedTest
       }));
       writeFileSync(join(dir, 'test-report.json'), JSON.stringify({ testResults: [{ assertionResults }] }));
       for (const [id, role] of Object.entries(stages)) setStage(dir, id, role);
+      setup?.(dir);
     },
   });
   fixtures.push(fx);
@@ -131,8 +132,8 @@ describe('PIP-004 reports that may not carry a checklist', () => {
 });
 
 describe('PIP-007 checklist coverage', () => {
-  const checklistFixture = (prefix: string, questions = validAnswered) => {
-    const fx = fixture(prefix, { 'PROP-201': 'spec-writer' });
+  const checklistFixture = (prefix: string, questions = validAnswered, setup?: (dir: string) => void) => {
+    const fx = fixture(prefix, { 'PROP-201': 'spec-writer' }, null, setup);
     addQuestions(fx.repo, questions);
     fx.apply('reference/PROP-201.spec-writer.patch');
     return fx;
@@ -200,6 +201,18 @@ describe('PIP-007 checklist coverage', () => {
       'checklist C1 cites PRV-001/S9, which does not exist',
       'checklist C8 cites PROP-201#Q7, which does not exist',
     ]);
+
+    const retired = checklistFixture('prop186-report-s15-retired', validAnswered, (dir) => {
+      const path = join(dir, 'spec/modules/providers/features/PRV-001-stream-a-reply.md');
+      writeFileSync(path, readFileSync(path, 'utf8').replace('status: active\n', 'status: active\nretired: [S9]\n'));
+    });
+    const retiredEntries = complete.map((item) => item.item === 'C1'
+      ? { ...item, ids: ['PRV-001/S9'], reason: 'PRV-001/S9: The proposal removes the second retry.' }
+      : item);
+    const refused = await check(retired, 'PROP-201', 'spec-writer',
+      done('PROP-201', 'spec-writer', 'changed: [PRV-001/S9]\n' + checklist(retiredEntries)));
+    expect(refused.value.ok).toBe(false);
+    expect(refused.value.problems).toContain('checklist C1 cites PRV-001/S9, which does not exist');
   }, 60_000);
 
   it('PIP-007/S16 An unverified external fact holds the stage', async () => {
