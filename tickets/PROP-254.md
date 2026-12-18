@@ -2,7 +2,7 @@
 id: PROP-254
 type: proposal
 title: Every stage-config read that decides how much checking a change gets uses the base revision
-status: open
+status: blocked
 stage: null
 touches: [PIP-024, PIP-034, PIP-026]
 violates: []
@@ -56,6 +56,20 @@ questions:
     default: null
     cites: [PIP-008/S20, PIP-025/S1, PIP-025/S3, PIP-044/S7, WSP-010/S3, PIP-036/S15, PIP-036/S21, PIP-002/S32, PIP-002/S5]
     answer: "Owner decision: spec first. The CI-only model guard (npm run models -- --guard main) fails on this branch (I91): (1) invariant 'report checks precede recording' (stage_order.invariants.ts) is VIOLATED on 'bug default -> tester done missing evidence' — decide whether the invariant or the model/code is wrong under PIP-046/R3 and fix the spec side; (2) the surface inventory lists the implementer's sidecar '.git/spec/stages/<ticket>.routing' (src/io/ticket-state.ts:185) as unnamed — specify it as a contract member (the round-3 review follow-up 'retained first-write evidence'); (3) two invariant edits need an accepted ADR approving digests 4baf1d6d… (intake binds a report…) and 93487190… (report checks precede recording) plus models/approvals.json entries — recompute after your edits. Then the tester takes the twelve fixture fixes saved at /Users/alexpavelm/dev/happyface/spec.worktrees/_stage-tasks/PROP-254-fixture-list.md, then the implementer."
+    raised_by: implementer
+  - id: Q6
+    kind: blocker
+    text: The grouped report-details tests in advance-scenarios-suite.ts reuse a primary checkout on ticket/TASK-101 after PIP-008/S4, then expect first admission for TASK-102, TASK-103 and PROP-202 to succeed. PIP-046/S6 requires exit 3 and restoration of the previous ticket branch. Give the cases separate fixtures or return the primary checkout to main before each ticket's first start. All three pass individually.
+    default: null
+    cites: [PIP-046/S6, PIP-008/S5, PIP-008/S6, PIP-008/S9]
+    answer: null
+    raised_by: implementer
+  - id: Q7
+    kind: blocker
+    text: "The shared primary checkout in pipeline.test.ts remains on ticket/BUG-301 after reviewer approval. TASK-103's first start correctly exits 3, and its dependent report cases and the later protected-file case fail in sequence. Start the TASK-103 group from main or give it a fresh fixture. All four cases pass when run together from a fresh fixture. Its changes are kept in git stash \"PROP-254 implementer: blocked\"; the next implementer stage gets them back."
+    default: null
+    cites: [PIP-046/S6, PIP-008/S10, PIP-008/S11, PIP-008/S12, PIP-008/S13]
+    answer: null
     raised_by: implementer
 ---
 (I34, I53; PROP-249 final review): every stage-config read that decides how much checking a change gets uses the base revision: PIP-024/R2, PIP-034/R1, PIP-026/R1, stage `baseBranch`, testTimeout. An unreadable base config fails closed. Add a lint or guard that flags `?? ws.config` fallbacks in gate code. (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
