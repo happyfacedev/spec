@@ -12,9 +12,11 @@ const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 export const turnWait = 'waiting for a test run to finish:';
 export const emptyWait = 'waiting for a test turn\n';
 export const limit = 120_000;
+/** How long `observed` waits by default for an event before it fails the test. */
+export const patience = 15_000;
 
-export async function observed<T>(probe: () => T | undefined, why: string, cli?: Cli): Promise<T> {
-  const deadline = Date.now() + 15_000;
+export async function observed<T>(probe: () => T | undefined, why: string, cli?: Cli, waitMs = patience): Promise<T> {
+  const deadline = Date.now() + waitMs;
   for (;;) {
     const value = probe();
     if (value !== undefined) return value;
@@ -79,8 +81,8 @@ export function launch(cwd: string, entry: string[], args: string[], more: NodeJ
   return { child, pid: child.pid, done, get stdout() { return stdout; }, get stderr() { return stderr; }, get closed() { return closed; } };
 }
 
-export const notice = (cli: Cli, line: string) =>
-  observed(() => cli.stderr.includes(line) ? true : undefined, `missing notice: ${line}`, cli);
+export const notice = (cli: Cli, line: string, waitMs = patience) =>
+  observed(() => cli.stderr.includes(line) ? true : undefined, `missing notice: ${line}`, cli, waitMs);
 
 export const suspended = (cli: Cli) => observed(() => {
   const state = execFileSync('ps', ['-o', 'stat=', '-p', String(cli.pid)], { encoding: 'utf8' });
@@ -93,7 +95,8 @@ export async function passed(cli: Cli) {
   return out;
 }
 
-export function turnFixture(extra: Record<string, unknown> = {}) {
+/** `waitMs` bounds the fixture's own waits for a run's events; raise it where runs must survive machine load. */
+export function turnFixture(extra: Record<string, unknown> = {}, { waitMs = patience }: { waitMs?: number } = {}) {
   const scratch = tempDir('spec-ordered-turn-state-');
   const command = [process.execPath, join(REPO, 'tests/cli/ordered-turn-command.mjs'), scratch].map(quote).join(' ');
   const fx = gitFixture('spec-ordered-turn', {
@@ -164,7 +167,7 @@ export function turnFixture(extra: Record<string, unknown> = {}) {
     started: (name: string, cli: Cli, attempt = 1) => {
       const file = join(scratch, `start-${name}-${attempt}`);
       return observed(() => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as Start : undefined,
-        `test command ${name} attempt ${attempt} did not start`, cli);
+        `test command ${name} attempt ${attempt} did not start`, cli, waitMs);
     },
     finish(name: string, attempt = 1, verdict = 'passed') {
       const file = join(scratch, `finish-${name}-${attempt}`);

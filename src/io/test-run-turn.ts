@@ -405,6 +405,12 @@ function reapAbandonedGateCandidates(runDir: string): void {
 
 function staleGate(gate: string): boolean {
   try {
+    // A gate left before the machine started is stale even if its process number now names a live process.
+    if (statSync(gate).mtimeMs <= Date.now() - uptime() * 1000) return true;
+  } catch {
+    return false;
+  }
+  try {
     const ownerPath = join(gate, 'owner');
     const pid = Number(readFileSync(ownerPath, 'utf8').trim());
     if (Number.isSafeInteger(pid) && pid > 0) return !processAlive(pid);
@@ -418,8 +424,18 @@ function staleGate(gate: string): boolean {
   }
 }
 
+function sameEntry(path: string, identity: Pick<BigIntStats, 'dev' | 'ino'>): boolean {
+  const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return stats?.dev === identity.dev && stats.ino === identity.ino;
+}
+
+/**
+ * Moves aside and removes the gate judged stale, never one that replaced it. A live gate can still replace it in the
+ * instant before the move; its holder then finds it no longer holds the gate and gives back what it took (underGate).
+ */
 function reclaimStaleGate(gate: string): boolean {
-  if (!staleGate(gate)) return false;
+  const judged = lstatSync(gate, { bigint: true, throwIfNoEntry: false });
+  if (judged === undefined || !staleGate(gate)) return false;
   let ownerPid = process.pid;
   try {
     const pid = Number(readFileSync(join(gate, 'owner'), 'utf8').trim());
@@ -428,21 +444,14 @@ function reclaimStaleGate(gate: string): boolean {
     // The stale gate may have been left before its owner was written.
   }
   const stale = join(dirname(gate), `${GATE}-${ownerPid}-stale-${randomUUID()}`);
+  if (!sameEntry(gate, judged)) return false;
   try {
     renameSync(gate, stale);
   } catch {
     return false;
   }
-  if (staleGate(stale)) {
-    rmSync(stale, { recursive: true, force: true });
-    return true;
-  }
-  try {
-    renameSync(stale, gate);
-  } catch {
-    // A new gate won; leave this displaced gate for stale-candidate cleanup.
-  }
-  return false;
+  rmSync(stale, { recursive: true, force: true });
+  return true;
 }
 
 async function underGate<T>(
@@ -450,17 +459,25 @@ async function underGate<T>(
   interrupted: () => boolean,
   wait: (ms: number) => Promise<void>,
   pollIntervalMs: number,
-  action: () => T,
+  action: (holdsGate: () => boolean) => T,
 ): Promise<T | null> {
   const gate = join(runDir, GATE);
+  const token = randomUUID();
+  const holdsGate = (): boolean => {
+    try {
+      return readFileSync(join(gate, 'token'), 'utf8') === token;
+    } catch {
+      return false;
+    }
+  };
+  const missing = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
   let restoredMissingDirectory = false;
   while (!interrupted()) {
     let candidate: string;
     try {
       candidate = mkdtempSync(join(runDir, `${GATE}-${process.pid}-`));
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if ((code === 'ENOENT' || code === 'ENOTDIR') && !restoredMissingDirectory) {
+      if (missing(error) && !restoredMissingDirectory) {
         recreateRunDirectory(runDir);
         restoredMissingDirectory = true;
         continue;
@@ -469,6 +486,7 @@ async function underGate<T>(
     }
     try {
       writeFileSync(join(candidate, 'owner'), String(process.pid), { mode: 0o600 });
+      writeFileSync(join(candidate, 'token'), token, { mode: 0o600 });
       renameSync(candidate, gate);
     } catch (error) {
       rmSync(candidate, { recursive: true, force: true });
@@ -485,12 +503,15 @@ async function underGate<T>(
     }
     try {
       reapAbandonedGateCandidates(runDir);
-      return action();
+      return action(holdsGate);
+    } catch (error) {
+      // A person removed the folder while this run held the gate: make it again once and start over.
+      if (!missing(error) || restoredMissingDirectory || lstatSync(runDir, { throwIfNoEntry: false }) !== undefined) throw error;
+      recreateRunDirectory(runDir);
+      restoredMissingDirectory = true;
     } finally {
       try {
-        if (readFileSync(join(gate, 'owner'), 'utf8').trim() === String(process.pid)) {
-          rmSync(gate, { recursive: true, force: true });
-        }
+        if (holdsGate()) rmSync(gate, { recursive: true, force: true });
       } catch {
         // A gate that cannot be removed is reclaimed by the next waiter.
       }
@@ -515,6 +536,16 @@ function processGroupAlive(pid: number | undefined): boolean {
 
 async function waitForProcessGroupExit(pid: number | undefined): Promise<void> {
   while (processGroupAlive(pid)) await new Promise<void>((resolveWait) => { setTimeout(resolveWait, 10); });
+}
+
+/** Kills what is left of a stopped command's tree and waits, for a bounded time, until none of it runs. */
+async function waitForTreeExit(tree: ReturnType<typeof stopTimedOutTree>): Promise<void> {
+  const deadline = Date.now() + 20 * STOP_GRACE_MS;
+  tree.kill();
+  while (!tree.allGone() && Date.now() < deadline) {
+    await new Promise<void>((resolveWait) => { setTimeout(resolveWait, 10); });
+    tree.kill();
+  }
 }
 
 async function waitWithoutTurn(
@@ -620,11 +651,15 @@ function runShell(
         ...(timedOut ? { timedOut: true, timeoutCleanupVerified } : {}),
       });
     };
+    // An interrupt stops every process the command started, also one that left its process group or session.
+    let stopping: ReturnType<typeof stopTimedOutTree> | null = null;
     const stop = (signal: NodeJS.Signals) => {
       if (stopped) return;
       stopped = true;
-      signalGroup(child.pid, signal);
-      escalation = setTimeout(() => { signalGroup(child.pid, 'SIGKILL'); }, STOP_GRACE_MS);
+      if (child.pid === undefined) return;
+      const tree = stopTimedOutTree(child.pid, signal);
+      stopping = tree;
+      escalation = setTimeout(() => { tree.kill(); }, STOP_GRACE_MS);
     };
     setStop(stop);
     const timer = timeoutMs === null ? undefined : setTimeout(() => {
@@ -676,6 +711,7 @@ function runShell(
         if (stopped || interrupted()) {
           signalGroup(child.pid, 'SIGKILL');
           await waitForProcessGroupExit(child.pid);
+          if (stopping) await waitForTreeExit(stopping);
         }
         finish();
       })();
@@ -790,7 +826,7 @@ export async function runTestCommandWithTurn(
       let waitingForAccess: string | null = null;
       try {
         if (observed === null) {
-          const turn = await underGate(runDir, wasInterrupted, pause, pollIntervalMs, () => {
+          const turn = await underGate(runDir, wasInterrupted, pause, pollIntervalMs, (holdsGate) => {
             reapStale(runDir);
             holders = liveHoldersInOrder(runDir);
             try {
@@ -802,6 +838,11 @@ export async function runTestCommandWithTurn(
               return null;
             }
             const taken = writeRecord(runDir, ownerPid, options);
+            // Another run may have taken a gate moved aside before this record was visible: give the turn back.
+            if (!holdsGate()) {
+              releaseTurn(taken);
+              return null;
+            }
             request.clear();
             return taken;
           });

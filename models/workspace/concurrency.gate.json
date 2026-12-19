@@ -8,6 +8,8 @@
                      "inv_noOrphanSync", "inv_noClobber"] },
     { "step": "stepSafe", "samples": 300, "steps": 150,
       "invariants": ["inv_noWaitCycleWave", "inv_everyTicketCanMoveWave", "inv_noWaitCycleDirect", "inv_everyTicketCanMoveDirect"] },
+    { "step": "stepUnitIntroduction", "samples": 300, "steps": 150,
+      "invariants": ["inv_unitIntroductionHoldsStage"] },
     { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] },
     { "step": "stepMergeLoad", "samples": 90, "steps": 50, "invariants": ["inv_loadWaitOutsideMergeLock"] },
     { "step": "stepReportBinding", "samples": 1, "steps": 60,
@@ -19,6 +21,8 @@
     "inv_runningHasAgent": "C6: a kill after the running mark and before delegation leaves running with no subagent"
   },
   "witnesses": [
+    { "name": "w_unitIntroductionHoldsDoneUnmerged", "step": "stepUnitIntroduction", "samples": 10, "steps": 600, "seed": "1" },
+    { "name": "w_unitIntroductionLands", "step": "stepUnitIntroduction", "samples": 10, "steps": 600, "seed": "1" },
     { "name": "w_pendingRerun", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
     { "name": "w_movedSetupRetries", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
     { "name": "w_recreatedSetupIgnored", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
