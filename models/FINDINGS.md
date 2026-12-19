@@ -447,6 +447,10 @@ reproduce). The first commit of the model (`0f6c1270`) was written from the rule
 of `src/io/test-run-turn.ts` (`code_now`). T1 to T5 are the model's `known` entries (T2 has two), each with a scripted run in `turns.qnt`.
 T6 is not a finding: see below.
 
+**Status (2026-12-19).** BUG-014 fixed T2 to T5 in the code; `code_now` models the fixes and the gate has no `known` entry left (ADR-087).
+The replays now check that each trace is prevented. PROP-285 specifies that a run never waits on a record naming its own pid (PIP-039/S17);
+its replay, `changed_acquisition_replaces_own_record`, fails until that ticket's code lands.
+
 | # | Verdict | Rule | Repro line |
 |---|---|---|---|
 | T1 | **Spec gap** | PIP-009/R3, S25 | `T1 reproduced: maxTestRuns=1, two live test commands after rm -rf, one live record` |

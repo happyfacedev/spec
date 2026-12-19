@@ -86,8 +86,14 @@ Run `python3 -I models/repro/test_run_turns.py` from the repository root to repl
 
 - Three processes (PIDs 1 to 3) ask for a turn; a turn is the file `spec-test-runs/<pid>` (a record: valid, old = written before boot, or
   malformed). Every durable write is its own action, so a crash, a removal or a second run can land between any two.
-- The gate: a private candidate directory, its owner file, the rename onto `.turn-gate`, the stale-gate reclaim (rename away, check, rename
-  back), the count under the gate, the temporary record, its rename, and the gate's removal in two steps (owner file, then directory).
+- The gate: a private candidate directory, its owner file, the rename onto `.turn-gate`, the stale-gate reclaim, the count under the gate,
+  the temporary record, its rename, the holder's check that its token is still in the gate, and the gate's removal in two steps (owner file,
+  then directory). With `TURN_REPAIRS` (BUG-014) the reclaim checks that the gate it judged stale is still in place, then moves it away and
+  removes it; the check and the move are two steps, so a live gate can still be moved, and its holder gives its turn back at its token check.
+  A gate left before boot is stale. A folder removed under the gate is made again once per gate attempt before a fallback.
+  Before `TURN_REPAIRS` the reclaim renamed whatever was at the path away, checked the owner and renamed it back.
+- With `REPLACE_OWN_RECORD` (PROP-285, PIP-039/R1) a run never counts or waits on a record that names its own pid; its new record replaces
+  it. Every other run still counts that record.
 - Waiters publish a request with an independent registration tied to the process incarnation. Admission compares eligible requests by
   merge priority and publication order. A lost or corrupted request can be republished. A pinned CLI can still take an unordered turn.
 - Each first invocation, retry and rerun checks its held record before launch. A lost turn sends the invocation back through admission.
@@ -102,21 +108,23 @@ Run `python3 -I models/repro/test_run_turns.py` from the repository root to repl
   gate-age limits are "at any time". Notice text, poll and notice intervals, and the order of holders in a notice are not modelled.
 - A person's removal of a record frees the turn (PIP-009/R3). `freed` marks such a run, and `inv_capacity` ignores it.
   `inv_startHasRecord` checks authorization for ordering-aware runs. Removal can still occur after authorization and before spawn.
-- A detached descendant of the test command is one flag (`orphan`); `interrupt` leaves it alive, as the code does (T5).
+- A detached descendant of the test command is one flag (`orphan`). With `TURN_REPAIRS` `interrupt` stops it before the release; before, it
+  stayed alive (T5). A process that outlives the bounded wait after SIGKILL, or reparents before the tree walk, is not modelled.
 - Publication uses an increasing logical stamp, so the model never produces equal millisecond stamps. It distinguishes merges and other commands.
   Ticket and location fields and the remaining load time are omitted. The per-checkout limit is `overrides`, set by `mixedCheckoutLimitsTest` (T6).
 - The explorer also starts at reachable prefixes of the races, because uniform sampling cannot reach the late writes of a race in 120 steps:
   `init` setup 7 (an old gate), 8 (a holder and a waiter), 9 (between the temporary write and its rename, with a removal running), 10 (admitted,
   removal running), 11 (a candidate ready while a removal deletes the gate), 12 (a live gate displaced by a late reclaimer) and 13 (two
-  temporary records under one displaced gate; picks 15 to 17 repeat it), and 14 (a holder and two ordered waiters).
+  temporary records after the displacement; picks 15 to 17 repeat it; both have a `TURN_REPAIRS` form and an older one), and 14 (a holder and two ordered waiters).
   A scripted run reaches each of setups 8 to 14 from a plain start and
   checks the state is equal to `racePrefix`, so a prefix is never a state the protocol cannot reach.
 
 ## Variants and how to check
 
 `blind` is the model without the gate (`EXPLICIT_GATE = false`: an admission is one atomic action, which is what the prose of R3 promises) and
-`code_now` is the model with the gate, request ordering and pre-launch ownership checks. `prefix_prop230` preserves the old admission and
-launch behavior. The `turns` scripted module runs the current variant. Run from the repository root:
+`code_now` is the model with the gate, request ordering, pre-launch ownership checks, the BUG-014 repairs and PROP-285's own-record rule.
+`prefix_prop230` preserves the old admission and launch behavior. The `turns` scripted module runs the current variant; `turns_before_bug014`
+keeps the traces of T2 to T5 and the self-wait as the code had them (`quint test --main=turns_before_bug014`). Run from the repository root:
 
 ```sh
 npx quint test models/workspace/turns.qnt --seed=0x5902 --backend=typescript      # the scripted runs, one per finding and witness
@@ -127,7 +135,8 @@ npx quint run models/workspace/turns.qnt --main=blind --step step --invariant in
 
 `turns.gate.json` gates `inv_startHasRecord` and `inv_orderedAdmission` with the existing invariants, and checks that a later merge takes the
 released turn after an earlier stage polls. It also checks the release, reap, restore and load-wait witnesses and runs the scripted suite.
-Five open findings remain under `known` (T2 `inv_gateExcludes` and `inv_recordCapacity`, T3 `inv_restoreBeforeFallback`, T4 `inv_prebootGateCanBeReaped`, T5
-`inv_interruptStopsDescendants`). `inv_capacity` is not gated and not `known`: it fails only through T2's double admission, which random runs
-do not reach; `displacedLiveGatePrefixTest` asserts it. Fixing a finding in the code means flipping the model with it (a gate-protocol change in
-`code_now`, a `prefix_*` variant for the old code, as in the concurrency model) and moving its invariant from `known` into the gated run.
+No `known` finding remains. BUG-014 fixed T2 to T5: `inv_recordCapacity`, `inv_restoreBeforeFallback`, `inv_prebootGateCanBeReaped` and
+`inv_interruptStopsDescendants` are in the gated `step` run. `inv_gateExcludes` was retired (ADR-087): the gate is no longer exclusive, and
+`inv_recordCapacity` counts only records whose holder passed its token check. `reclaimedLiveGateTest` and `removedGateGivesTurnBackTest` show the
+give-back. Fixing a finding in the code means flipping the model with it (a gate-protocol change in `code_now`, the old behaviour kept in a
+scripted module or `prefix_*` variant, as in the concurrency model) and moving its invariant from `known` into the gated run.
