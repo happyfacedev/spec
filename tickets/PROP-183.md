@@ -7,7 +7,7 @@ stage: null
 touches: [WSP-011, WSP-010, PIP-022, PIP-054]
 violates: []
 depends_on: []
-changed: []
+changed: [INS-001, INV-002, PIP-022/R1, PIP-022/S10, PIP-054/R3, PIP-054/S9, WSP-006, WSP-007, WSP-010/R3, WSP-010/R8, WSP-010/S14, WSP-010/S15, WSP-011, WSP-011/R2, WSP-011/R3, WSP-011/R9, WSP-011/S5, WSP-011/S25, WSP-011/S26, format.Config, format.Config.checkCache, workspace.MergeBaseMoved, workspace.MergedTestsFail]
 questions: []
 ---
 On 2026-12-06, `spec merge BUG-005` ran the full suite for six minutes and refused because main moved during testing. The intervening commits changed only ticket records. When an ordinary merge's base advances only by ticket-file changes outside the test inputs, such as archiving closed records under `tickets/**`, include those commits and keep the passing test result. Any other base move still follows the full retry and refusal rules.
