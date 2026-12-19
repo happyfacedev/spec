@@ -64,7 +64,7 @@ function expectedPathOutcome(
 export const invariants = [
   {
     name: 'a verified introduction holds the stage consistently until the unit lands',
-    rule: 'TKT-008/R7, TKT-011/R12',
+    rule: 'TKT-008/R7, TKT-008/S18, TKT-011/R12',
     violations: (state: UnitIntroductionWait) => {
       const expected = state.verifiedIntroduction && !state.inBase;
       return introductionWaits(state).every((wait) => wait === expected)

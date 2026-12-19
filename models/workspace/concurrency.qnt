@@ -148,8 +148,7 @@ module concurrency {
     TICKETS.filter(u => s.deps.contains((t, u)) and not(s.tk.get(u).merged))
   // For this projection, the first recorded stage introduces the unit and the merge lands it in the base.
   pure def introductionHolders(s: S, t: int): Set[int] =
-    TICKETS.filter(u => s.unitCitations.contains((t, u)) and s.tk.get(u).rec > 0
-      and not(s.tk.get(u).merged) and s.tk.get(u).status != "absorbed")
+    TICKETS.filter(u => s.unitCitations.contains((t, u)) and s.tk.get(u).rec > 0 and not(terminal(s, u)))
   pure def stageDependencyHolders(s: S, t: int): Set[int] =
     dependencyHolders(s, t).union(introductionHolders(s, t))
   pure def doneAdmissionHold(s: S, u: int, t: int): bool =
