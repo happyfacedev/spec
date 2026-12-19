@@ -2,7 +2,8 @@
 id: TASK-020
 type: task
 title: PIP-036/S23's intent-check tests pass on the first run under load
-status: open
+status: absorbed
+absorbed_into: BUG-018
 stage: null
 touches: [PIP-036]
 violates: []
