@@ -47,7 +47,8 @@ module concurrency {
     // tokens. "recreated" has only the old common marker, and "unmatched" abstracts invalid token pairs.
     wt: str,
     dirty: bool,      // uncommitted work in the worktree
-    saved: bool,      // stopped stage work preserved across a restart refusal
+    saved: bool,      // uncommitted work preserved in a stash
+    operation: str,   // "" when clear, a stopped Git operation, or "unreadable"
     sy: int,          // base tip merged into the ticket branch (PIP-002/R6 sync)
     cand: bool,       // leftover merge candidate ref+worktree (WSP-011/R1)
     ag: str,          // "none" | "alive" | "dead" | "fin_done" | "fin_blocked": the stage's subagent
@@ -74,7 +75,7 @@ module concurrency {
   pure val FREE: Own = { p: 0, inc: 0 }
   pure val TK0: Tk = { status: "open", next: 0, rec: 0, ord: 0, startRec: false, stageStarted: 0,
                        ticketTip: 0, reviewStartTip: -1, merged: false, mseq: 0, reopened: false,
-                       wt: "none", dirty: false, saved: false, sy: 0, cand: false, ag: "none" }
+                       wt: "none", dirty: false, saved: false, operation: "", sy: 0, cand: false, ag: "none" }
   // What an add (or a start) leaves once git has made the worktree and the setup outcome is not recorded yet: with the pending marker (WSP-001/R7)
   // the marker is durable before the directory, so the two are one step here (a kill between them leaves a marker and no directory, which is ignored).
   pure val MADE: str = if (SETUP_PENDING) "pending" else "made"
@@ -88,6 +89,11 @@ module concurrency {
   pure def note(s: S, e: str, n: int): S = { ...s, seen: s.seen.union(Set((e, n))) }
   pure def bad(s: S, v: str): S = { ...s, viol: s.viol.union(Set(v)) }
   pure def setTk(s: S, t: int, f: Tk => Tk): S = { ...s, tk: s.tk.setBy(t, f) }
+  // CLI-009/R1: a stash must have current, clear operation state in its own worktree.
+  pure def stashWork(s: S, t: int): S = {
+    val checked = if (s.tk.get(t).operation == "") s else bad(s, "stashed-during-operation")
+    setTk(checked, t, y => { ...y, dirty: false, saved: y.dirty or y.saved })
+  }
   pure def startedStage(t: Tk): Tk = {
     ...t, startRec: true, stageStarted: t.stageStarted + 2,
     reviewStartTip: if (t.next == 1) t.ticketTip else -1
@@ -376,7 +382,8 @@ module concurrency {
         val done = tt.next + 1 >= K
         yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, ticketTip: y.ticketTip + 1, next: y.next + 1, status: if (done) "done" else "open",
                                           ag: "none", dirty: false }), p, 3))            // durable write: the stage's commit
-      } else yes(goto(setTk(s, t, y => { ...y, rec: y.rec + 1, status: "blocked", ag: "none", dirty: false }), p, 3))
+      } else if (tt.operation != "") yes(refuseStart(note(s, "advance:operation", t), p, t))
+      else yes(goto(setTk(stashWork(s, t), t, y => { ...y, rec: y.rec + 1, status: "blocked", ag: "none" }), p, 3))
     }
     else if (x.pc == 3) yes(finish(relStart(s, p, t), p))
     else no(s)
@@ -398,9 +405,10 @@ module concurrency {
       if (tt.status != "in_progress" or (tt.ag != "dead" and tt.ag != "none")) yes(refuseStart(s, p, t))
       else if (not(splitGate)) yes(goto(setTk(s, t, startedStage), p, 3))
       else if (c2 or dependencyHolders(s, t).size() > 0) yes(refuseStart(note(s, "rep:preflight", t), p, t))
+      else if (tt.operation != "") yes(refuseStart(note(s, "restart:operation", t), p, t))
       else {
         val s1 = if (tt.wt == "none" and s.mainBr != t) setTk(s, t, y => { ...y, wt: "ready" }) else s
-        yes(goto(setTk(s1, t, y => { ...y, dirty: false, saved: y.dirty or y.saved }), p, 4))
+        yes(goto(stashWork(s1, t), p, 4))
       }
     }
     else if (x.pc == 3) {
@@ -545,8 +553,13 @@ module concurrency {
       if (lockOpen(s, s.lkMerge)) yes(goto(acqMerge(s, p), p, 3)) else yes(refuseStart(note(s, "close:merge-busy", t), p, t))
     }
     else if (x.pc == 3) {
+      val preservesStage = tt.status == "in_progress" and tt.wt != "none"
       if (tt.status == "done" or tt.status == "absorbed" or tt.merged) yes(goto(s, p, 4))
-      else yes(goto(setTk(s, t, y => { ...y, status: "absorbed", ag: if (y.ag == "alive") "dead" else y.ag }), p, 4))   // durable
+      else if (preservesStage and tt.operation != "") yes(goto(note(s, "close:operation", t), p, 4))
+      else {
+        val saved = if (preservesStage) stashWork(s, t) else s
+        yes(goto(setTk(saved, t, y => { ...y, status: "absorbed", ag: if (y.ag == "alive") "dead" else y.ag }), p, 4))
+      }
     }
     else if (x.pc == 4) yes(goto(relMerge(s, p), p, 5))
     else if (x.pc == 5) yes(finish(relStart(s, p, t), p))
@@ -724,6 +737,15 @@ module concurrency {
   action stepSafe = safeStep(SPLIT_GATE)
   action step = faultStep(SPLIT_GATE)
 
+  // Test-turn waits provide an interleaving in which Git can stop after intake.
+  action stepStoppedOperation = if (st.seen == Set()) {
+    val running = startedStage({ ...TK0, status: "in_progress", wt: "ready", ag: "dead", dirty: true, operation: "rebase" })
+    val held = { ...st, tk: TICKETS.mapBy(t => if (t == 2) { ...running, ag: "fin_blocked", operation: "" } else running) }
+    st' = spawn(spawn(spawn(held, 1, "cls", 1, ""), 2, "adv", 2, "file-wait"), 3, "rst", 3, "")
+  } else if (st.pr.get(2).pc == -1 and st.tk.get(2).operation == "") {
+    st' = setTk(st, 2, t => { ...t, operation: "rebase" })
+  } else procStep
+
   // Begin with work from a stopped delegate, then let the synced gate refuse the restart.
   action stepRestartGate = if (st.baseTip == 0) {
     val running = setTk(st, 1, t => { ...t, status: "in_progress", wt: "ready", ag: "dead", dirty: true, startRec: true, ord: 1 })
@@ -860,6 +882,7 @@ module concurrency {
     (PROCS.exists(p => st.pr.get(p).alive and st.pr.get(p).kind == "mrg" and st.pr.get(p).t == t) or lockOpen(st, st.lkMerge)))
   // PIP-002/R6, PIP-027/S12: a refused start leaves no sync commit behind when it could undo it.
   val inv_noOrphanSync = not(st.seen.exists(e => e._1 == "undo-skipped"))
+  val inv_noStashDuringGitOperation = not(st.viol.contains("stashed-during-operation"))
   val w_deferredGateUndo = not(saw(st, "gate:sync-undone")) // PIP-002/R6, CLI-009/S23, CLI-007/S26
   val w_restartGateKeepsWork = not(saw(st, "gate:restart-work-kept")) // CLI-007/S26
   val w_directGateKeepsCheckout = not(saw(st, "gate:direct-checkout-kept")) // CLI-009/S27
@@ -867,6 +890,10 @@ module concurrency {
   val w_staleStageReport = not(saw(st, "rep:restart") and st.seen.contains(("advance:file-time", 1))) // PIP-053/S4
   val w_reportTimeChangesDuringAdvance = not(st.seen.contains(("advance:file-time", 3))) // PIP-053/S4
   val w_reviewTipMovesDuringAdvance = not(st.seen.contains(("advance:tip-moved", 2))) // PIP-053/S4
+
+  val w_stoppedOperationKeepsWork = not(st.seen.contains(("close:operation", 1)) and st.seen.contains(("advance:operation", 2))
+    and st.seen.contains(("restart:operation", 3)) and TICKETS.forall(t => running(st, t) and st.tk.get(t).dirty
+      and not(st.tk.get(t).saved) and st.tk.get(t).operation == "rebase")) // CLI-009/S20, PIP-008/S21, TKT-012/S20
 
   // ---- waits between tickets: a start held back, a merge held back (BUG-005 class) ----
   // waitsFor: whom the ticket's next command waits for. A running ticket waits for no one (its subagent ends or `--restart` follows).
