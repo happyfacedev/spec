@@ -98,15 +98,25 @@ type CloseStash = { stash: string | null; error?: string };
 
 const literal = (p: string): string => `:(top,literal)${p}`;
 
+function closeStashResult(result: ReturnType<typeof git>, stash: string | null = null): CloseStash {
+  if (result.code === 0 && stash !== null) return { stash };
+  return { stash, error: `git could not stash the stage's changes: ${result.stderr.trim() || result.stdout.trim() || 'no close stash was created'}` };
+}
+
 /** The index in a pathspec-limited stash would still contain the excluded staged edits. */
-function pushCloseStash(root: string, name: string, keep: string[], staged: string[]): ReturnType<typeof git> {
+function pushCloseStash(root: string, name: string, keep: string[], staged: string[], prior: string | null): CloseStash {
   const wanted = new Set(keep);
   const excluded = staged.filter((p) => !wanted.has(p));
   const args = ['stash', 'push', '-u', '-q', '-m', name, '--', ...keep.map(literal)];
-  if (excluded.length === 0) return git(root, args);
+  const push = (env?: { GIT_INDEX_FILE: string }): CloseStash => {
+    const pushed = git(root, args, env);
+    const found = findStash(root, name);
+    return closeStashResult(pushed, found !== prior ? found : null);
+  };
+  if (excluded.length === 0) return push();
 
   const actual = git(root, ['rev-parse', '--git-path', 'index']);
-  if (actual.code !== 0) return actual;
+  if (actual.code !== 0) return closeStashResult(actual);
   const index = resolve(root, actual.stdout.trimEnd());
   const lock = `${index}.lock`;
   closeSync(openSync(lock, 'wx'));
@@ -121,17 +131,17 @@ function pushCloseStash(root: string, name: string, keep: string[], staged: stri
       const reset = (paths: string[], env: typeof kept) =>
         paths.length === 0 ? { code: 0, stdout: '', stderr: '' } : git(root, ['reset', '-q', 'HEAD', '--', ...paths.map(literal)], env);
       const forStash = reset(excluded, filtered);
-      if (forStash.code !== 0) return forStash;
+      if (forStash.code !== 0) return closeStashResult(forStash);
       const afterStash = reset(staged.filter((p) => wanted.has(p)), kept);
-      if (afterStash.code !== 0) return afterStash;
+      if (afterStash.code !== 0) return closeStashResult(afterStash);
 
       copyFileSync(kept.GIT_INDEX_FILE, lock);
-      const pushed = git(root, args, filtered);
-      if (pushed.code === 0) {
+      const saved = push(filtered);
+      if (saved.error === undefined) {
         renameSync(lock, index);
         published = true;
       }
-      return pushed;
+      return saved;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -151,13 +161,9 @@ export function stashForClose(root: string, ticketsRel: string, id: string, gene
       if (keep.length === 0) return { stash: null };
       const list = git(root, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
       if (list.code !== 0) return { stash: null, error: `git could not read the stash index: ${list.stderr.trim()}` };
-      prior = findStash(root, name);
+      prior = findStash(root, name, true);
       tried = true;
-      const pushed = pushCloseStash(root, name, keep, list.stdout.split('\0').filter(Boolean));
-      const found = findStash(root, name);
-      const stash = found !== prior ? found : null;
-      if (pushed.code !== 0 || stash === null) return { stash, error: `git could not stash the stage's changes: ${pushed.stderr.trim() || pushed.stdout.trim() || 'no close stash was created'}` };
-      return { stash };
+      return pushCloseStash(root, name, keep, list.stdout.split('\0').filter(Boolean), prior);
     } catch (error) {
       const found = tried ? findStash(root, name) : null;
       return { stash: found !== prior ? found : null, error: `git could not stash the stage's changes: ${error instanceof Error ? error.message : String(error)}` };
