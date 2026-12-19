@@ -2,7 +2,8 @@
 id: PROP-265
 type: proposal
 title: Before the pinned CLI moves, a self-check runs the candidate on this repository
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [INS-013]
 violates: []
