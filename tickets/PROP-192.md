@@ -2,7 +2,8 @@
 id: PROP-192
 type: proposal
 title: A rule the implementer adds that the spec does not state is listed as an assumption, so review sees it as spec text
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-004, PIP-019, INS-001]
 violates: []
