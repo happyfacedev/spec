@@ -65,6 +65,15 @@ Then the command discards the first candidate and fully gates and verifies a fre
 And the published candidate contains a matching bypass record bound to the new first parent and changed paths (R3, INS-015/R7)
 But when the base advance records the same bypass, the command refuses without building a fresh candidate, advancing the base further or closing the ticket (R3, R4)
 
+### S7: Landing requires bundles that match the candidate source
+Given a qualifying batch in the spec CLI repository and an active bypass
+When the coordinator runs `spec land <TICKET>` through workspace.Land
+Then the gate compares the candidate's committed paths, file types, executable bits and bytes under `.spec/bin/**` and `plugin/scripts/**` with the corresponding outputs of a fresh build of that candidate's source (R2)
+And it runs the comparison for bundle-only changes and again for a replacement candidate when the base moves (R2, R3)
+And a match in both trees lets the remaining gate run
+But if either tree has a missing, extra or different file, or the build or comparison cannot complete, the command reports the bundle check failure and exits 1 with the batch unpublished and its tickets unclosed (R2, R4)
+And the check leaves the committed bundles unchanged
+
 ## Rules
 - R1: Validate the entire list before gating. Missing arguments and arguments that are not ticket IDs are usage errors. Refuse a duplicate ID. Each ID must name a closable ticket in the repository's committed base ticket files and its existing workspace.Worktree.branch. For each candidate, read each named branch tip once and use that object to check that the branch has not already landed and that its common history with the base contains the ticket. Refuse an unavailable ticket or branch, an already-landed branch, or a live stage as determined from the base copy of the ticket. Use TKT-012/R9 and R14 for close eligibility and ticket storage. Hold each named ticket's start lock as in TKT-012/R13 through the publication decision. Require an existing active bypass in the base checkout under INS-015/R2, R8 and R9, and on absence direct the caller to `spec bypass`.
 - R2: Use WSP-011/R1, R2, R4, R5 and R8 for candidate preparation, gate and coordination, with R1 here supplying batch eligibility. Make one merge commit with the starting base tip as first parent and the captured named tips as remaining parents in argument order. Refuse when one named tip is an ancestor of another. Refuse an unresolved combined conflict and identify the colliding tickets and paths. The gate uses that commit. It carries the `Spec-Bypass` trailer and closures in R3 with no `Spec-Ticket` trailer. A missing full test command refuses the batch (WSP-007/S17). Keep merge test-turn admission and the existing record format (PIP-009/R3, PIP-039/R1), waiting for access under PIP-009/R4 if a turn cannot be obtained. Report each gate step's outcome, including its diagnostic on failure. A failed gate does not reopen any ticket.
