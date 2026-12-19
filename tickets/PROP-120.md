@@ -2,7 +2,8 @@
 id: PROP-120
 type: proposal
 title: A recording that fails is undone whole, or says exactly what it left
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-008]
 violates: []
