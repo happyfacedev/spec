@@ -17,6 +17,7 @@
         "inv_boundedRejections",
         "inv_noAdmissionAfterInspectionTimeout",
         "inv_recordCapacity",
+        "inv_capacity",
         "inv_restoreBeforeFallback",
         "inv_prebootGateCanBeReaped",
         "inv_interruptStopsDescendants"
