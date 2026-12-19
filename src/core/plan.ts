@@ -1,6 +1,6 @@
-// `spec plan`: which tickets can run at the same time. Explicit dependencies and direct
+// `spec plan`: which tickets can run at the same time. Dependencies and direct
 // conflicts in spec units or committed code or test paths determine the waves.
-import { type Dependencies, dependencyBlockers, gateTicket } from './gate';
+import { type Dependencies, dependencyBlockers, gateTicket, introductionWaits } from './gate';
 import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } from './ids';
 import { computeImpact } from './impact';
 import { allocationScope } from './spec-additions';
@@ -388,6 +388,15 @@ export function buildPlan(
     footprints.set(t, made);
     return made;
   };
+  const stageDependencies = new Map<Ticket, ReadonlyMap<string, string | undefined>>();
+  const dependsOn = (t: Ticket) => {
+    const saved = stageDependencies.get(t);
+    if (saved !== undefined) return saved;
+    const waits = new Map<string, string | undefined>(t.data.depends_on.map((id) => [id, undefined]));
+    for (const [id, reason] of introductionWaits(deps.introductions?.(t))) waits.set(id, reason);
+    stageDependencies.set(t, waits);
+    return waits;
+  };
   const gateFor = (t: Ticket) => {
     const newScope = [...t.data.touches, ...t.data.violates].some((id) => !index.byId.has(id));
     const gateIndex = newScope ? evidence?.gateIndex(t, recorded(t)) ?? index : index;
@@ -451,13 +460,13 @@ export function buildPlan(
     && !gateFor(t).blockers.some((b) => b.kind !== 'dependency')
     && !('blocked' in nextStage(t.data.type, t.data.history, t.data.questions, t.data.lane))).map((t) => t.id));
 
-  // Order: running first, then explicit dependencies before their dependents, then tickets in
+  // Order: running first, then dependencies before their dependents, then tickets in
   // flight, then as asked.
   const order: Ticket[] = [...running];
   const heldMerges = set.tickets.filter((t) => mergeWaits.has(t.id));
   const pending = [...held, ...candidates.filter(inFlight), ...heldMerges, ...candidates.filter((t) => !inFlight(t))];
   while (pending.length > 0) {
-    const waitsFor = (t: Ticket) => [...t.data.depends_on, ...(mergeWaits.get(t.id) ?? []).map(({ id }) => id),
+    const waitsFor = (t: Ticket) => [...dependsOn(t).keys(), ...(mergeWaits.get(t.id) ?? []).map(({ id }) => id),
       ...[...(liveOverlaps.get(t.id)?.waits ?? [])].filter(([, wait]) => wait.kind === 'done').map(([id]) => id)];
     const i = pending.findIndex((t) => waitsFor(t).every((d) => !pending.some((p) => p.id === d)));
     // A dependency cycle: lint reports it; the plan keeps the asked order.
@@ -466,16 +475,19 @@ export function buildPlan(
   }
 
   // First fit, in priority order: each ticket takes the earliest wave in which nothing it conflicts
-  // with runs, and comes after every ticket it explicitly depends on. Independent work starts at
+  // with runs, and comes after every ticket it depends on. Independent work starts at
   // once; when two tickets conflict, the one asked first (or with the lower ID) goes first.
   const waitFor = (t: Ticket, other: Ticket): Overlap | null => {
-    if (t.data.depends_on.includes(other.id) && !deps.landed.has(other.id)) return { reason: `${t.id} depends on ${other.id}`, unit: false };
+    const dependencies = dependsOn(t);
+    if (dependencies.has(other.id) && !deps.landed.has(other.id)) {
+      return { reason: dependencies.get(other.id) ?? `${t.id} depends on ${other.id}`, unit: false };
+    }
     if (other.data.status === 'done' || !changesFiles(stageOf.get(t.id) ?? t.data.stage)) return null;
     if (other.data.status === 'in_progress') {
       return liveOverlaps.get(t.id)?.waits.get(other.id) ?? null;
     }
     if (t.data.history.length > 0 && idleOutsidePlan.has(other.id)) return null;
-    return other.data.depends_on.includes(t.id) ? null : compareOverlap(print(t), print(other));
+    return dependsOn(other).has(t.id) ? null : compareOverlap(print(t), print(other));
   };
   const wave = new Map<string, number | null>();
   const hidden = new Map<string, number>();
@@ -500,7 +512,7 @@ export function buildPlan(
     let min = 1;
     const ext: { id: string; reason: string }[] = [];
     const indefinite: { id: string; reason: string }[] = [];
-    for (const dep of t.data.depends_on) {
+    for (const [dep, citationWait] of dependsOn(t)) {
       if (deps.landed.has(dep)) continue;
       const placed = wave.get(dep);
       const st = byId.get(dep)?.data.status;
@@ -510,7 +522,7 @@ export function buildPlan(
         viaDependency.add(t.id);
         min = Number.POSITIVE_INFINITY;
       } else if (placed === null) {
-        indefinite.push({ id: dep, reason: `${t.id} depends on ${dep}` });
+        indefinite.push({ id: dep, reason: citationWait ?? `${t.id} depends on ${dep}` });
         min = Math.max(min, (hidden.get(dep) ?? 1) + 1);
       } else if (placed !== undefined) {
         if (!Number.isFinite(placed)) {
@@ -519,9 +531,9 @@ export function buildPlan(
         }
         min = Math.max(min, placed + 1);
       } else if (st !== undefined) {
-        const reason = st === 'done' ? mergeDependencyReason(dep)
+        const reason = citationWait ?? (st === 'done' ? mergeDependencyReason(dep)
           : planned.has(dep) ? `${t.id} depends on ${dep}`
-            : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})`;
+            : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})`);
         ext.push({ id: dep, reason });
         min = Math.max(min, 2);
       }
@@ -529,7 +541,7 @@ export function buildPlan(
     const live = liveOverlaps.get(t.id);
     for (const [id, wait] of live?.waits ?? []) {
       if (wait.kind !== 'done') continue;
-      ext.push({ id, reason: wait.reason });
+      if (!dependsOn(t).get(id)) ext.push({ id, reason: wait.reason });
       min = Math.max(min, (wave.get(id) ?? hidden.get(id) ?? 1) + 1);
     }
     const mine: (KnownOverlap & { id: string })[] = [];
@@ -558,7 +570,7 @@ export function buildPlan(
       for (const c of mine) {
         const other = byId.get(c.id);
         const placed = wave.get(c.id);
-        if (!other || placed == null || !Number.isFinite(placed) || !inFlight(other) || other.data.depends_on.includes(t.id)) continue;
+        if (!other || placed == null || !Number.isFinite(placed) || !inFlight(other) || dependsOn(other).has(t.id)) continue;
         min = Math.max(min, placed + 1);
       }
     }
