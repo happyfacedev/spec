@@ -95,6 +95,8 @@ export interface TicketGitState {
   readonly mergedIntoBase: ReadonlySet<string>;
   /** The committed base tip for lint's fallback, or null when the base is absent or checked out here. */
   readonly lintBaseTip: string | null;
+  /** The resolved base for this snapshot, including when the base is checked out here. */
+  readonly baseResolution?: { readonly name: string; readonly result: ReturnType<typeof resolveBaseRef> };
   /** The ticket whose branch this tree has checked out. */
   readonly current: string | null;
   /** Archived definitions at the base tip, including those absent from an older checkout. */
@@ -236,7 +238,10 @@ export function ticketGitState(projectRoot: string, ticketsRel: string | null, b
 
   const ids = (names: Iterable<string>) => new Set([...names].map(idOfBranch).filter((x): x is string => x !== null));
   const lintBaseTip = baseTreeIsHere ? null : baseTip;
-  return { live, worktrees, branches: branchIds, mergedIntoBase: ids(mergedBase), lintBaseTip, current, archives, repoTop, prefix, primaryWorktree };
+  return {
+    live, worktrees, branches: branchIds, mergedIntoBase: ids(mergedBase), lintBaseTip, current, archives, repoTop, prefix, primaryWorktree,
+    baseResolution: { name: base, result: resolved },
+  };
 }
 
 /** Reads the paired files from one committed tree. */
