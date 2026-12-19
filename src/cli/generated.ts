@@ -148,7 +148,7 @@ function verifyStageGenerated(ws: Workspace, ctx: StageContext, command: string,
     if (lstatSync(source, { throwIfNoEntry: false })) {
       copyFileSync(source, index);
       const stat = statSync(source);
-      utimesSync(index, stat.atime, stat.mtime);
+      utimesSync(index, Math.floor(stat.atimeMs / 1000), Math.floor(stat.mtimeMs / 1000)); // whole seconds: never later than the source (racy-clean safe)
     }
     const failure = runGeneratedCommand(command, ws.projectRoot, index);
     const after = treeKey(ws.projectRoot);

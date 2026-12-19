@@ -109,7 +109,7 @@ export function snapshotTree(cwd: string, ticketsDir?: string): TreeSnapshot | n
       copyFileSync(realIndex, temp);
       // Keep the live index's times so Git's racy-clean check compares stat data as it does for the live index.
       const stat = statSync(realIndex);
-      utimesSync(temp, stat.atime, stat.mtime);
+      utimesSync(temp, Math.floor(stat.atimeMs / 1000), Math.floor(stat.mtimeMs / 1000)); // whole seconds: never later than the source (racy-clean safe)
     }
     else if (run(['read-tree', 'HEAD']).status !== 0) return null;
     if (run(['add', '-A']).status !== 0) return null;
