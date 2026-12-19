@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
@@ -100,6 +100,53 @@ it.each([
       ...(configEdit === 'ticket only' ? [] : [f.invocation('--intent-only')]),
       ...(path === turns ? [f.invocation('--protocols')] : []),
     ]);
+  }, TIMEOUT);
+
+it('PIP-036/S23 An unapproved weakening refuses the stage against its comparison base (same-second unstaged edit)',
+  async () => {
+    const f = intentStage({
+      role: 'spec-writer',
+      checks: () => [intent(guard)],
+      setup(dir) {
+        config(dir, (cfg) => { cfg.specGlobs = ['models/**/*.invariants.ts', approvals]; });
+        put(dir, invariant, original);
+        put(dir, approvals, '[]\n');
+        put(dir, 'check-intent.sh', `
+base=$(git show "$SPEC_CHECK_BASE:${invariant}") || exit 3
+current=$(cat ${quote(invariant)}) || exit 3
+if [ "$base" = ${quote(original.trimEnd())} ] && [ "$current" = ${quote(weakened.trimEnd())} ]; then
+  printf '%s\\n' ${quote(failure)}
+  exit 1
+fi
+`);
+      },
+    });
+    gitOk(f.fx, 'switch', '-q', 'main');
+    put(f.fx.repo, invariant, weakened);
+    commit(f.fx, 'Advance main independently with the same predicate');
+    gitOk(f.fx, 'switch', '-q', 'ticket/' + f.ticket);
+    expect(gitOk(f.fx, 'merge-base', 'main', 'HEAD')).toBe(f.base);
+
+    const tracked = join(f.fx.repo, invariant);
+    const index = join(f.fx.repo, '.git/index');
+    const sameSecond = new Date('2020-01-01T00:00:00Z');
+    // ctime changes on rewrite even when we restore mtime. Cache the original file's
+    // stat data, then make both mtimes old enough that a fresh index copy breaks the tie.
+    gitOk(f.fx, 'config', 'core.trustctime', 'false');
+    utimesSync(tracked, sameSecond, sameSecond);
+    gitOk(f.fx, 'update-index', '--', invariant);
+    expect(Buffer.byteLength(weakened)).toBe(Buffer.byteLength(original));
+    put(f.fx.repo, invariant, weakened);
+    utimesSync(tracked, sameSecond, sameSecond);
+    utimesSync(index, sameSecond, sameSecond);
+    // Verify that the live index detects the unstaged edit without letting status refresh it.
+    expect(gitOk(f.fx, '--no-optional-locks', 'status', '--porcelain=v1', '--', invariant)).toBe(` M ${invariant}`);
+
+    const checked = await f.check();
+    expect.soft(checked.code, output(checked)).toBe(1);
+    const check = safeJson<{ problems: string[] }>(checked.stdout);
+    expect.soft(check, output(checked)).toMatchObject({ ok: false });
+    expect(check?.problems).toContain(`${guard} fails (exit 1): ${failure}`);
   }, TIMEOUT);
 
 it.each(['intent', 'legacy', 'all', 'protocol', 'intent and all'] as const)(
