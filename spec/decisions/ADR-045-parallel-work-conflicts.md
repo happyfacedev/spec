@@ -4,7 +4,7 @@ title: Schedule independent tickets together, not dependent changes
 status: accepted
 ---
 ## Decision
-Keep explicit dependencies and changes to shared units out of the same wave. Serialize proposals on the same feature, where they can both assign a new scenario number; do not serialize a bug or task merely for using the same feature.
+Keep explicit dependencies and direct conflicts on the same spec unit or eligible committed code or test path out of the same wave. ADR-081/D7 supersedes the original same-feature rule. A whole-feature edit and an edit to one of its numbered units still conflict. Disjoint numbered edits and independent additions can proceed together when there is no other direct conflict (TKT-011/R2–R3, PIP-031/R3).
 
 ## Consequences
 Independent work can start together. A dependency is not met merely because its pipeline finished: its result must be available on the base branch.

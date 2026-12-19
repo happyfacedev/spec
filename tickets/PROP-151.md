@@ -2,7 +2,8 @@
 id: PROP-151
 type: proposal
 title: A blocked stage's work is kept on a spec-owned ref per ticket and stage, never in the shared git stash list
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-002, PIP-008, PIP-021, TKT-012]
 violates: []

@@ -2,7 +2,8 @@
 id: PROP-261
 type: proposal
 title: A selection audit lists unmapped test files and shared test inputs no full-suite glob matches
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-041]
 violates: []

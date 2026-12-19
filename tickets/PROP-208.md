@@ -2,7 +2,8 @@
 id: PROP-208
 type: proposal
 title: A removal runs every test that names a deleted symbol, and a test file that fails to load is reported as such
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-026, PIP-023]
 violates: []
