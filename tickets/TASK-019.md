@@ -2,8 +2,8 @@
 id: TASK-019
 type: task
 title: The turn race tests pass under machine load
-status: in_progress
-stage: implementer
+status: done
+stage: null
 touches: [PIP-009]
 violates: []
 depends_on: []
