@@ -52,6 +52,19 @@ interface StartGateResult {
 
 type StartGate = Edge<StartGateState, StartGateAction, StartGateResult>;
 
+interface StashAttempt {
+  readonly operationState: 'clear' | 'stopped' | 'unreadable';
+  readonly command: 'restart' | 'close' | 'advance';
+  readonly refused: boolean;
+  readonly stashChanged: boolean;
+  readonly worktreeChanged: boolean;
+  readonly stageChanged: boolean;
+}
+
+function preservesStoppedWork(attempt: StashAttempt): boolean {
+  return attempt.refused && !attempt.stashChanged && !attempt.worktreeChanged && !attempt.stageChanged;
+}
+
 function precedes(events: readonly StartEvent[], first: StartEvent, second: StartEvent): boolean {
   const index = events.indexOf(first);
   return index >= 0 && index < events.indexOf(second);
@@ -60,7 +73,7 @@ function precedes(events: readonly StartEvent[], first: StartEvent, second: Star
 // What a check of this file may read. The array has one element type, and the checks read different things: the setup checks read
 // an explorer edge, the merge-order checks one observation they name themselves (a Predecessor, a MergeOrder, a first-start record).
 // A check receives the observation it declares or the edge; the intersection lets each parameter be typed from this one type.
-type Observed = Edge<SetupState, SetupAction, SetupResult> & MergeOrder & Predecessor & StartGate
+type Observed = Edge<SetupState, SetupAction, SetupResult> & MergeOrder & Predecessor & StartGate & StashAttempt
   & { readonly admissionOverlap: boolean }
   & { readonly synced: boolean; readonly admissionLost: boolean; readonly savedWorkKept: boolean };
 
@@ -77,6 +90,14 @@ interface IntentWitness {
 }
 
 export const invariants: readonly IntentInvariant[] = [
+  {
+    name: 'setting aside work requires clear Git operation state',
+    rule: 'CLI-009/R1, PIP-008/R9, TKT-012/R9',
+    violations: (attempt: StashAttempt) =>
+      (attempt.operationState === 'stopped' || attempt.operationState === 'unreadable') && !preservesStoppedWork(attempt)
+        ? ['a stash attempt failed to preserve work or the running stage']
+        : [],
+  },
   {
     name: 'only shared edits with a predecessor that can progress hold a later merge',
     rule: 'PIP-027/R1, PIP-027/R2, PIP-027/S6, WSP-007/R5',
@@ -168,6 +189,18 @@ export const invariants: readonly IntentInvariant[] = [
 ];
 
 export const witnesses: readonly IntentWitness[] = [
+  {
+    name: 'a blocked advance refuses while Git has a stopped operation',
+    rule: 'PIP-008/S21',
+    reached: (attempt: StashAttempt) =>
+      attempt.command === 'advance' && attempt.operationState === 'stopped' && preservesStoppedWork(attempt),
+  },
+  {
+    name: 'a running close refuses while Git has a stopped operation',
+    rule: 'TKT-012/S20',
+    reached: (attempt: StashAttempt) =>
+      attempt.command === 'close' && attempt.operationState === 'stopped' && preservesStoppedWork(attempt),
+  },
   {
     name: 'a startable predecessor with a shared edit holds a merge',
     rule: 'PIP-027/S6, WSP-007/S28',

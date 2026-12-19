@@ -7,6 +7,25 @@ interface DoneAdmissionWait {
   readonly testerWave: number | null;
 }
 
+interface UnitIntroductionWait {
+  readonly unit: string;
+  readonly introducer: string;
+  readonly verifiedIntroduction: boolean;
+  readonly inBase: boolean;
+  readonly gateBlockers: readonly { readonly kind: string; readonly id: string; readonly text: string }[];
+  readonly planAfter: readonly { readonly id: string; readonly reason: string }[];
+  readonly stageWait: { readonly kind: string; readonly tickets: readonly string[] } | null;
+}
+
+function introductionWaits({ unit, introducer, gateBlockers, planAfter, stageWait }: UnitIntroductionWait) {
+  const reason = `waits for ${introducer} to land ${unit}`;
+  return [
+    gateBlockers.some((blocker) => blocker.kind === 'dependency' && blocker.id === introducer && blocker.text === reason),
+    planAfter.some((after) => after.id === introducer && after.reason === reason),
+    stageWait?.kind === 'depends_on' && stageWait.tickets.includes(introducer),
+  ];
+}
+
 type Evidence = 'recorded' | 'legacy-time' | 'unavailable';
 
 interface PathDecision {
@@ -44,6 +63,15 @@ function expectedPathOutcome(
 
 export const invariants = [
   {
+    name: 'a verified introduction holds the stage consistently until the unit lands',
+    rule: 'TKT-008/R7, TKT-008/S18, TKT-011/R12',
+    violations: (state: UnitIntroductionWait) => {
+      const expected = state.verifiedIntroduction && !state.inBase;
+      return introductionWaits(state).every((wait) => wait === expected)
+        ? [] : ['gate, plan and stage admission must agree on the introduction wait'];
+    },
+  },
+  {
     name: 'the plan keeps a live done-ticket overlap wait at wave two when it is the only wait',
     rule: 'PIP-027/S23, TKT-011/R8, TKT-011/R9',
     violations: ({ admissionBlockers, doneTicket, doneTicketInPlan, planAfter, testerWave }: DoneAdmissionWait) => {
@@ -71,6 +99,14 @@ export const invariants = [
 ];
 
 export const witnesses = [
+  {
+    name: 'a recorded unit introduction holds the next stage until the unit lands',
+    rule: 'TKT-008/S17, TKT-008/S19, TKT-011/S29',
+    reached: ({ before, after }: { readonly before: UnitIntroductionWait; readonly after: UnitIntroductionWait }) =>
+      before.introducer === after.introducer && before.unit === after.unit && before.verifiedIntroduction
+      && !before.inBase && after.inBase && introductionWaits(before).every(Boolean)
+      && introductionWaits(after).every((wait) => !wait),
+  },
   {
     name: 'the later merge releases an earlier tester in wave two',
     rule: 'PIP-027/S19, PIP-027/S23, TKT-011/S17',

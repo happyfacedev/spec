@@ -334,8 +334,8 @@ An entry in `found` from `spec check-report --format json`. It gives the problem
 #### pipeline.Problem.kind
 The kind determines the class used by PIP-037/R1.
 
-- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, and `checklist`.
-- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, `proof`, and `unavailableEvidence`.
+- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, `checklist`, `ledger`, `neighbours`, and `mutations`.
+- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `takenNumbers`, `tests`, `checkCommands`, `generated`, `proof`, and `unavailableEvidence`.
 
 Type: string
 
@@ -551,7 +551,7 @@ The ticket has no stage running. stderr: "<ID> has no stage running; spec ticket
 
 ### pipeline.RecordFailed
 Kind: error · Status: active
-The stage could not be recorded: the project is not a git repository, the ticket store refused the write, the build failed, git add or commit failed, or a close stash still needs restoring (TKT-013/R6). stderr says which; exit 1.
+The stage could not be recorded: the project is not a git repository, the ticket store refused the write, the build failed, git add or commit failed, the stage's work could not be set aside (PIP-008/R9), or a close stash still needs restoring (TKT-013/R6). stderr says which; exit 1.
 
 ### pipeline.InvalidScenarioFilter
 Kind: error · Status: active

@@ -11,6 +11,7 @@ import { isSpecPath, matchesAny, matchesGlob } from '../core/glob';
 import { type StageContext, stagePaths } from '../core/report';
 import { realPath, toPosix } from '../io/fs';
 import { changedPaths, git, gitWithInput } from '../io/git';
+import { unmergedPaths } from '../io/git-operation';
 import { waitForLockSync } from '../io/lock';
 import { putBackAsHead } from '../io/stash';
 import { treeKey } from '../io/test-run-store';
@@ -188,8 +189,6 @@ export function rebuildAfterStash(ws: Workspace, root: string, id: string): stri
   return `${id}: the generated files do not rebuild after the stash: ${failure}; they are as ticket/${id} has them`;
 }
 
-/** Paths git left unmerged in the tree at `root`. */
-export const unmergedPaths = (root: string) => git(root, ['diff', '--name-only', '--no-renames', '--diff-filter=U', '-z']);
 export const conflictedPaths = (root: string): string[] => unmergedPaths(root).stdout.split('\0').filter(Boolean);
 
 /** On a conflicted path a missing index stage 3 means the incoming side deleted it. */

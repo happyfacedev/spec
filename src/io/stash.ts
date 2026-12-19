@@ -12,8 +12,10 @@ import { matchesAny } from '../core/glob';
 import type { Ticket } from '../core/model';
 import { isBuildStage } from '../core/pipeline';
 import type { Role } from '../core/schemas';
-import { changedPaths, git, projectRelative } from './git';
+import { changedPaths, currentBranch, git, projectRelative } from './git';
+import { stashOperationRefusal } from './git-operation';
 import { lockPath, waitForLockSync } from './lock';
+import { ticketBranch } from './ticket-git';
 import { loadSetupPaths } from './ticket-state';
 
 /** How long a stash change waits for another one in this repository. */
@@ -72,15 +74,20 @@ export function putBackAsHead(root: string, paths: readonly string[]): void {
  * was nothing else to stash; an error when git refused.
  */
 export function stashStage(root: string, ticketsRel: string, id: string, name: string, projectGlobs: readonly string[] = []): { stashed: boolean } | { error: string } {
+  const branch = ticketBranch(id);
   const generatedGlobs = [...projectGlobs, PINNED_CLI_GLOB];
-  const changes = stageChanges(root, ticketsRel, id);
+  const changes = stageChanges(root, ticketsRel, id, false, { GIT_OPTIONAL_LOCKS: '0' });
   const generated = changes.filter((p) => matchesAny(p, generatedGlobs));
   const keep = changes.filter((p) => !matchesAny(p, generatedGlobs));
   if (keep.length === 0) {
+    const refusal = stashOperationRefusal(root, branch);
+    if (refusal !== null) return { error: refusal };
     putBackAsHead(root, generated);
     return { stashed: false };
   }
   const stashed = withStashLock(root, () => {
+    const refusal = stashOperationRefusal(root, branch);
+    if (refusal !== null) return { error: refusal };
     // A staged generated change would still reach the stash's index commit whatever the pathspec says.
     if (generated.length > 0) git(root, ['reset', '-q', '--', ...generated.map((p) => `:(top,literal)${p}`)]);
     const r = git(root, ['stash', 'push', '-u', '-q', '-m', name, '--', ...keep.map((p) => `:(top,literal)${p}`)]);
@@ -157,6 +164,10 @@ export function stashForClose(root: string, ticketsRel: string, id: string, gene
   const name = closeStashName(id);
   const run = withStashLock(root, (): CloseStash => {
     try {
+      const branch = ticketBranch(id);
+      const refusal = stashOperationRefusal(root, branch);
+      if (refusal !== null) return { stash: null, error: refusal };
+      if (currentBranch(root) !== branch) return { stash: null, error: `cannot verify ${root} as the worktree for ${branch}` };
       const keep = stageChanges(root, ticketsRel, id, true).filter((p) => !generated(p));
       if (keep.length === 0) return { stash: null };
       const list = git(root, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
