@@ -113,6 +113,9 @@ Models selected by harness and stage role for `spec next`. Harness names are fre
 #### format.Config.testCommand
 The project's full test command; the only key every config must have. Type: string
 
+#### format.Config.maxHandoffs
+The maximum tests-only hand-offs for a ticket (PIP-008/R13): a whole number from 1 through 10, default 4. Read from the committed base revision under PIP-046/R1. Type: int?
+
 #### format.Config.testTimeout
 The test command's base time limit in seconds for stage runs, `spec test` and `spec gaps`: a whole number from 60 through 7200. Default: 600. Type: int?
 

@@ -45,7 +45,7 @@ Which stages the ticket runs (PIP-021). Written by a person; a proposal only may
 Ticket IDs that must be done and merged into the base branch before this one starts. Type: string[]
 
 #### tickets.Ticket.changed
-Units the finished stages changed, filled by the CLI. Type: string[]
+Units recorded by the CLI. A done spec-writer stage rebuilds the list from the branch's spec edits and retained scope, and other done stages add their reported units (PIP-008/R3, PIP-008/R7). Type: string[]
 
 #### tickets.Ticket.questions
 Type: tickets.Question[]
