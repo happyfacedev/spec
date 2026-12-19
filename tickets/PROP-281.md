@@ -8,7 +8,7 @@ lane: docs
 touches: [PIP-036]
 violates: []
 depends_on: []
-changed: [PIP-036]
+changed: [PIP-036, PIP-036/R9]
 questions: []
 ---
 Follow-up to PROP-275 (I122: ship a feature before adopting it). PROP-275 shipped the "intent" stage check entry but deferred this repository's own adoption because the pinned CLI rejected stages "intent" until it merged. It is merged and pinned now.
