@@ -2,7 +2,8 @@
 id: PROP-188
 type: proposal
 title: The missing-report ask states its agent_id guard, its exact tie rule and its task-save failure
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [INS-020, PIP-017]
 violates: []

@@ -2,7 +2,8 @@
 id: PROP-262
 type: proposal
 title: Agents run scoped tests through spec test, which takes the test turn, honours testLoad and accepts several IDs
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-009]
 violates: []

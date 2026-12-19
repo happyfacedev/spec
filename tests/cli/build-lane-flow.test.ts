@@ -15,8 +15,10 @@ const FINDING = (flag: 'tests' | 'spec' | null) => `{ cites: [PRV-001/S4], text:
 const changesRecord = (flag: 'tests' | 'spec' | null, lane: 'full' | null = null) =>
   rec('reviewer', { verdict: 'changes', extra: `${lane === null ? '' : `, lane: ${lane}`}, findings: [${FINDING(flag)}]` });
 
-const reviewerReport = (id: string, verdict: 'approve' | 'changes', flag: 'tests' | 'spec' | null = null) =>
-  report(`role: reviewer\nticket: ${id}\nresult: done\nsummary: ${verdict === 'approve' ? 'The change matches its scenarios' : 'One thing to fix'}\nverdict: ${verdict}${verdict === 'changes' ? `\nfindings: [${FINDING(flag)}]` : ''}`);
+const reviewerReport = (id: string, verdict: 'approve' | 'changes', flag: 'tests' | 'spec' | null = null) => {
+  const findings = verdict === 'changes' ? `\nfindings: [${FINDING(flag)}]` : '';
+  return report(`role: reviewer\nticket: ${id}\nresult: done\nsummary: ${verdict === 'approve' ? 'The change matches its scenarios' : 'One thing to fix'}\nverdict: ${verdict}${findings}`);
+};
 
 const stashes = (c: Case) => c.fx.git('stash', 'list').stdout;
 const filesOf = (c: Case, ref: string) => c.fx.git('show', '--name-only', '--format=', ref).stdout.split('\n').filter(Boolean);
@@ -29,7 +31,10 @@ const advanceJson = async (c: Case, message: string) => {
   const out = await c.fx.spec(message, 'ticket', 'advance', c.id, '--format', 'json');
   return { out, json: safeJson<{ next: string | null; status: string; problems: string[]; stash?: string }>(out.stdout) };
 };
-const testerReport = (c: Case, mutations: boolean) => report(`role: tester\nticket: ${c.id}\nresult: done\nsummary: Tests for gemini${mutations ? `\nmutations: ${JSON.stringify(MUTATIONS)}` : ''}`);
+const testerReport = (c: Case, mutations: boolean) => {
+  const mutationsLine = mutations ? `\nmutations: ${JSON.stringify(MUTATIONS)}` : '';
+  return report(`role: tester\nticket: ${c.id}\nresult: done\nsummary: Tests for gemini${mutationsLine}`);
+};
 const checkTester = async (c: Case, message: string) => {
   const out = await c.fx.spec(message, 'check-report', 'tester', c.id, '--format', 'json');
   return safeJson<{ ok: boolean; problems: string[] }>(out.stdout);

@@ -404,11 +404,13 @@ it('PIP-043/S9 Work in flight keeps its route at rollout', async () => {
   expect.soft(completed.json, completed.stderr).toMatchObject({ next: null, status: 'done' });
 }, TIMEOUT);
 
-it('PIP-044/S7 Older docs proposals keep their reviewer and done docs can merge', async () => {
+it('PIP-044/S7 Older docs proposals keep their route', async () => {
   const history = [writer('docs'), approval()];
   const f = routeFixture(DOCS, { lane: 'docs', history });
   const next = await f.fx.spec('', 'next', DOCS, '--format', 'json');
-  expect.soft(safeJson(next.stdout), next.stderr).toMatchObject({ role: 'reviewer' });
+  // The next role remains "reviewer" under the in-flight routing exception (PIP-043/R3, INV-013): not the implementer.
+  expect(safeJson(next.stdout), next.stderr).toMatchObject({ role: 'reviewer' });
+  expect(safeJson(next.stdout), next.stderr).not.toMatchObject({ role: 'implementer' });
   expect((await record(f, DOCS, 'reviewer', APPROVE)).code).toBe(0);
   const out = await f.fx.spec('', 'merge', DOCS);
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);

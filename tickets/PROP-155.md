@@ -2,7 +2,8 @@
 id: PROP-155
 type: proposal
 title: A kept test run is reused only when its results explain its exit, and a test that did not run is not 'missing'
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-008, PIP-006, PIP-022]
 violates: []

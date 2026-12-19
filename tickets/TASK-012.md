@@ -2,7 +2,8 @@
 id: TASK-012
 type: task
 title: Make the timing-sensitive tests for PIP-025/S6, TKT-013/S7 and PIP-022/S2-S4 pass under machine load
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-025, TKT-013, PIP-022]
 violates: []

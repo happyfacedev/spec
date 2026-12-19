@@ -2,7 +2,8 @@
 id: PROP-204
 type: proposal
 title: A test run on a nearly full disk is a check that could not run, and merge does not reopen the ticket for it
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-022, WSP-010]
 violates: []

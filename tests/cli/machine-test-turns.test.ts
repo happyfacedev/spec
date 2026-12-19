@@ -167,11 +167,12 @@ async function checkVitestWorkers() {
     const workers = join(f.scratch, 'workers');
     const coverage = names(f.repo, ['PRV-001', 'PRV-002']);
     // The same three runnable files are part of both the full and selected command.
+    const coverageTests = coverage.map((title) => `it(${JSON.stringify(title)}, () => {});`).join('\n');
     for (const n of [1, 2, 3]) put(f.repo, `tests/worker-${n}.test.mjs`, `
 import { appendFileSync } from 'node:fs';
 import { it } from 'vitest';
 it('PRV-001/S1 worker ${n}', () => appendFileSync(${JSON.stringify(workers)}, process.env.VITEST_POOL_ID + '\\n'));
-${n === 1 ? coverage.map((title) => `it(${JSON.stringify(title)}, () => {});`).join('\n') : ''}
+${n === 1 ? coverageTests : ''}
 `);
     const fullOnly = join(f.scratch, 'full-only');
     put(f.repo, 'tests/full-only.test.mjs', `

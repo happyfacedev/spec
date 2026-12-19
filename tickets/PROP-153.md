@@ -2,7 +2,8 @@
 id: PROP-153
 type: proposal
 title: Sync and merge resolve a conflict in the invariants file when each side only adds whole invariants
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-002, WSP-006, FMT-009]
 violates: []

@@ -2,7 +2,8 @@
 id: PROP-205
 type: proposal
 title: "Polish backlog: the few behavioural items from five follow-up tickets, the rest parked"
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [WSP-011, PIP-035, TKT-012]
 violates: []
