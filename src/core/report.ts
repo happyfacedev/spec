@@ -203,6 +203,9 @@ export const PROBLEM_CLASSES = {
   verdict: 'structural', // a review's verdict, its findings and the approval gap words
   fieldOwner: 'structural', // a checklist or mutations list on a role that gives none
   checklist: 'structural', // the spec-writer's checklist is complete and cites what fits
+  ledger: 'structural', // PIP-038: the report's changed list against the branch's edits
+  neighbours: 'structural', // PIP-038: a C1 na against the features spec impact reaches
+  mutations: 'structural',
   // Work: about what the stage did, so the commands still run.
   documents: 'work',
   lint: 'work',
@@ -212,10 +215,7 @@ export const PROBLEM_CLASSES = {
   specChange: 'work', // a spec change on a ticket that may not make one
   removal: 'work',
   ruleShown: 'work',
-  ledger: 'work', // PIP-038: the report's changed list against the branch's edits
-  neighbours: 'work', // PIP-038: a C1 na against the features spec impact reaches
   takenNumbers: 'work',
-  mutations: 'work',
   tests: 'work', // the test run's results and coverage
   checkCommands: 'work',
   generated: 'work',
