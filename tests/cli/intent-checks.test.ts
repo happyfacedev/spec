@@ -141,6 +141,19 @@ it.each(['intent', 'legacy', 'all', 'protocol', 'intent and all'] as const)(
     }
   }, TIMEOUT);
 
+it('PIP-036/R9 The project configures intent selection before the Quint protocol gate', () => {
+  const cfg = JSON.parse(readFileSync(new URL('../../spec/config.json', import.meta.url), 'utf8')) as {
+    checkCommands: (string | { command: string; stages: string; protocolGlobs?: string[] })[];
+  };
+  const modelChecks = cfg.checkCommands.filter((entry) => typeof entry === 'object')
+    .filter(({ command }) => command === intentCommand || command === protocolCommand);
+  expect(modelChecks).toMatchObject([
+    { command: intentCommand, stages: 'intent' },
+    { command: protocolCommand, stages: 'protocol' },
+  ]);
+  for (const glob of intentGlobs) expect(modelChecks[0]?.protocolGlobs).toContain(glob);
+});
+
 it.each(['spec-review', 'reviewer', 'implementer hand-off'] as const)(
   'PIP-036/R9 A matching intent check is eligible for %s', async (stage) => {
     const handoff = stage === 'implementer hand-off';

@@ -8,7 +8,7 @@ invariants: [INV-015]
 retired: [S24, R10]
 ---
 ## Intent
-A project's executable models cite the rules they check. Each role's brief names the models the ticket touches and explains the role's work on them. Stages run the Quint protocol gate when a changed path matches a configured glob. Before the first implementer stage a tester can record an expected failure for a newly added invariant or witness. Every merge checks the protocol models on its candidate.
+A project's executable models cite the rules they check. Each role's brief names the models the ticket touches and explains the role's work on them. Stages run the Quint protocol gate when a changed path matches a configured glob. Before the first implementer stage a tester can record an expected failure for a newly added invariant or witness. Every merge checks the protocol models on its candidate. This project's stages check changes to model intent against the stage base.
 
 ## Behaviour
 ### S1: A ticket that touches a modelled feature is told which models to update, in the words of each role
