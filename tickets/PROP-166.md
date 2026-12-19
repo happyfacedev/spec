@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-008, PIP-023, FMT-002]
 violates: []
 depends_on: []
-changed: []
+changed: [ADR-088, FMT-002/R20, FMT-002/S33, INS-001, PIP-008, PIP-008/R3, PIP-008/R7, PIP-008/R13, PIP-008/R15, PIP-008/S8, PIP-008/S19, PIP-008/S28, PIP-008/S30, PIP-023/S3, PIP-029/S5, PIP-035, TKT-005, format.Config, format.Config.maxHandoffs, tickets.Ticket, tickets.Ticket.changed]
 questions: []
 ---
 Seen on PROP-118 (2026-12-05). A spec-writer narrowed its branch to ADR edits only (reverting edits to about 25 features), but the recorded changed list only ever grows, so it kept every feature and the tester owed coverage for 1,143 scenarios until a person edited the ticket file by hand. PROP-147 covers a retired scenario leaving the list; this is the general case. The owner is away; decisions are written here.
