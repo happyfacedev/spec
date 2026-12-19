@@ -2,7 +2,7 @@
 id: PROP-284
 type: proposal
 title: A report whose mutations, C1 outcome or changed list is wrong is refused before the stage's tests run
-status: open
+status: done
 stage: null
 touches: [PIP-037]
 violates: []
