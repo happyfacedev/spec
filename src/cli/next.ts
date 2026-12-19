@@ -230,7 +230,7 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   }
   const cli = projectCli(ws);
   const rooted = `${cli} --root ${shellQuote(worktreeSpecRoot(ws, worktree))}`;
-  const brief = briefFor(ws, role, ticket, null, '', edits);
+  const brief = briefFor(ws, role, ticket, null, '', edits, policy);
   const task = [
     local === null ? roleText : `${roleText.trimEnd()}\n\n${local}`,
     [

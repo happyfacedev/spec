@@ -8,6 +8,7 @@ import { join, relative } from 'node:path';
 import type { Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
+import { DEFAULT_MAX_HANDOFFS } from '../core/pipeline';
 import { ROLES } from '../core/schemas';
 import { bodyText } from '../core/ticket-edit';
 import { buildIndex } from '../core/units';
@@ -21,6 +22,7 @@ import { type Out, ok } from './output';
 import { reviewDiff } from './reviewer-diff';
 import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
+import { resolveTicketPolicy, type TicketPolicy } from './ticket-comparison';
 import { depsOf } from './tickets';
 import { idsInFlight } from './ids-in-flight';
 import { memberOnlyFor } from './overlap';
@@ -99,7 +101,7 @@ function reviewReverify(ws: Workspace, ticket: Ticket, diff: SpecFolderDiff): Re
 }
 
 /** The brief for one role and ID, with what only git knows: the reviewer's diff, a proposal's spec delta. */
-export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>) {
+export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>, preparedPolicy?: TicketPolicy | null) {
   const r = role.trim();
   const ticket = ws.tickets.tickets.find((t) => t.id === id.trim());
   const diff = r === 'reviewer' ? reviewDiff(ws, base ?? ws.config?.baseBranch ?? 'main') : null;
@@ -115,7 +117,10 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   // Every role gets the models its ticket touches, with instructions for its role (PIP-036/R1).
   const models = readModelImpact(ws.projectRoot);
   const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;
-  return buildBriefWithMeasure({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, diff, specDiff, reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });
+  const policy = r === 'implementer' && ticket !== undefined
+    ? (preparedPolicy === undefined ? resolveTicketPolicy(ws, ticket) : preparedPolicy) : null;
+  const maxHandoffs = policy && 'config' in policy ? policy.config.maxHandoffs ?? DEFAULT_MAX_HANDOFFS : undefined;
+  return buildBriefWithMeasure({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff, reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });
 }
 
 /** An argument the skill loader left unexpanded: Claude Code passes `$1` itself when it is not given. */

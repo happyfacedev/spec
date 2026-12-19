@@ -6,7 +6,7 @@ import { scopeQuestions } from './gate';
 import { isSpecPath, matchesAny } from './glob';
 import type { Spec, Ticket } from './model';
 import { parseMarkdown } from './markdown';
-import { MAX_HANDOFFS, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
+import { DEFAULT_MAX_HANDOFFS, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
 import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role } from './schemas';
 import { classifyId, sortIds } from './ids';
@@ -438,12 +438,13 @@ export const stagePaths = (ctx: StageContext): string[] => ctx.changedPaths.filt
 
 /**
  * PIP-008/R13: a blocked implementer report on a proposal or bug is a candidate for a hand-off to the tester
- * when every blocker is marked tests and the history holds fewer than two hand-offs.
+ * when every blocker is marked tests and the history is below the limit. A null limit checks eligibility
+ * before the CLI reads the base policy.
  */
-export function handoffCandidate(ticket: Ticket, report: Report): boolean {
+export function handoffCandidate(ticket: Ticket, report: Report, limit: number | null = DEFAULT_MAX_HANDOFFS): boolean {
   if (report.role !== 'implementer' || report.result !== 'blocked' || !pipelineOf(ticket.data.type, ticket.data.lane, ticket.data.history).includes('tester')) return false;
   if (report.blockers.length === 0 || !report.blockers.every((b) => b.tests === true)) return false;
-  return ticket.data.history.filter(isHandoff).length < MAX_HANDOFFS;
+  return limit === null || ticket.data.history.filter(isHandoff).length < limit;
 }
 
 /**

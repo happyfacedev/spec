@@ -502,6 +502,10 @@
       "class": "internal-helper",
       "reason": "the input of cli.Run and its root resolution (cli.Run, cli.NoSpecRoot, cli.SkillPointer)"
     },
+    "src/cli/spec-delta.ts#recordedSpecUnits": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
     "src/cli/spec-delta.ts#ticketDelta": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
@@ -1480,7 +1484,7 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/core/pipeline.ts#MAX_HANDOFFS": {
+    "src/core/pipeline.ts#DEFAULT_MAX_HANDOFFS": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
