@@ -2,7 +2,8 @@
 id: PROP-128
 type: proposal
 title: The gate warns when a ticket's uncuttable brief is several times its role budget, and suggests splitting it
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [TKT-007, PIP-013, TKT-012]
 violates: []
