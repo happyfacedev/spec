@@ -269,10 +269,6 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/cli/generated.ts#unmergedPaths": {
-      "class": "internal-helper",
-      "reason": "reached from prepareCandidate (workspace.MergeConflict)"
-    },
     "src/cli/git-hooks.ts#GIT_HOOK_NAMES": {
       "class": "internal-helper",
       "reason": "reached from cmdInit (install.Installation, install.Init)"
@@ -400,10 +396,6 @@
     "src/cli/next-reason.ts#gateReason": {
       "class": "internal-helper",
       "reason": "reached from startTicket (pipeline.StageRefused)"
-    },
-    "src/cli/next-reason.ts#quoteRecovery": {
-      "class": "internal-helper",
-      "reason": "reached from cmdShow (graph.Show)"
     },
     "src/cli/next-reason.ts#syncConflict": {
       "class": "internal-helper",

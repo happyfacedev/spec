@@ -4,7 +4,7 @@ import type { GateBlocker } from '../core/gate';
 import { globToRegExp } from '../core/glob';
 import { GRAPH_PATH, INDEX_PATH } from '../core/index-md';
 import { realPath, toPosix } from '../io/fs';
-import type { StoppedOperation } from '../io/git-operation';
+import { operationRecovery, quoteRecovery, type StoppedOperation } from '../io/git-operation';
 import type { Workspace } from '../io/workspace';
 import { isProjectGenerated } from './generated';
 
@@ -21,9 +21,6 @@ export function gateReason(blockers: readonly GateBlocker[]): NextReason {
     ? { kind: 'depends_on', tickets }
     : { kind: 'question', ...(questions.length > 0 ? { questions } : {}), ...(tickets.length > 0 ? { tickets } : {}) };
 }
-
-/** CLI-009/R4: a path or ref is always one shell word, including an embedded apostrophe. */
-export const quoteRecovery = (word: string): string => "'" + word.replace(/'/g, "'\\''") + "'";
 
 export type SyncConflict = {
   readonly worktree: string;
@@ -61,8 +58,7 @@ export function syncReason(conflict: SyncConflict, ticket: string, cli: string, 
   const retry = `${launcher} next ${ticket}${restart ? ' --restart' : ''}`;
   if ('renumber' in conflict) return { kind: 'sync-conflict', paths, worktree, commands: [retry] };
   if ('operation' in conflict) {
-    const run = `${gitAt} ${conflict.operation}`;
-    return { kind: 'sync-conflict', paths, worktree, commands: [`${run} --continue`, `${run} --abort`, retry] };
+    return { kind: 'sync-conflict', paths, worktree, commands: [...operationRecovery(worktree, conflict.operation), retry] };
   }
   const { base, generated, deleted, mergeInProgress, command, projectGlobs } = conflict;
   const literal = `${gitAt} --literal-pathspecs`;

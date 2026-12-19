@@ -24,7 +24,7 @@ import { buildIndex } from '../core/units';
 import { closeResolution } from '../io/close-resolution';
 import { realPath, relativeInside, replaceFileSync, toPosix } from '../io/fs';
 import { branchExists, commonDir, currentBranch, filesAt, git, gitWithInput, isRepo, resolveCommit } from '../io/git';
-import { inProgressOperation } from '../io/git-operation';
+import { readOperationState, unmergedPaths } from '../io/git-operation';
 import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
@@ -33,7 +33,7 @@ import { clearStageStart, saveStageStart, type StageStartRecord, writeStageStart
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
-import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated, unmergedPaths } from './generated';
+import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated } from './generated';
 import { gateReason, syncConflict, type NextReason, type SyncConflict } from './next-reason';
 import type { DelegateEntry } from './next';
 import { branchEditsFor, citedIntroductions, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
@@ -459,13 +459,7 @@ function prospectiveSyncWait(ws: Workspace, id: string, branch: string, base: st
 
 /** Detect an in-progress Git operation before any stage changes are set aside. */
 export function manualSync(ws: Workspace, id: string, base: string): StartRefusal | null {
-  const top = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
-  if (top.code !== 0) return no(`cannot find the checkout for ${id}: ${top.stderr.trim()}`);
-  const worktree = realPath(top.stdout.slice(0, -1));
-  const operation = inProgressOperation(worktree, ticketBranch(id));
-  const unmerged = unmergedPaths(worktree);
-  if (unmerged.code !== 0) return no(`cannot read unmerged paths for ${id}: ${unmerged.stderr.trim()}`);
-  const paths = unmerged.stdout.split('\0').filter(Boolean);
+  const { worktree, operation, paths } = readOperationState(ws.projectRoot, ticketBranch(id));
   if (operation === null && paths.length === 0) return null;
   if (operation !== null && operation !== 'merge') {
     return no(`finish the stopped ${operation} in ${worktree} before starting ${id}`, { sync: { operation, worktree, paths } });
@@ -1080,20 +1074,20 @@ function closeLocked(ws: Workspace, format: Args['format'], id: string, by: stri
   if (text === null || parseTicket(file, text).ticket === null) return fail(`closing ${id} would break its schema; nothing was saved`);
 
   const branch = ticketBranch(id);
+  const role = ticket.data.stage;
   let tree: string | null;
   try {
-    tree = worktreeBranches(root, true).get(branch) ?? null;
+    tree = worktreeBranches(root, true).get(branch) ?? (role === null ? null : rebasingWorktree(root, branch) ?? null);
   } catch (error) {
     return fail(`cannot verify the worktree for ${id}: ${String(error)}`);
   }
-  const role = ticket.data.stage;
   let stash: string | null = null;
   const undoStash = (): string | null => stash === null || (tree !== null && currentBranch(tree) === branch && restoreCloseStash(tree, stash))
     ? null : restoreStashAdvice(stash);
   if (role !== null && tree !== null) {
     const top = git(tree, ['rev-parse', '--show-toplevel']);
     const shared = commonDir(tree);
-    if (top.code !== 0 || realPath(top.stdout.trimEnd()) !== realPath(tree) || currentBranch(tree) !== branch
+    if (top.code !== 0 || realPath(top.stdout.slice(0, -1)) !== realPath(tree)
       || shared === null || realPath(shared) !== realPath(commonDir(root) ?? root)) {
       return fail(`cannot verify ${tree} as the worktree for ${branch}`);
     }
