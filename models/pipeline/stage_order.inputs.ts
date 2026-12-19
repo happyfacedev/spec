@@ -58,7 +58,7 @@ export interface State {
 
 export type Evidence = 'green' | 'red' | 'missing' | 'bad-proof' | 'stub';
 export type Input =
-  | { kind: 'report'; report: Report; evidence: Evidence; record?: Recording; case?: string }
+  | { kind: 'report'; report: Report; evidence: Evidence; record?: Recording; case?: string; maxHandoffs?: number }
   | Check
   | Message
   | Intake
@@ -72,6 +72,7 @@ export interface Recording {
   /** Units the ticket already lists as changed when the stage is recorded. */
   readonly prior?: readonly string[];
   readonly specChanged?: readonly string[];
+  readonly retired?: readonly string[];
   readonly stash?: string | null;
   readonly flakyTests?: readonly string[];
   readonly model?: string;
@@ -130,8 +131,8 @@ export const testBlocker = { text: 'The test expects the wrong result.', cites: 
 
 export function* reports(state: State, role: Role): Iterable<Action<Input>> {
   const { data } = state;
-  function action(label: string, fields: Partial<Report>, evidence: Evidence = 'green'): Action<Input> {
-    return { label: role + ' ' + label, input: { kind: 'report', evidence, report: {
+  function action(label: string, fields: Partial<Report>, evidence: Evidence = 'green', maxHandoffs?: number): Action<Input> {
+    return { label: role + ' ' + label, input: { kind: 'report', evidence, ...(maxHandoffs === undefined ? {} : { maxHandoffs }), report: {
       role, ticket: data.id, result: 'done', summary: '  Stage   recorded.  ',
       changed: [], assumed: [], blockers: [], verdict: null, findings: [], ...fields,
     } } };
@@ -184,6 +185,9 @@ export function* reports(state: State, role: Role): Iterable<Action<Input>> {
     }
     if (role === 'implementer') {
       yield action('blocked tests', { result: 'blocked', blockers: [testBlocker] });
+      if (data.history.some((entry) => entry.role === 'implementer' && entry.blockers?.length)) {
+        yield action('blocked tests', { result: 'blocked', blockers: [testBlocker] }, 'green', 2);
+      }
       yield action('blocked tests full', { result: 'blocked', blockers: [testBlocker], lane: 'full' });
       yield action('blocked tests stub', { result: 'blocked', blockers: [testBlocker] }, 'stub');
       yield action('blocked tests stub padded', { result: 'blocked', blockers: [{ ...testBlocker, text: '  The test expects the wrong result  ' }] }, 'stub');

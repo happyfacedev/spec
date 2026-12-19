@@ -5,9 +5,9 @@ import { afterAll, expect, it } from 'vitest';
 import { partitionedDescribe } from './partitioned-it';
 const describe = partitionedDescribe(2);
 import { saveReport, loadReport } from '../../src/io/report-store';
-import { REPO, gitFixture, report, tempDir, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, approveSpecReview, gitFixture, report, tempDir, testerMutations, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { editBase } from './short-route-fixture';
-import { config } from './stage-selection-fixture';
+import { SET, PRV, commit, config, failed, names, passed, selectionFixture, setTicket } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const fixtures: Fx[] = [];
@@ -168,13 +168,53 @@ describe('spec ticket advance, report details', () => {
 });
 
 describe('spec ticket advance, spec-writer', () => {
-  it('PIP-008/S8 The spec-writer\'s changes are read from the tree',async () => {
-    const f = fresh('adv-s8');
-    expect((await f.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
-    f.apply('reference/PROP-201.spec-writer.patch');
-    const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Added gemini\nchanged: [PRV-001]\n' + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', 'PROP-201');
+  it("PIP-008/S8 The spec-writer's changes are read from the tree", async () => {
+    const id = 'PROP-201';
+    const providers = 'spec/modules/providers/features/PRV-001-stream-a-reply.md';
+    const settings = 'spec/modules/settings/features/SET-001-enable-providers.md';
+    const retiredScenario = '### S5: Replies used to be queued\nGiven a request\nWhen the provider receives it\nThen the reply is queued\n\n';
+    const retiredRule = '- R2: The provider queues replies.';
+    const selection = selectionFixture({
+      select: false,
+      setup(dir) {
+        setTicket(dir, id, (source) => source
+          .replace(/^touches: .*$/m, 'touches: [SET-001/S3]')
+          .replace('changed: []', 'changed: [PRV-001/R2, PRV-001/S3, PRV-001/S5, SET-001/S3]'));
+        const path = join(dir, providers);
+        writeFileSync(path, readFileSync(path, 'utf8')
+          .replace('## Rules\nNone', retiredScenario + '## Rules\n' + retiredRule));
+      },
+    });
+    const { fx: f } = selection;
+    const providerPath = join(f.repo, providers);
+    const settingsPath = join(f.repo, settings);
+    expect((await f.spec('', 'ticket', 'start', id, 'spec-writer')).code).toBe(0);
+    const withProvider = readFileSync(providerPath, 'utf8').replace(retiredScenario,
+      '### S4: Streams from gemini\nGiven gemini is active\nWhen it replies\nThen its reply is streamed\n\n' + retiredScenario);
+    const baseStep = 'Then no line of the app log contains "sk-claude-secret" (INV-002)';
+    writeFileSync(providerPath, withProvider.replace(baseStep, 'Then the app log is empty (INV-002)'));
+    commit(f, 'Earlier spec edits on the ticket branch');
+    writeFileSync(providerPath, withProvider.replace(retiredScenario, '').replace(retiredRule, 'None')
+      .replace('status: active\n', 'status: active\nretired: [R2, S5]\n'));
+    writeFileSync(settingsPath, readFileSync(settingsPath, 'utf8').replace('## Rules',
+      '### S4: Enable gemini\nGiven gemini has a key\nWhen the user enables gemini\nThen gemini is enabled\n\n## Rules'));
+
+    const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Narrowed gemini scope\nchanged: [providers.ProviderConfig]\n'
+      + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', id);
     expect(out.code, out.stderr).toBe(0);
-    expect(f.ticket('PROP-201')?.changed).toEqual(expect.arrayContaining(['PRV-001', 'PRV-001/S4', 'SET-001/S4']));
+    expect.soft(f.ticket(id)?.changed).toEqual(['PRV-001/S4', 'SET-001/S3', 'SET-001/S4']);
+    expect.soft(f.ticket(id)?.touches).toEqual(['SET-001/S3']);
+    expect.soft(out.stdout).toContain('scope: removed PRV-001/R2, PRV-001/S3, PRV-001/S5 from changed');
+
+    expect(await approveSpecReview(f, id)).toMatchObject({ next: 'tester', problems: [] });
+    expect((await f.spec('', 'ticket', 'start', id, 'tester')).code).toBe(0);
+    selection.results('full', names(f.repo, ['PRV-001', 'SET-001'])
+      .filter((name) => !name.startsWith('PRV-001/S3 '))
+      .map((name) => name === PRV || name === SET ? failed(name) : passed(name)), { code: 1 });
+    const tested = await f.spec(report('role: tester\nticket: PROP-201\nresult: done\nsummary: Tested the remaining edits\n'
+      + validTesterMutations('PRV-001/S4', 'SET-001/S4')), 'ticket', 'advance', id, '--format', 'json');
+    expect(tested.code, tested.stdout + tested.stderr).toBe(0);
+    expect(JSON.parse(tested.stdout)).toMatchObject({ next: 'implementer', problems: [] });
   }, 60_000);
 
   it('PIP-008/S18 The generated files are rebuilt before the commit', async () => {

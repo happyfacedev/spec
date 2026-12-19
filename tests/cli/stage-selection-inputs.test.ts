@@ -332,8 +332,31 @@ it('PIP-023/S3 A run that covers its scenarios is accepted', async () => {
   expect(checkJson(await check(f, 'implementer', PROP))).toMatchObject({ ok: true, problems: [] });
   expect(f.modes()).toEqual(['selected']);
 
-  const fallback = await proposal('implementer', { setup: { select: false } });
-  fallback.results('full', [passed(PRV), passed(SET)]);
-  expect(checkJson(await check(fallback, 'implementer', PROP))).toMatchObject({ ok: true, problems: [] });
-  expect(fallback.modes()).toEqual(['full']);
+  const bug = 'BUG-301';
+  const unchanged = selectionFixture({ setup(dir) {
+    setTicket(dir, bug, (source) => withHistory(source, [testsDone]));
+  } });
+  await start(unchanged, 'implementer', bug);
+  commit(unchanged.fx, 'Put the running ticket in the common baseline');
+  gitOk(unchanged.fx, 'update-ref', 'refs/heads/main', gitOk(unchanged.fx, 'rev-parse', 'HEAD'));
+  expect(gitOk(unchanged.fx, 'diff', '--name-only', 'main')).toBe('');
+  unchanged.results('full', [passed('PRV-002/S3 Fallback provider also rate-limits')]);
+  expect(checkJson(await check(unchanged, 'implementer', bug))).toMatchObject({ ok: true, problems: [] });
+  expect(unchanged.modes()).toEqual(['full']);
+
+  const outside = await proposal('implementer', { setup: {
+    setup(dir) {
+      mkdirSync(join(dir, 'app'));
+      renameSync(join(dir, 'tickets'), join(dir, 'app/tickets'));
+      renameSync(join(dir, 'src'), join(dir, 'app/src'));
+    },
+    configure(cfg) { cfg.projectRoot = '../app'; },
+  } });
+  edit(join(outside.fx.repo, 'app'));
+  outside.results('selected', [passed(PRV), passed(SET)]);
+  outside.results('full', [passed(PRV)]);
+  expect(checkJson(await check(outside, 'implementer', PROP))).toMatchObject({ ok: false, problems: [missing('SET-001/S4')] });
+  outside.results('full', [passed(PRV), passed(SET)]);
+  expect(checkJson(await check(outside, 'implementer', PROP))).toMatchObject({ ok: true, problems: [] });
+  expect(outside.modes()).toEqual(['full', 'full']);
 }, TIMEOUT);
