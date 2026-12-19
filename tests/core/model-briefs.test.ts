@@ -110,6 +110,9 @@ describe('PIP-036 executable models in a brief', () => {
     for (const role of ['spec-review', 'reviewer']) {
       expect(lines.get(role), role).toMatch(/check that the model change matches the spec change/i);
       expect(lines.get(role), role).toMatch(/read the guard's Review list.*npm run models -- --guard <base>/i);
+      // R1, R2: the line gives the standalone diagnostic command, whole and in code quotes.
+      expect(lines.get(role), role).toContain('`npm run models -- --guard <base>`');
+      expect(lines.get(role), role).toMatch(/Review list: `npm run models -- --guard <base>`\.$/);
     }
 
     // A brief over its budget keeps the group whole: no step of PIP-013 touches it.
@@ -134,6 +137,10 @@ describe('PIP-036 executable models in a brief', () => {
     expect(lines[3]).toContain('blocker');
     expect(lines[1]).toContain("guard's Review list");
     expect(lines[4]).toContain("guard's Review list");
+    // R1, R2: both give the standalone diagnostic command for the Review list; the other roles do not.
+    expect(lines[1]).toContain('`npm run models -- --guard <base>`');
+    expect(lines[4]).toContain('`npm run models -- --guard <base>`');
+    for (const i of [0, 2, 3]) expect(lines[i]).not.toContain('--guard');
   });
 
   it('PIP-036/S1 lists the models in file order, eight at most, with a gate part only when a model has one', () => {
