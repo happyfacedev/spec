@@ -2,7 +2,7 @@
 id: PROP-239
 type: proposal
 title: A close whose stash push makes no stash keeps the worktree's real index
-status: open
+status: done
 stage: null
 touches: [WSP-009]
 violates: []
