@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import type { ReportCheck } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
@@ -22,6 +23,12 @@ const results = (...tests: [string, 'passed' | 'failed'][]) =>
 
 const TESTER_RESULTS = results(['CNV-001/S1 Send to active provider', 'failed'], ['CNV-001/S2 Active provider disabled', 'passed']);
 const IMPLEMENTER_RESULTS = results(['CNV-001/S1 Send to active provider', 'passed'], ['CNV-001/S2 Active provider disabled', 'passed']);
+const BUG_TESTER_RESULTS = results(
+  ['PRV-002/S1 Fallback enabled', 'passed'],
+  ['PRV-002/S2 Fallback disabled', 'passed'],
+  ['PRV-002/S3 Fallback provider also rate-limits', 'failed'],
+  ['PRV-002/S4 Fallback provider not enabled', 'passed'],
+);
 const REVIEWED_PATH = 'src/providers/select.ts';
 
 /** A chat-mini copy with the check commands set, `ticket` started in `role`, and the test run's results in place. */
@@ -214,6 +221,7 @@ describe('PIP-037 stage check command reuse', () => {
 
 describe('PIP-006: check commands', () => {
   const review = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Review');
+  const bugTester = 'role: tester\nticket: BUG-301\nresult: done\nsummary: Tested the fallback';
   it.each([
     ['result', 'implementer', implementer.replace('summary: Extracted provider selection', 'summary: Extracted provider selection\nblockers: [{ text: conflict, cites: [TASK-101] }]'),
       'result done cannot list blockers; report blocked, or move them to assumed if they have a safe default'],
@@ -227,21 +235,39 @@ describe('PIP-006: check commands', () => {
     ['findingShape', 'reviewer', review.replace('summary:', 'verdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Add a scenario, class: C1, spec: true }]\nsummary:'),
       'a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal'],
     ['verdict', 'reviewer', review, 'the reviewer sets verdict: approve or changes'],
+    ['missing mutation', 'tester', report(bugTester), 'the report names no wrong implementation for PRV-002/S3'],
+    ['mutation naming a rule', 'tester', report(`${bugTester}\n${validTesterMutations('PRV-002/S3', 'PRV-002/R1')}`),
+      'mutations names PRV-002/R1, which is not in the spec; name a scenario your tests cover'],
   ])('PIP-037/S1 A report with a structural problem runs no command (%s)', async (kind, role, invalid, diagnostic) => {
     const checks: Config['checkCommands'] = ['touch .git/string-check-ran', { command: 'touch .git/all-stage-check-ran', stages: 'all' }];
-    const fx = await stage('TASK-101', role, checks, IMPLEMENTER_RESULTS);
-    const checked = await fx.spec(invalid, 'check-report', role, 'TASK-101', '--format', 'json');
+    const ticket = role === 'tester' ? 'BUG-301' : 'TASK-101';
+    const fx = await stage(ticket, role, checks, role === 'tester' ? BUG_TESTER_RESULTS : IMPLEMENTER_RESULTS);
+    if (role === 'tester') {
+      const hidden = readFileSync(join(REPO, 'evals/hidden/chat-mini/PRV-002.hidden.test.ts'), 'utf8');
+      append(fx.repo, 'tests/PRV-002.test.ts', `\n${hidden.slice(hidden.indexOf("it('PRV-002/S3"))}`);
+    }
+    const expectNoCommands = (invocation: string) => {
+      for (const marker of ['test-command-ran', 'string-check-ran', 'all-stage-check-ran']) {
+        expect.soft(existsSync(join(fx.repo, '.git', marker)), `${invocation}: ${marker}`).toBe(false);
+      }
+    };
+
+    const checked = await fx.spec(invalid, 'check-report', role, ticket, '--format', 'json');
     expect(checked.code, checked.stderr).toBe(1);
-    const result = JSON.parse(checked.stdout) as { ok: boolean; problems: string[] };
+    const result = JSON.parse(checked.stdout) as ReportCheck;
     expect(result.ok).toBe(false);
     expect(result.problems.join('\n')).toContain(diagnostic);
     if (kind === 'findingClass' || kind === 'result') expect(result.problems).toEqual([diagnostic]);
-    const advance = await fx.spec(invalid, 'ticket', 'advance', 'TASK-101', '--report', '-');
+    if (role === 'tester') {
+      const problem = result.found?.find(({ kind, text }) => kind === 'mutations' && text.includes(diagnostic));
+      expect.soft(problem?.class).toBe('structural');
+    }
+    expectNoCommands('check-report');
+
+    const advance = await fx.spec(invalid, 'ticket', 'advance', ticket, '--report', '-');
     expect(advance.code, advance.stderr).toBe(1);
     expect(advance.stderr).toContain(kind === 'identity' ? 'this run is TASK-101, the report names TASK-102' : diagnostic);
-    for (const marker of ['test-command-ran', 'string-check-ran', 'all-stage-check-ran']) {
-      expect(existsSync(join(fx.repo, '.git', marker)), marker).toBe(false);
-    }
+    expectNoCommands('ticket advance');
   }, 120_000);
 
   it.each(['check-report', 'advance'] as const)("PIP-037/S4 A problem of the stage's work is reported with the commands' results (%s)", async (command) => {

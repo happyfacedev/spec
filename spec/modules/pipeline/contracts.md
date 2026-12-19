@@ -334,8 +334,8 @@ An entry in `found` from `spec check-report --format json`. It gives the problem
 #### pipeline.Problem.kind
 The kind determines the class used by PIP-037/R1.
 
-- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, and `checklist`.
-- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `ledger`, `neighbours`, `takenNumbers`, `mutations`, `tests`, `checkCommands`, `generated`, `proof`, and `unavailableEvidence`.
+- Class `structural` applies to `unreadable`, `identity`, `result`, `blocker`, `cites`, `verdictOwner`, `findingShape`, `findingClass`, `verdict`, `fieldOwner`, `checklist`, `ledger`, `neighbours`, and `mutations`.
+- Class `work` applies to `documents`, `lint`, `paths`, `protected`, `stubs`, `specChange`, `removal`, `ruleShown`, `takenNumbers`, `tests`, `checkCommands`, `generated`, `proof`, and `unavailableEvidence`.
 
 Type: string
 

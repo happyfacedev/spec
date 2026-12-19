@@ -6,7 +6,7 @@ status: active
 ---
 
 ## Intent
-The spec review sends a proposal back about twice before it approves. Mining the findings of the last 60 proposals (models/ROUNDS.md) found two claims of a spec-writer's report that the CLI can check itself, because the spec stage's own edits and `spec impact` already say the answer: a `changed` list that names units the branch never edits, and a C1 neighbours answer of na while `spec impact` reaches features. Both are refused at check-report with the stage's other work problems, so the spec review does not spend a round on them.
+The spec review sends a proposal back about twice before it approves. Mining the findings of the last 60 proposals (models/ROUNDS.md) found two claims of a spec-writer's report that the CLI can check itself, because the spec stage's own edits and `spec impact` already say the answer: a `changed` list that names units the branch never edits, and a C1 neighbours answer of na while `spec impact` reaches features. Both are refused before any project command starts, so the spec review does not spend a round on them.
 
 ## Behaviour
 ### S1: A changed list names a unit the branch leaves alone
@@ -42,10 +42,12 @@ Given the "PROP-201" of S5
 When the done report gives C1 outcome scenarios citing "BET-001/S1", or `spec impact PROP-201` reaches no feature and C1 is na
 Then the spec-writer's done report gives no problem about C1 (R2)
 
-### S7: Both are problems of the stage's work
-Given the "PROP-201" of S1, whose report lists "BET-001" as changed and gives C1 na, and whose implementer-owned path is also changed
-When the spec-writer's done report is checked through pipeline.CheckReport
-Then one refusal holds the changed-list problem, the C1 problem and the path problem together (R3, PIP-037/R1)
+### S7: An unbacked changed entry or a contradicted C1 answer stops the stage before commands
+Given the "PROP-201" of S1 with the impact of S5, a changed implementer-owned path, and a configured all-stage check command and test command
+When check-report with "--format json" or ticket advance with "--report -" checks a done report that lists "BET-001" as changed, gives C1 na, or does both
+Then each invocation exits 1 before any configured command starts, and the refusal lists the applicable report problems and the path problem (R3, PIP-037/R1)
+And the JSON check-report result classifies the changed-list and C1 problems as structural and the path problem as work (R3, PIP-037/R1)
+And ticket advance counts one refusal attempt (R3, PIP-018/R3)
 
 ### S8: Only a done report with a known comparison is checked
 Given a done spec-writer report whose branch could not be compared with the merge base, and a blocked one
@@ -55,7 +57,7 @@ Then none gives the problems of S1 or S5 (R3)
 ## Rules
 - R1: A done spec-writer report of a proposal lists as `changed` only units its branch edits against the merge base with the base branch. A unit is edited when it is added, changed, reworded or removed; a feature holds its scenarios and rules, so one edit of them backs the feature, and a contract and its members back one another. A listed ID that names no unit is PIP-003's problem. One problem names the unbacked units in ID order, at most 12, then the count of the rest.
 - R2: A done spec-writer report of a proposal gives C1 as na only when `spec impact` for its ticket reaches no feature in either ring, counting the ticket's `changed` and the branch's edits as its changes, not the report's own `changed` list, and leaving out the features the branch changes. One problem names the count and the first 5 features.
-- R3: The problems in R1 and R2 have class `work` according to pipeline.Problem.kind. They are reported together with the commands' results in one refusal (PIP-037/R1), and one attempt is counted (PIP-018/R3). They are checked only for a done spec-writer report of a proposal whose branch could be compared with the merge base.
+- R3: The problems in R1 and R2 have class `structural` according to pipeline.Problem.kind and cause a refusal before any project command starts (PIP-037/R1). Ticket advance counts one refusal attempt (PIP-018/R3). They are checked only for a done spec-writer report of a proposal whose branch could be compared with the merge base.
 
 ## Out of scope
 - Whether the scenarios a C1 item cites show that each neighbour still holds, which is the spec review (PIP-017); reviewers enforce it for some stages only, so it is not a check

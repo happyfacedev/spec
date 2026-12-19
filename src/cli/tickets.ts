@@ -36,7 +36,7 @@ import { committedSpec, specFolder } from './committed-spec';
 import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated } from './generated';
 import { gateReason, syncConflict, type NextReason, type SyncConflict } from './next-reason';
 import type { DelegateEntry } from './next';
-import { branchEditsFor, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
+import { branchEditsFor, citedIntroductions, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
@@ -51,7 +51,10 @@ export function unknownTicket(ws: Workspace, id: string): Out {
 }
 
 /** Other tickets' status and whether their work is merged into the base branch. */
-export const depsOf = (ws: Workspace): Dependencies => dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], ws.ticketGit.branches, ws.ticketGit.mergedIntoBase);
+export const depsOf = (ws: Workspace, state = ws.ticketGit): Dependencies => ({
+  ...dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
+  introductions: citedIntroductions(ws, state),
+});
 
 /** The gate for one ticket ID, or null when the store has no such ticket file. */
 export function gateFor(ws: Workspace, id: string, spec: Workspace['spec'] = ws.spec, ticket = ws.tickets.tickets.find((t) => t.id === id) ?? null, deferScope = false): { gate: GateResult; file: string } | null {
@@ -81,7 +84,7 @@ export function cmdQueue(ws: Workspace, args: Args): Out {
 
 export function planFor(ws: Workspace, only: readonly string[] | null = null) {
   const state = mergeGitState(ws);
-  const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
+  const deps = depsOf(ws, state);
   const index = buildIndex(ws.spec);
   const evidence = branchEditsFor(ws, state);
   let mergeOrder: ReturnType<typeof mergeOrderFor> | undefined;
@@ -225,9 +228,10 @@ const no = (error: string, details: Omit<StartRefusal, 'ok' | 'error'> = {}): St
 const question = (error: string, paths?: readonly string[]): StartRefusal =>
   no(error, { reason: { kind: 'question', ...(paths === undefined ? {} : { paths }) } });
 function gated(id: string, blockers: GateResult['blockers'], restart = false): StartRefusal {
-  const scope = blockers.filter((b) => b.kind === 'scope_gap').map((b) => b.text);
+  const details = blockers.filter((b) => b.kind === 'scope_gap' ||
+    (b.kind === 'dependency' && b.text.startsWith(`waits for ${b.id} to land `))).map((b) => b.text);
   const message = `${id} is not ready; spec gate ${id} lists the blockers. Nothing ${restart ? 'restarts' : 'starts'} while a blocker is open.`;
-  return no([message, ...scope].join('\n'), { gate: blockers, reason: gateReason(blockers) });
+  return no([message, ...details].join('\n'), { gate: blockers, reason: gateReason(blockers) });
 }
 const running = (id: string, error: string, ticket?: Ticket): StartRefusal =>
   no(error, { reason: { kind: 'running', tickets: [id] }, ...(ticket === undefined ? {} : { runningTicket: ticket }) });
@@ -369,7 +373,7 @@ export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?:
 }
 
 export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
-  const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
+  const deps = depsOf(ws, state);
   return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps, evidence), state, evidence);
 }
 

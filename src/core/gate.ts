@@ -1,6 +1,6 @@
 // `spec gate <TICKET>`: ready only with a clear path. No brief is built for a ticket it refuses.
 import { type Finding, compareFindings } from './findings';
-import { PATTERNS, classifyId, closestId, compareIds } from './ids';
+import { PATTERNS, classifyId, closestId, compareIds, sortIds } from './ids';
 import { questionKind } from './lint/rules';
 import { LINK_KINDS, type OwnedQuestion, type Spec, type Ticket } from './model';
 import { ticketTypeProblems } from './schemas';
@@ -17,6 +17,8 @@ export interface Dependencies {
   /** Tickets with a branch not merged into the base branch. */
   readonly unmerged: ReadonlySet<string>;
   readonly tickets: ReadonlyMap<string, Ticket['data']>;
+  /** Cited unit → the unique other ticket with a verified introduction. */
+  readonly introductions?: (ticket: Ticket) => ReadonlyMap<string, string>;
 }
 
 /** `branches`: tickets with a branch; `merged`: tickets whose branch is merged into the base. */
@@ -57,7 +59,7 @@ export function scopeQuestions(index: UnitIndex, ticket: Ticket): OwnedQuestion[
 
 /**
  * `ticket` is null when the file does not parse; `fileFindings` are the store's findings for it.
- * `deps` checks `depends_on`; without it, dependencies are not checked.
+ * `deps` supplies explicit dependencies and verified cited-unit introductions.
  */
 export type MemberOnlyFor = (ticket: Ticket) => ReadonlySet<string> | undefined;
 
@@ -86,12 +88,15 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
   for (const p of ticketTypeProblems(ticket.data)) schema(p);
   for (const f of questionKind(ticket.questions)) blockers.push({ kind: 'schema', id: f.id ?? id, text: `${f.message}: ${f.fix}` });
 
-  // 2. Every ID in touches and violates resolves to an active unit.
+  const introductions = deps?.introductions?.(ticket);
+  const citedWaits = introductionWaits(introductions);
+
+  // 2. Every ID in touches and violates resolves to an active unit or waits for its introduction.
   const known = [...index.byId.keys()];
   for (const ref of [...new Set([...ticket.data.touches, ...ticket.data.violates])]) {
     const u = index.byId.get(ref);
     if (!u) {
-      if (options.deferScope) continue;
+      if (options.deferScope || introductions?.has(ref)) continue;
       const near = closestId(ref, known);
       blockers.push({ kind: 'unresolved', id: ref, text: `${ref} does not exist${near ? `; did you mean ${near}?` : ''}` });
     } else if (statusOf(u, index.byId) === 'removed') {
@@ -153,8 +158,19 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
     for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
   }
 
-  if (deps) blockers.push(...dependencyBlockers(ticket, deps));
+  if (deps) blockers.push(...dependencyBlockers(ticket, deps).filter((b) => !citedWaits.has(b.id)));
+  for (const [id, text] of citedWaits) blockers.push({ kind: 'dependency', id, text });
   return finish(id, blockers, preferences);
+}
+
+export function introductionWaits(introductions: ReadonlyMap<string, string> | undefined): ReadonlyMap<string, string> {
+  const unitsByTicket = new Map<string, string[]>();
+  for (const [unit, ticket] of introductions ?? []) {
+    const units = unitsByTicket.get(ticket) ?? [];
+    units.push(unit);
+    unitsByTicket.set(ticket, units);
+  }
+  return new Map([...unitsByTicket].map(([ticket, units]) => [ticket, `waits for ${ticket} to land ${sortIds(units).join(', ')}`]));
 }
 
 /** Every explicit dependency must be done and its work must be in the base branch. */
