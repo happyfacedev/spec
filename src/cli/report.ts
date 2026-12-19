@@ -20,6 +20,7 @@ import { toPosix } from '../io/fs';
 import { isSpecPath, matchesAny } from '../core/glob';
 import { filesAddingStubs } from '../core/stubs';
 import { addedLinesSince, changedPaths, currentBranch, git, gitContext, isRepo, mergeBase, projectRelative, resolveCommit, uncommittedHunks } from '../io/git';
+import { stashOperationRefusal } from '../io/git-operation';
 import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
@@ -27,7 +28,7 @@ import { forgetStageStartMeasures, loadSetupPaths, loadStageStartRecord, remembe
 import { runCheckCommands } from '../io/check-commands';
 import { blockedStashName, closeStashName, findStash, restoreStashAdvice, stageExcludes, stashStage } from '../io/stash';
 import { projectGlobs, stageGeneratedProblem } from './generated';
-import { withTicketTrailer } from '../io/ticket-git';
+import { rebasingWorktree, ticketBranch, withTicketTrailer } from '../io/ticket-git';
 import { fullRunNotice, runTestCommandWithTurn, testRunLocation, testRunTicket, withInterruptCleanup, type TestRunTurnOptions } from '../io/test-run-turn';
 import { resolveTestGate, runTestGate } from '../io/test-gate';
 import { collectFullReport } from '../io/full-test-reports';
@@ -810,7 +811,7 @@ async function laneWidens(ws: Workspace, ticket: Ticket, role: Role, use: TestRu
  */
 function stageChangedPaths(root: string, ticketId: string): string[] {
   const setup = new Set(loadSetupPaths(root, ticketId));
-  return projectRelative(root, changedPaths(root).filter((p) => !setup.has(p)));
+  return projectRelative(root, changedPaths(root, false, { GIT_OPTIONAL_LOCKS: '0' }).filter((p) => !setup.has(p)));
 }
 
 /** PIP-030/R1: only built-in stage lint downgrades findings from other tickets' files. */
@@ -1167,14 +1168,18 @@ export async function cmdAdvance(ws: Workspace, args: Args, stdin: string, now: 
 type AdvanceTarget = { readonly ws: Workspace; readonly ticket: Ticket; readonly role: Role };
 const noStageRunning = (id: string) => fail(`${id} has no stage running; spec ticket start begins one`);
 
+function setsStageWorkAside(ticket: Ticket, role: Role, check: ReportCheck, use: TestRunUse): boolean {
+  const { report } = check;
+  return !check.ok || (report !== null && (
+    (report.result === 'blocked' && use.handoffProblems?.length !== 0) || givesUpBuild(ticket, role, report)
+  ));
+}
+
 async function advanceTarget(ws: Workspace, id: string, redirected: boolean, expected?: Ticket): Promise<AdvanceTarget | Out> {
   const ticket = findTicket(ws, id);
   if ('code' in ticket) return ticket;
   if (ticket.data.status === 'absorbed') return fail(`${ticket.id} is closed; nothing recorded`);
-  if (redirected && ws.ticketGit.current !== ticket.id) {
-    return fail(`${ticket.id} was redirected to ${ws.projectRoot}, but this worktree does not own ticket/${ticket.id} (it may be detached or on another branch); check out ticket/${ticket.id} there before advancing`);
-  }
-  if (ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id)) {
+  if (!redirected && ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id)) {
     const project = worktreeProjectPath(ws, ticket.id);
     const spec = resolve(project, relative(ws.projectRoot, ws.specRoot));
     const live = await loadWorkspace(spec, null, project, undefined, undefined, 'skip');
@@ -1186,6 +1191,20 @@ async function advanceTarget(ws: Workspace, id: string, redirected: boolean, exp
     return noStageRunning(ticket.id);
   }
   if (!isRepo(ws.projectRoot)) return fail(`${ws.projectRoot} is not a git repository`);
+  if (ws.ticketGit.current !== ticket.id) {
+    const branch = ticketBranch(ticket.id);
+    try {
+      const detached = rebasingWorktree(ws.projectRoot, branch);
+      if (detached !== undefined) {
+        return fail(stashOperationRefusal(detached, branch) ?? `the worktree for ${branch} changed; retry the advance`);
+      }
+    } catch (error) {
+      return fail(`cannot verify the worktree for ${ticket.id}: ${String(error)}`);
+    }
+    if (redirected) {
+      return fail(`${ticket.id} was redirected to ${ws.projectRoot}, but this worktree does not own ${branch} (it may be detached or on another branch); check out ${branch} there before advancing`);
+    }
+  }
   try {
     const closeStash = findStash(ws.projectRoot, closeStashName(ticket.id), true);
     if (closeStash !== null) return fail(restoreStashAdvice(closeStash));
@@ -1247,6 +1266,14 @@ async function advanceStage(
         if (refusal) return checkCouldNotRun(ticket, role, [refusal.problem], args.format, refusal.remedy);
       }
     }
+    // Check before consuming a kept report or counting a terminal refusal. The stash checks again
+    // under its lock, since a Git operation may begin while advance waits for that lock.
+    const recordsRefusal = checked?.ok !== true && (checked === null || !couldNotRun(checked, ws.config !== null))
+      && loadReportRefusals(ws.projectRoot, ticket.id, role) >= MAX_BOUNCES - 1;
+    if (recordsRefusal || (checked?.ok && setsStageWorkAside(ticket, role, checked, use))) {
+      const refusal = stashOperationRefusal(ws.projectRoot, ticketBranch(ticket.id));
+      if (refusal !== null) return fail(refusal);
+    }
     intake = intakeReport(ws, ticket, role, message, args.transcript, checked);
     c = intake.check;
     use.flakyTests = c.flakyTests;
@@ -1272,7 +1299,6 @@ async function advanceStage(
 async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role, c: ReportCheck, intake: ReturnType<typeof finishReport> | null, hasReportInput: boolean, now: () => string, use: TestRunUse, checkedWiden?: boolean): Promise<Out> {
   // The finish hook keeps the role's transcript with its report; --transcript wins.
   const transcript = args.transcript ?? (hasReportInput ? null : loadTranscriptPath(ws.projectRoot, ticket.id));
-  clearReport(ws.projectRoot, ticket.id);
   // The spec-writer's changes are read from the tree, not only from its report: later stages scope
   // their briefs by the ticket's changed units, so a unit the report forgot must still count.
   const specEdits = c.ok && c.report?.result === 'done' && role === 'spec-writer' && use.policy
@@ -1306,14 +1332,19 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   // fail a check a done implementer stage gets other than the tests; then it is an ordinary block.
   const notHanded = use.handoffProblems ?? [];
   const handoff = c.ok && use.handoffProblems !== undefined && notHanded.length === 0;
-  const givesUp = c.ok && c.report !== null && givesUpBuild(ticket, role, c.report);
-  if (!c.ok || (c.report?.result === 'blocked' && !handoff) || givesUp) {
+  if (setsStageWorkAside(ticket, role, c, use)) {
+    const branch = ticketBranch(ticket.id);
+    if (currentBranch(ws.projectRoot) !== branch) {
+      const refusal = stashOperationRefusal(ws.projectRoot, branch);
+      return fail(refusal ?? `cannot verify ${ws.projectRoot} as the worktree for ${branch}`);
+    }
     const name = blockedStashName(ticket.id, role, ticket.data);
     const stage = use.policy === undefined ? ws : { ...ws, config: use.policy.config };
     const s = stashStage(ws.projectRoot, ws.ticketsRel, ticket.id, name, projectGlobs(stage));
     if ('error' in s) return fail(`${s.error}; nothing was recorded, the stage is still running`);
     if (s.stashed) stash = name;
   }
+  clearReport(ws.projectRoot, ticket.id);
   const widen = c.ok && c.report?.result === 'done' ? checkedWiden ?? c.widensLane ?? await laneWidens(ws, ticket, role, use) : false;
   const routingBase = ticket.data.history.length === 0
     ? (use.policy === undefined ? firstRoutingBase(ws, ticket, role) : use.policy.start?.routingBase) : undefined;
