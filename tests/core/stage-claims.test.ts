@@ -1,9 +1,11 @@
 // PIP-038: a spec-writer report whose changed list or C1 answer the branch's own edits and `spec impact` contradict.
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { specDelta } from '../../src/core/delta';
-import { type StageContext, checkReport } from '../../src/core/report';
-import { baseWith, loadFixture, report, ticketOf, validSpecWriterChecklist } from '../helpers';
+import { type ReportCheck, type StageContext, checkReport } from '../../src/core/report';
+import { loadReportRefusals } from '../../src/io/report-store';
+import { LINT_BASE, baseWith, gitFixture, loadFixture, report, ticketOf, validSpecWriterChecklist } from '../helpers';
 
 const ALP = 'modules/alpha/features/ALP-001-make-a-widget.md';
 const BET = 'modules/beta/features/BET-001-order-a-widget.md';
@@ -17,7 +19,7 @@ const extra = (n: number) => `---\nid: ALP-${String(n).padStart(3, '0')}\ntitle:
 const fx = loadFixture();
 
 /** The PIP-007/S11 ticket in its spec-writer stage, with the spec as `after` leaves it and `base` had it. */
-function check(after: Record<string, string | null>, message: string, base: Record<string, string | null> = {}, over: Partial<StageContext> = {}, omitEdited = false) {
+function check(after: Record<string, string | null>, message: string, base: Record<string, string | null> = {}, omitEdited = false) {
   const before = baseWith(base).index;
   const now = baseWith({ ...base, ...after });
   const d = specDelta('main', before, now.index);
@@ -26,7 +28,7 @@ function check(after: Record<string, string | null>, message: string, base: Reco
     spec: now.spec, index: now.index, ticket: { ...t, data: { ...t.data, status: 'in_progress', stage: 'spec-writer' } }, role: 'spec-writer',
     changedPaths: [`spec/${ALP}`], specPrefix: 'spec', ticketsPrefix: 'tickets', codeGlobs: [], testGlobs: [], protectedGlobs: [], lint: [], tests: null, newScenarios: [],
     removed: d.removed, unretired: d.unretired, specChanged: [...d.added, ...d.changed], codeChanges: [], stubsLeft: [],
-    ...(omitEdited ? {} : { specEdited: [...d.added, ...d.changed, ...d.reworded, ...d.removed] }), ...over,
+    ...(omitEdited ? {} : { specEdited: [...d.added, ...d.changed, ...d.reworded, ...d.removed] }),
   };
   return checkReport(message, ctx).problems;
 }
@@ -82,18 +84,61 @@ describe('PIP-038 a neighbours answer of na against what spec impact reaches', (
     expect(check(edit, done(['ALP-001/S1'], NA), { [BET]: apart })).toEqual([]);
   });
 
-  it('PIP-038/S7 Both are problems of the stage`s work', () => {
-    const problems = check(edit, done(['ALP-001/S1', 'BET-001'], NA), {}, { changedPaths: [`spec/${ALP}`, 'src/app.ts'] });
-    expect(problems).toEqual([
-      'the spec-writer changes spec files only; revert src/app.ts',
-      'changed lists 1 unit the branch does not edit: BET-001; remove it from changed, or make the change',
-      'checklist C1 is na, but spec impact reaches 1 feature (BET-001); cite the scenarios that show it still holds, or change it too',
-    ]);
-  });
+  it.each([
+    { defect: 'changed list', ledger: true, neighbours: false },
+    { defect: 'C1 answer', ledger: false, neighbours: true },
+    { defect: 'both', ledger: true, neighbours: true },
+  ])('PIP-038/S7 An unbacked changed entry or a contradicted C1 answer stops the stage before commands ($defect)', async ({ ledger, neighbours }) => {
+    const ticket = 'PROP-201';
+    const role = 'spec-writer';
+    const fixture = gitFixture('spec-stage-claims', {
+      fixture: LINT_BASE,
+      setup(repo) {
+        const path = join(repo, 'spec/config.json');
+        const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+        config.checkCommands = [{ command: 'touch .git/all-stage-check-ran', stages: 'all' }];
+        config.testCommand = `touch .git/test-command-ran && printf '%s\\n' '{"testResults":[]}' > "{report}"`;
+        writeFileSync(path, JSON.stringify(config));
+        writeFileSync(join(repo, 'tickets', `${ticket}.md`), ticketOf(fx.tickets, ticket).text.replace(/^touches: .*$/m, 'touches: [ALP-001]'));
+        mkdirSync(join(repo, 'src'));
+        writeFileSync(join(repo, 'src/app.ts'), 'export const size = 2;\n');
+      },
+    });
+    const started = await fixture.spec('', 'ticket', 'start', ticket, role);
+    expect(started.code, started.stderr).toBe(0);
+    writeFileSync(join(fixture.repo, 'spec', ALP), feature(S1(3), '- R1: Every widget has a size of at least 3 (INV-001)'));
+    writeFileSync(join(fixture.repo, 'src/app.ts'), 'export const size = 3;\n');
+
+    const expected = [{ kind: 'paths', class: 'work', text: 'the spec-writer changes spec files only; revert src/app.ts' }];
+    if (ledger) expected.push({ kind: 'ledger', class: 'structural', text: 'changed lists 1 unit the branch does not edit: BET-001; remove it from changed, or make the change' });
+    if (neighbours) expected.push({ kind: 'neighbours', class: 'structural', text: 'checklist C1 is na, but spec impact reaches 1 feature (BET-001); cite the scenarios that show it still holds, or change it too' });
+    const message = done(ledger ? ['ALP-001/S1', 'BET-001'] : ['ALP-001/S1'], neighbours ? NA : COVERED);
+    const expectNoCommands = (invocation: string) => {
+      for (const marker of ['all-stage-check-ran', 'test-command-ran']) {
+        expect.soft(existsSync(join(fixture.repo, '.git', marker)), `${invocation}: ${marker}`).toBe(false);
+      }
+    };
+
+    const checked = await fixture.spec(message, 'check-report', role, ticket, '--format', 'json');
+    expect(checked.code, checked.stderr).toBe(1);
+    const result = JSON.parse(checked.stdout) as ReportCheck;
+    expect.soft(result.ok).toBe(false);
+    expect.soft(result.problems).toEqual(expect.arrayContaining(expected.map(({ text }) => text)));
+    expect.soft(new Set(result.found?.filter(({ kind }) => ['paths', 'ledger', 'neighbours'].includes(kind)))).toEqual(new Set(expected));
+    expectNoCommands('check-report');
+    expect(loadReportRefusals(fixture.repo, ticket, role)).toBe(0);
+
+    const advance = await fixture.spec(message, 'ticket', 'advance', ticket, '--report', '-');
+    expect(advance.code, advance.stderr).toBe(1);
+    expect.soft(advance.stderr).toContain('report refused (attempt 1 of 3):');
+    for (const { text } of expected) expect.soft(advance.stderr).toContain(text);
+    expectNoCommands('ticket advance');
+    expect(loadReportRefusals(fixture.repo, ticket, role)).toBe(1);
+  }, 120_000);
 
   it('PIP-038/S8 Only a done report with a known comparison is checked', () => {
     const lists = done(['ALP-001/S1', 'BET-001'], NA);
-    expect(check(edit, lists, {}, {}, true).filter((p) => p.includes('does not edit') || p.includes('spec impact'))).toEqual([]);
+    expect(check(edit, lists, {}, true).filter((p) => p.includes('does not edit') || p.includes('spec impact'))).toEqual([]);
     expect(check(edit, done(['ALP-001/S1', 'BET-001'], NA, 'spec-writer', 'blocked'))).not.toEqual(expect.arrayContaining([expect.stringContaining('does not edit')]));
   });
 });
