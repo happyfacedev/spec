@@ -46,7 +46,7 @@ export function groupAbsent(pid: number): boolean {
 }
 
 /** Remember descendants we observe before signalling, even if they leave the group or are reparented. */
-export function stopTimedOutTree(pid: number) {
+export function stopTimedOutTree(pid: number, signal: NodeJS.Signals = 'SIGTERM') {
   let known = new Set([pid]);
   const inspect = (): ProcessRow[] | null => {
     const rows = processes();
@@ -77,7 +77,7 @@ export function stopTimedOutTree(pid: number) {
   };
 
   const initial = inspect();
-  terminate('SIGTERM', initial);
+  terminate(signal, initial);
   return {
     allGone(): boolean {
       const tree = inspect();
