@@ -2,7 +2,7 @@
 id: PROP-281
 type: proposal
 title: This project's stages run the model intent guard when model intent files change
-status: open
+status: done
 stage: null
 lane: docs
 touches: [PIP-036]
