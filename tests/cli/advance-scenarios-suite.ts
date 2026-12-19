@@ -199,7 +199,7 @@ describe('spec ticket advance, spec-writer', () => {
     writeFileSync(settingsPath, readFileSync(settingsPath, 'utf8').replace('## Rules',
       '### S4: Enable gemini\nGiven gemini has a key\nWhen the user enables gemini\nThen gemini is enabled\n\n## Rules'));
 
-    const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Narrowed gemini scope\nchanged: [providers.ProviderConfig]\n'
+    const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Narrowed gemini scope\nchanged: [SET-001/S4]\n'
       + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', id);
     expect(out.code, out.stderr).toBe(0);
     expect.soft(f.ticket(id)?.changed).toEqual(['PRV-001/S4', 'SET-001/S3', 'SET-001/S4']);
@@ -208,13 +208,15 @@ describe('spec ticket advance, spec-writer', () => {
 
     expect(await approveSpecReview(f, id)).toMatchObject({ next: 'tester', problems: [] });
     expect((await f.spec('', 'ticket', 'start', id, 'tester')).code).toBe(0);
+    // The full run includes the existing PRV-001/S3 test because PRV-001 is still in scope.
     selection.results('full', names(f.repo, ['PRV-001', 'SET-001'])
-      .filter((name) => !name.startsWith('PRV-001/S3 '))
       .map((name) => name === PRV || name === SET ? failed(name) : passed(name)), { code: 1 });
+    // The report satisfies the mutation requirement with entries for the two added scenarios.
     const tested = await f.spec(report('role: tester\nticket: PROP-201\nresult: done\nsummary: Tested the remaining edits\n'
       + validTesterMutations('PRV-001/S4', 'SET-001/S4')), 'ticket', 'advance', id, '--format', 'json');
     expect(tested.code, tested.stdout + tested.stderr).toBe(0);
     expect(JSON.parse(tested.stdout)).toMatchObject({ next: 'implementer', problems: [] });
+    expect(f.ticket(id)?.history.at(-1)?.mutations).toEqual(testerMutations('PRV-001/S4', 'SET-001/S4'));
   }, 60_000);
 
   it('PIP-008/S18 The generated files are rebuilt before the commit', async () => {
