@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-037]
 violates: []
 depends_on: []
-changed: []
+changed: [PIP-037/R1, PIP-037/S1, PIP-038/R3, PIP-038/S7, pipeline.Problem, pipeline.Problem.kind]
 questions: []
 ---
 D16 (cheap checks first). On 2026-12-19 PROP-281's tester advance ran the full suite for 738 s and was then refused only because its report's mutations list named PIP-036/R9, a rule, not a scenario. The fix needed no change to the work, only to the report, and the retry ran the suite again.
