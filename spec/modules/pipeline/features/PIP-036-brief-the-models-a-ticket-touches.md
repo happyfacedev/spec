@@ -3,6 +3,7 @@ id: PIP-036
 title: Tell a role which executable models its ticket touches
 module: pipeline
 status: active
+decisions: [ADR-081]
 invariants: [INV-015]
 retired: [S24, R10]
 ---

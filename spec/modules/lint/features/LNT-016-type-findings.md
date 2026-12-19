@@ -3,6 +3,7 @@ id: LNT-016
 title: Report types outside the spec's notation (L022)
 module: lint
 status: active
+decisions: [ADR-056]
 writes: [lint.Report.findings]
 ---
 ## Intent

@@ -3,6 +3,7 @@ id: INS-017
 title: Delegate within the project's edit mode
 module: install
 status: active
+decisions: [ADR-070]
 writes: [install.PluginPackage]
 invariants: [INV-008]
 ---

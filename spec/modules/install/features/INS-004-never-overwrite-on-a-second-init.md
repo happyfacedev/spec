@@ -3,6 +3,7 @@ id: INS-004
 title: Never overwrite on a second init
 module: install
 status: active
+decisions: [ADR-039]
 retired: [S4, S5]
 questions:
   - id: Q1

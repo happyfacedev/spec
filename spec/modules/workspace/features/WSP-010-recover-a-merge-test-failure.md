@@ -3,6 +3,7 @@ id: WSP-010
 title: Run the full suite at merge and return tickets with test failures to the pipeline
 module: workspace
 status: active
+decisions: [ADR-076, ADR-081]
 writes: [tickets.Ticket.history, tickets.Ticket.status, tickets.Ticket.stage]
 retired: [S11, R7]
 invariants: [INV-002, INV-015, INV-023]

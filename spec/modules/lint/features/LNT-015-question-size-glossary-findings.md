@@ -3,6 +3,7 @@ id: LNT-015
 title: Report bad questions, oversized units and doubled terms (L010, L011, L018)
 module: lint
 status: active
+decisions: [ADR-019]
 writes: [lint.Report.findings]
 ---
 ## Intent

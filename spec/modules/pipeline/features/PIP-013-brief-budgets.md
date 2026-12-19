@@ -3,6 +3,7 @@ id: PIP-013
 title: Keep each brief within its role's budget
 module: pipeline
 status: active
+decisions: [ADR-019]
 ---
 ## Intent
 A brief that grows with the spec stops being small. Each role has a token budget, and a brief over it drops detail in a fixed order until it fits, the neighbours' scenarios first. What a ticket's branch changed is what the work is about, as the CLI compares it (PIP-014/R1); a spec-writer's own `changed:` list is a claim and reads as no part of it. A ticket whose scope spans many features would still hand every stage the full text of all of them, so the scenarios and rules the ticket neither changed nor cites shrink to one line each, ID and title, feature by feature, then to a count; the contracts, invariants, decisions and the re-verify ring that only that context needed shrink with them, and only then the text of what the branch changed, the last feature first. A role then reads the rest with `spec show <ID>`. What a role must have (the ticket and the ID and title of everything the branch changed) is never dropped, and a brief still over budget says so in its second line. A project may set its own budgets. The reviewer's inline patches have a separate budget. The omitted-file listing counts toward the warning, but does not displace any other part of the brief.

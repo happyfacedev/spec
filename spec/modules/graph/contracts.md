@@ -2,6 +2,7 @@
 
 ### graph.Build
 Kind: operation · Status: active
+Decisions: ADR-021
 `spec build`: writes `index.md` and `_generated/graph.json` under the spec root, each only when its content changed. Exits 0 when it built, 1 when the spec does not parse.
 Output: graph.BuildSummary | graph.SpecDoesNotParse
 
@@ -33,6 +34,7 @@ The parse errors only: lint findings that are not parse errors do not stop a bui
 
 ### graph.Index
 Kind: entity · Status: active
+Decisions: ADR-055
 `index.md` at the spec root: the modules by domain, one line per feature. Generated, committed, never edited by hand. It holds no spec version and no line numbers.
 
 #### graph.Index.title
@@ -66,6 +68,7 @@ One line per feature of the module, in file name order: `- <ID> <title>`, follow
 
 ### graph.Graph
 Kind: entity · Status: active
+Decisions: ADR-020, ADR-055
 `_generated/graph.json` under the spec root: every unit and link, for people and other tools. Written by `spec build`, ignored by git, and read back by no command. Two builds of the same files are byte-identical: keys in a fixed order, two-space indent, LF line ends, a trailing newline.
 
 #### graph.Graph.spec
@@ -320,6 +323,7 @@ The record's summary on one line. Type: string
 
 ### graph.Backlink
 Kind: type · Status: active
+Decisions: ADR-025
 One unit that links to the shown one.
 
 #### graph.Backlink.id
@@ -380,6 +384,7 @@ The sum, over the words, of 100 for an ID equal to the word or 30 for an ID hold
 
 ### graph.ComputeImpact
 Kind: operation · Status: active
+Decisions: ADR-024
 `spec impact <ID|TICKET> [--depth n]`: the reach of a change, from the spec files alone. Exits 0, or 2 when it refuses.
 Output: graph.Impact | graph.UnknownId | graph.NotAnImpactTarget | cli.UsageError
 
@@ -391,6 +396,7 @@ A feature, scenario, rule, contract, member, invariant, decision or screen ID, o
 
 ### graph.Impact
 Kind: type · Status: active
+Decisions: ADR-026
 The reach of a change to one unit or one ticket: what `spec impact --format json` prints. In text: `# Impact · <target> · <spec>`; a `Changed: <IDs>` line (`Reworked:` for a task) when any feature changes; for a task, `A task changes no behaviour: everything below must hold exactly as it is.`; then `## Must change (<n>)` (`## Must hold (<n>)` for a task), `## Re-verify (<n>)` and `## Scope gaps (<n>)`, each with its items or `None`; then `Unresolved: <IDs>` when any.
 
 #### graph.Impact.target
@@ -419,6 +425,7 @@ For a ticket: IDs in its scope that name no unit, in natural ID order. Type: str
 
 ### graph.ImpactItem
 Kind: type · Status: active
+Decisions: ADR-027
 One unit in a ring.
 
 #### graph.ImpactItem.id
@@ -445,6 +452,7 @@ The feature. Type: string
 
 ### graph.UnknownId
 Kind: error · Status: active
+Decisions: ADR-023
 The argument names no unit, term or ticket the command takes. Prints `Unknown <arg>.`, then ` Did you mean <closest>?` when a known ID is within the edit distance of a typo (at most 2, or a third of the argument's length when that is more), then a blank line and the usage text, on stderr, and exits 2.
 
 #### graph.UnknownId.id

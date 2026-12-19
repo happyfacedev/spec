@@ -3,6 +3,7 @@ id: FMT-011
 title: Describe screens
 module: format
 status: active
+decisions: [ADR-060]
 observes: [lint.Finding.file]
 retired: [S3]
 questions:

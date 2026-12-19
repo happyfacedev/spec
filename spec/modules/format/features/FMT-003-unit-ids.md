@@ -3,6 +3,7 @@ id: FMT-003
 title: Recognise a unit by the shape of its ID
 module: format
 status: active
+decisions: [ADR-050]
 writes: [format.Unit.kind]
 retired: [S11, R5]
 ---

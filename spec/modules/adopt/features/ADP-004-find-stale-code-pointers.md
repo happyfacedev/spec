@@ -3,6 +3,7 @@ id: ADP-004
 title: Find code pointers no code file holds
 module: adopt
 status: active
+decisions: [ADR-057]
 ---
 ## Intent
 A contract's `Code:` line points at the symbol that implements it. When the code renames or deletes that symbol the pointer goes stale, so `spec gaps` lists every pointer whose symbol no code file holds. The check is by words, so it catches drift, not proof that the name still means the same thing. It reads only the project's own code: files the code globs name and the test globs do not, and in a Git work tree only files Git does not ignore, so build output and installed packages neither count nor stop the check.

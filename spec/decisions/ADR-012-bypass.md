@@ -2,7 +2,7 @@
 id: ADR-012
 title: "Bypass: Record the person's answers on PROP-117, PROP-118 and PROP-131"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Record the person's answers on PROP-117, PROP-118 and PROP-131

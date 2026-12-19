@@ -3,6 +3,7 @@ id: FMT-015
 title: Configure a model for each harness role
 module: format
 status: active
+decisions: [ADR-069]
 ---
 
 ## Intent

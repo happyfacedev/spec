@@ -3,6 +3,7 @@ id: PIP-011
 title: Match tests to scenarios by name
 module: pipeline
 status: active
+decisions: [ADR-035]
 questions:
   - id: Q1
     kind: preference

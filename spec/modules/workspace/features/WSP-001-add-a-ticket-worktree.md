@@ -5,7 +5,7 @@ module: workspace
 status: active
 writes: [workspace.Worktree]
 provides: [workspace.AddWorktree]
-decisions: [ADR-001]
+decisions: [ADR-001, ADR-046]
 invariants: [INV-027]
 questions: []
 ---

@@ -3,6 +3,7 @@ id: LNT-013
 title: Report unused, overused and unowned contracts (L009, L012)
 module: lint
 status: active
+decisions: [ADR-015, ADR-054, ADR-073]
 writes: [lint.Report.findings]
 ---
 ## Intent

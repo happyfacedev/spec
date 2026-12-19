@@ -3,6 +3,7 @@ id: LNT-010
 title: Report missing, extra and malformed sections (L006)
 module: lint
 status: active
+decisions: [ADR-017]
 writes: [lint.Report.findings]
 questions:
   - id: Q1

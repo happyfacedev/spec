@@ -3,6 +3,7 @@ id: PIP-046
 title: Check stages with the base revision's config
 module: pipeline
 status: active
+decisions: [ADR-083]
 retired: [S2, S4, S9, R4]
 invariants: [INV-002, INV-003, INV-015, INV-016, INV-023, INV-028, INV-031]
 writes: [pipeline.StageRecord.routingBase, pipeline.StageStartRecord.routingBase, pipeline.StageStartRecord.routingEvidence]

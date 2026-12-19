@@ -41,6 +41,7 @@ The process exit code: 0 on success, 1 when the command ran and found a failure,
 
 ### cli.Next
 Kind: entity · Status: active
+Decisions: ADR-066
 One `spec next` result: the action, with the role's task and execution context for delegation or recovery of a running stage (CLI-009/R2).
 
 #### cli.Next.ticket
@@ -217,6 +218,7 @@ How a command prints its result. Type: "text" | "json"
 
 ### cli.SkillPointer
 Kind: type · Status: active
+Decisions: ADR-041
 `skill.json` in the skill folder that holds `scripts/spec`: where that installation's spec root is.
 
 #### cli.SkillPointer.specRoot
@@ -295,6 +297,7 @@ The error and its stack trace. Type: string
 
 ### cli.Detection
 Kind: entity · Status: active
+Decisions: ADR-069
 The current repository's setup state, git state, detected stacks and harness.
 
 #### cli.Detection.state
@@ -355,6 +358,7 @@ The session environment used to identify Astro or Claude Code. Type: map<string,
 
 ### cli.ConfigSet
 Kind: operation · Status: active
+Decisions: ADR-069
 Sets one configuration value while preserving its layout and validating the result (CLI-008/R4, CLI-008/R6). Every shared set on the base needs a valid bypass, regardless of edit enforcement. Local sets and sets off the base do not need a bypass (INS-016/R20). Output: cli.ConfigWrite
 
 #### cli.ConfigSet.key
@@ -380,7 +384,7 @@ The config file changed, relative to the project root. Type: string
 The configuration key that was set. Type: string
 
 #### cli.ConfigWrite.value
-The validated value that was saved. Type: string | int | bool | string[] | format.ModelChoice[] | format.GeneratedConfig | format.EnforceConfig | format.TicketsConfig | format.ModelsConfig | map<string, int> | map<string, map<format.StageRole, string | format.ModelChoice[]>>
+The validated value that was saved. Type: string | int | bool | string[] | format.ModelChoice[] | format.GeneratedConfig | format.EnforceConfig | format.TicketsConfig | map<"small" | "large" | "threshold", string | int> | map<string, int> | format.Config.delegation
 
 #### cli.ConfigWrite.local
 Whether the write targets ignored local configuration. Type: bool

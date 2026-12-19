@@ -14,6 +14,7 @@ Kind: type · Status: active
 
 ### tickets.Ticket
 Kind: entity · Status: active
+Decisions: ADR-029
 One unit of work, with its scope, its open questions and the stages it has been through: a Markdown file whose YAML frontmatter holds these keys and whose body is free text. Any other string key is kept and ignored, and survives when the CLI rewrites the ticket; lint warns about it. The frontmatter uses no YAML anchors or aliases, and every key in it is a string. A list key left out, or written with no value, reads as an empty list.
 
 #### tickets.Ticket.id
@@ -67,6 +68,7 @@ A blocker could change behaviour and stops work until answered; an external ques
 
 ### tickets.Question
 Kind: type · Status: active
+Decisions: ADR-028
 An open point on a ticket or on a spec unit, in its owner's frontmatter. Elsewhere it is named `<owner>#<id>`, as in "PROP-206#Q1". In a ticket, any other key is kept and ignored, as on tickets.Ticket.
 
 #### tickets.Question.id
@@ -96,6 +98,7 @@ Where tickets live: the `tickets` key of `spec/config.json`. Left out, it is `{ 
 
 ### tickets.FilesStore
 Kind: type · Status: active
+Decisions: ADR-044
 One Markdown file per ticket, in a folder of the repository.
 
 #### tickets.FilesStore.adapter
@@ -109,6 +112,7 @@ The `archiveOnMerge` key inside the `tickets` object in `config.json` (`tickets.
 
 ### tickets.CommandStore
 Kind: type · Status: active
+Decisions: ADR-043
 Any tracker, through a program that speaks the list/put protocol.
 
 #### tickets.CommandStore.adapter
@@ -136,6 +140,7 @@ The whole ticket in the ticket file format. Type: string
 
 ### tickets.TrackerPut
 Kind: type · Status: active
+Decisions: ADR-043
 What `<command> put <ID>` reads on stdin, as one JSON object.
 
 #### tickets.TrackerPut.id
@@ -313,6 +318,7 @@ The role whose stage runs next; present only when `--back` was given. Type: pipe
 
 ### tickets.Gate
 Kind: operation · Status: active
+Decisions: ADR-016, ADR-026, ADR-049
 `spec gate <TICKET>`: whether the ticket may start, every reason it may not, and how to clear each. Exits 0 when ready, 1 when not.
 Output: tickets.GateResult | tickets.UnknownTicket | cli.UsageError
 
@@ -325,6 +331,7 @@ Why a ticket may not start, in the order the gate lists them. Type: "absorbed" |
 
 ### tickets.GateResult
 Kind: type · Status: active
+Decisions: ADR-028
 What `spec gate --format json` prints.
 
 #### tickets.GateResult.ticket
@@ -367,6 +374,7 @@ Type: string
 
 ### tickets.Queue
 Kind: operation · Status: active
+Decisions: ADR-031
 `spec queue`: every ticket, grouped as ready, waiting, blocked and in progress, with a count of done ones. Takes no arguments.
 Output: tickets.QueueResult | cli.UsageError
 
@@ -413,6 +421,7 @@ Waiting or blocked: why. Otherwise null. Type: string | null
 
 ### tickets.Plan
 Kind: operation · Status: active
+Decisions: ADR-081
 `spec plan [<TICKET>...]`: which tickets can run at the same time now, which wait and for what, which need a person, and which could be combined. Always exits 0.
 Output: tickets.PlanResult | tickets.UnknownTicket
 

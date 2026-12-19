@@ -3,6 +3,7 @@ id: TKT-004
 title: Tickets in any tracker, through a command
 module: tickets
 status: active
+decisions: [ADR-043]
 questions:
   - id: Q1
     kind: preference

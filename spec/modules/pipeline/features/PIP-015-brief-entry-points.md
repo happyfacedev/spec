@@ -3,6 +3,7 @@ id: PIP-015
 title: Answer every way of calling spec brief, never with an error
 module: pipeline
 status: active
+decisions: [ADR-034]
 retired: [S4, S5]
 questions:
   - id: Q1

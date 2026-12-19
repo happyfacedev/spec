@@ -3,12 +3,12 @@ id: INS-016
 title: Harden ticket history and Git context enforcement
 module: install
 status: active
+decisions: [ADR-068]
 invariants: [INV-010, INV-011, INV-014]
 retired: [S19, R21]
 ---
 ## Intent
 History verification validates the provenance of ticket completion and imported pull history, while edit enforcement distinguishes an absent Git checkout from a broken worktree and correctly accounts for project repositories before their first commit. A path is governed by its place in the tree, not by where a symlink points, and the pinned CLI is governed like the code it checks. A shell command that plainly writes a file tracked in a ticket worktree is refused, so a stage changes files through the edit tools that spec's checks see. That check fails open: a pinned CLI that errors on a shell command never blocks it.
-
 ## Behaviour
 ### S1: Ticket completion is carried by its branch
 Given a governed two-parent base merge cites `Spec-Ticket: <ID>`

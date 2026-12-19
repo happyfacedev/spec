@@ -3,6 +3,7 @@ id: PIP-031
 title: Compare overlaps at member, scenario and rule level
 module: pipeline
 status: active
+decisions: [ADR-081]
 invariants: [INV-022]
 ---
 ## Intent

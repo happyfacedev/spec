@@ -2,6 +2,7 @@
 
 ### workspace.Worktree
 Kind: entity · Status: active
+Decisions: ADR-046
 The git worktree one ticket runs in, on the ticket's own branch. A ticket has at most one: whichever worktree has `ticket/<ID>` checked out, the main tree included.
 
 #### workspace.Worktree.ticket
@@ -18,6 +19,7 @@ The project root inside the checkout: `path` plus the project's folder within th
 
 ### workspace.AddWorktree
 Kind: operation · Status: active
+Decisions: ADR-046
 `spec worktree add <TICKET>`: the ticket's worktree, made if it has none, and set up again if its last setup failed or never finished. Prints `<ID>: created <project> on ticket/<ID>`, `<ID>: set up <project> on ticket/<ID>` or `<ID>: already at <project> on ticket/<ID>`.
 Output: workspace.WorktreeAdded | cli.UsageError | workspace.UnknownTicket | workspace.NotARepository | workspace.GitRefused | workspace.SetupFailed | workspace.WorktreeBusy
 
@@ -181,6 +183,7 @@ One line saying why. Type: string
 
 ### workspace.Merge
 Kind: operation · Status: active
+Decisions: ADR-048
 `spec merge <TICKET>...`: merges each done ticket's branch into the base branch, in the order given, each against the result of the ones before. Every argument is checked to be a ticket ID before any ticket is merged. The gate runs off the base branch (WSP-011). On stdout, one verdict line per ticket: `<ID>: merged (<commit>)` or `<ID>: not merged, <reason>`; a merged ticket whose worktree git kept adds `, but its worktree was kept: <workspace.MergeResult.worktreeKept>`. Flaky notices go to stderr (WSP-006/R5). Exits 0 only when every ticket merged.
 Output: workspace.MergeResult[] | cli.UsageError
 

@@ -5,7 +5,7 @@ module: lint
 status: active
 retired: [S4, S5, S6, S10, S11, S12, S13, S14, R2, R5]
 writes: [lint.Report.findings]
-decisions: [ADR-002]
+decisions: [ADR-002, ADR-057]
 ---
 ## Intent
 CI runs `spec lint --ci` to catch a stale `index.md` and `Code:` pointers whose symbols the code no longer holds. The legacy `dispatchCommand` and `models` keys are accepted but lint warns that the session drives stages with `spec next`, and the legacy `generatedGlobs` is accepted but lint warns that `generated` replaces it.

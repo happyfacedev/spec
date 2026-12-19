@@ -3,6 +3,7 @@ id: TKT-007
 title: Gate a ticket with spec gate
 module: tickets
 status: active
+decisions: [ADR-016, ADR-028]
 provides: [tickets.Gate]
 invariants: [INV-006]
 ---

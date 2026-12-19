@@ -3,12 +3,12 @@ id: PIP-012
 title: Brief one role on one ticket or unit
 module: pipeline
 status: active
+decisions: [ADR-032, ADR-033, ADR-081]
 provides: [pipeline.Brief]
 invariants: [INV-009]
 ---
 ## Intent
 A role starts its stage from one small Markdown brief that holds what it needs and nothing else: the ticket and the rule its type sets, the features in scope, the contracts they name, the invariants and decisions that bind them, and what each role alone needs (the spec-writer's conventions and, on a proposal, its case checklist, the reviewer's checklist and diff, the spec review's spec delta and the spec-writer's checklist answers). Once a spec review has approved a proposal's spec, a later spec round that only answers findings gets a spec review of that round's change alone, judged as strictly as the first; a round that changes anything else gets the full spec delta again. On a proposal or a bug, every role also sees the scenarios of the neighbouring features the change could break, so a change is not judged against its own features alone. Spec content is quoted as stored, with its headings pushed down so the brief keeps one outline; anything listed by title only is one `spec show` away. The same input always gives the same brief.
-
 ## Behaviour
 ### S1: The header
 Given a spec whose version is "spec@3f8f2372" and a ticket "BUG-301" the gate passes

@@ -3,6 +3,7 @@ id: LNT-017
 title: Report unshown rules and invariants, and dangling prose IDs (L023, L025, L026)
 module: lint
 status: active
+decisions: [ADR-059, ADR-065]
 writes: [lint.Report.findings]
 ---
 ## Intent

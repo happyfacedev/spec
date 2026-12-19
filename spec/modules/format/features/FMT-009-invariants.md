@@ -3,6 +3,7 @@ id: FMT-009
 title: State invariants and what they apply to
 module: format
 status: active
+decisions: [ADR-014, ADR-063]
 observes: [lint.Finding.rule, lint.Finding.id]
 retired: [S4, S6, S8]
 ---

@@ -4,7 +4,7 @@ title: Plan parallel work with spec plan
 module: tickets
 status: active
 provides: [tickets.Plan]
-decisions: [ADR-002]
+decisions: [ADR-002, ADR-081]
 questions:
   - id: Q1
     kind: preference

@@ -3,6 +3,7 @@ id: LNT-001
 title: Lint the spec and the tickets
 module: lint
 status: active
+decisions: [ADR-022, ADR-081]
 writes: [lint.Report]
 provides: [lint.Lint]
 questions:
