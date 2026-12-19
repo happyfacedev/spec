@@ -2,7 +2,7 @@
 id: PROP-166
 type: proposal
 title: Recording a spec stage sets the ticket's changed list from the branch diff, so units the branch no longer edits drop out
-status: blocked
+status: open
 stage: null
 touches: [PIP-008, PIP-023, FMT-002]
 violates: []
@@ -14,14 +14,14 @@ questions:
     text: PIP-008/S8 requires advance to record a done writer report listing an existing but unedited providers.ProviderConfig in pipeline.Report.changed. PIP-038/R1 and R3 and PIP-037/R1 require advance to refuse that same report as structural. The current CLI refuses it before recording. Resolve whether the admission check applies to this report.
     default: null
     cites: [PIP-008/S8, PIP-008/R3, PIP-038/R1, PIP-038/R3, PIP-037/R1, pipeline.Report.changed]
-    answer: null
+    answer: "Owner: the admission check applies. PIP-008/S8 now says the report's changed list names only units the branch edits (PIP-038/R1); a report claiming an unedited unit is still refused before recording. Fixed in 619a820b on the ticket branch."
     raised_by: tester
   - id: Q2
     kind: blocker
     text: PIP-008/S8 exempts restored PRV-001/S3 from coverage, while retained PRV-001/S4 keeps PRV-001 in tickets.Ticket.changed scope and PIP-006/R1 requires every scenario in that feature to have a test. Resolve how coverage treats a live scenario dropped from changed when its feature remains in scope.
     default: null
     cites: [PIP-008/S8, PIP-006/R1, tickets.Ticket.changed]
-    answer: null
+    answer: "Owner: a scenario dropped from changed owes no mutation and no new test; coverage of a feature still in scope follows PIP-006/R1 as before (PRV-001/S3's existing test counts). S8 updated in 619a820b."
     raised_by: tester
 ---
 Seen on PROP-118 (2026-12-05). A spec-writer narrowed its branch to ADR edits only (reverting edits to about 25 features), but the recorded changed list only ever grows, so it kept every feature and the tester owed coverage for 1,143 scenarios until a person edited the ticket file by hand. PROP-147 covers a retired scenario leaving the list; this is the general case. The owner is away; decisions are written here.
