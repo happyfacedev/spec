@@ -26,6 +26,7 @@ import { type Args, USAGE } from './args';
 import { GIT_HOOK_NAMES, missingGitHookIntegrations, SPEC_HOOK_MARKER } from './git-hooks';
 import { isGenerated } from './generated';
 import { type Out, json, ok, usageError } from './output';
+import { resolveTicketPolicy } from './ticket-comparison';
 
 const BYPASS_FILE = 'spec-bypass.json';
 const BYPASS_TTL_MS = 60 * 60 * 1000;
@@ -905,16 +906,50 @@ function stagedSymlinkRefusal(root: string, changed: readonly string[]): string 
   }
 }
 
+function commitPolicyWorkspace(ws: Workspace, config: Config): Workspace {
+  const projectRoot = resolveProjectRoot(ws.specRoot, config.projectRoot);
+  const ticketsDir = config.tickets.adapter === 'files' ? resolve(projectRoot, config.tickets.dir) : ws.ticketsDir;
+  return { ...ws, projectRoot, ticketsDir, config };
+}
+
+function commitHookPolicy(ws: Workspace) {
+  const policy = resolveTicketPolicy(ws, undefined, 'comparison');
+  if ('config' in policy) {
+    return {
+      workspace: commitPolicyWorkspace(ws, policy.config),
+      base: policy.syncRef.startsWith('refs/heads/') ? policy.syncRef.slice('refs/heads/'.length) : null,
+    };
+  }
+  // An installation with no committed config keeps its setup commit and bypass policy.
+  if (policy.missingSource && ws.config !== null) {
+    const ref = resolveLocalBase(ws.projectRoot, ws.config.baseBranch, { allowUnborn: true });
+    if ('branch' in ref && ref.branch === checkedOutLocalBranch(ws.specRoot)) {
+      const history = ref.tip === null ? null : git(ws.specRoot, ['log', '-1', '--format=%H', ref.tip, '--', 'config.json']);
+      if (history === null || (history.code === 0 && history.stdout === '')) return { workspace: ws, base: ref.branch };
+    }
+  }
+  return {
+    workspace: policy.sourceConfig === undefined ? ws : commitPolicyWorkspace(ws, policy.sourceConfig),
+    error: policy.error,
+  };
+}
+
 function preCommit(ws: Workspace, now: string, consumeToken = true): Out {
-  const root = ws.projectRoot;
-  const branch = currentBranch(root);
-  const file = branch === null ? commitTokenPath(root) : null;
+  const branch = checkedOutLocalBranch(ws.specRoot);
+  const file = branch === null ? commitTokenPath(ws.projectRoot) : null;
   const candidateToken = file === null ? null : readCommitToken(file);
-  const detachedMerge = candidateToken?.mergeWorktree === realPath(root);
-  if (!detachedMerge && (ws.config?.enforce.commits === false || branch !== (ws.config?.baseBranch ?? 'main'))) return ok('');
+  const detachedMerge = candidateToken?.mergeWorktree === realPath(ws.projectRoot);
+  if (branch === null && !detachedMerge) return ok('');
+  const policy = detachedMerge ? null : commitHookPolicy(ws);
+  let enforcement = policy?.workspace ?? ws;
+  const root = enforcement.projectRoot;
+  if (policy !== null && 'error' in policy) {
+    if (!stagePaths(root).some(treeGovernor(enforcement)) && !stagePaths(ws.projectRoot).some(treeGovernor(ws))) return ok('');
+    return { stdout: '', stderr: `spec refused this base-branch commit: ${policy.error}\n`, code: 1 };
+  }
+  if (policy !== null && (enforcement.config?.enforce.commits === false || branch !== policy.base)) return ok('');
   const staged = stagePaths(root);
   const badToken: Out = { stdout: '', stderr: 'spec refused the merge candidate: its merge token does not match the commit.\n', code: 1 };
-  let enforcement = ws;
   if (detachedMerge) {
     if (candidateToken.purpose?.kind !== 'merge' || !matchesCommitToken(candidateToken, staged, now)) return badToken;
     // During the commit hook, the detached HEAD is still the base parent, not the staged candidate.
@@ -940,9 +975,9 @@ function preCommit(ws: Workspace, now: string, consumeToken = true): Out {
     });
     return issue === null ? ok('') : { stdout: '', stderr: issue + '\n', code: 1 };
   }
-  if (bypass !== null && !LOG_BYPASS_ID.test(bypass.id) && staged.includes(bypassAdrPath(ws, bypass.id))) return ok('');
+  if (bypass !== null && !LOG_BYPASS_ID.test(bypass.id) && staged.includes(bypassAdrPath(enforcement, bypass.id))) return ok('');
   try {
-    const pullIssues = pendingPullMergeIssues(ws, !consumeToken);
+    const pullIssues = pendingPullMergeIssues(enforcement, !consumeToken);
     if (pullIssues !== null) {
       return pullIssues.length === 0
         ? ok('')
@@ -972,10 +1007,14 @@ function appendTicketTrailer(ws: Workspace, msgPath: string, message: string, ti
 }
 
 function appendBypassTrailer(ws: Workspace, msgPath: string, message: string, now: string): Out {
+  const branch = checkedOutLocalBranch(ws.specRoot);
+  if (branch === null) return ok('');
+  const policy = commitHookPolicy(ws);
+  ws = policy.workspace;
+  if ('error' in policy) return ok('');
+  if (branch.startsWith('ticket/')) return appendTicketTrailer(ws, msgPath, message, branch.slice('ticket/'.length));
+  if (ws.config?.enforce.commits === false || branch !== policy.base) return ok('');
   const root = ws.projectRoot;
-  const branch = currentBranch(root);
-  if (branch?.startsWith('ticket/')) return appendTicketTrailer(ws, msgPath, message, branch.slice('ticket/'.length));
-  if (ws.config?.enforce.commits === false || branch !== (ws.config?.baseBranch ?? 'main')) return ok('');
   const staged = stagePaths(root);
   if (!staged.some(treeGovernor(ws))) return ok('');
   const state = readBypass(root, now);

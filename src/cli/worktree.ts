@@ -11,6 +11,7 @@ import { markSetupFailed, markSetupPending, setupUnfinished, clearSetupFailed, c
 import { type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
 import { type Out, json, ok, usageError } from './output';
+import { resolveTicketPolicy } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 
@@ -68,19 +69,21 @@ export const busyMessage = (id: string, holder: number | null): string => `anoth
 
 function addLocked(ws: Workspace, repo: Repo, id: string): WorktreeResult {
   // Read after the lock is taken: an add that waited sees what the one before it left.
-  const existing = ticketGitState(ws.projectRoot, ws.ticketsInRepo ? ws.ticketsRel : null, ws.config?.baseBranch ?? 'main').worktrees.get(id);
+  const branch = ticketBranch(id);
+  const existing = ticketGitState(ws.projectRoot, null, null).worktrees.get(id);
   const path = existing ?? worktreeDir(ws, repo, id);
   const project = resolve(path, repo.prefix);
   // Only the checkout whose setup failed or never finished runs it again; any other checkout, the primary tree included, is left as it is.
   if (existing !== undefined && !setupUnfinished(ws.projectRoot, id, existing)) return { ok: true, path, project, created: false };
   const created = existing === undefined;
   const reran = !created;
+  const policy = created && !branchExists(ws.projectRoot, branch) ? resolveTicketPolicy(ws, id, 'comparison') : null;
+  if (policy !== null && 'error' in policy) return { ok: false, error: policy.error };
   // Durable before git makes anything: a kill from here until the outcome is recorded leaves this marker (WSP-001/R7).
   markSetupPending(ws.projectRoot, id, path);
   if (existing === undefined) {
-    const branch = ticketBranch(id);
-    const base = ws.config?.baseBranch ?? 'main';
-    const r = branchExists(ws.projectRoot, branch) ? git(ws.projectRoot, ['worktree', 'add', '-q', path, branch]) : git(ws.projectRoot, ['worktree', 'add', '-q', '-b', branch, path, base]);
+    const args = policy === null ? ['worktree', 'add', '-q', path, branch] : ['worktree', 'add', '-q', '-b', branch, path, policy.base];
+    const r = git(ws.projectRoot, args);
     if (r.code !== 0) {
       clearSetupPending(ws.projectRoot, id);
       return { ok: false, error: `git could not add a worktree for ${id}: ${r.stderr.trim()}` };

@@ -10,6 +10,7 @@ import { toPosix } from '../io/fs';
 import { branchExists, currentBranch, filesAt, isRepo, mergeBase, resolveCommit } from '../io/git';
 import type { Workspace } from '../io/workspace';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
+import { resolveTicketPolicy } from './ticket-comparison';
 
 function allocationRefs(ws: Workspace, ownBranch: string | null, base = ws.config?.baseBranch ?? 'main', pinned?: string) {
   const cwd = ws.projectRoot;
@@ -69,19 +70,22 @@ export function takenNumberProblems(ws: Workspace, ticket: string, base: string)
 export type BaseComparison = { readonly findings: readonly Finding[] } | { readonly refused: string };
 
 /**
- * `base` is the `--base` value, or null for the configured base branch under `--ci`. Nothing is compared
- * (no findings) when `--ci` runs outside a repository or the base branch does not exist.
+ * The default CI comparison uses committed routing and policy. A repository with no
+ * committed routing source can still run the other CI checks.
  */
 export function compareWithBase(ws: Workspace, base: string | null): BaseComparison {
-  const cwd = ws.projectRoot;
+  let cwd = ws.projectRoot;
+  let tip: string | null;
   let ref: string;
-  if (base !== null) {
-    ref = base;
+  if (base === null) {
+    if (!isRepo(ws.specRoot)) return { findings: [] };
+    const policy = resolveTicketPolicy(ws, undefined, 'comparison');
+    if ('error' in policy) return policy.missingSource ? { findings: [] } : { refused: policy.error + '\n' };
+    ({ base: tip, baseBranch: ref, project: cwd } = policy);
   } else {
-    ref = ws.config?.baseBranch ?? 'main';
-    if (!isRepo(cwd) || !branchExists(cwd, ref)) return { findings: [] };
+    ref = base;
+    tip = resolveCommit(cwd, base);
   }
-  const tip = resolveCommit(cwd, ref);
   if (tip === null) return { refused: `--base ${ref} is not a commit in this repository\n` };
   const dir = toPosix(relative(cwd, ws.specRoot));
   const indexAt = (commit: string | null): UnitIndex => {
