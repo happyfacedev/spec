@@ -442,7 +442,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (fileReport?.binding && !hasStructuralProblem(checked)) {
       fileReport.refusal = fileReport.binding;
       const policyProblems = policyFailure ? stagePolicyProblems(policyFailure, needsPathPolicy, done && wantsRisk, approval) : [];
-      return refuseWith(checked, 'unavailableEvidence', [fileReport.binding.problem, ...policyProblems]);
+      return refuseWith(checked, 'unavailableEvidence', [fileReport.binding.problem, ...policyProblems], true);
     }
     if (policyFailure) {
       if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
@@ -452,7 +452,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
         const restored = git(ws.projectRoot, ['switch', '--quiet', '--no-guess', policyFailure.restoreBranch]);
         if (restored.code !== 0) unavailable.push(`cannot restore ${policyFailure.restoreBranch}: ${restored.stderr.trim()}`);
       }
-      return refuseWith(checked, 'unavailableEvidence', unavailable);
+      return refuseWith(checked, 'unavailableEvidence', unavailable, true);
     }
   }
   const config = policy === null ? ws.config : policy.config;
@@ -495,7 +495,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     && laneOf(type, lane, history) === 'docs';
   const local = needsTests(role) || approval || legacyDocsProbe ? readLocalTestConfig(ws) : null;
   const localProblem = localConfigDiagnostic(local?.findings ?? []);
-  if (localProblem !== '') return refuseWith(pure, 'unavailableEvidence', localProblem.split('\n'));
+  if (localProblem !== '') return refuseWith(pure, 'unavailableEvidence', localProblem.split('\n'), true);
   const testPolicy = effectiveTestPolicy(config, local ?? {});
   if (use) use.testPolicy = testPolicy;
   if (approval && policy) {
@@ -1224,8 +1224,7 @@ async function advanceStage(
   if (args.reportFile !== null && args.report !== null) return usageError('use either --report-file or --report, not both', USAGE);
   if (args.report !== null && args.report !== '-') return usageError('ticket advance --report takes only - for stdin', USAGE);
   let message: string | null;
-  let c: ReportCheck;
-  let intake: ReturnType<typeof finishReport> | null = null;
+  let c: ReportCheck | null;
   let widen: boolean | undefined;
   if (hasReportInput) {
     const file = args.reportFile === null ? null : resolve(reportRoot, args.reportFile);
@@ -1257,33 +1256,16 @@ async function advanceStage(
         },
       };
     }
-    const checked = parsed?.ticket === ticket.id ? await checkStage(ws, ticket, role, message, use) : null;
-    if (checked && use.fileReport) {
+    c = parsed?.ticket === ticket.id ? await checkStage(ws, ticket, role, message, use) : null;
+    if (c && use.fileReport) {
       const intakeRefusal = use.fileReport.refusal;
-      if (intakeRefusal) return checkCouldNotRun(ticket, role, checked.problems, args.format, intakeRefusal.remedy);
-      if (file !== null && !hasStructuralProblem(checked)) {
+      if (intakeRefusal) return checkCouldNotRun(ticket, role, c.problems, args.format, intakeRefusal.remedy);
+      if (file !== null && !hasStructuralProblem(c)) {
         // The legacy lane check can also wait for a test turn. Finish it before publishing the report.
-        if (checked.ok && checked.report?.result === 'done') widen = checked.widensLane ?? await laneWidens(ws, ticket, role, use);
+        if (c.ok && c.report?.result === 'done') widen = c.widensLane ?? await laneWidens(ws, ticket, role, use);
         const refusal = reportBinding(ws.projectRoot, ticket.id, role, file, loadStageStartRecord(ws.projectRoot, ticket.id, role), now());
         if (refusal) return checkCouldNotRun(ticket, role, [refusal.problem], args.format, refusal.remedy);
       }
-    }
-    // Check before consuming a kept report or counting a terminal refusal. The stash checks again
-    // under its lock, since a Git operation may begin while advance waits for that lock.
-    const recordsRefusal = checked?.ok !== true && (checked === null || !couldNotRun(checked, ws.config !== null))
-      && loadReportRefusals(ws.projectRoot, ticket.id, role) >= MAX_BOUNCES - 1;
-    if (recordsRefusal || (checked?.ok && setsStageWorkAside(ticket, role, checked, use))) {
-      const refusal = stashOperationRefusal(ws.projectRoot, ticketBranch(ticket.id));
-      if (refusal !== null) return fail(refusal);
-    }
-    intake = intakeReport(ws, ticket, role, message, args.transcript, checked);
-    c = intake.check;
-    use.flakyTests = c.flakyTests;
-    if (intake.unchecked === true) return checkCouldNotRun(ticket, role, c.problems, args.format);
-    if (!c.ok && !intake.kept) {
-      const attempt = intake.attempt ?? 1;
-      if (args.format === 'json') return json({ ticket: ticket.id, next: null, status: 'in_progress', problems: c.problems, attempt }, 1);
-      return fail(`report refused (attempt ${attempt} of ${MAX_BOUNCES}):\n${c.problems.map((p) => `- ${p}`).join('\n')}\n${ticket.id} still has its ${role} stage running`);
     }
   } else {
     message = stageMessage(ws, ticket.id, stdin);
@@ -1293,6 +1275,28 @@ async function advanceStage(
     c = await checkStage(ws, ticket, role, message, use);
     use.flakyTests = c.flakyTests;
     if (couldNotRun(c, ws.config !== null)) return checkCouldNotRun(ticket, role, c.problems, args.format);
+  }
+  let intake: ReturnType<typeof finishReport> | null = null;
+  // PIP-022/R1: an independent refusal also uses the intake budget when evidence is unavailable on stdin.
+  if (c === null || hasReportInput || c.found?.some(({ kind }) => kind === 'unavailableEvidence')) {
+    // Check before consuming a kept report or counting a terminal refusal. The stash checks again
+    // under its lock, since a Git operation may begin while advance waits for that lock.
+    const recordsRefusal = c?.ok !== true && (c === null || !couldNotRun(c, ws.config !== null))
+      && loadReportRefusals(ws.projectRoot, ticket.id, role) >= MAX_BOUNCES - 1;
+    if (recordsRefusal || (c?.ok && setsStageWorkAside(ticket, role, c, use))) {
+      const refusal = stashOperationRefusal(ws.projectRoot, ticketBranch(ticket.id));
+      if (refusal !== null) return fail(refusal);
+    }
+    const transcript = args.transcript ?? (hasReportInput ? null : loadTranscriptPath(ws.projectRoot, ticket.id));
+    intake = intakeReport(ws, ticket, role, message, transcript, c);
+    c = intake.check;
+    use.flakyTests = c.flakyTests;
+    if (intake.unchecked === true) return checkCouldNotRun(ticket, role, c.problems, args.format);
+    if (!c.ok && !intake.kept) {
+      const attempt = intake.attempt ?? 1;
+      if (args.format === 'json') return json({ ticket: ticket.id, next: null, status: 'in_progress', problems: c.problems, attempt }, 1);
+      return fail(`report refused (attempt ${attempt} of ${MAX_BOUNCES}):\n${c.problems.map((p) => `- ${p}`).join('\n')}\n${ticket.id} still has its ${role} stage running`);
+    }
   }
   return recordStage(ws, args, ticket, role, c, intake, hasReportInput, now, use, widen);
 }
