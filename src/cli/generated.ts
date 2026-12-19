@@ -4,7 +4,7 @@
 // for its `generated` files (WSP-009).
 import { gitEnvironment } from '../io/git-environment';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, statSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { isSpecPath, matchesAny, matchesGlob } from '../core/glob';
@@ -145,7 +145,11 @@ function verifyStageGenerated(ws: Workspace, ctx: StageContext, command: string,
   const env = { GIT_INDEX_FILE: index };
   try {
     const source = realIndex.stdout.replace(/\n$/, '');
-    if (lstatSync(source, { throwIfNoEntry: false })) copyFileSync(source, index);
+    if (lstatSync(source, { throwIfNoEntry: false })) {
+      copyFileSync(source, index);
+      const stat = statSync(source);
+      utimesSync(index, stat.atime, stat.mtime);
+    }
     const failure = runGeneratedCommand(command, ws.projectRoot, index);
     const after = treeKey(ws.projectRoot);
     if (after === null) return `could not compare generated files after running ${command}`;
