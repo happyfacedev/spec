@@ -3,6 +3,7 @@ id: PIP-041
 title: Select a stage's test files by scenario
 module: pipeline
 status: active
+decisions: [ADR-081]
 retired: [S9]
 invariants: [INV-002, INV-004, INV-015, INV-016, INV-023]
 ---

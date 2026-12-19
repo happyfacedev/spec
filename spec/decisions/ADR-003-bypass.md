@@ -2,7 +2,7 @@
 id: ADR-003
 title: "Bypass: Land the plugin integration: move enforceSince to the S3 merge"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Land the plugin integration: move enforceSince to the S3 merge

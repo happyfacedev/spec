@@ -3,6 +3,7 @@ id: GRF-004
 title: Derive module dependencies from contract use
 module: graph
 status: active
+decisions: [ADR-055]
 writes: [graph.Graph.edges]
 ---
 ## Intent

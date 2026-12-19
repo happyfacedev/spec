@@ -3,6 +3,7 @@ id: INS-008
 title: Keep session-start context light
 module: install
 status: active
+decisions: [ADR-068]
 retired: [S2, S4]
 ---
 ## Intent

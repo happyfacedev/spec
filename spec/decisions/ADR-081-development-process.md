@@ -35,7 +35,7 @@ status: accepted
 - Follow up on D2 and D3 wording in INV-013. It still guarantees a final reviewer for every lane and relies on that reviewer to check combined build work. PIP-021/R9 keeps combined build stages available as a CLI option outside this repository's three-role process.
 - Follow up on D3 and D8 routing text in `tickets.Lane`. The contract still promises a reviewer in every lane and skips the docs tester unconditionally. PIP-043/R3 and PIP-044/R1 now make those stages conditional.
 - Follow up on D5 and D6 role instructions. The local tester and implementer prompts still describe full stage runs (I58). PIP-036/R1 still asks roles to update or check every cited model, including diagnostic TypeScript models. PIP-036/R2's broad guard remains available for diagnostics.
-- Follow up on D7 in ADR-045, which still calls for serializing proposals on the same feature. TKT-011/R3 and PIP-031/R3 allow disjoint numbered edits and independent additions.
+- D7 supersedes ADR-045's rule for proposals on the same feature. TKT-011/R3 and PIP-031/R3 allow disjoint numbered edits and independent additions.
 - PROP-254 tracks the remaining D13 stage-config reads, including PIP-024/R2, PIP-026/R1, PIP-034/R1 and PIP-036/R4. Proof and legacy stage commands, rerun policy, timeouts and load settings still take inputs from the stage checkout (PIP-008/R12, PIP-009/R6, PIP-006/R7 and R13, I34, I53).
 
 ## Context

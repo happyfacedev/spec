@@ -3,6 +3,7 @@ id: PIP-027
 title: Start a review during an overlap
 module: pipeline
 status: active
+decisions: [ADR-081]
 invariants: [INV-002, INV-003, INV-017, INV-022]
 ---
 ## Intent

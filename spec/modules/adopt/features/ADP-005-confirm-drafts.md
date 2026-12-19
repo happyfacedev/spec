@@ -3,6 +3,7 @@ id: ADP-005
 title: Confirm drafted units
 module: adopt
 status: active
+decisions: [ADR-049]
 provides: [adopt.Confirm]
 writes: [adopt.DraftMarker, adopt.StatusDraft]
 questions:

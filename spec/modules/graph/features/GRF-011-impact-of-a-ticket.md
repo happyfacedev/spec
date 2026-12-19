@@ -3,6 +3,7 @@ id: GRF-011
 title: Reach of a ticket
 module: graph
 status: active
+decisions: [ADR-026]
 writes: [graph.Impact]
 ---
 ## Intent

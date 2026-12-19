@@ -5,7 +5,7 @@ module: pipeline
 status: active
 provides: [pipeline.CheckReport]
 invariants: [INV-003]
-decisions: [ADR-002]
+decisions: [ADR-002, ADR-036]
 ---
 ## Intent
 `spec check-report <role> <TICKET> [--report-file <path>]` reads a stage's final message from the file, or else on stdin, and says whether the stage may be recorded: the report fits the ticket and its running stage, every ID it names exists, a blocked stage says why, a done stage passes the stage's lint (spec, own ticket file, ticket store) and fits its role, and a reviewer's approval names no gap. Errors in the spec or the stage's own ticket file, and a failed tickets command, prevent a done stage from being recorded. A blocked stage may leave its work in the tree: `ticket advance` keeps it (PIP-008). It does not record or refuse the stage, so a role or the finish hook can run it as often as it likes. The saved test result is a separate kept-run file (PIP-008/R12). The path, test and spec-stage checks are their own features (PIP-005, PIP-006, PIP-007); this one covers the rest and the output.

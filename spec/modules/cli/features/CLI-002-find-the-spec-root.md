@@ -3,6 +3,7 @@ id: CLI-002
 title: Find the spec root
 module: cli
 status: active
+decisions: [ADR-041]
 questions:
   - id: Q1
     kind: preference

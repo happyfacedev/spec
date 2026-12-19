@@ -3,11 +3,11 @@ id: CLI-009
 title: Report and resume stage waits
 module: cli
 status: active
+decisions: [ADR-077]
 invariants: [INV-017, INV-022]
 ---
 ## Intent
 A session can tell why a stage has not started, resume a sync that needs a person and see a running stage's current delegate entry without starting it again. The recovery commands follow the official Git manuals for [global options](https://git-scm.com/docs/git#_options), [merge](https://git-scm.com/docs/git-merge#_options), [rebase](https://git-scm.com/docs/git-rebase#_options), [cherry-pick](https://git-scm.com/docs/git-cherry-pick#_options), [revert](https://git-scm.com/docs/git-revert#_options), [am](https://git-scm.com/docs/git-am#_options), [add](https://git-scm.com/docs/git-add#_options), [commit](https://git-scm.com/docs/git-commit#_options), [restore](https://git-scm.com/docs/git-restore#_options), [rm](https://git-scm.com/docs/git-rm), [diff](https://git-scm.com/docs/git-diff), and [revision names](https://git-scm.com/docs/gitrevisions).
-
 ## Behaviour
 ### S1: A dependency waits until its ticket is merged
 Given "TASK-101" depends on "TASK-102" and "TASK-103"; the former is running and the latter is done but not merged

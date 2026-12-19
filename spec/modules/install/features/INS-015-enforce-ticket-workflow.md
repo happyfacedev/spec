@@ -3,10 +3,10 @@ id: INS-015
 title: Enforce the ticket workflow across edits and commits
 module: install
 status: active
+decisions: [ADR-068, ADR-081]
 ---
 ## Intent
 Once spec is set up, editing governed files on the base branch, committing them, and later verifying base history all require a ticket or a recorded emergency bypass. Ticket worktrees stay confined to their own root. WSP-012 covers coordinator landings under a bypass, and INS-022 covers merge attribution for history offenders.
-
 ## Behaviour
 ### S1: A governed edit on the base branch is refused
 Given enforcement is enabled on the configured base branch and the target matches specGlobs, codeGlobs, testGlobs or protectedGlobs or is a reserved path under R1

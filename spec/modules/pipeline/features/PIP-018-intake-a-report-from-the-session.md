@@ -3,6 +3,7 @@ id: PIP-018
 title: Intake a delegated stage report from the main session
 module: pipeline
 status: active
+decisions: [ADR-066, ADR-083]
 observes: [pipeline.Stats, pipeline.RunningStageStats.attempts]
 ---
 

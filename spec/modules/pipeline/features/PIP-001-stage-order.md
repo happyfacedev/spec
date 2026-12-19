@@ -3,6 +3,7 @@ id: PIP-001
 title: Run each ticket type's stages in order
 module: pipeline
 status: active
+decisions: [ADR-076, ADR-081]
 retired: [S10, S26, S27, S28, S29, S30, S31, S32, S33, S37, S38, R10, R11]
 invariants: [INV-004]
 ---

@@ -3,6 +3,7 @@ id: TKT-013
 title: Retire a running ticket or one resolved outside the pipeline
 module: tickets
 status: active
+decisions: [ADR-081]
 writes: [tickets.Ticket.status, tickets.Ticket.stage, tickets.Ticket.absorbed_into, tickets.Ticket.resolved_by]
 invariants: [INV-012]
 ---

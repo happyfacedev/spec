@@ -3,6 +3,7 @@ id: TKT-010
 title: See every ticket with spec queue
 module: tickets
 status: active
+decisions: [ADR-031]
 provides: [tickets.Queue]
 ---
 ## Intent

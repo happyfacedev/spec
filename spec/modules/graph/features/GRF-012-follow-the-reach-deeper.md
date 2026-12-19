@@ -3,6 +3,7 @@ id: GRF-012
 title: Follow the reach deeper with --depth
 module: graph
 status: active
+decisions: [ADR-027]
 writes: [graph.Impact.reverify]
 ---
 ## Intent

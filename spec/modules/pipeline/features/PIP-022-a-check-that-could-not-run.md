@@ -3,6 +3,7 @@ id: PIP-022
 title: A check that could not run is not a refused report
 module: pipeline
 status: active
+decisions: [ADR-083]
 observes: [tickets.Ticket.history, tickets.Ticket.status, tickets.Ticket.stage]
 invariants: [INV-003, INV-015]
 ---

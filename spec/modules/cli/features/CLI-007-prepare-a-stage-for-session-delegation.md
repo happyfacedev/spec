@@ -3,6 +3,7 @@ id: CLI-007
 title: Prepare a pipeline stage for the main session to delegate
 module: cli
 status: active
+decisions: [ADR-077, ADR-081]
 invariants: [INV-020]
 ---
 

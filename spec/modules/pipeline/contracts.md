@@ -14,6 +14,7 @@ The reviewer's or the spec review's decision. The reviewer's: the ticket is fini
 
 ### pipeline.Report
 Kind: entity · Status: active
+Decisions: ADR-040
 The one fenced `report` block a role ends its final message with: a fence of three or more backticks or tildes with the info string `report`, holding YAML. A key not listed here is refused. A list key with no value is an empty list.
 
 #### pipeline.Report.role
@@ -157,6 +158,7 @@ The finding classes of the conventions: C1 neighbours, C2 environment axes, C3 c
 
 ### pipeline.StageRecord
 Kind: type · Status: active
+Decisions: ADR-037, ADR-040
 One finished stage, as the ticket's `history` keeps it. Any other key, such as one a newer spec added, is kept and ignored, as on tickets.Ticket.
 
 #### pipeline.StageRecord.at
@@ -258,6 +260,7 @@ Retained first-write evidence for pipeline.StageStartRecord.routingBase. The CLI
 
 ### pipeline.StartStage
 Kind: operation · Status: active
+Decisions: ADR-030
 `spec ticket start <TICKET> <role>`: checks that the stage may begin, switches to the ticket's branch and marks the stage running.
 Output: pipeline.StageStarted | pipeline.StageRefused | tickets.UnknownTicket | pipeline.UnknownRole | cli.UsageError
 
@@ -288,6 +291,7 @@ Type: "in_progress"
 
 ### pipeline.CheckReport
 Kind: operation · Status: active
+Decisions: ADR-036, ADR-042
 `spec check-report <role> <TICKET> [--report-file <path>]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It does not record or refuse the stage; it may update the kept-run file (PIP-008/R12).
 Output: pipeline.ReportCheck | pipeline.UnknownRole | pipeline.UnknownTicket | pipeline.UnreadableReportFile
 
@@ -337,6 +341,7 @@ Type: string
 
 ### pipeline.AdvanceTicket
 Kind: operation · Status: active
+Decisions: ADR-036, ADR-037, ADR-072
 `spec ticket advance <TICKET>`: checks the running stage's report, records it in the ticket, rebuilds the generated files, commits the stage and names the next stage.
 Output: pipeline.Advanced | pipeline.InvalidReport | pipeline.CheckCouldNotRun | pipeline.NoReport | pipeline.NoStageRunning | pipeline.UnknownTicket | pipeline.RecordFailed
 
@@ -370,6 +375,7 @@ A blocked stage, or a build stage that gives up its lane, only: the git stash th
 
 ### pipeline.RunTests
 Kind: operation · Status: active
+Decisions: ADR-035, ADR-038
 `spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Eligible waiting merge runs take precedence over other eligible runs, with requests within each priority served in their recorded order (PIP-039/R1). A run that discovers it lost its own turn at the last ownership check takes a new turn before starting (PIP-039/R2).
 Output: pipeline.TestRun | pipeline.InvalidScenarioFilter | pipeline.NoTestResults | pipeline.MissingTestCommand
 
@@ -438,10 +444,12 @@ Type: "passed" | "failed" | "skipped"
 
 ### pipeline.TestFailureKind
 Kind: type · Status: active
+Decisions: ADR-042
 Type: "assertion" | "error"
 
 ### pipeline.TestCase
 Kind: type · Status: active
+Decisions: ADR-035
 One test from the report.
 
 #### pipeline.TestCase.name
@@ -492,6 +500,7 @@ The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Pres
 
 ### pipeline.Brief
 Kind: operation · Status: active
+Decisions: ADR-032, ADR-033, ADR-066
 `spec brief <role> [<ID>] [--base <ref>] [--query <text>]`, or `spec brief --stdin [--base <ref>]` with the arguments on standard input: the part of the spec, the ticket and the diff one role needs for one stage, as Markdown on stdout. It always exits 0.
 Output: string
 
@@ -512,6 +521,7 @@ The whole argument text on standard input, used in place of the role, the ID and
 
 ### pipeline.UnknownRole
 Kind: error · Status: active
+Decisions: ADR-034
 The role is not a pipeline stage. stderr: "Unknown role <role>. Roles: spec-writer, spec-review, tester, implementer, reviewer" and the usage text; exit 2.
 
 ### pipeline.UnknownTicket
@@ -528,6 +538,7 @@ The report was read but failed its checks: the ticket is blocked on a question l
 
 ### pipeline.NoReport
 Kind: error · Status: active
+Decisions: ADR-072
 No report reached `spec ticket advance`: nothing is recorded and the stage keeps running; exit 2.
 
 ### pipeline.CheckCouldNotRun

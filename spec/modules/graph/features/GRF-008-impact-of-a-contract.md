@@ -3,6 +3,7 @@ id: GRF-008
 title: Reach of a change to a contract or member
 module: graph
 status: active
+decisions: [ADR-053, ADR-063]
 writes: [graph.Impact.mustChange, graph.Impact.reverify]
 ---
 ## Intent

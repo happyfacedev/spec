@@ -3,6 +3,7 @@ id: PIP-021
 title: Run a small proposal in a light lane
 module: pipeline
 status: active
+decisions: [ADR-076]
 retired: [S17, S18]
 invariants: [INV-003, INV-004, INV-013]
 ---

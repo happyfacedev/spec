@@ -3,6 +3,7 @@ id: PIP-045
 title: Require committed path evidence for overlap decisions
 module: pipeline
 status: active
+decisions: [ADR-082]
 invariants: [INV-022]
 ---
 ## Intent

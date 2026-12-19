@@ -3,6 +3,7 @@ id: LNT-009
 title: Report links to retired units and broken replacements (L005, L016)
 module: lint
 status: active
+decisions: [ADR-015]
 writes: [lint.Report.findings]
 ---
 ## Intent

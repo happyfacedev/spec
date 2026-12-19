@@ -2,6 +2,7 @@
 
 ### lint.Lint
 Kind: operation · Status: active
+Decisions: ADR-018
 `spec lint [--files <paths>] [--ci] [--base <ref>]`: checks the spec under the spec root and every ticket in the ticket store, and prints each finding with its fix. It exits 1 when any finding is an error, and 0 otherwise. With `--format json` it prints the report as one JSON document.
 Output: lint.Report
 
@@ -34,6 +35,7 @@ How serious a finding is. Any error makes `spec lint` exit 1, with or without `-
 
 ### lint.Finding
 Kind: entity · Status: active
+Decisions: ADR-022
 One problem lint found. The text output prints it as `<file>:<line> <severity> <rule> <id>: <message>` (without ` <id>` when it is null), then `  fix: <fix>` on the next line.
 
 #### lint.Finding.rule

@@ -3,6 +3,7 @@ id: TKT-009
 title: A ticket waits for the tickets it depends on
 module: tickets
 status: active
+decisions: [ADR-045]
 ---
 ## Intent
 A ticket can name tickets whose work must land first. It waits until each is done and its branch is merged into the base branch. Waiting on another ticket needs no person: it clears by itself, so the queue and the plan show it apart from tickets a person must unblock.

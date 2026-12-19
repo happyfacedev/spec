@@ -3,6 +3,7 @@ id: ADP-001
 title: Mark a unit as a draft
 module: adopt
 status: active
+decisions: [ADR-049]
 questions:
   - id: Q1
     kind: preference

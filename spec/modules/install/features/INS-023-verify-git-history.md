@@ -3,6 +3,7 @@ id: INS-023
 title: Verify Git history
 module: install
 status: active
+decisions: [ADR-068]
 invariants: [INV-030]
 ---
 ## Intent

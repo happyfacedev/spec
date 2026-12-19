@@ -3,6 +3,7 @@ id: PIP-033
 title: Verify claims of existing behaviour
 module: pipeline
 status: active
+decisions: [ADR-080]
 invariants: [INV-004, INV-015, INV-023]
 ---
 ## Intent

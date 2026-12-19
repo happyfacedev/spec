@@ -3,6 +3,7 @@ id: INS-013
 title: Upgrade the project's pinned CLI
 module: install
 status: active
+decisions: [ADR-013, ADR-067]
 provides: [install.Upgrade]
 writes: [install.ProjectCli]
 invariants: [INV-010]

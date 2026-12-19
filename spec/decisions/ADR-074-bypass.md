@@ -2,7 +2,7 @@
 id: ADR-074
 title: "Bypass: PROP-148 depends on PROP-193 to break a merge-order deadlock"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: PROP-148 depends on PROP-193 to break a merge-order deadlock

@@ -3,6 +3,7 @@ id: FMT-012
 title: Divide the spec into modules
 module: format
 status: active
+decisions: [ADR-064]
 observes: [lint.Finding.id, lint.Finding.message]
 retired: [S2, S3, S4, S6, S7, R2, R3]
 ---

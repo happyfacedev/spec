@@ -3,6 +3,7 @@ id: GRF-001
 title: Build the generated files
 module: graph
 status: active
+decisions: [ADR-021]
 provides: [graph.Build]
 writes: [graph.Index, graph.Graph, graph.BuildSummary]
 ---

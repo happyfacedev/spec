@@ -3,6 +3,7 @@ id: FMT-008
 title: Derive links from feature steps and decision citations
 module: format
 status: active
+decisions: [ADR-054, ADR-062, ADR-065]
 writes: [format.Link]
 invariants: [INV-026]
 ---

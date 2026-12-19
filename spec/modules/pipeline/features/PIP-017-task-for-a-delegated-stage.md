@@ -3,6 +3,7 @@ id: PIP-017
 title: Build a self-contained task for the next stage
 module: pipeline
 status: active
+decisions: [ADR-066]
 ---
 
 ## Intent

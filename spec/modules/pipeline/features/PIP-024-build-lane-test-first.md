@@ -3,6 +3,7 @@ id: PIP-024
 title: Hold a build stage to test first
 module: pipeline
 status: active
+decisions: [ADR-042]
 invariants: [INV-003, INV-004, INV-013, INV-015]
 ---
 ## Intent

@@ -3,6 +3,7 @@ id: PIP-020
 title: Measure each ticket's stages with spec stats
 module: pipeline
 status: active
+decisions: [ADR-081]
 provides: [pipeline.Stats]
 invariants: [INV-015, INV-017, INV-021]
 ---

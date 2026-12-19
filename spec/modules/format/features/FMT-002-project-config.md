@@ -3,6 +3,7 @@ id: FMT-002
 title: Configure the project in spec/config.json
 module: format
 status: active
+decisions: [ADR-017, ADR-078, ADR-081]
 retired: [S2, S3, S4, S5, S6, S7, S8, S9, S10, S15, R2, R6]
 ---
 ## Intent

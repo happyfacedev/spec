@@ -3,6 +3,7 @@ id: CLI-006
 title: spec brief always exits 0
 module: cli
 status: active
+decisions: [ADR-034]
 ---
 ## Intent
 A Claude Code skill injects `spec brief` into a prompt, and a command that exits non-zero aborts the skill. So `spec brief` never fails as a process: every problem the CLI would report on stderr with exit 2 is printed on stdout instead, with exit 0, where the agent reading the brief sees it.

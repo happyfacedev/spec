@@ -2,7 +2,7 @@
 id: ADR-075
 title: "Bypass: land executable checks, bug fixes and ticket storage (model/spec-check)"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: land executable checks, bug fixes and ticket storage (model/spec-check)

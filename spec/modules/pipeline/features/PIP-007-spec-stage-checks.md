@@ -3,6 +3,7 @@ id: PIP-007
 title: Keep a spec stage from losing IDs, leaving rules unshown or skipping a case
 module: pipeline
 status: active
+decisions: [ADR-051, ADR-058]
 invariants: [INV-001, INV-003, INV-006]
 ---
 ## Intent

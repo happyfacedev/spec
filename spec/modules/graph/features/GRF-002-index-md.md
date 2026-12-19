@@ -3,6 +3,7 @@ id: GRF-002
 title: Write index.md, the committed module map
 module: graph
 status: active
+decisions: [ADR-055]
 invariants: [INV-005]
 writes: [graph.Index]
 ---

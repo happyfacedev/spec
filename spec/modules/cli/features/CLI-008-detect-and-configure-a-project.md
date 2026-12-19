@@ -3,12 +3,12 @@ id: CLI-008
 title: Detect the current project and set its config
 module: cli
 status: active
+decisions: [ADR-069]
 provides: [cli.Detect, cli.ConfigSet]
 invariants: [INV-008]
 ---
 ## Intent
 The setup flow can inspect the repository it is in before a spec exists, then make supported config changes without rewriting a person's JSON formatting.
-
 ## Behaviour
 ### S1: Detect an empty repository without a spec
 Given the current directory has no project files and is not a Git repository
