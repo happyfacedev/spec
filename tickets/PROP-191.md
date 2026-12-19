@@ -2,7 +2,7 @@
 id: PROP-191
 type: proposal
 title: Every path that stashes a ticket's work first waits on a stopped Git operation
-status: done
+status: open
 stage: null
 touches: [CLI-009, CLI-007, PIP-008, TKT-012]
 violates: []
