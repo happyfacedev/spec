@@ -2,7 +2,6 @@
 id: ADR-081
 title: "Run spec development with separate roles and scoped checks"
 status: accepted
-supersedes: ADR-045
 ---
 ## Decision
 

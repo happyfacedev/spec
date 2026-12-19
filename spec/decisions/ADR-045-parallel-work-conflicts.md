@@ -1,8 +1,7 @@
 ---
 id: ADR-045
 title: Schedule independent tickets together, not dependent changes
-status: superseded
-superseded_by: ADR-081
+status: accepted
 ---
 ## Decision
 Keep explicit dependencies and changes to shared units out of the same wave. Serialize proposals on the same feature, where they can both assign a new scenario number; do not serialize a bug or task merely for using the same feature.
