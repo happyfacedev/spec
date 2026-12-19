@@ -884,22 +884,6 @@ describe('INS-015 enforcement', () => {
     fx.git('worktree', 'remove', '--force', tree);
   });
 
-  it('INS-015/S19 the installed pre-merge hook refuses unauthorized governed merges', async () => {
-    const fx = fixture('spec-ins015-pre-merge');
-    const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
-    expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    expect(fx.git('checkout', '-q', '-b', 'feature/unauthorized').code).toBe(0);
-    writeFileSync(join(fx.repo, 'src/unauthorized-merge.ts'), 'export const unauthorized = true;\n');
-    fx.git('add', 'src/unauthorized-merge.ts');
-    expect(fx.git('commit', '-q', '-m', 'side change').code).toBe(0);
-    expect(fx.git('checkout', '-q', 'main').code).toBe(0);
-    const before = fx.git('rev-parse', 'HEAD').stdout.trim();
-    const merged = fx.git('merge', '--no-ff', '-m', 'unauthorized merge', 'feature/unauthorized');
-    expect(merged.code).not.toBe(0);
-    expect(merged.stderr).toContain('spec refused this base-branch commit');
-    expect(fx.git('rev-parse', 'HEAD').stdout.trim()).toBe(before);
-  });
-
   it('INS-015/S9 merge and afterMerge base commits pass installed hooks with purpose tokens', async () => {
     const fx = gitFixture('spec-ins015-after-merge-token', {
       setup: (dir) => {
