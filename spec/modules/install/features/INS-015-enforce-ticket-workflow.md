@@ -126,7 +126,7 @@ And a missing, different, invalid or reused ticket trailer makes an ordinary com
 
 ### S19: A non-spec merge into base is guarded before merge commit
 Given `spec init` or `spec upgrade` installs Git hooks
-When a merge into the base branch stages governed paths without an authorized token or an active bypass
+When a merge into the branch named by the committed format.Config.baseBranch stages governed paths without an authorized token or an active bypass
 Then `pre-merge-commit` refuses it using the same rules as `pre-commit` (R14)
 
 ### S20: The edit guard reads Claude Code and Astro tool paths
@@ -236,7 +236,7 @@ Then the edit is allowed with no output (R1)
 - R11: A Git hook locates the CLI from the project path relative to the active worktree root; a missing CLI is a warning, not a commit failure.
 - R12: History verification targets an explicit base when given; otherwise it resolves the configured base, its origin-tracking ref, then HEAD, and requires non-shallow history.
 - R13: A ticket-backed two-parent completion merge carries the exact second-parent definition and preserves each parent's event order, changes its status from not-done to done, and every governed side commit carries that same ticket trailer. Ticket branches use `spec merge`, not squash, rebase or fast-forward. A bypass-authorized landing under WSP-012/R2 and R3 can have more than two parents. Its matching bypass trailer and record (R7) supply the authorization.
-- R14: `pre-merge-commit` and `pre-commit` apply the same base-branch staged-path authorization rule.
+- R14: `pre-merge-commit` and `pre-commit` apply the same base-branch staged-path authorization rule, using the base and committed policy selected under PIP-046/R1. If that base or policy is unavailable, the hooks refuse a governed commit with the applicable resolution or policy diagnostic (PIP-045/R2, PIP-046/R3, PIP-046/S19).
 - R15: The before-edit adapter normalizes Claude Code and Astro tool names and file-path payloads before asking the shared guard.
 - R16: Base-branch edit enforcement uses the target's nearest existing directory; Git check failure denies governed edits, and detached HEAD equals base only at the configured base tip.
 - R17: A newer plugin suppresses unknown hook-event failures from the pinned CLI and uses session-start to tell the person to upgrade enforcement support.
