@@ -2,7 +2,8 @@
 id: PROP-206
 type: proposal
 title: A merge or stage check is not refused for a test that fails the same way on the base branch
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [WSP-010, PIP-006]
 violates: []
