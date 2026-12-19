@@ -3,6 +3,7 @@ id: GRF-009
 title: Reach of a change to a feature, scenario or rule
 module: graph
 status: active
+decisions: [ADR-024]
 writes: [graph.Impact.changed, graph.Impact.mustChange, graph.Impact.reverify]
 ---
 ## Intent

@@ -3,13 +3,13 @@ id: INS-014
 title: Package spec as a Claude Code plugin
 module: install
 status: active
+decisions: [ADR-067]
 writes: [install.PluginPackage]
 invariants: [INV-029]
 retired: [S1]
 ---
 ## Intent
 This repository holds the spec plugin, which the happyface marketplace lists as `spec@happyface` (INS-019). Plugin hooks and skills live with the plugin, while each project keeps its own pinned CLI. Stage roles are delegated by the active session; the plugin no longer ships compiled agents.
-
 ## Behaviour
 ### S2: The plugin manifest carries no version
 Given package.json has version <version>

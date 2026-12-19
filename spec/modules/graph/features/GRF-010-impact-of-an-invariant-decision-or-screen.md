@@ -3,6 +3,7 @@ id: GRF-010
 title: Reach of a change to an invariant, decision or screen
 module: graph
 status: active
+decisions: [ADR-025]
 writes: [graph.Impact.mustChange, graph.Impact.reverify]
 questions:
   - id: Q1

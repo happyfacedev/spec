@@ -2,6 +2,7 @@
 
 ### install.Installation
 Kind: entity · Status: active
+Decisions: ADR-041
 What one `spec init <repo> --name <project>` did to a repository, as its JSON output (`--format json`) reports it. The text output prints the same lists as `wrote <path>`, `skipped <path> (exists)` and `note: <text>` lines.
 
 #### install.Installation.name
@@ -36,6 +37,7 @@ What the user must finish by hand: a bundled CLI that could not be copied, a set
 
 ### install.Init
 Kind: operation · Status: active
+Decisions: ADR-039
 `spec init <repo> --name <project>`: installs spec into a repository, writing only files that do not exist yet.
 Output: install.Installation | cli.UsageError | install.InvalidName | install.NotADirectory
 
@@ -94,6 +96,7 @@ The GitHub repository as `<owner>/<name>`. Type: string
 
 ### install.LocalClaudeSettings
 Kind: entity · Status: active
+Decisions: ADR-070
 `.claude/settings.local.json` in the repository: the person's own Claude Code settings, ignored by the root `.gitignore`. `spec init` and `spec upgrade` add this checkout's ticket worktree parent here, and `spec init --accept-edits` adds the personal default mode. Every other key is kept as it was.
 
 #### install.LocalClaudeSettings.permissions
@@ -138,6 +141,7 @@ What a role may do, independent of any harness. Type: "read" | "edit" | "run" | 
 
 ### install.RoleFile
 Kind: entity · Status: active
+Decisions: ADR-039
 A harness-neutral stage-role prompt, `spec/roles/<role>.md`: frontmatter, then the prompt. `spec init` writes one per pipeline stage role, self-contained; the project may edit them, though its own additions belong in install.LocalRoleFile, which `--update-roles` keeps.
 
 #### install.RoleFile.role
@@ -227,6 +231,7 @@ Every non-blank line of the installed file that is not a line of this version's 
 
 ### install.ProjectCli
 Kind: entity · Status: active
+Decisions: ADR-013, ADR-067, ADR-068
 The repository-pinned CLI launcher and CommonJS bundle in .spec/bin/.
 
 #### install.ProjectCli.launcher
@@ -240,6 +245,7 @@ The CLI version printed by .spec/bin/spec --version. Type: string
 
 ### install.Upgrade
 Kind: operation · Status: active
+Decisions: ADR-067
 spec upgrade [<repo>] [--from <dir>] [--force]: selects the plugin source, compares its version and, at an equal version, its bytes with the project CLI, migrates generated old-layout files, and updates .spec/bin/ when needed.
 Output: install.UpgradeResult | cli.UsageError
 
@@ -282,6 +288,7 @@ Migration or settings notices. Type: string[]
 
 ### install.PluginPackage
 Kind: entity · Status: active
+Decisions: ADR-067
 This repository's Claude Code plugin package, which the happyface marketplace lists as `spec@happyface`.
 
 #### install.PluginPackage.marketplace
@@ -527,6 +534,7 @@ stdin is not empty and not JSON. stderr is `spec hook: the hook input is not JSO
 
 ### install.LoadSkill
 Kind: operation · Status: active
+Decisions: ADR-047
 `/brief` in Claude Code runs the plugin's `spec:brief` skill. It invokes `.spec/bin/spec brief --stdin` with the arguments as a here-document whose delimiter `SPEC_ARGUMENTS_4b7e2c9d_END` is quoted, and Claude Code puts its stdout in the context. The arguments reach `spec brief` unchanged, except after a line that is exactly the delimiter, and none of their text is run (INS-012/R1, INS-012/R4). A placeholder Claude Code leaves unfilled is passed on as its literal text; `spec brief` decides what it means.
 Output: string
 

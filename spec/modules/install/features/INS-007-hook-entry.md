@@ -3,6 +3,7 @@ id: INS-007
 title: Run a harness hook
 module: install
 status: active
+decisions: [ADR-068]
 provides: [install.Hook]
 retired: [S5, S6, S7, S8, S9, S10]
 questions:

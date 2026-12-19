@@ -3,6 +3,7 @@ id: LNT-004
 title: Report broken frontmatter and config (L001)
 module: lint
 status: active
+decisions: [ADR-017]
 writes: [lint.Report.findings]
 ---
 ## Intent

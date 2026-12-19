@@ -3,6 +3,7 @@ id: PIP-043
 title: Run the final reviewer for risky code changes
 module: pipeline
 status: active
+decisions: [ADR-081]
 invariants: [INV-031]
 ---
 ## Intent

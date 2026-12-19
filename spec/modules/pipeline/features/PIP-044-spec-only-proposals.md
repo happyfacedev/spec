@@ -3,6 +3,7 @@ id: PIP-044
 title: Finish a spec-only proposal in the docs lane
 module: pipeline
 status: active
+decisions: [ADR-081]
 invariants: [INV-031]
 ---
 ## Intent

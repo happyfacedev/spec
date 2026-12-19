@@ -3,6 +3,7 @@ id: FMT-006
 title: Define contracts and their members
 module: format
 status: active
+decisions: [ADR-014, ADR-052]
 retired: [S8, S9, S10, S11, S12, S13, R6, R7]
 ---
 ## Intent

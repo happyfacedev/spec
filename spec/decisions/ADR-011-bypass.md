@@ -2,7 +2,7 @@
 id: ADR-011
 title: "Bypass: Reconcile diverged main; local PROP-112..114 land as PROP-121..123"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Reconcile diverged main; local PROP-112..114 land as PROP-121..123

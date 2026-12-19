@@ -2,7 +2,7 @@
 id: ADR-007
 title: "Bypass: Remove Dart allow rules a fixture added (PROP-072 leftover)"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Remove Dart allow rules a fixture added (PROP-072 leftover)

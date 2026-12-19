@@ -3,6 +3,7 @@ id: FMT-010
 title: Record decisions
 module: format
 status: active
+decisions: [ADR-015, ADR-025]
 retired: [S5, R4]
 questions:
   - id: Q1

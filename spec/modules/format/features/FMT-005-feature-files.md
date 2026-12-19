@@ -3,6 +3,7 @@ id: FMT-005
 title: Write a feature as scenarios and rules
 module: format
 status: active
+decisions: [ADR-061, ADR-062, ADR-065]
 observes: [lint.Finding.file, lint.Finding.message]
 provides: [format.Split]
 invariants: [INV-001, INV-026]

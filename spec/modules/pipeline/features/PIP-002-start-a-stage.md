@@ -6,7 +6,7 @@ status: active
 writes: [tickets.Ticket.status, tickets.Ticket.stage]
 provides: [pipeline.StartStage]
 invariants: [INV-003]
-decisions: [ADR-002]
+decisions: [ADR-002, ADR-030, ADR-077, ADR-081]
 questions:
   - id: Q1
     kind: preference

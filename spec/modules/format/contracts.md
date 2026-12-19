@@ -1,13 +1,12 @@
 # format contracts
-
 ### format.UnitKind
 Kind: type · Status: active
 The kinds of unit a spec holds, as `spec show --format json` prints them under `type`. Type: "feature" | "scenario" | "rule" | "contract" | "field" | "invariant" | "decision" | "screen" | "module"
 
 ### format.Status
 Kind: type · Status: active
+Decisions: ADR-015
 A unit's life: current, still served but not for new use, or a tombstone that keeps its ID from reuse. Type: "active" | "deprecated" | "removed"
-
 ### format.Split
 Kind: operation · Status: active
 `spec split <feature> <scenario or rule IDs...> --into <new feature title>`: moves the named live scenarios and rules, in source-file order, to a new feature in the same module with the next free feature ID. The source feature retires their old numbers and records their new full IDs in `moved:`. Every live cite of a moved ID in spec/ is rewritten to the form that names the new ID: a full ID becomes the new full ID; a short cite inside a moved unit to a rule that moved with it becomes the new short number; a short cite to a rule that stayed behind becomes the full old-feature ID; a short cite from a unit that stayed behind to a rule that moved becomes the full new ID. It prints one `<old ID> -> <new ID>` line per moved unit in source-file order and changes no test or ticket file. The new feature file is `modules/<module>/features/<ID>-<slug>.md`, with slug formed by lowercasing the title, collapsing non-alphanumeric runs to single hyphens and trimming edge hyphens. It writes the new feature file first and the source feature last; if a write fails, it tries to remove or restore what it already wrote before failing as an internal error (CLI-005). In a proposal ticket checkout, the new feature ID and its scenario IDs are reserved under PIP-052/R7. Elsewhere the new feature number follows PIP-007/R11. Split itself has no ticket-stage gate; PIP-005 refuses spec edits by roles other than spec-writer.
@@ -35,6 +34,7 @@ The old ID and its replacement, in source-file order. Type: map<string, string>
 
 ### format.Unit
 Kind: entity · Status: active
+Decisions: ADR-050
 One unit of the spec, as a file or a heading in a file defines it.
 
 #### format.Unit.id
@@ -54,6 +54,7 @@ The line in that file where it starts: 1 for a unit that is a whole file, else i
 
 ### format.Config
 Kind: entity · Status: active
+Decisions: ADR-017, ADR-019, ADR-038, ADR-041
 `spec/config.json`: one JSON object. Unknown keys are refused.
 
 #### format.Config.formatVersion
@@ -176,6 +177,7 @@ Maximum seconds to wait for load for one invocation, or for one ticket's pre-loc
 
 ### format.EnforceConfig
 Kind: type · Status: active
+Decisions: ADR-068
 The independent edits, commits and history layers, each defaulting to true. `bypass`, when set, is `person`, which refuses agent-context bypass requests.
 
 #### format.EnforceConfig.edits
@@ -242,6 +244,7 @@ The reasoning effort; left out, spec sets none. Type: format.Effort?
 
 ### format.LocalConfig
 Kind: entity · Status: active
+Decisions: ADR-069
 `spec/config.local.json` in the primary checkout: one person's settings on one machine, ignored by git. Unknown keys are errors (PIP-054/R3).
 
 #### format.LocalConfig.delegation
@@ -265,18 +268,22 @@ A Claude Code reasoning effort level. Type: "low" | "medium" | "high" | "xhigh" 
 
 ### format.ContractKind
 Kind: type · Status: active
+Decisions: ADR-052
 What a contract is. Type: "entity" | "event" | "operation" | "type" | "error"
 
 ### format.TypeExpression
 Kind: type · Status: active
+Decisions: ADR-053, ADR-056, ADR-065
 A type in the spec's one notation, whatever the stack: the primitives `string int number decimal bool bytes date datetime duration null`, quoted or numeric literals, `<module>.<Name>` references, `T[]`, `map<K, V>`, `A | B`, parentheses, and `T?` on a member that may be left out. Type: string
 
 ### format.LinkKind
 Kind: type · Status: active
+Decisions: ADR-053, ADR-054, ADR-064
 What a link says, as `_generated/graph.json` and `spec show` name it. Type: "reads" | "writes" | "emits" | "consumes" | "provides" | "calls" | "observes" | "invariants" | "decisions" | "ui" | "uses" | "shows" | "applies" | "supersedes" | "superseded_by" | "cites" | "depends_on"
 
 ### format.Link
 Kind: entity · Status: active
+Decisions: ADR-073
 One edge of the spec graph: a unit that uses, shapes or cites another.
 
 #### format.Link.from
@@ -290,10 +297,12 @@ What it says. Type: format.LinkKind
 
 ### format.StepKeyword
 Kind: type · Status: active
+Decisions: ADR-062
 The word every step starts with. And and But take the keyword of the step before them. Type: "Given" | "When" | "Then" | "And" | "But"
 
 ### format.Feature
 Kind: entity · Status: active
+Decisions: ADR-051, ADR-054, ADR-062
 A feature file, `modules/<module>/features/<ID>-<slug>.md`: YAML frontmatter, then `## Intent`, `## Behaviour`, `## Rules` and `## Out of scope`, in that order. Unknown frontmatter keys are refused.
 
 #### format.Feature.id
@@ -352,6 +361,7 @@ Open points on the feature. Type: tickets.Question[]?
 
 ### format.Scenario
 Kind: entity · Status: active
+Decisions: ADR-058, ADR-061
 A `### S<n>: <title>` heading under `## Behaviour` and the step lines under it.
 
 #### format.Scenario.id
@@ -368,6 +378,7 @@ Contract, member, screen, invariant and rule IDs its steps and their attached da
 
 ### format.Step
 Kind: type · Status: active
+Decisions: ADR-061, ADR-065
 One line of a scenario.
 
 #### format.Step.keyword
@@ -381,6 +392,7 @@ A table (lines starting `|`) or a fenced block written right under the step; emp
 
 ### format.Rule
 Kind: entity · Status: active
+Decisions: ADR-059
 A `- R<n>: <text>` line under `## Rules`.
 
 #### format.Rule.id
@@ -391,6 +403,7 @@ The text after `R<n>:`. IDs outside literal data are cites. Type: string
 
 ### format.Contract
 Kind: entity · Status: active
+Decisions: ADR-014, ADR-025, ADR-052, ADR-057
 A `### <module>.<Name>` section of `modules/<module>/contracts.md` or `modules/<module>/contracts/*.md`. The line right under the heading is `Kind: <kind> · Status: <status>`, optionally followed by `· Superseded by: <ID>` and `· Draft: <sources>`.
 
 #### format.Contract.id
@@ -425,6 +438,7 @@ Its `####` members. Type: format.Member[]
 
 ### format.Member
 Kind: entity · Status: active
+Decisions: ADR-014, ADR-050, ADR-052
 A `#### <module>.<Name>.<member>` section under its contract: a field of an entity or type, a member of an event or error, an input of an operation.
 
 #### format.Member.id
@@ -441,6 +455,7 @@ Type: string?
 
 ### format.Invariant
 Kind: entity · Status: active
+Decisions: ADR-014, ADR-025, ADR-059, ADR-063, ADR-071
 A `### INV-<NNN>: <title>` section of `core/invariants.md` or `core/invariants/*.md`.
 
 #### format.Invariant.id
@@ -463,10 +478,12 @@ The `Decisions:` line. Type: string[]?
 
 ### format.DecisionStatus
 Kind: type · Status: active
+Decisions: ADR-015
 A decision's written status. Accepted reads as active; superseded reads as removed. Type: "accepted" | "superseded"
 
 ### format.Decision
 Kind: entity · Status: active
+Decisions: ADR-015
 A decision file, `decisions/ADR-<NNN>-<slug>.md`: frontmatter, then `## Decision`, `## Consequences`, `## Context` and `## Alternatives`, in that order.
 
 #### format.Decision.id
@@ -492,6 +509,7 @@ The optional `Explains:` line in `## Context` lists comma-separated unit IDs; a 
 
 ### format.Screen
 Kind: entity · Status: active
+Decisions: ADR-058, ADR-060
 A screen file, `ui/UI-<NNN>-<slug>.md`: frontmatter, then `## Layout`, `## States` and an optional `## Copy`.
 
 #### format.Screen.id
@@ -520,6 +538,7 @@ Type: tickets.Question[]?
 
 ### format.Module
 Kind: entity · Status: active
+Decisions: ADR-015, ADR-064
 `modules/<module>/_module.md`: frontmatter, a paragraph on what the module owns, then `## Owns` and `## Non-goals`.
 
 #### format.Module.id

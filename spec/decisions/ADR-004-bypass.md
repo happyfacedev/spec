@@ -2,7 +2,7 @@
 id: ADR-004
 title: "Bypass: Move enforceSince past commits made before PROP-070"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Move enforceSince past commits made before PROP-070

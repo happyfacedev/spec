@@ -2,7 +2,7 @@
 id: ADR-005
 title: "Bypass: Batch 5 process notes in SELF-HOSTING.md, on standing approval"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Batch 5 process notes in SELF-HOSTING.md, on standing approval

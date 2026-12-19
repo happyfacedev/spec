@@ -4,7 +4,7 @@ title: Refuse changes outside what the role may change
 module: pipeline
 status: active
 invariants: [INV-003]
-decisions: [ADR-001]
+decisions: [ADR-001, ADR-036, ADR-081]
 ---
 ## Intent
 Each role owns one kind of file, so a stage cannot quietly do another role's work: the spec-writer writes the spec, the tester the tests, the implementer the code (and, in the build lane, which has no tester, the tests), and the reviewer nothing. `check-report` compares a done stage's uncommitted changes against HEAD using the stage's spec root and the base branch's path policy, and names each file to revert. Ticket files are written by the CLI itself, and what `worktreeSetup` made in the ticket's worktree belongs to no role, so neither ever counts.

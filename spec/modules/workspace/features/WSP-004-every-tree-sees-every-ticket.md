@@ -3,6 +3,7 @@ id: WSP-004
 title: Every tree sees every ticket's live state
 module: workspace
 status: active
+decisions: [ADR-044]
 writes: [tickets.Ticket.questions]
 ---
 ## Intent

@@ -2,7 +2,7 @@
 id: ADR-008
 title: "Bypass: Role prompt additions into spec/roles/*.local.md (PROP-084)"
 kind: bypass
-status: accepted
+status: superseded
 ---
 ## Decision
 Permit one commit outside a ticket for: Role prompt additions into spec/roles/*.local.md (PROP-084)

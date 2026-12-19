@@ -3,6 +3,7 @@ id: PIP-010
 title: Read the test report of any stack
 module: pipeline
 status: active
+decisions: [ADR-035]
 ---
 ## Intent
 spec works on any stack, so it reads the report file a test command writes in the formats most runners can produce, telling them apart by content: vitest or jest JSON, the Dart and Flutter JSON event stream, and JUnit XML, which pytest, Go, Gradle, Maven, .NET and most CI runners write. Each test becomes one name and one status.

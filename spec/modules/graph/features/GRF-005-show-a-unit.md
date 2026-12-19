@@ -3,6 +3,7 @@ id: GRF-005
 title: Show a unit with its backlinks
 module: graph
 status: active
+decisions: [ADR-023]
 provides: [graph.Show]
 writes: [graph.ShownUnit]
 ---

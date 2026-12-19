@@ -3,6 +3,7 @@ id: TKT-002
 title: The CLI edits only the ticket keys it owns
 module: tickets
 status: active
+decisions: [ADR-029]
 questions:
   - id: Q1
     kind: preference

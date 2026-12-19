@@ -3,6 +3,7 @@ id: LNT-002
 title: Lint only the named files
 module: lint
 status: active
+decisions: [ADR-018]
 writes: [lint.Report.findings]
 questions:
   - id: Q1

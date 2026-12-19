@@ -3,6 +3,7 @@ id: LNT-014
 title: Report broken tickets (L020)
 module: lint
 status: active
+decisions: [ADR-016]
 writes: [lint.Report.findings]
 ---
 ## Intent

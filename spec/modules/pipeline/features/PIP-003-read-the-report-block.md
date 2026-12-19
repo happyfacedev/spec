@@ -3,6 +3,7 @@ id: PIP-003
 title: Read the report block a stage ends with
 module: pipeline
 status: active
+decisions: [ADR-040]
 ---
 ## Intent
 Every role ends its final message with one fenced `report` block of YAML, so the CLI can check and record a stage without reading prose. Anything else in the message is ignored. A message that holds no block, two blocks, YAML that does not parse, or a block that does not fit the report's shape gets one problem that says what to fix, and no other check runs.

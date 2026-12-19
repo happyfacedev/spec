@@ -2,6 +2,7 @@
 
 ### adopt.DraftMarker
 Kind: type · Status: active
+Decisions: ADR-049
 The frontmatter keys that mark a module, feature, decision or screen as a draft. A unit whose frontmatter has no `draft: true` is confirmed, whatever its `sources:` say.
 
 #### adopt.DraftMarker.draft
@@ -53,6 +54,7 @@ Type: string
 
 ### adopt.CodeGap
 Kind: type · Status: active
+Decisions: ADR-057
 A contract whose `Code:` line names a symbol no code file holds.
 
 #### adopt.CodeGap.id
@@ -99,6 +101,7 @@ Output: adopt.GapReport
 
 ### adopt.Confirm
 Kind: operation · Status: active
+Decisions: ADR-049
 `spec confirm <ID>...`: a person checked these drafted units; their draft markers are removed and they become ordinary spec. Each confirmed ID is a line on stdout and each problem a line on stderr; with `--format json`, both are in one document on stdout.
 Output: adopt.ConfirmResult | cli.UsageError
 

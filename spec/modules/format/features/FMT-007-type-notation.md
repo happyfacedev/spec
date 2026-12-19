@@ -3,6 +3,7 @@ id: FMT-007
 title: Write types in one portable notation
 module: format
 status: active
+decisions: [ADR-056]
 observes: [lint.Finding.rule, lint.Finding.id]
 retired: [S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, R3, R4, R5, R6]
 ---

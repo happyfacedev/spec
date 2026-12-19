@@ -3,6 +3,7 @@ id: FMT-001
 title: Read the spec from its known places
 module: format
 status: active
+decisions: [ADR-017, ADR-020, ADR-041, ADR-071]
 observes: [lint.Finding.file]
 retired: [S4]
 ---

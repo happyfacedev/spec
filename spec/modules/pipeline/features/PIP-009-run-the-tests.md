@@ -3,6 +3,7 @@ id: PIP-009
 title: Run the project's tests, one line per test
 module: pipeline
 status: active
+decisions: [ADR-038, ADR-079, ADR-081]
 provides: [pipeline.RunTests]
 observes: [pipeline.CheckCouldNotRun, pipeline.StageRecord.refusals]
 invariants: [INV-016]
@@ -17,7 +18,6 @@ questions:
 ---
 ## Intent
 Roles run the tests without knowing the stack: `spec test` runs the config's `testCommand` and prints one line per test, and `spec test <scenario ID>` runs only that scenario's tests. The command is the project's own, so it runs in a shell; the CLI fills in two placeholders, `{filter}` and `{report}`, and reads the report file the command writes. The same run is what `check-report` uses to check tester and implementer stages. A full test run loads the whole machine, and several at once (one stage's `check-report`, another ticket's `ticket advance`, a `spec merge`) slowed each other until they timed out. So every run of the test command that spec starts takes a turn shared by the main checkout and every worktree of the repository: under the effective turn limit in PIP-054/R2. A run that must wait says on stderr whose run it waits for, and waits as long as it takes; waiting is not a test result.
-
 ## Behaviour
 ### S1: Run one scenario's tests
 Given the config's `testCommand` is "npx vitest run -t \"{filter}\" --reporter=json --outputFile=\"{report}\"" and a test "PRV-002/S1 Fallback enabled" passes
