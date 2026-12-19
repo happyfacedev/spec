@@ -1,12 +1,21 @@
 // PIP-009/R3, R4: test turns stay exclusive and recoverable when runs interleave at the turn folder's file steps.
 // Runs are stopped at named filesystem steps by turn-pause-preload.mjs and resumed with SIGCONT, so each trace is
-// ordered by events, not by timing.
+// ordered by events, not by timing. Every wait is for an event; the bounds below only catch a run that never gets
+// there, and are generous so a loaded machine (a full suite running beside this file) slows a trace without failing it.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { REPO } from '../helpers';
-import { limit, notice, observed, passed, turnFixture, turnWait, type Cli, type TurnFixture } from './ordered-turn-fixture';
+import { notice, observed as observedWithin, passed, turnFixture as orderedTurnFixture, turnWait, type Cli, type TurnFixture } from './ordered-turn-fixture';
+
+/** How long one step of a trace may take: spawning, git work and spec's checks before a turn all slow under load. */
+const waitMs = 120_000;
+/** Per-test bound, above several steps at `waitMs` so a slow step fails with its own message, not a vitest timeout. */
+const limit = 600_000;
+const observed = <T>(probe: () => T | undefined, why: string, cli?: Cli) => observedWithin(probe, why, cli, waitMs);
+// The test commands wait for the test to finish them; a loaded machine must not time them out first.
+const turnFixture = (extra: Record<string, unknown> = {}) => orderedTurnFixture({ testTimeout: 1_800, ...extra }, { waitMs });
 
 const preloads = ['ordered-turn-preload.mjs', 'turn-pause-preload.mjs']
   .map((file) => '--import=' + JSON.stringify(join(REPO, 'tests/cli', file)));
@@ -60,8 +69,10 @@ async function staleGateTrace(f: TurnFixture): Promise<{ first: Cli; merge: Cli 
   const first = f.start('first', ['test'], { env: pausing(f, ['displace', 'publish']) });
   const firstAt = await reached(f, first, 'first', ['displace', 'publish'], () => hasStarted(f, 'first') || waits(first));
   const reclaimer = f.start('reclaimer', ['test'], { env: pausing(f, ['displace', 'displaced']) });
+  // The preload logs a collision before the run judges the gate stale and stops at "displace", so only a second
+  // collision shows it went past that step without stopping; settling on the first raced the stop under load.
   await reached(f, reclaimer, 'reclaimer', ['displace'],
-    () => collisions(f, 'reclaimer') > 0 || hasStarted(f, 'reclaimer') || waits(reclaimer));
+    () => collisions(f, 'reclaimer') > 1 || hasStarted(f, 'reclaimer') || waits(reclaimer));
   resumeAt(f, first, 'first', firstAt, 'displace');
   const firstPublish = await reached(f, first, 'first', ['publish'], () => hasStarted(f, 'first') || waits(first));
   const before = collisions(f, 'reclaimer');
@@ -138,7 +149,7 @@ it('PIP-009/S24 Interrupting the holder stops its test command and frees the tur
       'the holder test command did not start its descendant', holder);
     expect(descendant).toBeGreaterThan(0);
     const merge = f.start('merge', ['merge', 'TASK-103'], { env });
-    await notice(merge, `spec merge: ${turnWait} ''spec test'' on TASK-101 (pid ${holder.pid})`);
+    await notice(merge, `spec merge: ${turnWait} ''spec test'' on TASK-101 (pid ${holder.pid})`, waitMs);
     holder.child.kill('SIGTERM');
     await f.started('merge', merge);
     expect(existsSync(join(f.scratch, 'descendant-alive-at-merge-start'))).toBe(false);
@@ -158,7 +169,7 @@ it('PIP-009/S25 Where a turn is kept, and how a person frees one (folder removed
     const holder = f.start('holder', ['test']);
     await f.started('holder', holder);
     const waiter = f.start('waiter', ['test'], { env: pausing(f, ['publish']) });
-    await notice(waiter, `spec test: ${turnWait} ''spec test'' in the main checkout (pid ${holder.pid})`);
+    await notice(waiter, `spec test: ${turnWait} ''spec test'' in the main checkout (pid ${holder.pid})`, waitMs);
     f.finish('holder');
     await passed(holder);
     const point = await reached(f, waiter, 'waiter', ['publish'], () => hasStarted(f, 'waiter'));

@@ -2,7 +2,7 @@
 id: TASK-019
 type: task
 title: The turn race tests pass under machine load
-status: open
+status: done
 stage: null
 touches: [PIP-009]
 violates: []
