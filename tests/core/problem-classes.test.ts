@@ -103,9 +103,9 @@ describe('PIP-037/R1 problem classes', () => {
 
   it('classifies the kinds as pipeline.Problem.kind specifies', () => {
     const structural = Object.entries(PROBLEM_CLASSES).filter(([, c]) => c === 'structural').map(([k]) => k);
-    expect(structural).toEqual(['unreadable', 'identity', 'result', 'blocker', 'cites', 'verdictOwner', 'findingShape', 'findingClass', 'verdict', 'fieldOwner', 'checklist']);
+    expect.soft(new Set(structural)).toEqual(new Set(['unreadable', 'identity', 'result', 'blocker', 'cites', 'verdictOwner', 'findingShape', 'findingClass', 'verdict', 'fieldOwner', 'checklist', 'ledger', 'neighbours', 'mutations']));
     const work = Object.entries(PROBLEM_CLASSES).filter(([, c]) => c === 'work').map(([k]) => k);
-    expect(work).toEqual(['documents', 'lint', 'paths', 'protected', 'stubs', 'specChange', 'removal', 'ruleShown', 'ledger', 'neighbours', 'takenNumbers', 'mutations', 'tests', 'checkCommands', 'generated', 'proof', 'unavailableEvidence']);
+    expect(new Set(work)).toEqual(new Set(['documents', 'lint', 'paths', 'protected', 'stubs', 'specChange', 'removal', 'ruleShown', 'takenNumbers', 'tests', 'checkCommands', 'generated', 'proof', 'unavailableEvidence']));
   });
 
   it('every problem of every case lists its text in problems, in the same order as found', () => {

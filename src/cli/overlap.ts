@@ -9,12 +9,12 @@ import { type PathEvidence, type RecordedScope, conflict, directFootprint } from
 import { memberOnlyContracts, specDelta } from '../core/delta';
 import type { Config } from '../core/schemas';
 import type { UnitIndex } from '../core/units';
-import { classifyId } from '../core/ids';
+import { PATTERNS, classifyId, idsInText } from '../core/ids';
 import { toPosix } from '../io/fs';
 import { commonDir, git, gitContext, resolveBaseRef, resolveCommit } from '../io/git';
 import { occupiedIds } from '../core/spec-additions';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
-import { ticketGitState } from '../io/ticket-git';
+import { ticketAt, ticketGitState } from '../io/ticket-git';
 import { loadStageStart } from '../io/ticket-state';
 import type { Workspace } from '../io/workspace';
 import { isGenerated } from './generated';
@@ -51,7 +51,7 @@ interface ParsedScope {
 }
 
 interface ScopeCache {
-  readonly bases: Map<string, ParsedScope | null>;
+  readonly specs: Map<string, ParsedScope | null>;
   readonly scopes: Map<string, RecordedScope | null>;
 }
 
@@ -59,7 +59,7 @@ const scopeCache = new AsyncLocalStorage<ScopeCache>();
 const configuredBase = (ws: Workspace) => resolveBaseRef(ws.projectRoot, ws.config?.baseBranch ?? 'main');
 
 export function withRecordedScopeCache<T>(command: () => T): T {
-  return scopeCache.run({ bases: new Map(), scopes: new Map() }, command);
+  return scopeCache.run({ specs: new Map(), scopes: new Map() }, command);
 }
 
 /** The recorded proposal edit scope, derived only from its committed branch diff. */
@@ -75,8 +75,7 @@ export function recordedScope(ws: Workspace, ticket: Ticket): RecordedScope | nu
 function committedScope(ws: Workspace, base: string, tip: string, ancestors?: readonly string[]): RecordedScope | null {
   const root = specFolder(ws);
   const cache = scopeCache.getStore();
-  const prefix = ws.ticketGit.repoTop === null ? git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1) : ws.ticketGit.prefix;
-  const location = JSON.stringify([commonDir(ws.projectRoot) ?? ws.projectRoot, prefix, root]);
+  const location = specLocation(ws, root);
   const key = JSON.stringify([location, tip, base]);
   const saved = cache?.scopes.get(key);
   if (saved !== undefined) return saved;
@@ -85,22 +84,92 @@ function committedScope(ws: Workspace, base: string, tip: string, ancestors?: re
   return scope;
 }
 
+function specLocation(ws: Workspace, folder: string): string {
+  const prefix = ws.ticketGit.repoTop === null ? git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1) : ws.ticketGit.prefix;
+  return JSON.stringify([commonDir(ws.projectRoot) ?? ws.projectRoot, prefix, folder]);
+}
+
+function scopeSpec(project: string, folder: string, commit: string, location: string, cache = scopeCache.getStore()): ParsedScope | null {
+  const key = JSON.stringify([location, commit]);
+  const saved = cache?.specs.get(key);
+  if (saved !== undefined) return saved;
+  const parsed = committedSpec(project, folder, commit);
+  cache?.specs.set(key, parsed);
+  return parsed;
+}
+
 export const memberOnlyFor = (ws: Workspace): MemberOnlyFor => (ticket) => recordedScope(ws, ticket)?.memberOnlyContracts;
 
+/** TKT-008/R7: resolve citations against the configured base and committed stage evidence. */
+export function citedIntroductions(ws: Workspace, state: ReturnType<typeof mergeGitState>) {
+  const candidates = ws.tickets.tickets.filter((t) => t.data.type === 'proposal' && t.data.status !== 'absorbed'
+    && state.branches.has(t.id) && !state.mergedIntoBase.has(t.id)
+    && t.data.history.some((h) => h.role === 'spec-writer' && h.result === 'done'));
+  const root = ws.projectRoot;
+  const folder = specFolder(ws);
+  let location: string | undefined;
+  let base: ReturnType<typeof configuredBase> | undefined;
+  let baseSpec: ParsedScope | null | undefined;
+  const evidence = new Map<string, { tip: string; index: UnitIndex } | null>();
+  const stages = new Map<string, ReadonlySet<string>>();
+
+  return (ticket: Ticket): ReadonlyMap<string, string> => {
+    const introductions = new Map<string, string>();
+    const others = candidates.filter((t) => t.id !== ticket.id);
+    if (others.length === 0) return introductions;
+    const cited = new Set([...ticket.data.touches, ...idsInText(ticket.body).filter((id) => !PATTERNS.ticket.test(id))]);
+    if (cited.size === 0) return introductions;
+    base ??= configuredBase(ws);
+    if ('error' in base) return introductions;
+    const baseTip = base.tip;
+    const key = location ??= specLocation(ws, folder);
+    if (baseSpec === undefined) baseSpec = scopeSpec(root, folder, baseTip, key);
+    if (baseSpec === null) return introductions;
+    for (const unit of cited) {
+      if (baseSpec.index.byId.has(unit)) continue;
+      const matches = others.filter((other) => {
+        if (!evidence.has(other.id)) {
+          const tip = resolveCommit(root, `refs/heads/ticket/${other.id}`);
+          const parsed = tip === null ? null : scopeSpec(root, folder, tip, key);
+          evidence.set(other.id, tip !== null && parsed !== null ? { tip, index: parsed.index } : null);
+        }
+        const branch = evidence.get(other.id);
+        if (!branch?.index.byId.has(unit)) return false;
+        if (!stages.has(other.id)) stages.set(other.id, stageAdditions(ws, other, baseTip, branch.tip));
+        return stages.get(other.id)?.has(unit) === true;
+      });
+      if (matches.length === 1 && matches[0]) introductions.set(unit, matches[0].id);
+    }
+    return introductions;
+  };
+}
+
+function stageAdditions(ws: Workspace, ticket: Ticket, base: string, tip: string): ReadonlySet<string> {
+  const additions = new Set<string>();
+  const prefix = `${ticket.id} spec-writer: `;
+  const log = git(ws.projectRoot, ['log', '--first-parent', '--no-merges', `--grep=^${prefix}`, '-z',
+    '--format=%H%x00%P%x00%s%x00%(trailers:key=Spec-Ticket,valueonly,separator=%x2c)', `${base}..${tip}`]);
+  if (log.code !== 0) return additions;
+  const fields = log.stdout.split('\0');
+  for (let i = 0; i + 3 < fields.length; i += 4) {
+    const [commit, parent, subject, trailer] = fields.slice(i, i + 4);
+    if (!commit || !parent || !subject?.startsWith(prefix) || trailer !== ticket.id) continue;
+    if (ws.ticketsInRepo) {
+      const stage = ticketAt(ws.projectRoot, commit, ticket.file)?.data.history.at(-1);
+      if (stage?.role !== 'spec-writer' || stage.result !== 'done') continue;
+    }
+    for (const unit of committedScope(ws, parent, commit, [parent])?.added ?? []) additions.add(unit);
+  }
+  return additions;
+}
+
 function readRecordedScope(project: string, root: string, tip: string, location: string, cache: ScopeCache | undefined, ancestors: readonly string[]): RecordedScope | null {
-  const versions = ancestors.map((ancestor) => {
-    const key = JSON.stringify([location, ancestor]);
-    const saved = cache?.bases.get(key);
-    if (saved !== undefined) return saved;
-    const parsed = committedSpec(project, root, ancestor);
-    cache?.bases.set(key, parsed);
-    return parsed;
-  });
+  const versions = ancestors.map((ancestor) => scopeSpec(project, root, ancestor, location, cache));
   const [ancestor] = ancestors;
   const [priorSpec] = versions;
   // Equivalent ancestor specs give the same edit scope. Different ones cannot prove a narrow diff.
   if (!ancestor || !priorSpec || versions.some((version) => version?.spec.version !== priorSpec.spec.version)) return null;
-  const nextSpec = tip === ancestor ? priorSpec : committedSpec(project, root, tip);
+  const nextSpec = tip === ancestor ? priorSpec : scopeSpec(project, root, tip, location, cache);
   if (nextSpec === null) return null;
   const { spec: before, index: beforeIndex } = priorSpec;
   const { spec: after, index: afterIndex } = nextSpec;
@@ -127,7 +196,7 @@ function readRecordedScope(project: string, root: string, tip: string, location:
 
 function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, pinned?: Config) {
   const config = pinned === undefined ? configAt(ws, base).config : pinned;
-  const baseSpec = committedSpec(ws.projectRoot, folder, base);
+  const baseSpec = scopeSpec(ws.projectRoot, folder, base, specLocation(ws, folder));
   const spec = baseSpec?.spec ?? ws.spec;
   const baseWorkspace = { ...ws, spec, config };
   const projectPath = (path: string) => toPosix(relative(ws.projectRoot, resolve(ws.projectRoot, path)));
