@@ -2,7 +2,7 @@
 id: PROP-282
 type: proposal
 title: Every decision record is referenced by the units it shapes, and no active contract uses a deprecated one
-status: open
+status: done
 stage: null
 touches: [LNT-001]
 violates: []
