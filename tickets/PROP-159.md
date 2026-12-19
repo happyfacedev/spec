@@ -2,7 +2,8 @@
 id: PROP-159
 type: proposal
 title: A removal ticket may touch what its own branch removes, and dropping a retired unit from a rule needs no scenario
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [TKT-008, PIP-007]
 violates: []
