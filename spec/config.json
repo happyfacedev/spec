@@ -192,6 +192,11 @@
     "npm run lint",
     "npm run typecheck",
     {
+      "command": "npm run --silent models -- --guard \"$SPEC_CHECK_BASE\" --intent-only",
+      "stages": "intent",
+      "protocolGlobs": ["models/**/*.invariants.ts", "models/approvals.json", "models/**/*.gate.json", "models/known-gaps.json"]
+    },
+    {
       "command": "npm run --silent models -- --guard \"$SPEC_CHECK_BASE\" --protocols",
       "stages": "protocol",
       "protocolGlobs": [
