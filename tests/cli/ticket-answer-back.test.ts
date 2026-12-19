@@ -29,7 +29,11 @@ interface TicketSetup {
 
 /** Writes the ticket file the way the CLI keeps it: frontmatter then a one-line body. */
 function put(o: TicketSetup): string {
-  const history = o.history.length === 0 ? 'history: []' : `history:\n${o.history.map(([role, result, extra]) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: ${extra?.verdict ?? 'null'}, assumed: []${extra?.lane ? `, lane: ${extra.lane}` : ''} }`).join('\n')}`;
+  const entries = o.history.map(([role, result, extra]) => {
+    const lane = extra?.lane ? `, lane: ${extra.lane}` : '';
+    return `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: ${extra?.verdict ?? 'null'}, assumed: []${lane} }`;
+  });
+  const history = entries.length === 0 ? 'history: []' : `history:\n${entries.join('\n')}`;
   const questions =
     o.question === false
       ? 'questions: []'

@@ -22,8 +22,11 @@ const timestamp = (path: string) => fs.statSync(path).mtime.toISOString();
 function stamp(path: string, time: string) {
   fs.utimesSync(path, new Date(time), new Date(time));
 }
-const changeTime = (path: string, time: string) =>
-  `node -e ${quote(`require('node:fs').utimesSync(${JSON.stringify(path)}, ${Date.parse(time) / 1000}, ${Date.parse(time) / 1000})`)}`;
+const changeTime = (path: string, time: string) => {
+  const seconds = Date.parse(time) / 1000;
+  const script = `require('node:fs').utimesSync(${JSON.stringify(path)}, ${seconds}, ${seconds})`;
+  return `node -e ${quote(script)}`;
+};
 const start = (cwd: string, now = START) => invoke(cwd, ['ticket', 'start', TASK, 'implementer'], { now });
 const advance = (cwd: string, id: string, path: string, format = 'text') =>
   invoke(cwd, ['ticket', 'advance', id, '--report-file', path, '--format', format], { now: NOW });
@@ -132,7 +135,8 @@ async function reviewStage(role: ReviewRole, check?: string) {
         cfg.delegation = models;
         cfg.reviewRiskGlobs = ['src/app.ts'];
         cfg.testCommand = `printf t >> ${quote(checks)}; exit 1`;
-        cfg.checkCommands = [{ stages: 'all', command: `printf c >> ${quote(checks)}${check ? ` && ${check}` : ''}` }];
+        const suffix = check ? ` && ${check}` : '';
+        cfg.checkCommands = [{ stages: 'all', command: `printf c >> ${quote(checks)}${suffix}` }];
       });
       if (role === 'spec-review') fs.writeFileSync(join(dir, 'tickets', `${id}.md`), proposal(id, ['spec-writer']));
       else setTicket(dir, id, (text) => withHistory(text, [entry('implementer', { reviewRequired: true })]));
