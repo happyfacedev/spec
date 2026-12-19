@@ -127,6 +127,38 @@ it('WSP-009/S15 A filtered close refuses when Git cannot read or prepare its ind
   }
 }, 60_000);
 
+it('WSP-009/S16 A filtered close with no new stash leaves the real index in place', async () => {
+  const fx = filteredCloseFixture();
+  keptStash(fx.repo, `spec: ${ID} closed`);
+  const stashes = stashList(fx.repo);
+  const ticket = fx.ticket();
+  const runningTicket = get(fx.tree, fx.path());
+  const stage = get(fx.repo, fx.stageRecord);
+  let pushed = false;
+  const intercept = interceptGit(({ args, options }) => {
+    if (options.cwd !== fx.tree || args[0] !== 'stash' || args[1] !== 'push') return undefined;
+    pushed = true;
+    return { pid: process.pid, status: 0, signal: null, stdout: '', stderr: '', output: [null, '', ''] };
+  });
+  let out;
+  try {
+    out = await fx.supersede();
+  } finally {
+    intercept.mockRestore();
+  }
+
+  expect(pushed).toBe(true);
+  expect.soft(out.code).toBe(1);
+  expect.soft(out.stderr).toBe("git could not stash the stage's changes: no close stash was created\n");
+  expect.soft(git(fx.tree, 'show', ':staged.txt')).toBe(stagedSource);
+  expect.soft(git(fx.tree, 'show', `:${generatedOutput}`)).toBe(stagedGenerated);
+  expect.soft(existsSync(fx.indexLock)).toBe(false);
+  expect.soft(fx.ticket()).toBe(ticket);
+  expect.soft(get(fx.tree, fx.path())).toBe(runningTicket);
+  expect.soft(get(fx.repo, fx.stageRecord)).toBe(stage);
+  expect.soft(stashList(fx.repo)).toBe(stashes);
+}, 60_000);
+
 it('TKT-013/S1 Supersede a stage that spec next started', async () => {
   const fx = fixture({ tickets: { [ID]: ticketText(ID, 'open', { history: HISTORY }) } });
   const result = await fx.spec('next', ID, '--harness', 'claude-code', '--format', 'json');
