@@ -2,7 +2,8 @@
 id: PROP-163
 type: proposal
 title: Recording a stage syncs the ticket branch with the base first, so new rules never check a branch that lacks their fixes
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-008, PIP-002, WSP-009]
 violates: []
