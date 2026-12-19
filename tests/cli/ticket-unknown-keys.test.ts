@@ -119,7 +119,7 @@ describe('TKT-001: unknown keys in a ticket', () => {
   });
 
   it("TKT-001/S30 A recorded finding's marks and a recorded stage's keys are known", async () => {
-    const ticket = (tests: string) =>
+    const ticket = (tests: string, routingBase = 'main') =>
       task('TASK-930', '', [
         'history:',
         '  - at: 2026-11-01T09:00:00.000Z',
@@ -127,6 +127,7 @@ describe('TKT-001: unknown keys in a ticket', () => {
         '    result: done',
         '    summary: Found two gaps',
         '    verdict: changes',
+        `    routingBase: ${routingBase}`,
         '    findings:',
         '      - cites: [ALP-001]',
         '        text: no scenario covers the second rate limit',
@@ -154,12 +155,19 @@ describe('TKT-001: unknown keys in a ticket', () => {
         '    duration_s: 4',
       ].join('\n'));
     const fx = base({ 'TASK-930.md': ticket('true') });
-    expect((await lintJson(fx)).findings.filter((f) => f.file === 'tickets/TASK-930.md')).toEqual([]);
+    expect.soft((await lintJson(fx)).findings.filter((f) => f.file === 'tickets/TASK-930.md')).toEqual([]);
     const bad = (await lintJson(base({ 'TASK-930.md': ticket('"yes"') }))).findings.filter((f) => f.file === 'tickets/TASK-930.md');
     const errors = bad.filter((f) => f.rule === 'L020' && f.severity === 'error');
     expect(errors).toHaveLength(1);
     expect(errors[0]?.message.startsWith('history[0].findings[1].tests:')).toBe(true);
     expect(bad.filter((f) => f.rule === 'L020' && f.severity === 'warning' && f.message.includes('tests'))).toEqual([]);
+
+    const badRoutingBase = await lintJson(base({ 'TASK-930.md': ticket('true', '42') }));
+    const routingBaseFindings = badRoutingBase.findings.filter((f) =>
+      f.file === 'tickets/TASK-930.md' && f.rule === 'L020' && f.message.includes('routingBase'));
+    expect(routingBaseFindings).toHaveLength(1);
+    expect(routingBaseFindings[0]?.severity).toBe('error');
+    expect(routingBaseFindings[0]?.message).toMatch(/^history\[0\]\.routingBase:/);
   });
 
   it('TKT-001/S19 Recording a stage keeps unknown fields', async () => {
