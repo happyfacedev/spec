@@ -2,7 +2,7 @@
 id: TASK-018
 type: task
 title: Scenario tests that the proof scanner cannot read get literal titles, so documents claims can be checked
-status: open
+status: done
 stage: null
 touches: [PIP-048, PIP-033]
 violates: []
