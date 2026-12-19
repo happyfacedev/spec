@@ -2,7 +2,7 @@
 id: PROP-245
 type: proposal
 title: A ticket that cites a unit only an open ticket introduces waits for that ticket
-status: open
+status: done
 stage: null
 touches: [TKT-011, TKT-008]
 violates: []
