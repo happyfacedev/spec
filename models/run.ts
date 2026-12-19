@@ -24,13 +24,16 @@ const protocolCommand = 'npm run --silent models -- --guard "$SPEC_CHECK_BASE" -
 
 function checkProtocolGlobs(): void {
   const path = 'spec/config.json';
-  if (!existsSync(path)) return;
+  if (!existsSync(path)) throw new Error(`Missing ${path}`);
   const { checkCommands } = ConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  let found = false;
   for (const check of checkCommands ?? []) {
     if (typeof check === 'string' || check.stages !== 'protocol' || check.command !== protocolCommand) continue;
+    found = true;
     const uncovered = protocolControls.filter((control) => !matchesAny(control, check.protocolGlobs));
     if (uncovered.length) throw new Error(`protocolGlobs do not cover protocol controls: ${uncovered.join(', ')}`);
   }
+  if (!found) throw new Error(`Missing protocol checkCommands entry in ${path} for ${protocolCommand}`);
 }
 
 function mutate() {
