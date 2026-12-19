@@ -7,7 +7,7 @@ stage: null
 touches: [TKT-011, TKT-008]
 violates: []
 depends_on: []
-changed: []
+changed: [TKT-008, TKT-008/R7, TKT-008/S17, TKT-008/S18, TKT-008/S19, TKT-011, TKT-011/R12, TKT-011/S29]
 questions: []
 ---
 On 2026-12-17 `spec plan` offered PROP-242 and PROP-243 as ready even though they needed units from PROP-224's then-unmerged spec. Both spec writers discovered the dependency only after starting.
