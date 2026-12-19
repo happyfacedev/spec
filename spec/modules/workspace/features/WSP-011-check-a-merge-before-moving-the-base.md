@@ -3,7 +3,7 @@ id: WSP-011
 title: Check a merge before moving the base and show its progress
 module: workspace
 status: active
-decisions: [ADR-048, ADR-081]
+decisions: [ADR-048, ADR-081, ADR-086]
 provides: [workspace.MergeStatus]
 invariants: [INV-002, INV-011, INV-024]
 ---
