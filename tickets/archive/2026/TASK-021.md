@@ -2,7 +2,7 @@
 id: TASK-021
 type: task
 title: The model runner fails closed without a protocol entry, and CI compares model intent with the previous push
-status: open
+status: done
 stage: null
 touches: [PIP-036]
 violates: []
