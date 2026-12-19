@@ -4,10 +4,11 @@ type: proposal
 title: This project's stages run the model intent guard when model intent files change
 status: open
 stage: null
+lane: docs
 touches: [PIP-036]
 violates: []
 depends_on: []
-changed: []
+changed: [PIP-036]
 questions: []
 ---
 Follow-up to PROP-275 (I122: ship a feature before adopting it). PROP-275 shipped the "intent" stage check entry but deferred this repository's own adoption because the pinned CLI rejected stages "intent" until it merged. It is merged and pinned now.
