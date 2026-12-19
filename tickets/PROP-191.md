@@ -7,7 +7,7 @@ stage: null
 touches: [CLI-009, CLI-007, PIP-008, TKT-012]
 violates: []
 depends_on: [PROP-149]
-changed: []
+changed: [CLI-009/R1, CLI-009/S20, PIP-008/R9, PIP-008/S21, PIP-025, TKT-012/R9, TKT-012/S20, TKT-013, pipeline.RecordFailed]
 questions: []
 ---
 Follow-up to PROP-149. Restart already waits on a stopped Git operation before setting aside the stage's work. Closing a running ticket (INV-012) and recording a stage whose work would be set aside (PIP-008/R9) can still disturb a stopped operation.
