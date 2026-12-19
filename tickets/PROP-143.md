@@ -2,7 +2,8 @@
 id: PROP-143
 type: proposal
 title: A refused advance ends with a one-line refused summary, and a widened scope says what the ticket now waits for
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-008]
 violates: []
