@@ -2,7 +2,7 @@
 id: PROP-283
 type: proposal
 title: Spec text follows ADR-081's review, model and conflict rules, and ADR-084 records the parked backlog
-status: open
+status: done
 stage: null
 touches: [PIP-036]
 violates: []
