@@ -53,7 +53,7 @@ it('TKT-008/S17 A cited unit waits for its recorded introduction to land', async
   const fx = setup('gate-cited-unit', true, 'trunk');
   g(fx.repo, 'checkout', '-qb', BRANCH);
   addScenario(fx.repo, 7, 'A wider widget');
-  write(fx.repo, ALP, read(fx.repo, ALP).trimEnd() + '\n- R8: The wider widget is available.\n');
+  replace(fx.repo, ALP, '## Rules\n', '## Rules\n- R8: The wider widget is available.\n');
   recordIntroduction(fx.repo, SCENARIO, RULE);
   g(fx.repo, 'checkout', '-q', 'trunk');
 
