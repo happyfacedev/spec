@@ -1334,7 +1334,8 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   const handoff = c.ok && use.handoffProblems !== undefined && notHanded.length === 0;
   if (setsStageWorkAside(ticket, role, c, use)) {
     const branch = ticketBranch(ticket.id);
-    if (currentBranch(ws.projectRoot) !== branch) {
+    // A stage recorded in place without a ticket branch still sets aside work in this checkout.
+    if (ws.ticketGit.branches.has(ticket.id) && currentBranch(ws.projectRoot) !== branch) {
       const refusal = stashOperationRefusal(ws.projectRoot, branch);
       return fail(refusal ?? `cannot verify ${ws.projectRoot} as the worktree for ${branch}`);
     }
