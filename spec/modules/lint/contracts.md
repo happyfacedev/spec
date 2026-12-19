@@ -10,7 +10,7 @@ Output: lint.Report
 `--files <paths>`: limits the findings of the per-file rules (L001, L002, L006, L007, L008, L010, L011, L020, L042) to these files. Paths are relative to the working directory; one that is neither under the spec root nor in the ticket store matches nothing. Written as space-separated values up to the next option, or as `--files=a,b`. Type: string[]?
 
 #### lint.Lint.ci
-`--ci`: adds the freshness checks: `index.md` (L017) and each `Code:` line (L024), and, without `--base`, compares the spec with format.Config.baseBranch (L035) when the project is a git repository that has it. Type: bool?
+`--ci`: adds the freshness checks for `index.md` (L017) and each `Code:` line (L024), and selects the default Git base comparison (L035) when `--base` is omitted (LNT-018/R4). Type: bool?
 
 #### lint.Lint.base
 `--base <ref>`: compares the spec in the working tree with the spec at `<ref>` and at the merge base of HEAD and `<ref>`, and reports each ID a branch reuses or drops against it (L035). A ref git cannot resolve to a commit is refused with exit 2. Type: string?

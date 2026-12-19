@@ -7,7 +7,7 @@ writes: [lint.Report.findings]
 invariants: [INV-001, INV-007]
 ---
 ## Intent
-Parallel branches each take the "next free" number, so two of them can give one ID two meanings, and neither branch's own spec shows it: the plugin merge found FMT-002/S17, WSP-006/S29 and S30 and LNT-003/S18 and S19 added on two branches for different behaviour. One branch's lint can see this against its base: `spec lint --base <ref>`, or `--ci` with the config's base branch, compares the spec in the working tree with the spec at the base's tip and at the merge base, where the two parted. An ID the merge base already had is one unit on both sides, so changing or renaming it is a change, which the spec stage checks govern (PIP-007). An ID the merge base lacks that both sides define differently is a reuse (L035). The same comparison reports a unit the branch dropped without retiring its number or keeping a tombstone. Each scenario starts from the base spec of LNT-001, committed on "main" in a git repository, with the branch "ticket/TASK-001" made from it and checked out.
+Parallel branches each take the "next free" number, so two of them can give one ID two meanings, and neither branch's own spec shows it: the plugin merge found FMT-002/S17, WSP-006/S29 and S30 and LNT-003/S18 and S19 added on two branches for different behaviour. Both `spec lint --base <ref>` and the default CI comparison (R4) compare the working-tree spec with the spec at the base tip and the merge base. An ID the merge base already had is one unit on both sides, so changing or renaming it is a change, which the spec stage checks govern (PIP-007). An ID the merge base lacks that both sides define differently is a reuse (L035). The same comparison reports a unit the branch dropped without retiring its number or keeping a tombstone. Each scenario starts from the base spec of LNT-001, committed on "main" in a Git repository, with the branch "ticket/TASK-001" made from it and checked out.
 
 ## Behaviour
 ### S1: A scenario number both sides added with different titles
@@ -18,6 +18,7 @@ And its message is "ALP-001/S2 is ''Widget painted'' here and ''Widget sold'' on
 And its fix is "IDs are never reused: give this one an ID that main does not have"
 And cli.CommandResult.exitCode is 1
 And lint.Lint with lint.Lint.ci and no lint.Lint.base, where format.Config.baseBranch is "main", gives the same finding (R4)
+But when the ticket has "main" recorded at first stage admission and that ref is subsequently deleted, lint.Lint with lint.Lint.ci and no lint.Lint.base exits 2 with "base ref main does not exist" on stderr and empty stdout (R4, PIP-045/R2)
 
 ### S2: A rule number both sides added with different text
 Given "main" has since gained the rule "R2: Every widget has a name" in "ALP-001", and the working tree adds "R2: A widget is red" to "ALP-001"
@@ -69,7 +70,7 @@ Then among those definitions lint.Report.findings contains an "L035" error at ea
 - R1: A unit that the merge base of HEAD and the base lacks, while the base and the working tree both define it, is reused when the two differ. The comparison uses a scenario's title, a rule's text and any other unit's text as delimited by R6, ignoring whitespace. An L035 error points to the working tree's definition. It quotes both titles for two scenarios and both texts for two rules. A collision between different kinds, or between two units of any other kind, uses the generic different-definition message.
 - R2: A unit the merge base already has is the same unit on both sides, however either side changed or renamed it, and a unit both sides added alike is one unit; neither is an L035.
 - R3: A unit that the merge base and the base both have and the working tree does not is an L035 error unless its number is in its feature's `retired:` list (a scenario or rule); any other unit must stay as a tombstone. A scenario or rule is reported at line 1 of its feature's file, any other unit at line 1 of the file that held it.
-- R4: The comparison runs with `--base <ref>`, or with `--ci` against format.Config.baseBranch ("main" when unset); `--ci` compares nothing when the project is not a git repository or the base branch does not exist, and lint without either option compares nothing.
+- R4: With `--ci` and no explicit `--base`, resolve the base under PIP-046/R1 and PIP-045/R2 (PIP-046/S17). Outside a Git repository this default comparison is skipped. In Git, an unavailable default base refuses with exit 2, empty stdout and the reason on stderr. A detached CI checkout with no recorded ticket context can supply its comparison commit with `--base` (R5). Lint without either option compares nothing.
 - R5: A `--base` that git cannot resolve to a commit is refused with exit 2 before any finding is printed.
 - R6: A feature comparison uses the text outside the Behaviour and Rules bodies, including the frontmatter. A contract comparison uses the text before its member sections. Each scenario, rule and member is compared under its own ID.
 
