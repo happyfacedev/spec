@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { rmSync, symlinkSync } from 'node:fs';
+import { existsSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { REPO, tempDir } from '../helpers';
@@ -7,7 +7,8 @@ import { testGitEnv } from '../git-environment';
 import { APP, LIMIT, branch, g, gitAt, interceptGit, noCandidate, publishing, read, ticketTree,
   until } from './merge-candidate-fixture';
 import { appendRecord, audit, baseline, branchTip, checkClosure, checkRecord, coordinatorBranch,
-  head, historyClean, landingProject, openBypass, parents, save, secondPath, ticketPath, trailers, withReviewedHistory } from './landing-fixture';
+  bundle, bundleBuild, bundleContents, head, historyClean, landingProject, openBypass,
+  parents, passedGenerated, save, secondPath, ticketPath, trailers, withReviewedHistory } from './landing-fixture';
 import { config, put, quote, setTicket } from './stage-selection-fixture';
 
 type LandingProject = ReturnType<typeof landingProject>;
@@ -38,6 +39,7 @@ it('WSP-012/S1 One gate and one publication for the batch', async () => {
   const dependents = ['TASK-701', 'TASK-702', 'TASK-703'];
   const f = landingProject({
     setup(root) {
+      put(root, bundle, bundleContents);
       for (const [index, id] of dependents.entries()) {
         const deps = [[FIRST], [FIRST, SECOND], []][index];
         put(root, ticketPath(id), read(root, ticketPath(FIRST))
@@ -47,7 +49,11 @@ it('WSP-012/S1 One gate and one publication for the batch', async () => {
     },
   }, 'release');
   const checks = [f.command('check-status'), f.command('check-branch-content')];
-  config(f.repo, (cfg) => { cfg.checkCommands = checks; });
+  const build = bundleBuild(f.scratch);
+  config(f.repo, (cfg) => {
+    cfg.generated = build.generated;
+    cfg.checkCommands = [checks[0], { command: 'exit 47', stages: 'intent', protocolGlobs: ['bundle/**'] }, checks[1]];
+  });
   save(f, 'Configure the gate on release');
   g(f.repo, 'tag', '-f', baseline);
   const previous = await openBypass(f.repo);
@@ -131,7 +137,25 @@ it('WSP-012/S1 One gate and one publication for the batch', async () => {
   expect(verified.has(candidate)).toBe(true);
   expect((await status(f)).stdout).toBe('no active bypass\n');
   expect(f.events().map((event) => event.head)).toEqual([candidate, candidate, candidate]);
-  const steps = (progress + output(out)).split('\n').filter((line) => /^\[\d+s\]/.test(line));
+  const lines = (progress + output(out)).split('\n');
+  const steps = lines.filter((line) => /^\[\d+s\]/.test(line));
+  const gateSteps = lines.flatMap((line) => {
+    if (passedGenerated.test(line)) return ['generated'];
+    if (!/^\[\d+s\]/.test(line)) return [];
+    if (/:\s+lint$/.test(line)) return ['lint'];
+    const check = checks.find((command) => line.includes(`check: ${command}`));
+    if (check !== undefined) return [check];
+    return /:\s+tests$/.test(line) ? ['tests'] : [];
+  });
+  expect.soft(gateSteps).toEqual(['generated', 'lint', ...checks, 'tests']);
+  expect.soft(gitAt(f.repo, 'show', `${candidate}:${bundle}`).stdout).toBe(bundleContents);
+  expect.soft(existsSync(build.trace), 'the generated build recorded the commit it checked').toBe(true);
+  if (existsSync(build.trace)) {
+    const [built, cwd, ...extraRuns] = read(f.scratch, basename(build.trace)).trimEnd().split('\n');
+    expect.soft(built).toBe(candidate);
+    expect.soft(cwd).not.toBe(f.repo);
+    expect.soft(extraRuns).toEqual([]);
+  }
   expect(steps.filter((line) => /:\s+lint$/.test(line))).toHaveLength(1);
   for (const check of checks) expect(steps.filter((line) => line.includes(`check: ${check}`))).toHaveLength(1);
   expect(steps.filter((line) => /:\s+tests$/.test(line))).toHaveLength(1);
@@ -224,19 +248,24 @@ it('WSP-012/S3 A failed step never lands a subset', async () => {
     ['conflict', /conflict/i, []],
     ['test command missing', /testCommand|test command/i, []],
     ['close', /clos(?:e|ure|ing)/i, []],
+    ['generated', /generat[^\n]*(?:fail|stale|differ|mismatch)/i, []],
     ['lint', /lint/i, []],
     ['check', /check-first|check refused by fixture/i, ['check-first']],
     ['tests', /tests fail|test.*fail|suite refused by fixture/i, ['check-first', 'check-last', 'tests', 'tests']],
   ] as const) {
     const f = landingProject({ configure(cfg) { if (step === 'test command missing') delete cfg.testCommand; } });
-    config(f.repo, (cfg) => { cfg.checkCommands = [f.command('check-first'), f.command('check-last')]; });
+    config(f.repo, (cfg) => {
+      cfg.checkCommands = [f.command('check-first'), f.command('check-last')];
+      if (step === 'generated') cfg.generated = bundleBuild(f.scratch).generated;
+    });
     const base = save(f, 'Configure checks');
     g(f.repo, 'tag', '-f', baseline);
     const first = coordinatorBranch(f, FIRST, () => { f.write(APP, 'left\n'); });
     const second = coordinatorBranch(f, SECOND, () => {
       f.write(step === 'conflict' ? APP : secondPath, 'right\n');
       if (step === 'close') g(f.repo, 'rm', ticketPath(SECOND));
-      if (step === 'lint') f.write('tickets/NOT-A-TICKET.md', 'a ticket with no metadata\n');
+      if (step === 'generated') f.write(bundle, 'stale bundle\n');
+      if (step === 'lint' || step === 'generated') f.write('tickets/NOT-A-TICKET.md', 'a ticket with no metadata\n');
     });
     if (step === 'conflict') {
       for (const tip of [first, second]) expect(gitAt(f.repo, 'merge-tree', '--write-tree', base, tip).status).toBe(0);
@@ -257,6 +286,10 @@ it('WSP-012/S3 A failed step never lands a subset', async () => {
     assertRefused(out, reason, step);
     const text = output(out) + progress;
     if (step === 'conflict') for (const value of [FIRST, SECOND, APP]) expect.soft(text).toContain(value);
+    if (step === 'generated') {
+      expect.soft(text).toContain(bundle);
+      expect.soft(progress).not.toMatch(/^\[\d+s\].*:\s+lint$/m);
+    }
     if (step === 'check') expect.soft(text).toContain('check refused by fixture');
     if (step === 'tests') expect.soft(text).toContain('suite refused by fixture');
     for (const label of ran) if (label !== 'tests') expect.soft(text).toContain(label);
@@ -272,7 +305,8 @@ it('WSP-012/S3 A failed step never lands a subset', async () => {
 
 it('WSP-012/S4 History must actually verify the candidate', async () => {
   for (const kind of ['symlink', 'unavailable', 'disabled', 'cancelled']) {
-    const f = landingProject({ configure(cfg) {
+    const f = landingProject({ setup(root) { put(root, bundle, bundleContents); }, configure(cfg, { scratch }) {
+      cfg.generated = bundleBuild(scratch).generated;
       if (kind === 'disabled') cfg.enforce = { history: false };
       if (kind === 'unavailable') cfg.enforceSince = 'missing-history-baseline';
     } });
@@ -291,11 +325,13 @@ it('WSP-012/S4 History must actually verify the candidate', async () => {
     const before = snapshot(f);
     if (kind === 'symlink' || kind === 'cancelled') await historyClean(f);
     f.state('hold-1');
-    const running = land(f, FIRST, SECOND);
+    let progress = '';
+    const running = f.spec(['land', FIRST, SECOND], { stderr(chunk) { progress += chunk; } });
     try {
       const gate = await until(() => f.events()[0], running, `${kind}: all pre-history gate steps pass`);
       expect(head(f)).toBe(before.base);
       expect(gate.head).not.toBe(before.base);
+      expect.soft(progress, `${kind}: generated files pass before the full tests`).toMatch(passedGenerated);
       if (kind === 'cancelled') {
         const checked = await f.spec(['verify-history', '--base', gate.head]);
         expect(checked.code, output(checked)).toBe(0);
