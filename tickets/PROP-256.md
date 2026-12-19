@@ -7,7 +7,7 @@ stage: null
 touches: [WSP-012]
 violates: []
 depends_on: []
-changed: [WSP-012/S1, WSP-012/S3, WSP-012/S4, WSP-012/S7, WSP-012/S8, WSP-012/R5]
+changed: [WSP-012/R5, WSP-012/S1, WSP-012/S3, WSP-012/S4, WSP-012/S7, WSP-012/S8]
 questions: []
 ---
 When the base revision configures a generated-files command, landing checks that the candidate's committed generated files match a fresh build using the base revision's command and globs (I40). This repository's globs cover both committed CLI bundle trees (`.spec/bin/**`, `plugin/scripts/**`). (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
