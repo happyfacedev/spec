@@ -255,6 +255,8 @@ export const HistoryEntry = z.looseObject({
   uncoveredScenarios: z.array(scenarioId).optional(),
   /** The first record holds the light lane the ticket started in; any record holds "full" when it moved the ticket out of one (PIP-021/R2, R3). */
   lane: z.enum(LANES).optional(),
+  /** The first record copies the routing base from the stage-start record (PIP-046/R1). */
+  routingBase: z.string().optional(),
   /** Defaults the stage applied, kept so the main session can report them. */
   assumed: list(TicketAssumption),
   /** Whole seconds from the stage's start to its recording; older entries have none. */
