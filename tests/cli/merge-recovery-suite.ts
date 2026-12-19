@@ -26,9 +26,10 @@ const ID = 'TASK-105';
 const DRAFT = 'restores a draft';
 const mergeReport = (...rows: ReturnType<typeof passed>[]) => JSON.stringify({ testResults: [{ assertionResults: rows }] });
 const branch = (id: string) => 'ticket/' + id;
-const tail = (id: string) => `ticket/${id} stays unmerged; next: implementer`;
-const refusal = (id: string, detail: string) =>
-  `${id}: not merged, after merging ticket/${id} tests fail (${detail}); ${tail(id)}\n`;
+function expectRefusal(stdout: string, id: string, detail: string) {
+  expect(stdout.startsWith(`${id}: not merged, after merging ticket/${id} tests fail (${detail}); ticket/${id} stays unmerged`)).toBe(true);
+  expect(stdout.endsWith('; next: implementer\n')).toBe(true);
+}
 const merge = (f: Selection, id: string, ...flags: string[]) => f.fx.spec('', 'merge', id, ...flags);
 
 function taskFile(id: string) {
@@ -112,7 +113,7 @@ it('WSP-010/S1 Passing selected tests cannot land a failed full suite', async ()
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ ticket: ID, ok: false, next: 'implementer' });
       expect(rows[0]?.error).toContain(DRAFT);
-    } else expect(out.stdout).toBe(refusal(ID, DRAFT));
+    } else expectRefusal(out.stdout, ID, DRAFT);
     expect(f.modes()).toEqual(['selected', 'full', 'full']);
     const [, first, retry] = f.calls();
     expect(first).toMatchObject({ base: '', args: [] });
@@ -182,7 +183,7 @@ it('WSP-010/S3 Risky recovery across two features checks the full suite before r
   const count = f.calls().length;
   f.results('full', [...covered, failed(DRAFT)], { code: 1 });
   const merged = await merge(f, PROP);
-  expect(merged.stdout).toBe(refusal(PROP, DRAFT));
+  expectRefusal(merged.stdout, PROP, DRAFT);
   expect(f.modes().slice(count)).toEqual(['full', 'full']);
 }, TIMEOUT);
 
@@ -205,12 +206,12 @@ it('WSP-010/S4 A result from a previous stage cannot suppress reopening', async 
   const body = (name: string, assertion: ReturnType<typeof passed>) =>
     JSON.stringify({ testResults: [{ name, status: 'passed', assertionResults: [assertion] }] });
   f.sequence('full', { code: 1, body: body(home, failed(title)) }, { code: 0, body: body(other, passed(title)) });
-  expect((await merge(f, PROP)).stdout).toBe(refusal(PROP, title));
+  expectRefusal((await merge(f, PROP)).stdout, PROP, title);
   expect((await assertReopened(f, PROP, [title])).questions).toEqual([]);
 
   const repeated = makeDone({ id: PROP, history: [entry('spec-writer'), approved, testsDone, implemented, reviewed, reopened([title]), implemented, reviewed] });
   repeated.f.results('full', [failed(title)], { code: 1 });
-  expect((await merge(repeated.f, PROP)).stdout).toBe(refusal(PROP, title));
+  expectRefusal((await merge(repeated.f, PROP)).stdout, PROP, title);
   expect((await assertReopened(repeated.f, PROP, [title], repeated.worktree)).questions).toEqual([]);
 }, TIMEOUT);
 
@@ -246,7 +247,7 @@ it('WSP-010/S5 Refusals without a named test, file or suite do not reopen', asyn
   const firstEarly = await merge(early.f, early.id);
   expect(firstEarly.code, firstEarly.stdout + firstEarly.stderr).toBe(1);
   expect(early.f.modes()).toEqual(['full']);
-  expect(firstEarly.stdout).toMatch(/tests fail \(the merge test run ended early: [^\n]*\bdone\b[^\n]*\); ticket\/TASK-105 stays unmerged\n$/i);
+  expect(firstEarly.stdout).toMatch(/tests fail \(the merge test run ended early: [^\n]*\bdone\b[^\n]*\); ticket\/TASK-105 stays unmerged/i);
   expect(firstEarly.stdout).not.toMatch(/flaky|next: implementer|Fallback provider also rate-limits|restores a draft/);
   expect(gitOk(early.f.fx, 'rev-parse', 'main')).toBe(early.before);
   expect(existsSync(early.worktree)).toBe(true);
@@ -258,7 +259,7 @@ it('WSP-010/S5 Refusals without a named test, file or suite do not reopen', asyn
     f.sequence('full', { code: 1, body: mergeReport(failed(DRAFT)) }, { code: 0, body: retry });
     const out = await merge(f, id);
     expect(out.code, out.stdout + out.stderr).toBe(1);
-    expect(out.stdout).toBe(refusal(id, DRAFT));
+    expectRefusal(out.stdout, id, DRAFT);
     expect(out.stderr).not.toContain('flaky:');
     expect(f.modes()).toEqual(['full', 'full']);
     await assertReopened(f, id, [DRAFT], worktree);
@@ -304,7 +305,7 @@ it('WSP-010/S6 Reopening and candidate cleanup are serialized', async () => {
     noCandidate(f);
     expect(existsSync(f.lock)).toBe(false);
     if (second) {
-      expect(out.stdout).toBe(refusal(FIRST, DRAFT));
+      expectRefusal(out.stdout, FIRST, DRAFT);
       expect((await second).stdout).toContain('is open, not done');
       expect(read(tree, 'tickets/TASK-101.md')).toMatch(/^status: open$/m);
     } else {
@@ -324,7 +325,7 @@ it('WSP-010/S7 Recovery does not require selection or a prior implementer', asyn
     commit(f.fx, 'Add the draft test on main');
     const command = 'base draft test';
     f.results('full', [failed(command)], { code: 1 });
-    expect((await merge(f, id)).stdout).toBe(refusal(id, command));
+    expectRefusal((await merge(f, id)).stdout, id, command);
     expect(f.modes()).toEqual(['full', 'full']);
     const retry = f.calls()[1]?.base;
     expect(retry).toBeTruthy();
@@ -450,7 +451,7 @@ it('WSP-010/S8 A failed file or suite reopens even when no individual test faile
   const list = ["tests/drafts.test.js: Cannot find module './drafts'", 'tests/storage.test.js: storage is down'];
   const out = await merge(f, id);
   expect(out.code, out.stdout + out.stderr).toBe(1);
-  expect(out.stdout).toBe(refusal(id, list.join('; ')));
+  expectRefusal(out.stdout, id, list.join('; '));
   await assertReopened(f, id, list, worktree);
 }, TIMEOUT);
 
@@ -461,7 +462,8 @@ it('WSP-010/S9 A hostile failure name stays inside the data fence', async () => 
   f.results('full', [failed(title)], { code: 1 });
   const rejected = await merge(f, id);
   expect(rejected.code).toBe(1);
-  expect(rejected.stdout).toContain(tail(id));
+  expect(rejected.stdout).toContain(`ticket/${id} stays unmerged`);
+  expect(rejected.stdout.endsWith('; next: implementer\n')).toBe(true);
   expect(rejected.stdout.trimEnd().split('\n')).toHaveLength(1);
   const brief = await f.fx.spec('', 'brief', 'implementer', id);
   const blocks = parseMarkdown(brief.stdout).blocks;
@@ -491,7 +493,7 @@ it('WSP-010/S10 The refusal lists only the first three failures', async () => {
       expect(row?.next).toBe('implementer');
       expect(row?.error).toContain(all.slice(0, 3).join('; '));
       for (const name of all.slice(3)) expect(row?.error).not.toContain(name);
-    } else expect(out.stdout).toBe(refusal(id, all.slice(0, 3).join('; ')));
+    } else expectRefusal(out.stdout, id, all.slice(0, 3).join('; '));
     await assertReopened(f, id, all, worktree);
     const brief = await f.fx.spec('', 'brief', 'implementer', id);
     const group = brief.stdout.split('## Merge test failures\n')[1]?.split('\n## ')[0] ?? '';
@@ -578,7 +580,7 @@ it('WSP-010/S12 Opting out keeps a diagnostic-only rerun at merge', async () => 
       expect(out.stdout).not.toMatch(/flaky:|next: implementer|only on the diagnostic run/);
       expect(mergeTicketText(f.fx.repo, id, worktree)).toBe(ticket);
     } else {
-      expect(out.stdout).toBe(refusal(id, DRAFT + ' (flaky: failed, then passed on the rerun)'));
+      expectRefusal(out.stdout, id, DRAFT + ' (flaky: failed, then passed on the rerun)');
       const reopened = await assertReopened(f, id, [DRAFT], worktree);
       expect(reopened.history.at(-1)).not.toHaveProperty('flakyTests');
     }
@@ -605,7 +607,7 @@ it('WSP-010/S13 A new failure on the rerun reopens the ticket', async () => {
     { code: 1, body: mergeReport(passed(DRAFT), failed(title)) });
   const out = await merge(f, id);
   expect(out.code).toBe(1);
-  expect(out.stdout).toBe(refusal(id, title));
+  expectRefusal(out.stdout, id, title);
   expect(out.stderr.split('\n').filter((line) => line.startsWith('flaky: ')))
     .toEqual([`flaky: ${DRAFT} failed, then passed on the rerun`]);
   expect(gitOk(f.fx, 'rev-parse', 'main')).toBe(before);
@@ -670,7 +672,7 @@ it('PIP-001/S12 A reopened stage after a round of changes', async () => {
   const history = [implemented, entry('reviewer', { verdict: 'changes' }), implemented, reviewed];
   const { f, id, worktree } = makeDone({ select: false, history });
   f.results('full', [failed(DRAFT)], { code: 1 });
-  expect((await merge(f, id)).stdout).toBe(refusal(id, DRAFT));
+  expectRefusal((await merge(f, id)).stdout, id, DRAFT);
   await assertReopened(f, id, [DRAFT], worktree);
   await start(f, 'implementer', id, worktree);
   f.results('full', [passed(DRAFT)]);

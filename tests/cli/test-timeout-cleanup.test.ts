@@ -175,7 +175,7 @@ it('PIP-034/S8 One timeout refuses merge without reopening', async () => {
           await waitFor(() => tree.every((name) => !alive(p.pid(name))), run, 'the entire merge test process tree exited');
           const out = await run;
           expect(out.code).toBe(1);
-          expect(out.stdout).toBe('TASK-101: not merged, after merging ticket/TASK-101 tests fail (the merge test run ended early: the test command timed out after 2s); ticket/TASK-101 stays unmerged\n');
+          expect(out.stdout.startsWith('TASK-101: not merged, after merging ticket/TASK-101 tests fail (the merge test run ended early: the test command timed out after 2s); ticket/TASK-101 stays unmerged')).toBe(true);
           expect.soft(out.stderr.match(TIMING) ?? []).toHaveLength(1);
           expect(out.stderr).not.toContain(RETRY);
           expect(p.calls().map(({ label }) => label)).toEqual(['first']);

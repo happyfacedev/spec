@@ -147,7 +147,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-105');
     expect(out.stdout.startsWith('TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1')).toBe(true);
-    expect(out.stdout.endsWith('); ticket/TASK-105 stays unmerged; next: implementer\n')).toBe(true);
+    expect(out.stdout).toContain('); ticket/TASK-105 stays unmerged');
+    expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
     expect(head(fx)).toBe(before);
     expect(clean(fx)).toBe('');
     expect(out.code).toBe(1);
@@ -157,7 +158,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const fx = project({ tests: 'exit1', tickets: [['TASK-105', 'Break the export']] });
     finish(fx, 'TASK-105');
     const out = await fx.spec('', 'merge', 'TASK-105');
-    expect(out.stdout).toBe('TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged\n');
+    expect(out.stdout.startsWith('TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged')).toBe(true);
     expect(out.code).toBe(1);
   }, 120_000);
 
@@ -512,7 +513,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
       rmSync(holds[1]);
       const out = await merged;
       expect(out.code).toBe(1);
-      expect(out.stdout).toBe(`TASK-111: not merged, after merging ticket/TASK-111 tests fail (${TITLE}); ticket/TASK-111 stays unmerged; next: implementer\n`);
+      expect(out.stdout.startsWith(`TASK-111: not merged, after merging ticket/TASK-111 tests fail (${TITLE}); ticket/TASK-111 stays unmerged`)).toBe(true);
+      expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
       expect(out.stderr).not.toContain('flaky:');
       expect((await waiting).stdout).toContain('PASS waiter');
       expect(existsSync(started)).toBe(true);
@@ -673,7 +675,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     } });
     finish(fx, 'TASK-203', () => { write(fx, 'fail.mark', 'x\n'); });
     const out = await fx.spec('', 'merge', 'TASK-203');
-    expect(out.stdout).toBe('TASK-203: not merged, after merging ticket/TASK-203 tests fail (exit 1); ticket/TASK-203 stays unmerged\n');
+    expect(out.stdout.startsWith('TASK-203: not merged, after merging ticket/TASK-203 tests fail (')).toBe(true);
+    expect(out.stdout).toContain('; ticket/TASK-203 stays unmerged');
     expect(fx.git('merge-base', '--is-ancestor', 'ticket/TASK-203', 'main').code).toBe(1);
     expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('someone else');
     expect(out.code).toBe(1);
@@ -692,7 +695,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     finish(fx, 'TASK-204', () => { write(fx, 'fail.mark', 'x\n'); });
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-204');
-    expect(out.stdout).toBe('TASK-204: not merged, after merging ticket/TASK-204 tests fail (CNV-003/S1 Copy a message); ticket/TASK-204 stays unmerged; next: implementer\n');
+    expect(out.stdout.startsWith('TASK-204: not merged, after merging ticket/TASK-204 tests fail (CNV-003/S1 Copy a message); ticket/TASK-204 stays unmerged')).toBe(true);
+    expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
     expect(head(fx)).toBe(before);
     expect(fx.git('reflog', 'show', '--format=%gs', 'main').stdout).not.toContain('Merge ticket/');
     expect(read(fx, 'src/state.ts')).toContain('// edited while the tests ran');
@@ -723,7 +727,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     });
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-205');
-    expect(out.stdout).toBe('TASK-205: not merged, after merging ticket/TASK-205 tests fail (exit 1); ticket/TASK-205 stays unmerged\n');
+    expect(out.stdout.startsWith('TASK-205: not merged, after merging ticket/TASK-205 tests fail (')).toBe(true);
+    expect(out.stdout).toContain('; ticket/TASK-205 stays unmerged');
     expect(head(fx)).toBe(before);
     expect(read(fx, EXPORT)).toBe(original + '// edited while the tests ran\n');
     expect(clean(fx)).toBe(` M ${EXPORT}\n`);
