@@ -1,6 +1,8 @@
 // Stops a spec CLI at a named filesystem step of taking a test turn, so a test can order concurrent runs.
 // Each named point stops the process once: it writes "paused-<run>-<point>" and sends itself SIGSTOP; the
-// test resumes it with SIGCONT. Gate collisions are logged as "collided-<run>-<n>" without stopping.
+// test resumes it with SIGCONT. "gate" stops before a run takes the turn gate; "requested" stops after a run has
+// published a turn request, once the test has written "armed-<run>-requested". Gate collisions are logged as
+// "collided-<run>-<n>" without stopping.
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
@@ -23,6 +25,7 @@ if (state && run && /main\.ts$/.test(process.argv[1] ?? '')) {
     if (basename(dirname(String(to))) === 'spec-test-runs' && source.startsWith('.tmp-') && /^\d+$/.test(target)) pause('publish');
     const displacing = source === '.turn-gate' && target.includes('-stale-');
     if (displacing) pause('displace');
+    if (target === '.turn-gate' && source.startsWith('.turn-gate-')) pause('gate');
     let result;
     try {
       result = rename.call(this, from, to);
@@ -34,6 +37,9 @@ if (state && run && /main\.ts$/.test(process.argv[1] ?? '')) {
       throw error;
     }
     if (displacing) pause('displaced');
+    // "requested" stops only once the test has armed it, so a run's later request can be told from its first.
+    const requested = basename(dirname(String(to))) === 'spec-test-requests' && /^\d+$/.test(target);
+    if (requested && fs.existsSync(join(state, `armed-${run}-requested`))) pause('requested');
     return result;
   };
   const mkdtemp = fs.mkdtempSync;
