@@ -4,7 +4,7 @@ title: Limit test load on this machine
 module: pipeline
 status: active
 invariants: [INV-002, INV-015, INV-016]
-retired: [S6, S7]
+retired: [S6, S7, S9]
 ---
 
 ## Intent
@@ -54,7 +54,8 @@ Given the primary checkout's format.LocalConfig is unreadable or independently c
 When the operator runs lint.Lint, or invokes pipeline.RunTests, pipeline.CheckReport, pipeline.AdvanceTicket or workspace.Merge in an otherwise valid case requiring test evidence
 Then lint reports an L001 error that names the local file and the offending key when identifiable (R3)
 And a test-consuming command gives that diagnostic before a load wait, admission or use of a kept test result, and starts no test command (R3, INV-016)
-And standalone test and gaps exit 1 without a test result, check-report exits 1, and advance gives pipeline.CheckCouldNotRun with the stage still running and no report refusal counted (R3, INV-015)
+And standalone test and gaps exit 1 without a test result, and check-report exits 1 (R3)
+And when the local diagnostic is the only problem, advance exits 3 with pipeline.CheckCouldNotRun, the stage still running and no report refusal counted (R3, PIP-022/R1, INV-015)
 And a merge headed for a test gate exits 2 before requesting the merge lock, prints the same diagnostic as the test commands as its first stderr line, and leaves the base and ticket unchanged (R3, INV-002)
 
 ### S8: Local config edits retain machine settings and validate the whole file
@@ -62,11 +63,6 @@ Given the primary checkout's format.LocalConfig sets format.LocalConfig.maxTestR
 When the operator runs `spec config set delegation.claude-code.reviewer opus --local` through cli.ConfigSet in that checkout
 Then the file sets the reviewer model and retains the three machine settings with their original values (R3, CLI-008/R5)
 But when the file has an unknown key, the same command exits 2 with the same diagnostic as the test commands and leaves the file unchanged (R3, CLI-008/R4, INS-016/R23)
-
-### S9: Primary local config errors do not hide a report refusal
-Given the forbidden path change and report of PIP-022/S10, and the ticket worktree's local config is valid but the primary checkout's format.LocalConfig.maxWorkers is invalid
-When "spec ticket advance" through pipeline.AdvanceTicket starts from either checkout with that report
-Then the refusal is counted and names both the path change and the primary checkout's local config error, without starting a project command (R1, R3, PIP-022/R1)
 
 ## Rules
 

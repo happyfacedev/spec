@@ -65,7 +65,7 @@ module concurrency {
     edits: Set[Set[int]],  // which pairs share a committed unit or eligible file (PIP-027/R2)
     deps: Set[(int, int)], // directed, explicit waits on unmerged dependencies
     released: Set[(int, int)], // older, younger pairs permitted out of order at merge preflight
-    baseTip: int, baseTestRevision: int, // test revision advances on any change not proved ticket-only
+    baseTip: int, baseTestRevision: int, // test revision represents changes outside the tested base's eligible ticket directory
     mainBr: int,   // branch checked out in the main tree: 0 base, t ticket, 9 other
     clock: int, mclock: int,
     viol: Set[str], seen: Set[(str, int)],
@@ -466,7 +466,8 @@ module concurrency {
     else if (x.pc == 5) {
       if (s.mainBr != 0) yes(refuseMerge(setTk(s, t, y => { ...y, cand: false }), p))         // WSP-011/R3: NotOnBaseBranch
       else if (x.snap != s.baseTip) {
-        // WSP-011/R9: c2 abstracts verification of the replacement's test inputs.
+        // WSP-011/R9: matching test revisions abstract the net path comparison with the tested base.
+        // c2 abstracts eligibility under that base's policy and verification of the replacement.
         if (x.testedBase == s.baseTestRevision and c2)
           yes(goto(setPr(note(s, "merge:ticket-only", t), p, y => { ...y, snap: s.baseTip }), p, 13))
         else if (x.tries == 0) {
