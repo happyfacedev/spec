@@ -58,9 +58,9 @@ Then tickets.Ticket.changed is ["PRV-001/S1", "PRV-002/S1"]: earlier entries kep
 But a blocked report adds nothing to it
 
 ### S8: The spec-writer's changes are read from the tree
-Given "PROP-201" is in its "spec-writer" stage, its prior changed is ["PRV-001/R2", "PRV-001/S3", "PRV-001/S5", "SET-001/S3"], and only "SET-001/S3" is in touches. A prior commit added "PRV-001/S4" since the merge base. This stage adds "SET-001/S4", restores "PRV-001/S3" to its base text and retires "PRV-001/R2" and "PRV-001/S5". The report lists the unedited "providers.ProviderConfig"
+Given "PROP-201" is in its "spec-writer" stage, its prior changed is ["PRV-001/R2", "PRV-001/S3", "PRV-001/S5", "SET-001/S3"], and only "SET-001/S3" is in touches. A prior commit added "PRV-001/S4" since the merge base. This stage adds "SET-001/S4", restores "PRV-001/S3" to its base text and retires "PRV-001/R2" and "PRV-001/S5". The report's changed list names only units the branch edits (PIP-038/R1)
 When it is recorded through pipeline.AdvanceTicket
-Then tickets.Ticket.changed is ["PRV-001/S4", "SET-001/S3", "SET-001/S4"] and stdout includes "scope: removed PRV-001/R2, PRV-001/S3, PRV-001/S5 from changed" (R3, INV-022). The tester owes neither coverage nor a mutation for the dropped scenarios (PIP-019/R1)
+Then tickets.Ticket.changed is ["PRV-001/S4", "SET-001/S3", "SET-001/S4"] and stdout includes "scope: removed PRV-001/R2, PRV-001/S3, PRV-001/S5 from changed" (R3, INV-022). The tester owes no mutation and no new test for the dropped scenarios; coverage of a feature still in scope follows PIP-006/R1 (PIP-019/R1)
 
 ### S9: Defaults applied are kept
 Given a done implementer report on "PROP-202" with assumed [{ question: "PROP-202#Q1", value: alphabetical }]
