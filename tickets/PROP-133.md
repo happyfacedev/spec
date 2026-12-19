@@ -2,7 +2,8 @@
 id: PROP-133
 type: proposal
 title: A stage report's fields are checked before its tests run, and check-report --format-only checks only them
-status: open
+status: absorbed
+resolved_by: 44f4e7e30da28d4012d67e38805330b2f129ba2c
 stage: null
 touches: [PIP-004, PIP-008, PIP-019]
 violates: []

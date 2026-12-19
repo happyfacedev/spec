@@ -2,7 +2,8 @@
 id: PROP-264
 type: proposal
 title: Writer, tester and reviewer briefs carry the checklist learned on 2026-12-17
-status: open
+status: absorbed
+absorbed_into: PROP-259
 stage: null
 touches: [PIP-017]
 violates: []

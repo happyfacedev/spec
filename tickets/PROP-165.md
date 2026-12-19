@@ -2,7 +2,8 @@
 id: PROP-165
 type: proposal
 title: A reviewer's changes that ask for new tests go to the tester first, without using an implementer hand-off
-status: open
+status: absorbed
+resolved_by: 00e06d518ee486c3292a1f9ddfcd376d6da98083
 stage: null
 touches: [PIP-001, PIP-008, PIP-021, PIP-014]
 violates: []
