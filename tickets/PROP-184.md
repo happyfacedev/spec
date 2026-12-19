@@ -2,7 +2,8 @@
 id: PROP-184
 type: proposal
 title: Report checks catch caller mistakes without spending an attempt, and resolve against the ticket's branch
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-004, PIP-008, PIP-029, PIP-007]
 violates: []

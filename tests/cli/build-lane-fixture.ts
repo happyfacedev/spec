@@ -88,8 +88,11 @@ const CHECK = ['if [ -f "$1/check-fail" ]; then echo "src/app.ts:3 unused"; exit
 /** A worktreeSetup that fails while the flag `setup-fail` exists. */
 const SETUP = ['echo "$(pwd)" >> "$1/setup-dirs"', 'if [ -f "$1/setup-fail" ]; then echo "setup boom"; exit 1; fi', 'exit 0', ''].join('\n');
 
-export const ticketText = (id: string, lane: string | null, history: readonly string[] = []): string =>
-  `---\nid: ${id}\ntype: proposal\ntitle: 'Add a "gemini" fake provider'\nstatus: open\nstage: null\n${lane === null ? '' : `lane: ${lane}\n`}touches: [providers.ProviderId, PRV-001, SET-001]\nviolates: []\nchanged: []\nquestions: []\n${history.length === 0 ? 'history: []' : `history:\n${history.join('\n')}`}\n---\nAdd a new fake provider called "gemini".\n`;
+export const ticketText = (id: string, lane: string | null, history: readonly string[] = []): string => {
+  const laneLine = lane === null ? '' : `lane: ${lane}\n`;
+  const historyBlock = history.length === 0 ? 'history: []' : `history:\n${history.join('\n')}`;
+  return `---\nid: ${id}\ntype: proposal\ntitle: 'Add a "gemini" fake provider'\nstatus: open\nstage: null\n${laneLine}touches: [providers.ProviderId, PRV-001, SET-001]\nviolates: []\nchanged: []\nquestions: []\n${historyBlock}\n---\nAdd a new fake provider called "gemini".\n`;
+};
 
 const AT = '2026-10-28T10:00:00.000Z';
 /** One history record as YAML; `extra` is added after assumed, as `, lane: full`. */

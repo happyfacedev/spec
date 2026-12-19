@@ -2,7 +2,8 @@
 id: PROP-185
 type: proposal
 title: Dependencies follow absorbed tickets, closes do not wait for merges, and a ticket can be withdrawn
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [TKT-012, TKT-011, TKT-005]
 violates: []

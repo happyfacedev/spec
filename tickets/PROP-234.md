@@ -2,7 +2,8 @@
 id: PROP-234
 type: proposal
 title: Follow-up findings from approved reviews are collected for the person instead of lost
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-008, CLI-007]
 violates: []

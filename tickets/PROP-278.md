@@ -2,7 +2,8 @@
 id: PROP-278
 type: proposal
 title: Split the hub features that sit at their line budget (re-filed; run alone after PROP-258)
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [INS-015]
 violates: []

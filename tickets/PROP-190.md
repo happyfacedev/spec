@@ -2,7 +2,8 @@
 id: PROP-190
 type: proposal
 title: A timed-out test run's cleanup check survives machine load, and its grace and scope are stated
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-034, PIP-009]
 violates: []

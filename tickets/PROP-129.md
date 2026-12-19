@@ -2,7 +2,8 @@
 id: PROP-129
 type: proposal
 title: A scenario about wording lists the phrases its files must hold, and spec checks them instead of a hand-written test
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [FMT-005, PIP-011, ADP-003, PIP-006]
 violates: []

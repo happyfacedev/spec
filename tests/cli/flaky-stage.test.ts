@@ -470,9 +470,12 @@ it('PIP-032/S15 A file missing from the rerun does not clear', async () => {
   expect(f.modes()).toEqual(['full', 'full']);
 }, TIMEOUT);
 
-const junit = (suite: string | undefined, testcase: 'failed' | 'passed' | 'missing', error = '') =>
-  `<testsuites><testsuite${suite ? ` name="${suite}"` : ''}>${error}${testcase === 'missing' ? '' :
-    `<testcase name="${SAVE}">${testcase === 'failed' ? '<failure message="assertion broke"/>' : ''}</testcase>`}</testsuite></testsuites>`;
+const junit = (suite: string | undefined, testcase: 'failed' | 'passed' | 'missing', error = '') => {
+  const name = suite ? ` name="${suite}"` : '';
+  const failure = testcase === 'failed' ? '<failure message="assertion broke"/>' : '';
+  const test = testcase === 'missing' ? '' : `<testcase name="${SAVE}">${failure}</testcase>`;
+  return `<testsuites><testsuite${name}>${error}${test}</testsuite></testsuites>`;
+};
 
 it('PIP-032/S16 A JUnit suite clears only on a matching non-failed result', async () => {
   const f = await stage();

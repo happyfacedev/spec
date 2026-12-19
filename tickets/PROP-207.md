@@ -2,7 +2,8 @@
 id: PROP-207
 type: proposal
 title: check-report says which features a report's changed list pulls into coverage, and a test-only edit does not widen it
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-008, PIP-023]
 violates: []

@@ -2,7 +2,8 @@
 id: PROP-268
 type: proposal
 title: spec impact lists rule-level backlinks, dependent Givens, config-key fixtures and record-asserting tests
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [GRF-008, GRF-009, GRF-010]
 violates: []
