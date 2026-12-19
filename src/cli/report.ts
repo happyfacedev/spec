@@ -461,6 +461,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     ticketsRel: ws.ticketsRel === '' ? '' : toPosix(relative(policy.project, resolve(ws.projectRoot, ws.ticketsRel))) || '.',
   };
   const baseRef = policy?.base;
+  // The branch delta is needed for changed-list, C1 and mutation checks before any project command.
   let facts = stageContext(stage, ticket, role, done, lint, config, baseRef);
   const structure = () => checkReportStructure(extracted, facts);
   // PIP-037/R1: only a structural problem stops the check before the commands. A problem of the stage's work
@@ -483,8 +484,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const noConfig = done && needsTests(role) && config === null;
   if (noConfig) pure = checkReportEvidence(pure, { ...facts, tests: failedToRun('config.json has no testCommand') });
-  const generated = !hasStructuralProblem(pure) && !noConfig && done ? stageGeneratedProblem(stage, facts) : null;
-  if (hasStructuralProblem(pure) || !done || noConfig || generated !== null) {
+  const canRunCommands = done && !noConfig && !hasStructuralProblem(pure);
+  const generated = canRunCommands ? stageGeneratedProblem(stage, facts) : null;
+  if (!canRunCommands || generated !== null) {
     if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
     return generated === null ? pure : refuseWith(pure, 'generated', [generated], true);
   }
