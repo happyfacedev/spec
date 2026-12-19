@@ -2,7 +2,8 @@
 id: PROP-157
 type: proposal
 title: The implementer's tests-only hand-off limit is set in the config and defaults to four
-status: open
+status: absorbed
+absorbed_into: PROP-166
 stage: null
 touches: [PIP-008, FMT-002]
 violates: []

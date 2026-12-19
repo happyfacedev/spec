@@ -2,7 +2,8 @@
 id: PROP-246
 type: proposal
 title: A merge refused for failing tests keeps the failing tests' output and says where
-status: open
+status: absorbed
+absorbed_into: PROP-183
 stage: null
 touches: [WSP-007]
 violates: []

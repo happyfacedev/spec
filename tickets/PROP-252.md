@@ -2,7 +2,8 @@
 id: PROP-252
 type: proposal
 title: A guard test keeps spec's own full-suite globs covering every shared test input
-status: open
+status: absorbed
+resolved_by: 5bf328fda7c4e4077f08b36a42a8a16970515aaf
 stage: null
 touches: [PIP-041]
 violates: []
