@@ -3,6 +3,7 @@ id: TKT-008
 title: The gate checks the units a ticket names
 module: tickets
 status: active
+invariants: [INV-022]
 ---
 ## Intent
 A ticket may start only when everything it names exists and is current, a person has confirmed what it builds on, and its scope holds every feature that produces a contract it changes. Each refusal names the unit and, where it can, the fix: the ID it probably meant, or the unit that replaced a removed one.
@@ -103,6 +104,31 @@ When the developer runs `spec gate PROP-903` through tickets.Gate from the main 
 Then the scope_gap tickets.GateBlocker.text is "SET-002 writes settings.ApiKey: add SET-002 to touches in /work/chat trees/PROP-903/tickets/PROP-903.md" in both formats (R5)
 And with tickets.FilesStore.dir "work/tickets" the blocker names "/work/chat trees/PROP-903/work/tickets/PROP-903.md" instead (R5)
 
+### S17: A cited unit waits for its recorded introduction to land
+Given the configured base is "trunk", which has "ALP-001" without "ALP-001/S7" or "ALP-001/R8"
+And "PROP-901" has recorded a spec-writer stage on its unmerged branch that adds both units, which are still present at its committed branch tip, and the branch has no worktree
+And "PROP-902" names "ALP-001/S7" in touches and repeats that ID in its body, "PROP-903" names "ALP-001/R8" only in its body, and both tickets are otherwise ready with no explicit dependencies
+When the developer runs `spec gate` through tickets.Gate for each dependent in text and JSON
+Then each tickets.GateResult.blockers list contains exactly one tickets.GateBlocker of kind "dependency" and ID "PROP-901", with text "waits for PROP-901 to land ALP-001/S7" for "PROP-902" and "waits for PROP-901 to land ALP-001/R8" for "PROP-903" (R7)
+And both waits persist while "PROP-901" is done and unmerged, even if its branch is already merged into "main", and both gates are ready when the developer reruns them from "trunk" after the two units land there (R7)
+
+### S18: An unsupported introduction cannot turn an unresolved unit into a wait
+Given "PROP-902" touches "ALP-001/S7", which is absent from the configured base
+When the developer runs `spec gate PROP-902` through tickets.Gate while another ticket has only reserved the ID, has written it without recording its spec stage, or claims it in tickets.Ticket.changed without a readable recorded addition
+Then tickets.GateResult.blockers still contains the "unresolved" blocker for "ALP-001/S7" and contains no dependency blocker for it (R1, R7, INV-022)
+And the same refusal applies if the only recorded definition is on an absorbed ticket, if it no longer exists at the committed branch tip, or if two other tickets have independently recorded an addition under that same ID (R1, R7)
+
+### S19: A stage request uses the current recorded introduction
+Given "PROP-901" is still writing the introduction from TKT-011/S29, and "PROP-902" is otherwise ready
+When the developer runs `spec plan PROP-902` through tickets.Plan while "PROP-901" is still writing
+Then "PROP-902" is in tickets.PlanResult.now with no tickets.PlanEntry.after entry for "PROP-901" (R7, TKT-011/R12)
+When "PROP-901" records the spec stage on its unmerged branch and the developer runs `spec next PROP-902 --format json`
+Then the entry for "PROP-902" has cli.Next.action "waiting", cli.NextReason.kind "depends_on", cli.NextReason.tickets naming "PROP-901", and cli.Next.blockers naming "ALP-001/S7". No stage starts for "PROP-902" (R7, TKT-011/R12, CLI-009/R1)
+And a named text request, the equivalent Claude Code stage request and `spec ticket start PROP-902 spec-writer` through pipeline.StartStage each report the dependency diagnostic naming both IDs without starting the stage (R7, INV-022)
+And no-ID `spec next` omits "PROP-902" from the actionable wave, and `spec next --start` does not start it (TKT-011/R12, INV-022)
+When the unit lands in the configured base and the developer reruns `spec plan PROP-902` through tickets.Plan
+Then "PROP-902" is in tickets.PlanResult.now with no tickets.PlanEntry.after entry for "PROP-901" (R7, TKT-011/R12)
+
 ## Rules
 - R1: Every ID in touches and violates names a unit of the spec; one that does not is refused, with the closest ID when one is near enough to be a typo
 - R2: A removed unit is history and is refused, naming what superseded it when anything did; a deprecated unit is still served, so work on it may start
@@ -110,7 +136,8 @@ And with tickets.FilesStore.dir "work/tickets" the blocker names "/work/chat tre
 - R4: Work never builds on a draft: a drafted unit in scope is refused, as is any draft that a feature in scope names in its links, directly or through the types those contracts use; a scenario, rule or member is reported as its feature or contract
 - R5: Every active feature that writes or emits a contract in touches or changed must itself be in scope; a contract and its members match each other. When the ticket is a file and has a worktree, the scope-gap blocker ends with "add <feature ID> to touches in <absolute path to the ticket file in its worktree>", using its ticket folder (TKT-003/R1) regardless of the caller's checkout. Without a worktree or with a command-backed ticket, the blocker ends with "add it to touches".
 - R6: A retired scenario or rule with a `moved:` entry is refused as removed, with its replacement named from that map
+- R7: For a full unit ID in touches or the ticket body that is absent from the configured base, report a dependency when exactly one other ticket that is not absorbed has an unmerged branch with a verified addition in its recorded spec stage and the added unit is still present at the committed branch tip. A unit already defined on the requesting ticket's own committed branch does not create this wait. The evidence comes from the recorded change on the introducing branch. Reservations, ticket claims and unrecorded edits do not prove an introduction. Report one dependency blocker per introducing ticket in place of unresolved blockers for the matched units. Its ID is the introducing ticket and its text is "waits for <TICKET> to land <UNIT>" with distinct unit IDs in natural ID order, separated by ", " for more than one. The wait ends when the cited unit is present on the configured base. A missing declared ID without a unique verified introduction follows R1. An unmatched ID in the body alone adds no blocker.
 
 ## Out of scope
-- Questions on the units in scope (TKT-007) and dependencies (TKT-009)
+- Questions on the units in scope (TKT-007) and explicit dependencies (TKT-009)
 - What a change reaches beyond its scope: graph (`spec impact`)

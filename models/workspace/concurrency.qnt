@@ -64,6 +64,7 @@ module concurrency {
     conf: Set[Set[int]],   // which tickets have overlapping footprints (PIP-031, TKT-011/R9)
     edits: Set[Set[int]],  // which pairs share a committed unit or eligible file (PIP-027/R2)
     deps: Set[(int, int)], // directed, explicit waits on unmerged dependencies
+    unitCitations: Set[(int, int)], // dependent and unique introducer for a cited unit, once its spec stage records (TKT-008/R7)
     released: Set[(int, int)], // older, younger pairs permitted out of order at merge preflight
     baseTip: int, mainBr: int,   // mainBr: branch checked out in the main tree: 0 base, t ticket, 9 other
     clock: int, mclock: int,
@@ -145,6 +146,12 @@ module concurrency {
   pure def blocksStart(s: S, u: int, t: int): bool = running(s, u) and (writes(s, u) or older(s, u, t))
   pure def dependencyHolders(s: S, t: int): Set[int] =
     TICKETS.filter(u => s.deps.contains((t, u)) and not(s.tk.get(u).merged))
+  // For this projection, the first recorded stage introduces the unit and the merge lands it in the base.
+  pure def introductionHolders(s: S, t: int): Set[int] =
+    TICKETS.filter(u => s.unitCitations.contains((t, u)) and s.tk.get(u).rec > 0
+      and not(s.tk.get(u).merged) and s.tk.get(u).status != "absorbed")
+  pure def stageDependencyHolders(s: S, t: int): Set[int] =
+    dependencyHolders(s, t).union(introductionHolders(s, t))
   pure def doneAdmissionHold(s: S, u: int, t: int): bool =
     LIVE_ORDER and s.tk.get(t).rec > 0 and older(s, t, u) and s.tk.get(u).status == "done"
       and s.tk.get(u).rec > 0 and not(s.tk.get(u).merged) and dependencyHolders(s, u).size() == 0
@@ -155,7 +162,7 @@ module concurrency {
     writes(s, t) and TICKETS.exists(u => conflicts(s, t, u) and unavailable(s, u))
   // PIP-002/R2: a read-only stage skips the overlap check; a file-changing one waits.
   pure def admitted(s: S, t: int): bool =
-    dependencyHolders(s, t).size() == 0 and startHolders(s, t).size() == 0 and not(unknownStart(s, t))
+    stageDependencyHolders(s, t).size() == 0 and startHolders(s, t).size() == 0 and not(unknownStart(s, t))
   pure def legacyMergeHolders(s: S, t: int): Set[int] =
     TICKETS.filter(u => conflicts(s, t, u) and s.tk.get(u).status != "absorbed" and not(s.tk.get(u).merged)
                         and (older(s, u, t) or unavailable(s, u))
@@ -191,7 +198,7 @@ module concurrency {
     else TICKETS.filter(u => conflicts(s, t, u) and s.tk.get(u).status != "absorbed" and
            (if (running(s, u)) blocksStart(s, u, t) else ahead(s, u, t)))
   pure def planNow(s: S, t: int): bool = s.tk.get(t).status == "open" and s.tk.get(t).next < K
-    and planHolders(s, t).size() == 0 and dependencyHolders(s, t).size() == 0 and not(unknownStart(s, t))
+    and planHolders(s, t).size() == 0 and stageDependencyHolders(s, t).size() == 0 and not(unknownStart(s, t))
 
   // ---------------- start: `spec next` / `spec ticket start` (PIP-002/R7, CLI-007, CLI-009) ----------------
   // pc: 1 per-ticket lock   2 re-read   3 wt lock   4 make worktree   5 setup   6 release wt   7 sync
@@ -293,7 +300,7 @@ module concurrency {
       else if (tt.status != "open" or tt.next >= K) yes(refuseStart(s, p, t))
       // PIP-002/R7: refuse if the stage started since the first read (a whole stage may have run and been recorded meanwhile)
       else if (tt.rec != x.snap) yes(refuseStart(note(s, "rep:stale", t), p, t))
-      else if (splitGate and (c2 or dependencyHolders(s, t).size() > 0)) yes(refuseStart(note(s, "rep:preflight", t), p, t))
+      else if (splitGate and (c2 or stageDependencyHolders(s, t).size() > 0)) yes(refuseStart(note(s, "rep:preflight", t), p, t))
       else yes(goto(s, p, if (x.mode == "direct") 13 else 3))
     }
     else if (x.pc == 3) { if (lockOpen(s, s.lkWt.get(t))) yes(goto(acqWt(s, p, t), p, 4)) else no(s) }
@@ -397,7 +404,7 @@ module concurrency {
     else if (x.pc == 2) {
       if (tt.status != "in_progress" or (tt.ag != "dead" and tt.ag != "none")) yes(refuseStart(s, p, t))
       else if (not(splitGate)) yes(goto(setTk(s, t, startedStage), p, 3))
-      else if (c2 or dependencyHolders(s, t).size() > 0) yes(refuseStart(note(s, "rep:preflight", t), p, t))
+      else if (c2 or stageDependencyHolders(s, t).size() > 0) yes(refuseStart(note(s, "rep:preflight", t), p, t))
       else {
         val s1 = if (tt.wt == "none" and s.mainBr != t) setTk(s, t, y => { ...y, wt: "ready" }) else s
         yes(goto(setTk(s1, t, y => { ...y, dirty: false, saved: y.dirty or y.saved }), p, 4))
@@ -597,7 +604,8 @@ module concurrency {
     nondet edited = CONFS.oneOf()
     st' = { tk: TICKETS.mapBy(t => TK0), pr: PROCS.mapBy(p => PR0),
             lkStart: TICKETS.mapBy(t => FREE), lkRepo: FREE, lkMerge: FREE, lkWt: TICKETS.mapBy(t => FREE),
-            conf: cf, edits: edited, deps: Set(), released: Set(), baseTip: 0, mainBr: 0, clock: 1, mclock: 1, viol: Set(), seen: Set() }
+            conf: cf, edits: edited, deps: Set(), unitCitations: Set(), released: Set(),
+            baseTip: 0, mainBr: 0, clock: 1, mclock: 1, viol: Set(), seen: Set() }
   }
 
   // The session or a person starts a command in a free process slot.
@@ -723,6 +731,12 @@ module concurrency {
   }
   action stepSafe = safeStep(SPLIT_GATE)
   action step = faultStep(SPLIT_GATE)
+
+  // TKT-011/S29, TKT-008/S19: the citation has no direct overlap and the introducer can land independently.
+  action stepUnitIntroduction =
+    if (st.unitCitations.size() == 0)
+      st' = { ...st, conf: Set(), edits: Set(), unitCitations: Set((2, 1)) }
+    else safeStep(SPLIT_GATE)
 
   // Begin with work from a stopped delegate, then let the synced gate refuse the restart.
   action stepRestartGate = if (st.baseTip == 0) {
@@ -872,13 +886,13 @@ module concurrency {
   // waitsFor: whom the ticket's next command waits for. A running ticket waits for no one (its subagent ends or `--restart` follows).
   pure def waitsWave(s: S, t: int): Set[int] = {
     val tt = s.tk.get(t)
-    if (tt.status == "open" and tt.next < K) planHolders(s, t).union(dependencyHolders(s, t))
+    if (tt.status == "open" and tt.next < K) planHolders(s, t).union(stageDependencyHolders(s, t))
     else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t).union(dependencyHolders(s, t))
     else Set()
   }
   pure def waitsDirect(s: S, t: int): Set[int] = {
     val tt = s.tk.get(t)
-    if (tt.status == "open" and tt.next < K) startHolders(s, t).union(dependencyHolders(s, t))
+    if (tt.status == "open" and tt.next < K) startHolders(s, t).union(stageDependencyHolders(s, t))
     else if (tt.status == "done" and not(tt.merged)) mergeHolders(s, t).union(dependencyHolders(s, t))
     else Set()
   }
@@ -898,6 +912,8 @@ module concurrency {
   val inv_noWaitCycleDirect = not(hasCycle(waitMap(st, waitsDirect)))
   val inv_everyTicketCanMoveWave = movable(st, waitMap(st, waitsWave)) == TICKETS
   val inv_everyTicketCanMoveDirect = movable(st, waitMap(st, waitsDirect)) == TICKETS
+  val inv_unitIntroductionHoldsStage = TICKETS.forall(t =>
+    introductionHolders(st, t).size() == 0 or (not(planNow(st, t)) and not(admitted(st, t))))
 
   // ---- lock waits between processes: no cycle ----
   pure def lockWaitedBy(s: S, p: int): Set[int] = {
@@ -924,6 +940,9 @@ module concurrency {
 
   // ---------------- witnesses: each must be reached (the simulator must report a violation) ----------------
   pure def saw(s: S, e: str): bool = s.seen.exists(x => x._1 == e)
+  val w_unitIntroductionHoldsDoneUnmerged = not(st.unitCitations.contains((2, 1)) and st.tk.get(1).status == "done"
+    and not(st.tk.get(1).merged) and waitsWave(st, 2).contains(1) and waitsDirect(st, 2).contains(1))
+  val w_unitIntroductionLands = not(st.unitCitations.contains((2, 1)) and st.tk.get(1).merged and planNow(st, 2) and admitted(st, 2))
   val w_raceReportsRunning = not(saw(st, "rep:running") and saw(st, "rep:delegate"))
   val w_raceRereadRunning = not(saw(st, "rep:running-reread"))
   val w_raceBothArrive = not(TICKETS.exists(t => PROCS.filter(p => st.pr.get(p).kind == "nx" and st.pr.get(p).t == t and st.pr.get(p).alive).size() >= 2))

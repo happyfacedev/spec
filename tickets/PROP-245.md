@@ -10,4 +10,8 @@ depends_on: []
 changed: []
 questions: []
 ---
-On 2026-12-17 `spec plan` offered PROP-242 and PROP-243 as ready to start, but both extend units (INS-013/S36, INS-007/R2 and S14 to S17) that exist only on PROP-224's unmerged branch. Each spec-writer stage spent a run discovering this and ended blocked. When a ticket's touches or body cite a unit that is missing on the base branch but is introduced by another open ticket's recorded spec stage, treat that ticket as an implicit dependency: `spec plan` lists it with an after line naming the introducing ticket and the unit, `spec next` waits with a dependency reason, and the ticket gate names it. A cited unit that no open ticket introduces stays the existing unresolved-unit refusal.
+On 2026-12-17 `spec plan` offered PROP-242 and PROP-243 as ready even though they needed units from PROP-224's then-unmerged spec. Both spec writers discovered the dependency only after starting.
+
+When a full unit ID in a ticket's `touches` or body is absent from the configured base and exactly one other ticket has a verified introduction in its recorded, unmerged spec work, use the existing dependency wait for the next stage. This includes a done introducer awaiting merge. `spec plan` names the introducer and the cited unit in its after reason, `spec gate` reports a dependency blocker, and `spec next` and direct stage start use the same gate decision. The wait clears when the unit reaches the base. Missing declared scope without a verified introducer still gets the existing unresolved-unit refusal.
+
+PROP-258 reserves IDs before authoring. A reservation alone supplies no definition. PROP-244 already limits overlap admission to direct overlaps, so this change adds only the citation-based dependency.
