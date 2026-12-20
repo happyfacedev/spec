@@ -20,7 +20,8 @@
         "inv_capacity",
         "inv_restoreBeforeFallback",
         "inv_prebootGateCanBeReaped",
-        "inv_interruptStopsDescendants"
+        "inv_interruptStopsDescendants",
+        "inv_mergePassesOnce"
       ]
     },
     {
