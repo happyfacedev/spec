@@ -2,8 +2,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { syncWithBase } from '../../src/cli/tickets';
 import { git } from '../../src/io/git';
 import * as locks from '../../src/io/lock';
+import { loadWorkspace } from '../../src/io/workspace';
 import { REPO, report, tempDir, trackChild, validTesterMutations } from '../helpers';
 import { stageRecordPath } from './model-lists-helpers';
 import { commit, config, delegate, g, hook, invoke, next, read, ticket, ticketPath, tree, treeState, wait, write } from './next-waits-fixture';
@@ -34,6 +36,71 @@ function verifyRenumber(s: ReturnType<typeof collision>, expected = mapping) {
   expect(g(s.wt, 'log', '-1', '--format=%B').split('\n').filter((line) => line.startsWith('Spec-Ticket:'))).toEqual(['Spec-Ticket: ' + RIGHT]);
   expect(sorted(renumberTrailers(s.wt))).toEqual(sorted(expected));
 }
+
+it.each(['matching subject', 'subject names the other ticket'] as const)(
+  'INS-026/S5 Only the renumber commit can carry mapping trailers (%s)', async (variant) => {
+    const landed = 'PROP-208';
+    const incoming = 'PROP-209';
+    const fx = project('renumber-history', (dir) => {
+      for (const id of [landed, incoming]) write(dir, ticketPath(id), overlapTicket(id, { touches: ['ALP-001'] }));
+    });
+    const baseline = head(fx.repo);
+    const scratch = tempDir('renumber-history-trees-');
+    const left = tree(fx, landed, join(scratch, landed));
+    const right = tree(fx, incoming, join(scratch, incoming));
+    const mergeTicket = (id: string) => g(fx.repo, 'merge', '--no-ff', '-qm', `Merge ${id}\n\nSpec-Ticket: ${id}`, `ticket/${id}`);
+    const proposals = [
+      { dir: left, id: landed, label: 'Landed', rule: 'R1', path: 'tests/landed.test.ts' },
+      { dir: right, id: incoming, label: 'Incoming', rule: 'R2', path: 'tests/incoming.test.ts' },
+    ];
+    for (const { dir, id, label, rule, path } of proposals) {
+      const titles = [`${label} second widget`, `${label} third widget`] as const;
+      const scenarios = scene(2, titles[0], rule) + scene(3, titles[1], rule);
+      // Separate insertion points leave a clean Git merge with duplicate scenario IDs.
+      revise(dir, ALP, (text) => id === landed
+        ? text.replace('### S4:', scenarios + '### S4:')
+        : text.replace('## Rules', scenarios + '## Rules')
+          .replace(rule1, rule1 + '\n- R2: The incoming widgets are ready.'));
+      write(dir, path, titled(titles[0], 'ALP-001/S2', 2) + titled(titles[1], 'ALP-001/S3', 3));
+      const history = id === landed ? finishedHistory(id) : finishedHistory(id).slice(0, -1);
+      write(dir, ticketPath(id), overlapTicket(id, {
+        status: id === landed ? 'done' : 'open',
+        touches: ['ALP-001'], changed: ['ALP-001/S2', 'ALP-001/S3'], history,
+      }));
+      commit(dir, `${id}: Add widgets\n\nSpec-Ticket: ${id}`, ALP, path, ticketPath(id));
+    }
+    mergeTicket(landed);
+    const workspace = await loadWorkspace(join(right, 'spec'), null, right);
+    const sync = await syncWithBase(workspace, incoming, `ticket/${incoming}`, 'main', 'merge');
+    expect(sync, JSON.stringify(sync)).toMatchObject({ ok: true, synced: true });
+
+    const expectedMappings = ['Renumbered: ALP-001/S2 -> ALP-001/S5', 'Renumbered: ALP-001/S3 -> ALP-001/S6'];
+    const renumberBody = g(right, 'log', '-1', '--format=%B');
+    expect(renumberBody.split('\n')[0]).toBe(subject(incoming));
+    const footer = renumberBody.split('\n\n').at(-1)?.split('\n') ?? [];
+    expect(footer.toSorted()).toEqual([...expectedMappings, `Spec-Ticket: ${incoming}`].toSorted());
+    const wrongSubject = variant === 'subject names the other ticket';
+    if (wrongSubject) {
+      g(right, 'commit', '--amend', '-qm', [subject(landed), '', ...footer].join('\n'));
+    }
+    const renumber = head(right).slice(0, 12);
+    const ticket = read(right, ticketPath(incoming));
+    write(right, ticketPath(incoming), ticket.replace('status: open', 'status: done')
+      .replace(/^history: .*$/m, 'history: ' + JSON.stringify(finishedHistory(incoming))));
+    commit(right, `${incoming}: Finish widgets\n\nSpec-Ticket: ${incoming}`, ticketPath(incoming));
+    mergeTicket(incoming);
+
+    const out = await fx.spec('', 'verify-history', '--base', 'main', '--since', baseline);
+    if (wrongSubject) {
+      expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+      const row = out.stdout.split('\n').find((line) => line.startsWith(`- ${renumber} ${subject(landed)}`)) ?? '';
+      expect.soft(row, out.stdout).toContain('unknown trailer');
+      expect.soft(expectedMappings.some((mapping) => row.includes(mapping)), row).toBe(true);
+    } else {
+      expect(out, out.stdout + out.stderr).toEqual({ code: 0, stdout: 'history clean (2 first-parent commits checked on main)\n', stderr: '' });
+    }
+  }, TIMEOUT,
+);
 
 it("PIP-035/S1 A stage starts after the branch's new numbers are reassigned", async () => {
   for (const command of ['start', 'next', 'hook'] as const) {

@@ -1,7 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { installGitHooks } from '../../src/cli/enforcement';
+import type { StatsResult } from '../../src/core/stats';
 import { BYPASS_LOG } from '../../src/io/bypass-log';
+import { git } from '../../src/io/git';
 import { FIXTURE_NOW, gitFixture } from '../helpers';
 
 const sidePath = 'src/history-side.ts';
@@ -16,6 +19,9 @@ const bypassId = 'BYPASS-0123456789abcdef0123456789abcdef';
 const bypassPath = 'src/emergency.ts';
 const updateSubject = 'Update validation';
 const missingSideTrailer = `invalid side commit: side commit must carry exactly ${ticketTrailer} and cite the same ticket TASK-103`;
+const validationPath = 'src/validation.ts';
+const mergeSubject = 'Merge validation';
+const mappingLine = 'Renumbered: just -> words';
 
 function historyFixture(name: string, ticket?: string) {
   const fx = gitFixture(name, {
@@ -93,6 +99,25 @@ function completeTicket(fx: HistoryFixture, sideMessage: string, mergeMessage = 
   fx.git('checkout', '-q', firstParent);
   fx.git('merge', '--no-ff', '-qm', mergeMessage, 'ticket/TASK-103');
   return side;
+}
+
+function completeValidation(fx: HistoryFixture, sideMessage: string, mergeMessage = `${mergeSubject}\n\n${ticketTrailer}\n`) {
+  const firstParent = fx.git('branch', '--show-current');
+  fx.git('checkout', '-qb', 'ticket/TASK-103');
+  const side = commitFile(fx, validationPath, 'export const valid = true;\n', sideMessage);
+  writeTicket(fx.repo, 'TASK-103', 'done');
+  const stage = {
+    kind: 'stage', at: '2026-12-18T00:01:00Z', duration_s: 60,
+    role: 'implementer', result: 'done', summary: 'Validate input', verdict: null, assumed: [],
+  };
+  fx.git('add', 'tickets/TASK-103.md');
+  commitFile(fx, 'tickets/TASK-103.events.jsonl', JSON.stringify(stage) + '\n', `Finish TASK-103\n\n${ticketTrailer}`);
+  fx.git('checkout', '-q', firstParent);
+  fx.git('merge', '--no-ff', '--no-commit', '-q', 'ticket/TASK-103');
+  const committed = git(fx.repo, ['-c', 'core.hooksPath=/dev/null', 'commit', '--cleanup=verbatim', '-qm', mergeMessage],
+    { GIT_COMMITTER_DATE: '2026-12-18T00:02:00Z' });
+  expect(committed.code, committed.stderr).toBe(0);
+  return { side, completion: fx.git('rev-parse', 'HEAD') };
 }
 
 function bypassRecord(parent: string, paths: string[], id = bypassId, reason = 'Emergency fix') {
@@ -314,7 +339,7 @@ it('INS-016/S1 Ticket completion is carried by its branch', async () => {
 }, 120_000);
 
 it('INS-016/S2 A trailerless pull merge validates incoming governed history', async () => {
-  for (const footer of ['', `\n\n${signedOff}`]) {
+  for (const footer of ['', `\n\n${signedOff}`, '\n\nNotes: sync upstream']) {
     const fx = historyFixture('spec-ins016-signed-pull', 'TASK-103');
     fx.git('checkout', '-qb', 'incoming');
     writeTicket(fx.repo, 'TASK-104', 'open');
@@ -440,3 +465,108 @@ it('INS-026/S3 Authorization keys require their exact case and a single-line ID'
     }
   }
 }, 120_000);
+
+it.each([
+  ['ticket only', ''],
+  ['shared footer paragraph', `\n${coAuthored}`],
+  ['separate attribution paragraph', `\n\n${coAuthored}`],
+])('INS-026/S4 CRLF footers verify, label and count like LF footers (%s)', async (layout, attribution) => {
+  for (const [ending, encode] of [
+    ['LF', (message: string) => message],
+    ['CRLF', (message: string) => message.replaceAll('\n', '\r\n')],
+    ['mixed LF and CRLF', (message: string) => message.replaceAll('\n\n', '\n\r\n').replace(/(?<!\r)\n$/, '\r\n')],
+  ] as const) {
+    const label = `${layout}, ${ending}`;
+    const message = (subject: string) => encode(`${subject}\n\n${ticketTrailer}${attribution}\n`);
+    const fx = historyFixture('spec-ins026-line-endings', 'TASK-103');
+    completeValidation(fx, message(updateSubject), message(mergeSubject));
+    const historyArgs = ['verify-history', '--base', 'main', '--since', fx.baseline];
+    expect.soft(await fx.spec('', ...historyArgs), label).toEqual({
+      code: 0, stdout: 'history clean (1 first-parent commits checked on main)\n', stderr: '',
+    });
+
+    const stats = await fx.spec('', 'stats', 'TASK-103', '--format', 'json');
+    expect.soft(stats.code, `${label}: ${stats.stderr}`).toBe(0);
+    if (stats.code === 0) {
+      const result = JSON.parse(stats.stdout) as StatsResult;
+      expect.soft(result.tickets.find(({ id }) => id === 'TASK-103')?.lead_time_s, label).toBe(120);
+      expect.soft(result.mergesByDay, label).toEqual({ '2026-12-18': 1 });
+    }
+
+    fx.git('reset', '--hard', fx.baseline);
+    fx.git('branch', '-D', 'ticket/TASK-103');
+    const withoutTicket = attribution === '' ? `${updateSubject}\n` : `${updateSubject}\n\n${coAuthored}\n`;
+    const { side, completion } = completeValidation(fx, encode(withoutTicket), message(mergeSubject));
+    const rejected = await fx.spec('', ...historyArgs);
+    const row = offenderLine(rejected, side, updateSubject);
+    expect.soft(row, label).toBe(
+      `- ${short(side)} ${updateSubject} (merged by ${short(completion)}, TASK-103): ${missingSideTrailer} (${validationPath})`,
+    );
+  }
+}, 120_000);
+
+it('INS-026/S4 CRLF footers verify, label and count like LF footers (bare CR)', async () => {
+  const fx = historyFixture('spec-ins026-bare-cr', 'TASK-103');
+  const { side } = completeValidation(fx, `${updateSubject}\n\nSpec-Ticket: TASK-\r103\n`);
+  const out = await fx.spec('', 'verify-history', '--base', 'main', '--since', fx.baseline);
+  expectTrailerRefusal(offenderLine(out, side, updateSubject), 'Spec-Ticket: TASK-\r103', 'invalid spec trailer');
+}, 120_000);
+
+it('INS-026/S5 Only the renumber commit can carry mapping trailers (ordinary side commit)', async () => {
+  const fx = historyFixture('spec-ins026-ordinary-mapping', 'TASK-103');
+  const subject = 'Edit source';
+  const { side } = completeValidation(fx, `${subject}\n\n${ticketTrailer}\n${mappingLine}\n`);
+  const out = await fx.spec('', 'verify-history', '--base', 'main', '--since', fx.baseline);
+  expectTrailerRefusal(offenderLine(out, side, subject), mappingLine, 'unknown trailer');
+}, 120_000);
+
+it.each(['clean incoming history', 'unauthorized incoming edit', 'mapping on the pull'] as const)(
+  'INS-026/S6 A pull footer with notes leaves the incoming checks in place (%s)', async (variant) => {
+    const fx = historyFixture('spec-ins026-pull-notes', 'TASK-103');
+    expect(installGitHooks(fx.repo).written).toContain('.git/hooks/pre-merge-commit');
+    fx.git('checkout', '-qb', 'upstream');
+    completeValidation(fx, `${updateSubject}\n\n${ticketTrailer}\n`);
+    const extraSubject = 'Edit extra';
+    const extra = variant === 'unauthorized incoming edit'
+      ? commitFile(fx, 'src/extra.ts', 'export const extra = true;\n', extraSubject)
+      : undefined;
+    fx.git('checkout', '-q', 'main');
+    commitFile(fx, 'README.md', 'Local documentation\n', 'Update local documentation');
+    fx.git('pull', '--no-rebase', '--no-ff', '--no-commit', '.', 'upstream');
+    const pullSubject = 'Merge upstream';
+    const notes = 'Notes: sync upstream';
+    const mapping = variant === 'mapping on the pull';
+    const message = `${pullSubject}\n\n${mapping ? mappingLine : notes}\n`;
+    writeFileSync(join(fx.repo, fx.git('rev-parse', '--git-path', 'MERGE_MSG')), message);
+
+    const pending = await fx.spec('', 'hook', 'git', 'pre-merge-commit');
+    if (mapping) {
+      expect.soft(pending, 'pending pull').toMatchObject({ code: 1, stdout: '' });
+      expectTrailerRefusal(pending.stderr, mappingLine, 'unknown trailer');
+    } else {
+      expect.soft(pending, 'pending pull').toEqual(extra === undefined
+        ? { code: 0, stdout: '', stderr: '' }
+        : { code: 1, stdout: '', stderr: `spec refused this base-branch pull merge: ${missingTrailer}.\n` });
+    }
+
+    fx.git('commit', '--cleanup=verbatim', '-qm', message);
+    const pull = fx.git('rev-parse', 'HEAD');
+    const verify = () => fx.spec('', 'verify-history', '--base', 'main', '--since', fx.baseline);
+    const direct = await verify();
+    fx.git('checkout', '-qB', 'main', fx.baseline);
+    commitFile(fx, 'LICENSE', 'Local license\n', 'Update local license');
+    merge(fx, pull, 'Merge the local pull');
+    const nested = await verify();
+
+    for (const [layout, out] of [['committed pull', direct], ['nested pull', nested]] as const) {
+      if (mapping) {
+        expectTrailerRefusal(offenderLine(out, pull, pullSubject), mappingLine, 'unknown trailer');
+      } else if (extra !== undefined) {
+        expect.soft(offenderLine(out, extra, extraSubject), layout).toContain(missingTrailer);
+        expect.soft(out.stdout, layout).not.toContain(notes);
+      } else {
+        expectClean(out, layout);
+      }
+    }
+  }, 120_000,
+);
