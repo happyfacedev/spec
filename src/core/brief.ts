@@ -6,7 +6,7 @@ import { type Dependencies, type GatePreference, type GateResult, type MemberOnl
 import { PATTERNS, classifyId, closestId, compareStrings, idsInText, refsMatch, sortIds } from './ids';
 import { type ImpactItem, computeImpact } from './impact';
 import { parseMarkdown } from './markdown';
-import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, testerDocuments, testerOwnsTests, uncoveredForDocs, writerDocuments } from './pipeline';
+import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, pipelineOf, testerDocuments, testerOwnsTests, uncoveredForDocs, writerDocuments } from './pipeline';
 import { singleLineDiagnostic } from './test-report';
 import { CONTRACT_LINKS, type Feature, type Spec, type Ticket, type TicketSet } from './model';
 import { buildQueue, renderQueue } from './queue';
@@ -1066,8 +1066,11 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
   const limit = input.maxHandoffs;
   let handoffProgress: string | null = null;
   if (role === 'implementer' && ticket !== null && limit !== undefined) {
-    const used = ticket.data.history.filter(isHandoff).length;
-    handoffProgress = used < limit ? `Tests-only hand-off ${used + 1} of ${limit}` : '0 hand-offs remaining';
+    const { type, lane, history } = ticket.data;
+    if (pipelineOf(type, lane, history).includes('tester')) {
+      const used = history.filter(isHandoff).length;
+      handoffProgress = used < limit ? `Tests-only hand-off ${used + 1} of ${limit}` : '0 hand-offs remaining';
+    }
   }
   const scope = scopeFor(spec, index, id, ticket, preferences, input.delta ?? null, input.deltaMemberOnly);
   const budget = budgetFor(role, input.budgets ?? {});
