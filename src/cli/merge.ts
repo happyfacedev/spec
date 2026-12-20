@@ -23,6 +23,7 @@ import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace'
 import { type Args, parseArgs, USAGE } from './args';
 import { cmdLint } from './commands';
 import { activeLandingBypass, cmdVerifyHistory, commitWithToken } from './enforcement';
+import { landingGeneratedProblem } from './generated';
 import { holdLandingTickets, landingPreflight, stageLanding } from './land';
 import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
 import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
@@ -580,6 +581,18 @@ async function landAttempt(
     });
     if ('error' in prepared) return { error: `${step} failed: ${prepared.error}` };
     const { commit, workspace: merged } = prepared;
+    const generated = config.generated;
+    if (generated?.command !== undefined) {
+      const generatedStep = 'generated-files check';
+      step = generatedStep;
+      life.progress.step(generatedStep);
+      const issue = await landingGeneratedProblem(candidate.root, commit, generated.command, generated.globs,
+        async (command, cwd, env) => shellIssue(await life.shell(cwd, command, env, 10 * 60_000)));
+      if (issue !== null) return { error: `${step} failed: ${mergeLine(issue)}` };
+      const restored = restoreCandidate(candidate, commit);
+      if (restored !== null) return { error: `${step} failed: ${restored}` };
+      life.write(`${step} passed\n`);
+    }
     step = 'gate';
     const gate = await mergeGate(root, candidate, commit, merged, baseConfig, checkout.top, ids.join(', '), life, life.policy, true);
     if ('error' in gate) return { error: gate.error };

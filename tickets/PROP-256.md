@@ -1,13 +1,15 @@
 ---
 id: PROP-256
 type: proposal
-title: Landing and CI check that the committed CLI bundles equal a fresh build of the branch's source
-status: open
+title: Landing checks that committed generated files match a fresh build
+status: done
 stage: null
-touches: [INS-014, WSP-006]
+touches: [WSP-012]
 violates: []
 depends_on: []
-changed: []
+changed: [WSP-012/R5, WSP-012/S1, WSP-012/S3, WSP-012/S4, WSP-012/S7, WSP-012/S8]
 questions: []
 ---
-the landing step and CI check that the committed bundles (`.spec/bin/**`, `plugin/scripts/**`) equal a fresh build of the branch's source (I40). (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
+When the base revision configures a generated-files command, landing checks that the candidate's committed generated files match a fresh build using the base revision's command and globs (I40). This repository's globs cover both committed CLI bundle trees (`.spec/bin/**`, `plugin/scripts/**`). (From the 2026-12-17 process review: _research/backlog-triage.md and process-log.md.)
+
+Generated paths are exempt from risk review, so the check also runs for generated-only changes. A mismatch or incomplete check leaves the batch unpublished and its tickets unclosed. A project with no configured generated-files command skips the check.
