@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { gitFixture } from '../helpers';
+import { BYPASS_LOG } from '../../src/io/bypass-log';
+import { gitFixture, installPinnedCli, tempDir } from '../helpers';
 import { runCli } from '../run-cli';
 import { config, g, invoke, tree, write } from './next-waits-fixture';
 
@@ -64,7 +65,7 @@ it('PIP-046/S18 Worktree creation and commit hooks use the committed project bas
   expect.soft(head(fx.repo)).toBe(before);
 });
 
-it('PIP-046/S19 The commit hook refuses a governed commit when the committed base ref is missing', async () => {
+it('PIP-046/S19 An approved bypass permits repair of a missing committed base ref', async () => {
   const fx = gitFixture('missing-committed-base', {
     setup(dir) { config(dir, { baseBranch: 'release', enforce: { commits: true } }); },
   });
@@ -72,12 +73,48 @@ it('PIP-046/S19 The commit hook refuses a governed commit when the committed bas
   await installHooks(fx.repo);
   g(fx.repo, 'branch', '-D', 'release');
   const before = head(fx.repo);
-  const path = 'spec/core/overview.md';
-  write(fx.repo, path, readFileSync(join(fx.repo, path), 'utf8') + '\nA governed change.\n');
-  g(fx.repo, 'add', '--', path);
+  config(fx.repo, { baseBranch: 'main' });
+  g(fx.repo, 'add', '--', CONFIG);
 
-  const committed = fx.git('commit', '-qm', 'Change the spec with no base ref');
-  expect.soft(committed.code).not.toBe(0);
-  expect.soft(committed.stderr).toContain('base ref release does not exist');
-  expect.soft(head(fx.repo)).toBe(before);
+  const commitArgs = ['commit', '-qm', 'Repair the deleted base ref'];
+  const refused = fx.git(...commitArgs);
+  expect(refused.code).not.toBe(0);
+  expect(refused.stderr).toContain('base ref release does not exist');
+  expect(head(fx.repo)).toBe(before);
+
+  const reason = 'Repair the deleted base ref';
+  const cli = join(fx.repo, '.spec/bin/spec');
+  const opened = await runCli(fx.repo, cli, ['bypass', '--approved-by-person', reason, '--format', 'json']);
+  expect(opened.status, opened.stderr).toBe(0);
+  const { id } = JSON.parse(opened.stdout) as { id: string };
+  expect(id).toMatch(/^BYPASS-[0-9a-f]{32}$/);
+
+  const repaired = fx.git(...commitArgs);
+  expect(repaired.code, repaired.stderr).toBe(0);
+  expect(g(fx.repo, 'rev-parse', 'HEAD^')).toBe(before);
+  expect(JSON.parse(g(fx.repo, 'show', `HEAD:${CONFIG}`))).toMatchObject({ baseBranch: 'main' });
+  expect(g(fx.repo, 'log', '-1', '--format=%(trailers:key=Spec-Bypass)')).toBe(`Spec-Bypass: ${id}`);
+  expect(JSON.parse(g(fx.repo, 'show', `HEAD:${BYPASS_LOG}`))).toMatchObject({
+    id, reason, who: { approvedByPerson: true }, scope: { parent: before, paths: [CONFIG] },
+  });
+  const bypass = await runCli(fx.repo, cli, ['bypass', '--status', '--format', 'json']);
+  expect(bypass.status, bypass.stderr).toBe(0);
+  expect(JSON.parse(bypass.stdout)).toMatchObject({ active: false });
+});
+
+it('PIP-046/S20 A fresh non-base branch can make its setup commit', async () => {
+  const repo = tempDir('fresh-non-base-');
+  g(repo, 'init', '-q', '-b', 'master');
+  g(repo, 'config', 'user.name', 'test');
+  g(repo, 'config', 'user.email', 'test@example.com');
+  installPinnedCli(repo);
+  await installHooks(repo);
+  expect(JSON.parse(readFileSync(join(repo, CONFIG), 'utf8'))).toMatchObject({ baseBranch: 'main' });
+
+  g(repo, 'add', '-A');
+  g(repo, 'commit', '-qm', 'Set up spec on master');
+
+  expect(g(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('master');
+  expect(g(repo, 'rev-list', '--count', 'master')).toBe('1');
+  expect(JSON.parse(g(repo, 'show', `master:${CONFIG}`))).toMatchObject({ baseBranch: 'main' });
 });

@@ -119,6 +119,18 @@ describe('LNT-018: Report IDs a branch reuses against its base (L035)', () => {
     expect(out.findings).toEqual(findings);
     expect(out.code).toBe(1);
 
+    g(fx.repo, 'switch', '--detach');
+    const built = await fx.spec('', 'build');
+    expect(built.code, built.stderr).toBe(0);
+    const explicit = await lintJson(fx, '--ci', '--base', 'main');
+    expect(explicit.findings.filter((finding) => finding.severity === 'error')).toEqual(findings);
+
+    const detached = await lintJson(fx, '--ci');
+    expect.soft(detached.code, detached.stderr || detached.stdout).toBe(0);
+    expect.soft(detached.stdout).not.toBe('');
+    expect.soft(detached.findings.filter((finding) => finding.rule === 'L035' || finding.severity === 'error')).toEqual([]);
+    g(fx.repo, 'switch', 'ticket/TASK-001');
+
     const id = 'TASK-001';
     const configPath = 'spec/config.json';
     config(fx.repo, { baseBranch: 'side' });
