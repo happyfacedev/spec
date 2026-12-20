@@ -2,7 +2,7 @@
 id: PROP-280
 type: proposal
 title: Stage start writes its record before the routing marker, so a failed write never strands a ticket
-status: open
+status: done
 stage: null
 touches: [PIP-046]
 violates: []
