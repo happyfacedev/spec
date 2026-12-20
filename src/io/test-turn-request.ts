@@ -49,8 +49,22 @@ function readRequest(path: string, pid: number, commands: readonly TestRunComman
   }
 }
 
-function precedes(left: TurnRequest, right: TurnRequest): boolean {
-  const priority = Number(right.command === 'spec merge') - Number(left.command === 'spec merge');
+function readMark(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    if (!fstatSync(fd).isFile() || fstatSync(fd).size > 1024) return null;
+    return readFileSync(fd, 'utf8').trim();
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** PIP-039/R3: `spec merge` requests and requests a merge has passed rank first, then by request time and pid. */
+function precedes(left: TurnRequest, leftMarked: boolean, right: TurnRequest, rightMarked: boolean): boolean {
+  const priority = Number(right.command === 'spec merge' || rightMarked) - Number(left.command === 'spec merge' || leftMarked);
   return (priority || left.requestedAt - right.requestedAt || left.pid - right.pid) < 0;
 }
 
@@ -92,6 +106,8 @@ export class TestTurnRequest {
   readonly directory: string;
   private readonly path: string;
   private published: { request: TurnRequest; hash: string; helper: ChildProcess } | null = null;
+  /** The earlier eligible requests this merge passes if it takes the turn after the last isNext (PIP-039/R3). */
+  private passing: TurnRequest[] = [];
 
   constructor(
     private readonly repository: string,
@@ -145,26 +161,86 @@ export class TestTurnRequest {
    * held records; each request counts all of them but the one named after its own pid.
    */
   isNext(holders: readonly number[]): boolean {
+    this.passing = [];
     const own = this.published?.request;
     if (!own || !this.published || !this.matches(this.published.hash)) return false;
-    const earlier: TurnRequest[] = [];
-    for (const entry of readdirSync(this.directory)) {
+    const entries = readdirSync(this.directory);
+    const requests = new Map<number, TurnRequest>();
+    for (const entry of entries) {
       const pid = Number(entry);
-      if (!Number.isSafeInteger(pid) || pid <= 0 || entry !== String(pid) || pid === own.pid) continue;
-      const request = readRequest(join(this.directory, entry), pid, this.commands);
-      if (request && holders.filter((holder) => holder !== pid).length < request.maxTestRuns && precedes(request, own)) earlier.push(request);
+      if (!Number.isSafeInteger(pid) || pid <= 0 || entry !== String(pid)) continue;
+      const request = pid === own.pid ? own : readRequest(join(this.directory, entry), pid, this.commands);
+      if (request) requests.set(pid, request);
     }
-    if (earlier.length === 0) return true;
+    // PIP-039/R3: a mark counts only while it names its pid's current request ID; any other mark is removed.
+    const marked = new Set<number>();
+    for (const entry of entries) {
+      const match = /^(\d+)\.passed$/.exec(entry);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      const path = join(this.directory, entry);
+      const request = entry === `${pid}.passed` ? requests.get(pid) : undefined;
+      if (request !== undefined && readMark(path) === request.requestId) {
+        marked.add(pid);
+        continue;
+      }
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        // A mark that cannot be removed still counts for nothing.
+      }
+    }
+    const ownMarked = marked.has(own.pid);
+    const earlier: TurnRequest[] = [];
+    const passable: TurnRequest[] = [];
+    for (const [pid, request] of requests) {
+      if (pid === own.pid || holders.filter((holder) => holder !== pid).length >= request.maxTestRuns) continue;
+      if (precedes(request, marked.has(pid), own, ownMarked)) earlier.push(request);
+      else if (own.command === 'spec merge' && request.command !== 'spec merge' && request.requestedAt < own.requestedAt) {
+        passable.push(request);
+      }
+    }
+    if (earlier.length === 0 && passable.length === 0) return true;
     const registrations = registeredDigests();
-    return registrations !== null && !earlier.some((request) => registrations.get(digest(this.repository, request)) === request.pid);
+    if (registrations === null) {
+      if (earlier.length > 0) return false;
+      // Passed requests are not predecessors, so an incomplete inspection does not hold the merge back; an
+      // unverified request can be marked as well, since a mark only reorders requests that are verified later.
+      this.passing = passable;
+      return true;
+    }
+    const genuine = (request: TurnRequest) => registrations.get(digest(this.repository, request)) === request.pid;
+    if (earlier.some(genuine)) return false;
+    this.passing = passable.filter(genuine);
+    return true;
+  }
+
+  /** PIP-039/R3: called once this merge has taken its turn; marks each earlier eligible request it passed. */
+  markPassed(): void {
+    const passing = this.passing;
+    this.passing = [];
+    for (const { pid, requestId } of passing) {
+      const temporary = join(this.directory, `.tmp-${pid}-${randomUUID()}.passed`);
+      try {
+        writeFileSync(temporary, requestId, { mode: 0o600, flag: 'wx' });
+        renameSync(temporary, join(this.directory, `${pid}.passed`));
+      } catch {
+        // A missing mark only leaves that request behind later merges; it never decides a result.
+        rmSync(temporary, { force: true });
+      }
+    }
   }
 
   clear(): void {
     if (!this.published) return;
-    const { hash, helper } = this.published;
+    const { request, hash, helper } = this.published;
     this.published = null;
+    this.passing = [];
     helper.stdin?.destroy();
     try {
+      // PIP-039/R3: the waiter removes its own mark when its request leaves the queue or it asks again.
+      const markPath = `${this.path}.passed`;
+      if (readMark(markPath) === request.requestId) rmSync(markPath, { force: true });
       if (this.matches(hash)) rmSync(this.path, { force: true });
     } catch {
       // An inaccessible record is left unregistered and cannot affect admission.
