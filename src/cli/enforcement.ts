@@ -1,6 +1,6 @@
 // Edit, commit and history enforcement. Git hooks call the same pinned CLI from every worktree.
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { footerTicketId, readCommitFooter } from '../core/commit-trailers';
 import { matchesAny } from '../core/glob';
@@ -130,27 +130,33 @@ export function cancelBypass(root: string, removeUncommittedAdr = false): boolea
 
 /** The refusal for an agent request without a live person approval (INS-025/S3). */
 export const NEEDS_APPROVAL = 'ask the person to run `.spec/bin/spec bypass --approve` from their own terminal in the primary checkout';
+const ALREADY_ACTIVE = 'a bypass is already active; use spec bypass --status or --cancel first';
+const RESTORE_APPROVAL_FAILED = 'could not restore the bypass approval; ask the person to run spec bypass --approve again';
 
 /**
  * Opens a bypass. A person (no agent harness) opens it directly; an agent's opening consumes the
  * project's live person approval in the same step (INS-015/R8, INS-025/R2). `approved` is the
  * legacy flag and confers nothing (INS-025/R3).
  */
-export function openBypass(ws: Workspace, reason: string, now: string, actor: { user: string; agent: string | null; approved?: boolean }): { ok: true; id: string } | { ok: false; error: string } {
+export function openBypass(
+  ws: Workspace, reason: string, now: string, actor: { user: string; agent: string | null; approved?: boolean }, currentTime = () => now,
+): { ok: true; id: string } | { ok: false; error: string } {
   const why = reason.trim();
   if (!why) return { ok: false, error: 'spec bypass needs a reason' };
   if (Array.from(why).length > BYPASS_REASON_LIMIT) return { ok: false, error: `the bypass reason must be at most ${BYPASS_REASON_LIMIT} characters` };
   if (!isRepo(ws.projectRoot)) return { ok: false, error: 'spec bypass requires a git repository' };
   if (inTicketWorktree(ws, ws.projectRoot)) return { ok: false, error: 'spec bypass cannot be opened from a ticket worktree' };
   if (isMergeCheckout(ws.projectRoot)) return { ok: false, error: 'spec bypass cannot be opened from a temporary merge checkout; use the base checkout' };
-  if (readBypass(ws.projectRoot, now) !== null) return { ok: false, error: 'a bypass is already active; use spec bypass --status or --cancel first' };
+  if (readBypass(ws.projectRoot, now) !== null) return { ok: false, error: ALREADY_ACTIVE };
   if (actor.agent !== null && ws.config?.enforce.bypass === 'person') return { ok: false, error: 'project policy is person-only; agents cannot open a bypass' };
   const file = bypassPath(ws.projectRoot);
   const common = commonDir(ws.projectRoot);
   if (file === null || common === null) return { ok: false, error: 'could not resolve the common git directory' };
-  const approval = actor.agent === null ? null : claimApproval(common, ws.projectRoot, ws.specRoot, now);
-  if (actor.agent !== null && approval === null) return { ok: false, error: NEEDS_APPROVAL };
   const id = 'BYPASS-' + randomBytes(16).toString('hex');
+  const approval = actor.agent === null ? null : claimApproval(common, ws.projectRoot, ws.specRoot, now);
+  if (approval === 'restore-failed') return { ok: false, error: `${NEEDS_APPROVAL}\n${RESTORE_APPROVAL_FAILED}` };
+  if (actor.agent !== null && approval === null) return { ok: false, error: NEEDS_APPROVAL };
+  const temporary = `${file}.${id}.tmp`;
   try {
     mkdirSync(dirname(file), { recursive: true });
     const state: BypassState = {
@@ -163,10 +169,17 @@ export function openBypass(ws: Workspace, reason: string, now: string, actor: { 
         : { user: actor.user, agent: actor.agent, approvedByPerson: true, approvalId: approval.id },
       openedByPerson: actor.agent === null,
     };
-    writeFileSync(file, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
-  } catch {
-    approval?.release();
-    return { ok: false, error: 'a bypass is already active; use spec bypass --status or --cancel first' };
+    // Publish only a complete state, without replacing a concurrent opening.
+    writeFileSync(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
+    linkSync(temporary, file);
+  } catch (failure) {
+    const time = currentTime();
+    const active = (failure as NodeJS.ErrnoException).code === 'EEXIST' && readBypass(ws.projectRoot, time, false) !== null;
+    const error = active ? ALREADY_ACTIVE : 'could not write bypass state';
+    const restored = approval?.release(time) ?? true;
+    return { ok: false, error: restored ? error : `${error}\n${RESTORE_APPROVAL_FAILED}` };
+  } finally {
+    try { unlinkSync(temporary); } catch { /* The temporary path is never used as bypass state. */ }
   }
   approval?.consume();
   return { ok: true, id };
@@ -2130,8 +2143,6 @@ export function cmdVerifyHistory(ws: Workspace, args: Args): Out {
   });
 }
 
-const BYPASS_USAGE = 'usage: spec bypass "<reason>" | --status | --cancel';
-
 /**
  * The agent harness behind a request, or null for a person at their own interactive terminal
  * (INS-025/R4). Any agent marker wins; without one, standard input or standard error that is not
@@ -2155,12 +2166,16 @@ function approveBypass(ws: Workspace, agent: string | null, now: string): Out {
   if (!primary || inTicketWorktree(ws, ws.projectRoot) || isMergeCheckout(ws.projectRoot)) {
     return refuse('spec bypass --approve must run in the primary checkout, not a ticket worktree or temporary landing checkout');
   }
-  issueApproval(common, ws.projectRoot, ws.specRoot, now);
+  try {
+    issueApproval(common, ws.projectRoot, ws.specRoot, now);
+  } catch {
+    return refuse('could not issue bypass approval');
+  }
   return ok('bypass approval available for one use within one hour\n');
 }
 
-export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string, string | undefined>>, now = new Date().toISOString()): Out {
-  if (args.bypassStatus && args.bypassCancel) return usageError('use either --status or --cancel', USAGE);
+export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string, string | undefined>>, currentTime = () => new Date().toISOString()): Out {
+  const now = currentTime();
   if (args.bypassStatus) {
     const root = ws.projectRoot;
     let base: string | undefined;
@@ -2188,13 +2203,9 @@ export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string
     return args.format === 'json' ? json({ cancelled }) : ok(cancelled ? 'bypass cancelled\n' : 'no active bypass\n');
   }
   const agent = agentHarness(env);
-  if (args.bypassApprove) {
-    if (args.positionals.length > 0) return usageError(BYPASS_USAGE, USAGE);
-    return approveBypass(ws, agent, now);
-  }
-  if (args.positionals.length !== 1) return usageError(BYPASS_USAGE, USAGE);
+  if (args.bypassApprove) return approveBypass(ws, agent, now);
   const user = git(ws.projectRoot, ['config', '--get', 'user.name']).stdout.trim() || 'unknown';
-  const result = openBypass(ws, args.positionals[0] ?? '', now, { user, agent });
+  const result = openBypass(ws, args.positionals[0] ?? '', now, { user, agent }, currentTime);
   if (!result.ok) return { stdout: '', stderr: `${result.error}\n`, code: 1 };
   return args.format === 'json' ? json({ active: true, id: result.id, reason: args.positionals[0], expiresAt: new Date(Date.parse(now) + BYPASS_TTL_MS).toISOString() }) : ok(`bypass ${result.id} active for one commit or one hour\n`);
 }

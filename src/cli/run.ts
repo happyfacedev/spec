@@ -46,6 +46,7 @@ export interface RunEnv {
 }
 
 const NO_ROOT = 'no spec root: pass --root, set SPEC_ROOT, use a project .spec/bin/spec launcher, or run from a project with spec/config.json';
+const BYPASS_USAGE = 'usage: spec bypass "<reason>" | --status | --cancel';
 const PLUGIN_HINT_VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:-(?:[0-9]{1,4}|(?:alpha|beta|rc)(?:\.[0-9]{1,4})?))?$/;
 
 function isNewerVersion(candidate: string, current: string): boolean {
@@ -263,6 +264,14 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
     return ok(args.command === 'bypass' ? HELP_USAGE + `\nA bypass reason may be at most ${BYPASS_REASON_LIMIT} characters after trimming (counted as Unicode code points).\n` : HELP_USAGE);
   }
   if (!COMMANDS.has(args.command)) return usageError(`unknown command ${args.command}`, HELP_USAGE);
+  if (args.command === 'bypass') {
+    // INS-025/R7 checks mode conflicts before root lookup or caller detection.
+    if (args.bypassApprove && (args.bypassStatus || args.bypassCancel)) {
+      return usageError('do not combine --approve with --status or --cancel', USAGE);
+    }
+    if (args.bypassStatus && args.bypassCancel) return usageError('use either --status or --cancel', USAGE);
+    if (args.bypassApprove && args.positionals.length > 0) return usageError(BYPASS_USAGE, USAGE);
+  }
   const isBrief = args.command === 'brief';
   // brief always exits 0 and prints problems as text: a failing injected command aborts a Claude Code skill.
   const refuse = (message: string, code: number): Out =>
@@ -393,7 +402,10 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
       return appendPluginUpgradeHint(out, args, e.env.SPEC_PLUGIN_VERSION);
     }
     case 'bypass':
-      return cmdBypass(ws, args, e.env, (e.now ?? (() => new Date().toISOString()))());
+      if (!args.bypassApprove && !args.bypassStatus && !args.bypassCancel && args.positionals.length !== 1) {
+        return usageError(BYPASS_USAGE, USAGE);
+      }
+      return cmdBypass(ws, args, e.env, e.now);
     case 'verify-history':
       return cmdVerifyHistory(ws, args);
     case 'migrate':

@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { parseTestReport } from '../../src/core/test-report';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { gitFixture, report, tempDir, validTesterMutations } from '../helpers';
 import { buildStage, S4_PRV, S4_SET } from './build-lane-fixture';
-import { insertScenario, noLiteralTitle, PRV, PRV_FILE, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest, readCheck, SET, TICKET } from './documents-fixture';
+import { insertScenario, noLiteralTitle, PRV, PRV_FILE, PRV_TITLE, PROOF_NOTICE, proofNeedsChangedTest, readCheck, SET, TICKET, unchangedSource } from './documents-fixture';
 import { append, approved, commit, config, entry, failed, gitOk, names, passed, put, quote, setTicket, waitFor, withHistory } from './stage-selection-fixture';
 
 const TIMEOUT = 120_000;
@@ -74,9 +74,13 @@ function claim(options: {
   alias?: boolean;
   onlyTestFiles?: boolean;
   extraTestGlobs?: string[];
+  baseTestGlobs?: string[];
   branchTestGlobs?: string[];
+  build?: { addedScenario?: { id: string; text: string }; worktreeSetup?: string };
 } = {}) {
-  const id = options.fallbackName === undefined ? PRV : FALLBACK;
+  const { build } = options;
+  const role = build ? 'implementer' : 'tester';
+  const id = build?.addedScenario?.id ?? (options.fallbackName === undefined ? PRV : FALLBACK);
   const feature = id.split('/')[0] ?? '';
   const featureFile = id === PRV ? STREAM_FEATURE : FALLBACK_FEATURE;
   const before = id === PRV ? 'Then the reply contains "Hel"' : 'Then "gpt" is called with the same messages as "claude"';
@@ -86,7 +90,8 @@ function claim(options: {
   source(scratch, 'runner.mjs', RUNNER);
   const fx = gitFixture('proof-matching', {
     setup(dir) {
-      setTicket(dir, TICKET, (text) => withHistory(text.replace(/touches:.*/, `touches: [${feature}]`), [entry('spec-writer'), approved]));
+      const writer = entry('spec-writer', build ? { lane: 'build', documents: [id] } : {});
+      setTicket(dir, TICKET, (text) => withHistory(text.replace(/touches:.*/, `touches: [${feature}]`), [writer, approved]));
       if (id === PRV) insertScenario(dir, STREAM_FEATURE, `### S4: Streams from gemini\nGiven "claude" is enabled\nWhen the user sends a message\n${before}\n\n`);
       if (options.onlyTestFiles) rmSync(join(dir, 'tests'), { recursive: true, force: true });
       for (const [file, body] of Object.entries(options.base ?? {})) {
@@ -102,18 +107,23 @@ function claim(options: {
   const root = realpathSync(fx.repo);
   config(root, (cfg) => {
     cfg.testCommand = `${quote(process.execPath)} ${quote(runner)} ${quote(scratch)} ${quote(root)} "{report}"`;
-    cfg.testGlobs = ['tests/**', 'test/**', ...(options.extraTestGlobs ?? [])];
+    cfg.testGlobs = options.baseTestGlobs ?? ['tests/**', 'test/**', ...(options.extraTestGlobs ?? [])];
+    if (build?.worktreeSetup) cfg.worktreeSetup = build.worktreeSetup;
   });
   commit(fx, 'Configure proof runner on base');
   gitOk(fx, 'switch', '-qc', 'ticket/' + TICKET);
-  const spec = readFileSync(join(root, featureFile), 'utf8');
-  expect(spec).toContain(before);
-  source(root, featureFile, spec.replace(before, after));
+  if (build?.addedScenario) insertScenario(root, featureFile, build.addedScenario.text);
+  else {
+    const spec = readFileSync(join(root, featureFile), 'utf8');
+    expect(spec).toContain(before);
+    source(root, featureFile, spec.replace(before, after));
+  }
   if (options.branchTestGlobs) config(root, (cfg) => { cfg.testGlobs = options.branchTestGlobs; });
-  setTicket(root, TICKET, (text) => text.replace('status: open\nstage: null', 'status: in_progress\nstage: tester'));
+  setTicket(root, TICKET, (text) => text.replace('status: open\nstage: null', `status: in_progress\nstage: ${role}`));
   commit(fx, 'Record the approved scenario change');
   const stageNames = names(root, [feature]).map((title) => title.startsWith(FALLBACK + ' ') ? options.fallbackName ?? title : title);
-  const message = report(`role: tester\nticket: ${TICKET}\nresult: done\nsummary: Check the claim\n${validTesterMutations(id)}\ndocuments: [${id}]`);
+  const documents = build ? '' : `\ndocuments: [${id}]`;
+  const message = report(`role: ${role}\nticket: ${TICKET}\nresult: done\nsummary: Check the claim\n${validTesterMutations(id)}${documents}`);
 
   const log = join(scratch, 'calls');
   const calls = (): Call[] => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Call);
@@ -122,7 +132,7 @@ function claim(options: {
     writeFileSync(log, '');
     source(scratch, 'stage.json', JSON.stringify({ body: options.stageBody ?? jest(fileResult(FILE, ...stageNames)), code: 0, observe }));
     source(scratch, 'proof.json', JSON.stringify({ body, code: options.code ?? 0, observe }));
-    const argv = options.surface === 'advance' ? ['ticket', 'advance', TICKET, '--report', '-'] : ['check-report', 'tester', TICKET];
+    const argv = options.surface === 'advance' ? ['ticket', 'advance', TICKET, '--report', '-'] : ['check-report', role, TICKET];
     return fx.spec(message, ...argv, '--format', 'json');
   };
   return {
@@ -179,7 +189,7 @@ it('PIP-033/S5 An uncertain test match cannot show a change', async () => {
   for (const [label, body] of [
     ['no literal in the reported file', definition(PRV_TITLE + ' with another input', 'Hello')],
     ['duplicate literals in the reported file', changed + definition(PRV_TITLE, 'ell')],
-    ['parametrised title', `test.each(['gemini'])('${PRV} Streams from %s', () => { expect('Hello').toContain('Hello'); });\n`],
+    ['computed curried title', `const title = '${PRV} Streams from %s';\ntest.each(['gemini'])(title, () => { expect('Hello').toContain('Hello'); });\n`],
     ['generated title', `const provider = 'gemini';\ntest(\`${PRV} Streams from \${provider}\`, () => { expect('Hello').toContain('Hello'); });\n`],
   ] as const) {
     stage.put(FILE, ts(body));
@@ -561,6 +571,223 @@ it('PIP-033/S25 Every listed extension qualifies regardless of letter case', asy
   accepted(await stage.check(result), '.Dart: changed definition');
   stage.put(file, original);
   unchanged(await stage.check(result), '.Dart: unchanged definition');
+}, TIMEOUT);
+
+const originalCallback = '() => { expect(6).toBeGreaterThan(0); }';
+const changedCallback = '() => { expect(6).toBe(6); }';
+const providerRows = "['claude', 'gemini']";
+const namedRows = "[{ name: 'claude' }]";
+const providerTitle = `${FALLBACK} uses %s`;
+const namedTitle = `${FALLBACK} uses $name`;
+const expandedTitle = `${FALLBACK} uses claude`;
+const nestedTitle = `${expandedTitle} returns a token`;
+const expandedResult = (...titles: string[]) => jest(fileResult(FALLBACK_FILE, ...titles));
+const eachTest = (table: string, title: string, callback: string, callee = 'it') =>
+  `${callee}.each(${table})(${JSON.stringify(title)}, ${callback});\n`;
+const eachGroup = (table: string, callback: string, beforeTest = '') =>
+  eachTest(table, namedTitle, `() => { ${beforeTest}it('returns a token', ${callback}); }`, 'describe');
+const eachCases = [
+  {
+    label: 'it.each %s',
+    original: eachTest(providerRows, providerTitle, originalCallback),
+    changed: eachTest(providerRows, providerTitle, changedCallback),
+    tableEdit: eachTest("['claude', 'gpt']", providerTitle, originalCallback),
+    name: expandedTitle,
+  },
+  {
+    label: 'test.each $name',
+    original: eachTest(namedRows, namedTitle, originalCallback, 'test'),
+    changed: eachTest(namedRows, namedTitle, changedCallback, 'test'),
+    tableEdit: eachTest("[{ name: 'claude', timeout: 1 }]", namedTitle, originalCallback, 'test'),
+    name: expandedTitle,
+  },
+  {
+    label: 'describe.each $name',
+    original: eachGroup(namedRows, originalCallback),
+    changed: eachGroup(namedRows, changedCallback),
+    tableEdit: eachGroup("[{ name: 'claude', timeout: 1 }]", originalCallback),
+    name: nestedTitle,
+  },
+];
+
+it('PIP-033/S26 A changed body in a curried each declaration proves a claim', async () => {
+  for (const { label, original, changed, name } of eachCases) {
+    const stage = fallbackClaim({ [FALLBACK_FILE]: original });
+    stage.put(FALLBACK_FILE, changed);
+    accepted(await stage.check(expandedResult(name)), label);
+    const wrongWord = await stage.check(expandedResult(name.replace('uses', 'skips')));
+    fallbackRefused(wrongWord, `${label}: wrong fixed word`, /no matching .*?(?:definition|title)|no unique.*match/i);
+
+    stage.put(FALLBACK_FILE, changed + changed);
+    const duplicate = await stage.check(expandedResult(name));
+    fallbackRefused(duplicate, `${label}: duplicate source declarations`, /ambiguous/i);
+  }
+
+  const rows = fallbackClaim({ [FALLBACK_FILE]: eachTest(providerRows, providerTitle, originalCallback) });
+  rows.put(FALLBACK_FILE, eachTest(providerRows, providerTitle, changedCallback));
+  accepted(await rows.check(expandedResult(expandedTitle, `${FALLBACK} uses gemini`)), 'two rows from one declaration');
+
+  const nested = fallbackClaim({ [FALLBACK_FILE]: eachGroup(namedRows, originalCallback) });
+  nested.put(FALLBACK_FILE, eachGroup("[{ name: 'claude' }, { name: 'gemini' }]", changedCallback));
+  accepted(await nested.check(expandedResult(nestedTitle)), 'changed nested callback with an added row');
+}, TIMEOUT);
+
+it('PIP-033/S27 An unchanged curried each definition supplies no new evidence', async () => {
+  for (const { label, original, tableEdit, name } of eachCases) {
+    const stage = fallbackClaim({ [FALLBACK_FILE]: original });
+    stage.put(FALLBACK_FILE, original.replace(')("', ')(\n  "').replace(');\n', ',\n);\n'));
+    fallbackRefused(await stage.check(expandedResult(name)), `${label}: reformat only`, unchangedSource);
+    stage.put(FALLBACK_FILE, tableEdit);
+    fallbackRefused(await stage.check(expandedResult(name)), `${label}: table edit only`, unchangedSource);
+  }
+
+  const nested = fallbackClaim({ [FALLBACK_FILE]: eachGroup(namedRows, originalCallback) });
+  nested.put(FALLBACK_FILE, eachGroup(namedRows, originalCallback, 'const label = "provider"; void label; '));
+  fallbackRefused(await nested.check(expandedResult(nestedTitle)), 'group callback edit outside the nested test', unchangedSource);
+}, TIMEOUT);
+
+const SHIM = 'tests/fallback-part-1.test.ts';
+const FALLBACK_SUITE = 'tests/fallback-suite.ts';
+const dynamicImport = "await import('./fallback-suite');\n";
+const shimResult = jest(fileResult(SHIM, FALLBACK));
+
+function noSuiteMatch(out: Checked, label: string) {
+  refused(out, label);
+  const problem = out.problems.find((line) => line.includes(SHIM)) ?? '';
+  expect.soft(problem, label).toMatch(/no matching/i);
+  expect.soft(problem, label).toMatch(/(?:directly imported|eligible) suites?/i);
+}
+
+it('PIP-033/S28 A reported test shim identifies its partitioned suite', async () => {
+  const otherSuite = 'tests/other-suite.ts';
+  const stage = fallbackClaim({
+    [SHIM]: dynamicImport,
+    [FALLBACK_SUITE]: originalFallback,
+    [otherSuite]: "test('Other', () => { expect(9).toBe(9); });",
+  });
+  stage.put(FALLBACK_SUITE, changedFallback);
+  for (const shim of [
+    dynamicImport,
+    "import './fallback-suite';\n",
+    "import './fallback-suite.js';\n",
+    "import './fallback-suite.ts';\n",
+  ]) {
+    stage.put(SHIM, shim);
+    accepted(await stage.check(shimResult), shim.trim());
+  }
+
+  stage.put(SHIM, dynamicImport);
+  stage.put(FALLBACK_SUITE, originalFallback);
+  fallbackRefused(await stage.check(shimResult), 'unchanged suite definition');
+
+  stage.put(FALLBACK_SUITE, changedFallback);
+  stage.put(SHIM, "await import('./other-suite');\n");
+  noSuiteMatch(await stage.check(shimResult), 'only an unrelated suite is imported');
+
+  for (const shim of [
+    "export * from './fallback-suite';",
+    "require('./fallback-suite');",
+    "const suitePath = './fallback-suite'; await import(suitePath);",
+    '// ' + dynamicImport,
+    JSON.stringify(dynamicImport) + ';',
+  ]) {
+    stage.put(SHIM, shim);
+    fallbackRefused(await stage.check(shimResult), shim.trim());
+  }
+
+  stage.put(SHIM, dynamicImport + fallbackDefinition('toBeLessThan(12)'));
+  fallbackRefused(await stage.check(shimResult), 'matching definitions in both the shim and the suite', /ambiguous/i);
+}, TIMEOUT);
+
+it('PIP-033/S29 A newly reported row does not make an unchanged test new', async () => {
+  const stage = fallbackClaim({ [FALLBACK_FILE]: eachTest(providerRows, providerTitle, originalCallback) });
+  stage.put(FALLBACK_FILE, eachTest("['claude', 'gemini', 'gpt']", providerTitle, originalCallback));
+  fallbackRefused(await stage.check(expandedResult(`${FALLBACK} uses gpt`)), 'new gpt row with an unchanged callback', unchangedSource);
+}, TIMEOUT);
+
+it('PIP-033/S30 Unsupported or ambiguous each titles supply no evidence', async () => {
+  const blockedTitle = /literal test title|template|runtime.computed|ambiguous/i;
+  for (const { table, placeholder, value } of [
+    { table: '[7]', placeholder: '%d', value: '7' },
+    { table: '[7]', placeholder: '%i', value: '7' },
+    { table: '[7]', placeholder: '%p', value: '7' },
+    { table: "['claude']", placeholder: '%#', value: '0' },
+    { table: "['claude']", placeholder: '%%', value: '%' },
+    { table: "[{ a: { b: 'claude' } }]", placeholder: '$a.b', value: 'claude' },
+  ]) {
+    const title = `${FALLBACK} uses ${placeholder}`;
+    const stage = fallbackClaim({ [FALLBACK_FILE]: eachTest(table, title, originalCallback) });
+    stage.put(FALLBACK_FILE, eachTest(table, title, changedCallback));
+    fallbackRefused(await stage.check(expandedResult(`${FALLBACK} uses ${value}`)), placeholder, blockedTitle);
+  }
+
+  const splits = (callback: string) => eachTest("[['claude', 'gemini uses gpt']]", `${FALLBACK} %s uses %s`, callback);
+  const ambiguous = fallbackClaim({ [FALLBACK_FILE]: splits(originalCallback) });
+  ambiguous.put(FALLBACK_FILE, splits(changedCallback));
+  fallbackRefused(await ambiguous.check(expandedResult(`${FALLBACK} claude uses gemini uses gpt`)), 'two placeholder splits', blockedTitle);
+
+  const prefixed = (callback: string) =>
+    `describe('${FALLBACK}', () => { ${eachTest("['fallback']", '%s uses claude', callback)} });`;
+  const group = fallbackClaim({ [FALLBACK_FILE]: prefixed(originalCallback) });
+  group.put(FALLBACK_FILE, prefixed(changedCallback));
+  fallbackRefused(await group.check(expandedResult(`${FALLBACK} fallback uses claude`)), 'ambiguous group prefix', blockedTitle);
+}, TIMEOUT);
+
+it('PIP-033/S31 An indirect import cannot identify the reported test', async () => {
+  const stage = fallbackClaim({
+    [SHIM]: "await import('./helper-suite');\n",
+    'tests/helper-suite.ts': "import './fallback-suite';\n",
+    [FALLBACK_SUITE]: originalFallback,
+  });
+  stage.put(FALLBACK_SUITE, changedFallback);
+  noSuiteMatch(await stage.check(shimResult), 'suite loaded only by an intermediate suite');
+}, TIMEOUT);
+
+it('PIP-033/S32 A suite outside the proof tree cannot identify the reported test', async () => {
+  const temp = realpathSync(tempDir('spec-proof-outside-'));
+  const outside = join(temp, 'fallback-suite.ts');
+  source(temp, 'fallback-suite.ts', changedFallback);
+
+  for (const { label, shim, path, worktreeSetup } of [
+    { label: 'parent traversal', shim: "await import('../../fallback-suite');\n", path: '../fallback-suite.ts' },
+    { label: 'symlink made by worktree setup', shim: dynamicImport, path: FALLBACK_SUITE,
+      worktreeSetup: `ln -s ${quote(outside)} ${quote(FALLBACK_SUITE)}` },
+  ]) {
+    const stage = claim({ base: { [SHIM]: shim }, fallbackName: FALLBACK, onlyTestFiles: true, build: { worktreeSetup } });
+    vi.stubEnv('TMPDIR', temp);
+    try {
+      const out = await stage.check(shimResult, { observe: [path] });
+      expect.soft(out.calls.map(({ tree }) => tree), label).toEqual(['stage', 'proof']);
+      expect.soft(out.calls[1]?.files[path], label).toBe(changedFallback);
+      fallbackRefused(out, label);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+}, TIMEOUT);
+
+it('PIP-033/S33 A suite excluded by the base revision\'s test globs supplies no match', async () => {
+  const id = 'PRV-002/S5';
+  const suite = changedFallback.replace(FALLBACK, id);
+  const stage = claim({
+    base: { [SHIM]: dynamicImport, [FALLBACK_SUITE]: suite },
+    onlyTestFiles: true,
+    baseTestGlobs: ['tests/**/*.test.ts'],
+    branchTestGlobs: ['tests/**'],
+    build: { addedScenario: { id, text: [
+      '### S5: Fallback preserves the original message',
+      'Given the active provider rate-limits',
+      'When the fallback receives the conversation',
+      'Then its first message is the same as the original message',
+      '',
+      '',
+    ].join('\n') } },
+  });
+  const out = await stage.check(jest(fileResult(SHIM, id)), { observe: [FALLBACK_SUITE] });
+  expect.soft(out.calls.map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+  expect.soft(out.calls[1]?.files[FALLBACK_SUITE]).toBe(suite);
+  refused(out, 'suite eligible only under branch config');
+  expect.soft(out.problems.find((line) => line.includes(id)) ?? '').toMatch(/needs a passing test/i);
 }, TIMEOUT);
 
 it('PIP-033/S20 An expected failure cannot document existing behaviour', async () => {

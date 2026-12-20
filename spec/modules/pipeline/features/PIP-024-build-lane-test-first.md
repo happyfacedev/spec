@@ -124,6 +124,7 @@ Given a proposal in the build lane whose branch changed "SET-001/S4", whose late
 And the only passing test of "SET-001/S4" on the proof tree is unchanged from the base
 When the implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is false with a problem naming the scenario and saying it needs a passing test the branch added or changed (R3, PIP-033/R1, INV-004)
+But when the only passing proof test uses a matching curried `it.each` title and a changed test body as in PIP-033/S26, pipeline.ReportCheck.ok is true (R3, PIP-033/R2)
 
 ### S16: A failure outside the proof tree is not red evidence
 Given the build stage of S1, with no documents claim, and the proof result of "PRV-001/S4 Streams from gemini" fails on its assertion but reports the absolute path "<stage root>/tests/prv_001.test.ts" outside the proof tree
