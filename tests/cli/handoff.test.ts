@@ -571,16 +571,14 @@ describe('Hand-off role prompts', () => {
     const implementer = await task('handoff-s30-implementer', BEFORE);
     expect(implementer.role).toBe('implementer');
     expect(implementer.task).toContain('You are the implementer.');
-    const instructions = prose(implementer).split('\n');
-    const handoff = instructions.find((line) => /only a test is wrong/i.test(line)) ?? '';
-    expect(handoff).toMatch(/code is done/i);
-    expect(handoff).toMatch(/report\s+`?(?:result: )?blocked/i);
-    expect(handoff).toMatch(/each[^.]*blocker[^.]*tests: true/i);
-    expect(handoff).toMatch(/cit\w* the scenario whose test is wrong/i);
-    const refusal = instructions.filter((line) => /hand-off[^.]*refused|refuse[^.]*hand-off/i.test(line)).join('\n');
-    expect(refusal).toMatch(/touch[^.]*test (?:or|and) spec files?/i);
-    expect(refusal).toMatch(/fail[^.\n]*\bchecks?\b/i);
-    expect(refusal).toMatch(/leave[^.]*SPEC-STUB/);
+    const instructions = prose(implementer);
+    const handoff = instructions.split('\n').find((line) => line.startsWith('- When your code is done and the remaining fixes belong to the tester'));
+    expect(handoff).toContain('When your code is done and the remaining fixes belong to the tester, report blocked with each such blocker marked `tests: true`.');
+    expect(handoff).toContain('Cite the affected scenario and name the wrong assertion or the file and diagnostic.');
+    expect(handoff).toContain('Lint and typecheck failures qualify when every diagnostic from the failed check is in a tester-owned file (PIP-057/R1) and the other hand-off checks pass (PIP-008/R13).');
+    expect(instructions).toContain('The tests belong to the tester: never change a test file.');
+    expect(instructions).toContain('Never change spec files.');
+    expect(instructions).toContain('The tester may have left stubs marked `SPEC-STUB` so its tests compile. Replace each one with the real code; none may be left when you finish.');
     expect(form(implementer).find((line) => line.startsWith('blockers:'))).toContain('tests: true');
 
     const tester = await task('handoff-s30-tester', [...BEFORE, handoffLine]);
@@ -589,9 +587,7 @@ describe('Hand-off role prompts', () => {
     const text = prose(tester);
     expect(text).toContain("## Implementer's test blockers");
     expect(text).toMatch(/(?:code|work)[^.\n]*committed[^.\n]*branch/i);
-    expect(text).toMatch(/fix only[^.\n]*\b(?:cit\w*|nam\w*)\b[^.\n]*\b(?:disagree\w*|contradict\w*)\b[^.\n]*\bspec\b/i);
-    expect(text).toMatch(/\brun\w*\b[^.\n]*against (?:that|the committed|the implementer's) code/i);
-
-    expect(refusal).toMatch(/(?:under|defined (?:in|by)) [^.\n]*\b(?:R13|PIP-057\/R1)\b|(?:except|unless|outside|other than)[^.\n]*(?:tester.owned|(?:the )?tester (?:owns|(?:can|may) (?:edit|fix))|owned by the tester)/i);
+    expect(text).toContain('Run the cited tests and fix the cited test defects or diagnostics in tester-owned files against that code.');
+    expect(text).toContain('If a cited test agrees with the spec and the code is wrong, leave it failing and report `result: done`;');
   }, 120_000);
 });
