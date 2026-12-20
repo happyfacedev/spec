@@ -118,7 +118,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
   const edits = preparedEdits !== undefined ? preparedEdits
     : proposal && policy ? ticketSpecEdits(baseWorkspace, policy.base) : null;
-  const delta = edits?.delta ?? null;
+  const delta = edits && policy ? { ...edits.delta, base: policy.baseBranch } : edits?.delta ?? null;
   const wordingOnly = r === 'spec-review' && edits ? wordingCandidates(edits.delta, edits.before, edits.after) : [];
   const specDiff = r === 'spec-review' && ticket !== undefined && selected !== null ? specFolderDiff(ws, ticket, selected) : null;
   const reverifyEvidence = specDiff && proposal ? reviewReverify(baseWorkspace, ticket, specDiff) : null;

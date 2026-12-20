@@ -912,8 +912,8 @@ function commitPolicyWorkspace(ws: Workspace, config: Config): Workspace {
   return { ...ws, projectRoot, ticketsDir, config };
 }
 
-function commitHookPolicy(ws: Workspace) {
-  const policy = resolveTicketPolicy(ws, undefined, 'comparison');
+function commitHookPolicy(ws: Workspace, checkout: string, branch: string) {
+  const policy = resolveTicketPolicy(ws, undefined, 'comparison', checkout);
   if ('config' in policy) {
     return {
       workspace: commitPolicyWorkspace(ws, policy.config),
@@ -923,8 +923,9 @@ function commitHookPolicy(ws: Workspace) {
   // An installation with no committed config keeps its setup commit and bypass policy.
   if (policy.missingSource && ws.config !== null) {
     const ref = resolveLocalBase(ws.projectRoot, ws.config.baseBranch, { allowUnborn: true });
-    if ('branch' in ref && ref.branch === checkedOutLocalBranch(ws.specRoot)) {
-      const history = ref.tip === null ? null : git(ws.specRoot, ['log', '-1', '--format=%H', ref.tip, '--', 'config.json']);
+    if ('branch' in ref && ref.branch === branch) {
+      const path = toPosix(relative(checkout, join(ws.specRoot, 'config.json')));
+      const history = ref.tip === null ? null : git(checkout, ['log', '-1', '--format=%H', ref.tip, '--', `:(literal)${path}`]);
       if (history === null || (history.code === 0 && history.stdout === '')) return { workspace: ws, base: ref.branch };
     }
   }
@@ -934,13 +935,13 @@ function commitHookPolicy(ws: Workspace) {
   };
 }
 
-function preCommit(ws: Workspace, now: string, consumeToken = true): Out {
-  const branch = checkedOutLocalBranch(ws.specRoot);
+function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: boolean): Out {
+  const branch = checkedOutLocalBranch(checkout);
   const file = branch === null ? commitTokenPath(ws.projectRoot) : null;
   const candidateToken = file === null ? null : readCommitToken(file);
   const detachedMerge = candidateToken?.mergeWorktree === realPath(ws.projectRoot);
   if (branch === null && !detachedMerge) return ok('');
-  const policy = detachedMerge ? null : commitHookPolicy(ws);
+  const policy = branch === null || detachedMerge ? null : commitHookPolicy(ws, checkout, branch);
   let enforcement = policy?.workspace ?? ws;
   const root = enforcement.projectRoot;
   if (policy !== null && 'error' in policy) {
@@ -1006,10 +1007,10 @@ function appendTicketTrailer(ws: Workspace, msgPath: string, message: string, ti
   return ok('');
 }
 
-function appendBypassTrailer(ws: Workspace, msgPath: string, message: string, now: string): Out {
-  const branch = checkedOutLocalBranch(ws.specRoot);
+function appendBypassTrailer(ws: Workspace, checkout: string, msgPath: string, message: string, now: string): Out {
+  const branch = checkedOutLocalBranch(checkout);
   if (branch === null) return ok('');
-  const policy = commitHookPolicy(ws);
+  const policy = commitHookPolicy(ws, checkout, branch);
   ws = policy.workspace;
   if ('error' in policy) return ok('');
   if (branch.startsWith('ticket/')) return appendTicketTrailer(ws, msgPath, message, branch.slice('ticket/'.length));
@@ -1034,9 +1035,11 @@ function appendBypassTrailer(ws: Workspace, msgPath: string, message: string, no
   return ok('');
 }
 
-export function cmdGitHook(ws: Workspace, args: Args, now = new Date().toISOString()): Out {
+export function cmdGitHook(ws: Workspace, args: Args, cwd: string, now = new Date().toISOString()): Out {
   const [name, messagePath] = args.positionals;
-  if ((name === 'pre-commit' || name === 'pre-merge-commit') && args.positionals.length === 1) return preCommit(ws, now, name === 'pre-commit');
+  // Git runs the hook from the checkout. The spec path can itself be a staged symlink.
+  const checkout = within(resolve(ws.specRoot), resolve(cwd)) !== null && isRepo(cwd) ? cwd : ws.specRoot;
+  if ((name === 'pre-commit' || name === 'pre-merge-commit') && args.positionals.length === 1) return preCommit(ws, checkout, now, name === 'pre-commit');
   if (name === 'commit-msg' && args.positionals.length === 2 && messagePath !== undefined) {
     let message: string;
     try {
@@ -1044,7 +1047,7 @@ export function cmdGitHook(ws: Workspace, args: Args, now = new Date().toISOStri
     } catch {
       return { stdout: '', stderr: 'spec hook git commit-msg: cannot read the commit message file\n', code: 1 };
     }
-    return appendBypassTrailer(ws, messagePath, message, now);
+    return appendBypassTrailer(ws, checkout, messagePath, message, now);
   }
   return usageError('usage: spec hook git <pre-commit|pre-merge-commit|commit-msg> [<message-file>]', USAGE);
 }

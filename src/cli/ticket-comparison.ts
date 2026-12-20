@@ -25,12 +25,13 @@ export function firstRoutingBase(ws: Workspace, ticket: Ticket, role: Role): str
 }
 
 /** Read the shared configuration and its content identity from an immutable Git revision. */
-export function configAt(ws: Workspace, commit: string) {
-  const { code, objects } = catFileBatch(ws.specRoot, [`${commit}:./config.json`]);
+export function configAt(ws: Workspace, commit: string, root = ws.specRoot) {
+  const path = toPosix(relative(root, join(ws.specRoot, 'config.json')));
+  const { code, objects } = catFileBatch(root, [`${commit}:./${path}`]);
   const [object] = objects;
   if (code !== 0 || object?.type !== 'blob') {
     // A missing blob can also mean the tree still names a config whose object cannot be read.
-    const entry = code === 0 && object === null ? git(ws.specRoot, ['ls-tree', '--name-only', '-z', commit, '--', 'config.json']) : null;
+    const entry = code === 0 && object === null ? git(root, ['ls-tree', '--name-only', '-z', commit, '--', path]) : null;
     return { config: null, newer: false, missing: entry?.code === 0 && entry.stdout === '' } as const;
   }
   const blob = object.contents;
@@ -58,8 +59,8 @@ export function projectBaseBranch(ws: Workspace): string {
 }
 
 /** Resolve the admission ref, or derive it from the committed primary checkout for a legacy ticket. */
-export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | null, mode: 'check' | 'comparison' | 'direct' | 'start' = 'check'): TicketPolicy | TicketPolicyFailure {
-  const root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot;
+export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | null, mode: 'check' | 'comparison' | 'direct' | 'start' = 'check',
+  root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot): TicketPolicy | TicketPolicyFailure {
   const branch = ticket === undefined ? checkedOutLocalBranch(root) : null;
   const checkedOut = branch?.startsWith('ticket/') ? branch.slice('ticket/'.length) : undefined;
   const id = typeof ticket === 'string' ? ticket : ticket?.id ?? checkedOut;
@@ -76,8 +77,8 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
     return fail(copy === undefined ? `first history entry is missing routingBase ${recorded} recorded at stage start`
       : `stage-start routingBase ${recorded} disagrees with first history routingBase ${copy}`);
   }
-  const prefix = git(ws.specRoot, ['rev-parse', '--show-prefix']).stdout.replace(/\n$/, '');
-  const path = toPosix(join(prefix, 'config.json'));
+  const prefix = git(root, ['rev-parse', '--show-prefix']).stdout.replace(/\n$/, '');
+  const path = toPosix(join(prefix, relative(root, join(ws.specRoot, 'config.json'))));
   const syncPin = ' (sync the ticket worktree with main to update its pinned CLI)';
   const isTicketRef = (ref: string) => /^(?:refs\/heads\/|refs\/remotes\/[^/]+\/)?ticket\//.test(ref);
   let baseBranch = recorded;
@@ -99,7 +100,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
       if (!direct) return refusal;
       // The direct-start sync can be undone under PIP-002/R6. Its source cannot admit the stage.
       const tip = resolveCommit(root, `refs/heads/${branch}`);
-      const syncBase = tip === null ? undefined : configAt(ws, tip).config?.baseBranch;
+      const syncBase = tip === null ? undefined : configAt(ws, tip, root).config?.baseBranch;
       if (syncBase === undefined || isTicketRef(syncBase)) return { ...refusal, directTicketSwitch: true };
       const ref = resolveBaseRef(root, syncBase);
       return 'error' in ref || isTicketRef(ref.ref) ? { ...refusal, directTicketSwitch: true }
@@ -107,7 +108,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
     }
     const ref = `refs/heads/${branch}`;
     const tip = resolveCommit(root, ref);
-    const policy = tip === null ? null : configAt(ws, tip);
+    const policy = tip === null ? null : configAt(ws, tip, root);
     if (tip === null || !policy?.config) {
       return {
         ...fail(`cannot read committed config ${path} on primary checkout branch ${branch}${policy?.newer ? syncPin : ''}`),
@@ -125,7 +126,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
   if ('error' in ref) return fail(ref.error, baseBranch);
   if (isTicketRef(ref.ref)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
   const base = source?.direct ? source.tip : ref.tip;
-  const policy = base === source?.tip ? source.policy : configAt(ws, base);
+  const policy = base === source?.tip ? source.policy : configAt(ws, base, root);
   if (!policy.config) return fail(`cannot read stage policy from committed config ${path} on ${baseBranch}${policy.newer ? syncPin : ''}`, baseBranch, base);
   const { config, digest } = policy;
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
