@@ -6,12 +6,13 @@ import { type Dependencies, type GatePreference, type GateResult, type MemberOnl
 import { PATTERNS, classifyId, closestId, compareStrings, idsInText, refsMatch, sortIds } from './ids';
 import { type ImpactItem, computeImpact } from './impact';
 import { parseMarkdown } from './markdown';
-import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, testerDocuments, uncoveredForDocs, writerDocuments } from './pipeline';
+import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, testerDocuments, testerOwnsTests, uncoveredForDocs, writerDocuments } from './pipeline';
 import { singleLineDiagnostic } from './test-report';
 import { CONTRACT_LINKS, type Feature, type Spec, type Ticket, type TicketSet } from './model';
 import { buildQueue, renderQueue } from './queue';
-import { CASE_ITEMS, CHECKLIST_LABELS, type BriefMeasure, type Lane, ROLES, type Role } from './schemas';
+import { CASE_ITEMS, CHECKLIST_LABELS, type BriefMeasure, type Config, type Lane, ROLES, type Role } from './schemas';
 import { owningFeature, ticketScope } from './scope';
+import { STUB_MARKER } from './stubs';
 import { findUnits } from './find';
 import { renderShown, showUnit } from './show';
 import { eventPath } from './ticket-events';
@@ -33,6 +34,7 @@ export interface ReviewDiff {
   readonly error: string | null;
   /** Spec delta only: the abbreviated approve commit a narrowed delta starts at (PIP-012/R15). */
   readonly since?: string;
+  readonly comparisonCommand?: string;
   /** Reviewer only: settings and omissions for the committed comparison. */
   readonly budget?: number;
   readonly overBudget?: readonly ReviewOmission[];
@@ -56,6 +58,14 @@ export interface ModelImpact {
 export const MODEL_IMPACT_PATH = 'models/_generated/impact.json';
 const MODELS_SHOWN = 8;
 
+interface BriefPathPolicy {
+  readonly baseBranch: string;
+  readonly policy: {
+    readonly specPrefix: string;
+    readonly config: Pick<Config, 'codeGlobs' | 'testGlobs' | 'specGlobs' | 'protectedGlobs' | 'generated'>;
+  } | null;
+}
+
 export interface BriefInput {
   readonly spec: Spec;
   readonly index: UnitIndex;
@@ -63,6 +73,9 @@ export interface BriefInput {
   readonly role: string;
   readonly id: string;
   readonly budgets?: Readonly<Record<string, number>>;
+  readonly pathPolicy?: BriefPathPolicy;
+  readonly sharedConfigPath?: string;
+  readonly reviewComparisonCommand?: string | null;
   /** Implementer ticket briefs use the limit from the resolved base policy (PIP-008/R15). */
   readonly maxHandoffs?: number | undefined;
   /** Reviewer only, computed by the caller: `git diff <base>...HEAD` on code and test globs. */
@@ -111,8 +124,8 @@ export function fenced(info: string, content: string): string {
   return `${fence}${info}\n${content.replace(/\n+$/, '')}\n${fence}`;
 }
 
-/** Keep literal paths and replay commands copyable, even across a newline or a backtick. */
-function reviewLiteral(text: string): string {
+/** Keep literal paths and commands copyable, even across a newline or a backtick. */
+function copyableLiteral(text: string): string {
   if (text.includes('\n')) {
     const fence = backticks(text, 3);
     return `\n\n${fence}\n${text}\n${fence}\n`;
@@ -129,9 +142,9 @@ function omissionListing(diff: ReviewDiff | null): string {
     { heading: 'Generated files (patches not shown)', entries: diff.generated },
   ];
   const blocks = groups.flatMap(({ heading, entries }) => entries?.length
-    ? [`### ${heading}\n${entries.map((entry) => `- ${reviewLiteral(entry.path)}: ${entry.counts}\n  ${reviewLiteral(entry.command)}`).join('\n')}`]
+    ? [`### ${heading}\n${entries.map((entry) => `- ${copyableLiteral(entry.path)}: ${entry.counts}\n  ${copyableLiteral(entry.command)}`).join('\n')}`]
     : []);
-  if (diff.more) blocks.push(`… and ${diff.more.count} more files\n\n${reviewLiteral(diff.more.command)}`);
+  if (diff.more) blocks.push(`… and ${diff.more.count} more files\n\n${copyableLiteral(diff.more.command)}`);
   return blocks.join('\n\n');
 }
 
@@ -917,7 +930,7 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
     }
     case 'diff': {
       if (!diff) return null;
-      const scopeLine = `${reviewLiteral(`git diff ${diff.base}...HEAD`)} on ${diff.paths.join(', ') || 'no code or test paths'}`;
+      const scopeLine = `${copyableLiteral(`git diff ${diff.base}...HEAD`)} on ${diff.paths.join(', ') || 'no code or test paths'}`;
       if (diff.error !== null) return `## Diff\n${scopeLine}: unavailable${diff.error ? ` (${diff.error})` : ''}`;
       const listing = omissionListing(diff);
       if (!diff.text && !listing) return `## Diff\n${scopeLine}: no changes`;
@@ -1011,6 +1024,43 @@ interface RenderedBrief {
   readonly measure?: BriefMeasure;
 }
 
+function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefPathPolicy): string {
+  const lines = ['## Path guidance'];
+  const review = role === 'reviewer' || role === 'spec-review';
+  if (review) lines.push('Edit only the report file.');
+  if (policy === null) {
+    lines.push(`Project path guidance is unavailable for base ${copyableLiteral(baseBranch)}.`);
+    return lines.join('\n');
+  }
+  if (review) return lines.join('\n');
+
+  const list = (globs: readonly string[]) => globs.map(copyableLiteral).join(', ') || 'none configured';
+  const { specPrefix, config } = policy;
+  const specRoot = specPrefix === '.' || specPrefix === ''
+    ? 'the project root (only the additional spec globs confer spec ownership)'
+    : copyableLiteral(specPrefix);
+  const { codeGlobs, testGlobs, specGlobs, protectedGlobs } = config;
+  const { type } = ticket.data;
+  lines.push(`These project-relative paths explain the existing path rules using the committed policy on ${copyableLiteral(baseBranch)}.`);
+  if (role === 'spec-writer') {
+    lines.push(type === 'proposal' ? `- Spec root: ${specRoot}. Additional spec globs: ${list(specGlobs)}.` : '- Only proposals have a spec-writer stage.');
+    lines.push('- Protected paths stay off-limits even within the spec root or additional spec globs.');
+    return lines.join('\n');
+  }
+  if (role === 'tester') {
+    lines.push(`- Test globs: ${list(testGlobs)}.`);
+    if (type === 'proposal') lines.push(`- Code globs for throwing stubs marked ${STUB_MARKER} only: ${list(codeGlobs)}. Test globs take precedence over code globs.`);
+  } else {
+    lines.push(`- Code globs: ${list(codeGlobs)}. Other project files are eligible subject to the spec, test and protected path restrictions.`);
+    if (!testerOwnsTests(type) || isBuildStage(ticket.data, role)) lines.push(`- Test globs: ${list(testGlobs)}.`);
+    else lines.push('- Test paths belong to the tester, even where a code glob also matches.');
+    if (config.generated?.command !== undefined) lines.push(`- Rebuild generated files from the project root for code changes with ${copyableLiteral(config.generated.command)}.`);
+  }
+  lines.push(`- Spec paths are excluded even when a test or code glob matches. Spec root: ${specRoot}. Additional spec globs: ${list(specGlobs)}.`);
+  lines.push(`- Protected paths may not be edited by any role: ${list(protectedGlobs)}.`);
+  return lines.join('\n');
+}
+
 function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, preferences: readonly GatePreference[]): RenderedBrief {
   const { spec, index, id } = input;
   const limit = input.maxHandoffs;
@@ -1027,10 +1077,20 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
   const shrink: Shrink = { neighboursCut: 0, modulesFirstParagraph: false, decisionsOnly: false, uncitedContractsTitleOnly: false, laterFeaturesScenariosOnly: false, featuresListed: 0, contractsListed: 0, mergeFailuresCut: 0, contextListed: false, listingCounted: false, coreListed: 0, floor: false, needsListed: 0, bare: false, allById: false };
   // Neither comparison affects cuts. Only the reviewer's listing affects its warning.
   const comparison = role === 'reviewer' ? 'diff' : role === 'spec-review' ? 'specDelta' : null;
+  const guidance = ticket && input.pathPolicy ? pathGuidance(role, ticket, input.pathPolicy) : null;
+  const configOwner = ticket && input.sharedConfigPath !== undefined
+    ? `If a rule requires an edit to the shared spec config at ${copyableLiteral(input.sharedConfigPath)}, the spec-writer owns that edit, including on build-lane proposals.`
+    : null;
+  const replay = ticket && input.reviewComparisonCommand !== undefined
+    ? `## Merge-base comparison\n${input.reviewComparisonCommand === null ? 'The merge-base comparison command is unavailable.' : copyableLiteral(input.reviewComparisonCommand)}`
+    : null;
   let showIdsInFlight = extras.idsInFlight.length > 0;
   const render = (includeComparison = false, warning: string | null = null) => {
-    const groups = GROUPS[role].map((g) => (g === comparison && !includeComparison) || (g === 'idsInFlight' && !showIdsInFlight) ? null : renderGroup(g, role, spec, scope, shrink, extras));
-    return assemble(header(role, id, spec), [handoffProgress, ...groups], warning);
+    const order = GROUPS[role];
+    const groups = order.map((g) => (g === comparison && !includeComparison) || (g === 'idsInFlight' && !showIdsInFlight) ? null : renderGroup(g, role, spec, scope, shrink, extras));
+    // Path guidance, config ownership and the review comparison follow the recovery groups (PIP-012/S2).
+    const at = order.indexOf('assume');
+    return assemble(header(role, id, spec), [handoffProgress, ...groups.slice(0, at), guidance, configOwner, replay, ...groups.slice(at)], warning);
   };
   const finish = (text: string) => {
     const tokens = estimateTokens(text + omissionListing(diff));

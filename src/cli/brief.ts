@@ -12,62 +12,70 @@ import { DEFAULT_MAX_HANDOFFS } from '../core/pipeline';
 import { ROLES } from '../core/schemas';
 import { bodyText } from '../core/ticket-edit';
 import { buildIndex } from '../core/units';
-import { toPosix } from '../io/fs';
-import { catFiles, filesAt, git, isRepo, mergeBase } from '../io/git';
+import { realPath, toPosix } from '../io/fs';
+import { catFiles, filesAt, git, gitContext, mergeBase, resolveCommit } from '../io/git';
 import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
 import { committedSpec } from './committed-spec';
 import { generatedPaths, isGenerated } from './generated';
 import { type Out, ok } from './output';
-import { reviewDiff } from './reviewer-diff';
+import { REVIEW_DIFF_FLAGS, reviewDiff, reviewReplay } from './reviewer-diff';
 import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
+import { projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { depsOf } from './tickets';
 import { idsInFlight } from './ids-in-flight';
 import { memberOnlyFor } from './overlap';
 import { readModelImpact } from '../io/model-impact';
-import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 interface SpecFolderDiff extends ReviewDiff {
   readonly fork?: string;
   readonly from?: string;
+  readonly head?: string;
 }
 
 /** `git diff` of the spec folder against the merge base with the base branch, committed changes only, generated files left out (PIP-012/R11). */
 export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null, policy = resolveTicketPolicy(ws, ticket, 'comparison')): SpecFolderDiff {
   const base = policy.baseBranch ?? 'base';
   if ('config' in policy) ws = { ...ws, projectRoot: policy.project, config: policy.config };
+  const project = ws.projectRoot;
   const folder = toPosix(relative(ws.projectRoot, ws.specRoot)) || '.';
-  if (!isRepo(ws.projectRoot)) {
+  const top = git(project, ['rev-parse', '--show-toplevel']);
+  if (top.code !== 0) {
     // PIP-012/S29 preserves the full-delta intro even when there can be no committed comparison.
     return { base: ws.config?.baseBranch ?? 'main', paths: [folder], text: null, error: 'not a git repository' };
   }
   if ('error' in policy) return { base, paths: [folder], text: null, error: policy.error };
-  const fork = mergeBase(ws.projectRoot, policy.base, 'HEAD');
-  if (!fork) return { base, paths: [folder], text: null, error: `no merge base with ${base}` };
+  const tip = policy.base;
+  const head = resolveCommit(project, 'HEAD');
+  const fork = head ? mergeBase(project, tip, head) : null;
+  if (!head || !fork) return { base, paths: [folder], text: null, error: `no merge base with ${base}` };
+  const comparisonCommand = reviewReplay(realPath(top.stdout.slice(0, -1)), fork, head);
   const excluded = generatedPaths(ws).map((p) => (/[*?[\]{}]/.test(p) ? `:(exclude,glob)${p}` : `:(exclude)${p}`));
   const globs = ws.config?.specGlobs ?? [];
   const extra: string[] = [];
   if (globs.length > 0) {
-    const changed = git(ws.projectRoot, ['diff', '--name-only', '-z', '--no-renames', '--relative', fork, 'HEAD', '--', '.', ...excluded]);
-    if (changed.code !== 0) return { base, fork, paths: [folder], text: null, error: changed.stderr.trim().split('\n')[0] ?? 'git diff failed' };
+    const changed = git(project, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--relative', fork, head, '--', '.', ...excluded]);
+    if (changed.code !== 0) return { base, fork, head, paths: [folder], text: null, error: changed.stderr.trim().split('\n')[0] ?? 'git diff failed' };
     extra.push(...changed.stdout.split('\0').filter((path) =>
       folder !== '.' && !path.startsWith(folder + '/') && matchesAny(path, globs)));
   }
   // PIP-012/R15: a change outside the parsed spec cannot be attributed to cited units.
-  const narrowed = extra.length === 0 && ticket?.data.type === 'proposal' ? narrowedSpecDiff(ws.projectRoot, ticket, policy.base, folder, excluded) : null;
-  if (narrowed) return { ...narrowed, base, fork };
+  const narrowed = extra.length === 0 && ticket?.data.type === 'proposal'
+    ? narrowedSpecDiff(project, ticket, base, folder, excluded, { tip, head, fork }) : null;
+  if (narrowed) return { ...narrowed, base, fork, head, comparisonCommand };
   const paths = [folder, ...extra];
-  const r = git(ws.projectRoot, ['diff', '--no-renames', '--no-color', fork, 'HEAD', '--', folder, ...extra.map((path) => `:(literal)${path}`), ...excluded]);
-  if (r.code !== 0) return { base, fork, paths, text: null, error: r.stderr.trim().split('\n')[0] ?? 'git diff failed' };
-  return { base, fork, from: fork, paths, text: r.stdout, error: null };
+  const r = git(project, ['diff', ...REVIEW_DIFF_FLAGS, fork, head, '--', folder, ...extra.map((path) => `:(literal)${path}`), ...excluded]);
+  if (r.code !== 0) return { base, fork, head, paths, text: null, error: r.stderr.trim().split('\n')[0] ?? 'git diff failed' };
+  return { base, fork, head, from: fork, paths, text: r.stdout, error: null, comparisonCommand };
 }
 
 /** Match the scenarios in the shown delta against the original depth-one flags (PIP-012/R11). */
 function reviewReverify(ws: Workspace, ticket: Ticket, diff: SpecFolderDiff): ReverifyEvidence | null {
   const project = ws.projectRoot;
   const folder = diff.paths[0] ?? '.';
-  const [baseFile, headFile] = diff.fork === undefined ? [] : catFiles(project, [`${diff.fork}:./${ticket.file}`, `HEAD:./${ticket.file}`]);
+  const [baseFile, headFile] = diff.fork === undefined || diff.head === undefined
+    ? [] : catFiles(project, [`${diff.fork}:./${ticket.file}`, `${diff.head}:./${ticket.file}`]);
   const decoder = new TextDecoder();
   const baseText = baseFile ? decoder.decode(baseFile) : null;
   const original = baseText === null ? null : parseTicket(ticket.file, baseText).ticket;
@@ -85,7 +93,7 @@ function reviewReverify(ws: Workspace, ticket: Ticket, diff: SpecFolderDiff): Re
     return files && buildIndex(parseSpec(files));
   };
   const before = diff.from === diff.fork ? baseline?.index ?? null : diff.from === undefined ? null : indexAt(diff.from);
-  const after = before === null ? null : indexAt('HEAD');
+  const after = before === null || diff.head === undefined ? null : indexAt(diff.head);
   const delta = before && after ? specDelta(diff.base, before, after) : null;
   const changed = delta && before && after ? [...deltaScenarios(delta), ...retiredScenarios(delta, after)].filter((id) => {
     const unit = after.byId.get(id) ?? before.byId.get(id);
@@ -105,23 +113,44 @@ function reviewReverify(ws: Workspace, ticket: Ticket, diff: SpecFolderDiff): Re
   return { scenarios, body, bodyChanged, missing };
 }
 
-/** The brief for one role and ID, with what only git knows: the reviewer's diff, a proposal's spec delta. */
-export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>, preparedPolicy?: TicketPolicy | TicketPolicyFailure) {
+interface PreparedBrief {
+  readonly edits?: ReturnType<typeof ticketSpecEdits> | undefined;
+  readonly policy: TicketPolicy | TicketPolicyFailure | null;
+  readonly hasWorktree: boolean;
+}
+
+export function briefTicketPolicy(ws: Workspace, ticket: Ticket, snapshot = ws.ticketGit.baseResolution, mode: 'check' | 'comparison' = 'check') {
+  return gitContext(ws.specRoot) !== 'none' || gitContext(ws.projectRoot) !== 'none'
+    ? resolveTicketPolicy(ws, ticket, mode, undefined, snapshot) : null;
+}
+
+/** The brief for one role and ID, with the path policy, review comparison and spec delta from Git. */
+export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', prepared?: PreparedBrief) {
   const r = role.trim();
   const ticket = ws.tickets.tickets.find((t) => t.id === id.trim());
-  const proposal = ticket?.data.type === 'proposal' && (ROLES as readonly string[]).includes(r);
-  const selected = preparedPolicy ?? (proposal || r === 'spec-review' || (r === 'reviewer' && base === null)
-    ? resolveTicketPolicy(ws, ticket ?? null, 'comparison') : null);
+  const ticketRole = ticket !== undefined && (ROLES as readonly string[]).includes(r);
+  const proposal = ticket?.data.type === 'proposal' && ticketRole;
+  const selected = prepared !== undefined ? prepared.policy
+    : ticketRole ? briefTicketPolicy(ws, ticket, undefined, 'comparison') : null;
   const policy = selected !== null && 'config' in selected ? selected : null;
   const baseWorkspace = policy === null ? ws : { ...ws, projectRoot: policy.project, config: policy.config };
-  const reviewBase = base ?? selected;
-  const diff = r === 'reviewer' && reviewBase !== null ? reviewDiff(ws, reviewBase) : null;
+  const pathPolicy = selected === null || !ticketRole ? undefined : {
+    baseBranch: selected.baseBranch ?? projectBaseBranch(ws), policy,
+  };
+  const editingProposal = ticket?.data.type === 'proposal' && (r === 'spec-writer' || r === 'tester' || r === 'implementer');
+  const sharedConfigPath = editingProposal
+    ? toPosix(join(policy?.specPrefix ?? relative(ws.projectRoot, ws.specRoot), 'config.json')) : undefined;
+  // Both review groups report unavailable diffs even when there is no Git-backed path policy.
+  const diff = r === 'reviewer' ? reviewDiff(ws, base ?? selected ?? resolveTicketPolicy(ws, ticket ?? null, 'comparison')) : null;
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
-  const edits = preparedEdits !== undefined ? preparedEdits
+  const edits = prepared?.edits !== undefined ? prepared.edits
     : proposal && policy ? ticketSpecEdits(baseWorkspace, policy.base) : null;
   const delta = edits && policy ? { ...edits.delta, base: policy.baseBranch } : edits?.delta ?? null;
   const wordingOnly = r === 'spec-review' && edits ? wordingCandidates(edits.delta, edits.before, edits.after) : [];
-  const specDiff = r === 'spec-review' && ticket !== undefined && selected !== null ? specFolderDiff(ws, ticket, selected) : null;
+  const specDiff = r === 'spec-review' && ticket !== undefined ? specFolderDiff(ws, ticket, selected ?? undefined) : null;
+  const reviewComparisonCommand = ticket && (r === 'reviewer' || r === 'spec-review')
+    ? prepared?.hasWorktree === false ? null : (diff ?? specDiff)?.comparisonCommand ?? null
+    : undefined;
   const reverifyEvidence = specDiff && proposal ? reviewReverify(baseWorkspace, ticket, specDiff) : null;
   const budgets = diff ? (diff.budget === undefined ? {} : { 'brief.reviewer': diff.budget }) : ws.config?.budgets;
   const advice = r === 'spec-writer' && proposal && policy ? idsInFlight(baseWorkspace, ticket, policy.base) : [];
@@ -129,9 +158,13 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const models = readModelImpact(ws.projectRoot);
   const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;
   const handoffPolicy = r === 'implementer' && ticket !== undefined
-    ? (preparedPolicy === undefined ? resolveTicketPolicy(ws, ticket) : preparedPolicy) : null;
+    ? (prepared?.policy ?? resolveTicketPolicy(ws, ticket)) : null;
   const maxHandoffs = handoffPolicy && 'config' in handoffPolicy ? handoffPolicy.config.maxHandoffs ?? DEFAULT_MAX_HANDOFFS : undefined;
-  return buildBriefWithMeasure({ idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff, reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query, deltaMemberOnly: edits?.memberOnly });
+  return buildBriefWithMeasure({
+    idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff,
+    reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query,
+    deltaMemberOnly: edits?.memberOnly, pathPolicy, sharedConfigPath, reviewComparisonCommand,
+  });
 }
 
 /** An argument the skill loader left unexpanded: Claude Code passes `$1` itself when it is not given. */

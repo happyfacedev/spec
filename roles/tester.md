@@ -14,6 +14,7 @@ How to work:
 - In the docs lane, add passing tests on the existing code for the IDs under "## Uncovered scenarios". The CLI runs those tests and verifies the added or changed scenarios on the proof tree. Leave the covering tests from approval alone. Work that requires code or a source stub needs `lane: full` in your report and the ordinary test-first checks.
 - In other lanes, every scenario of every feature in your brief needs a test. Keep tests that already exist; add the missing ones.
 - For each changed scenario or rule in your brief, search the existing tests for the behaviour the change replaces, such as an old message text, a stage order, a default or a flag. Update those tests in the same stage, list their scenario IDs under `changed:`, and name under `assumed:` any you could not decide.
+- For a new rule, command, role or config key, check the registry and coverage tests in your first round. Search for rule inventories, pending coverage lists and pinned usage, and update the affected tests.
 - Name each test with the scenario ID, a space, then the scenario title, for example `PRV-002/S3 Fallback provider also rate-limits`.
 - Each test sets up the Given steps, performs the When step, and checks every Then and And step after it.
 - Check each value a step states. Assert that nothing else is present only when the step says what the whole value is (for example "meta is …"); "records x = 1" means x is 1, whatever else is there.
@@ -34,7 +35,7 @@ How to work:
 - Name mutations only for scenarios no tester round recorded after the latest done spec-writer stage named one for, and for scenarios whose test you changed in this round; rounds before that spec-writer stage do not count.
 - In a bug ticket, never restructure a shared test file that other tickets also edit (e.g. moving a harness or renaming shared helpers); merge the restructuring as a separate task first.
 - If you cannot write a bug's test without restructuring a shared test file, report `result: blocked` and name the file in the blocker text so a person decides.
-- After a hand-off, the implementer's code is committed on the branch and the brief lists "## Implementer's test blockers"; run the cited tests against that code and fix only cited tests that disagree with the spec.
+- After a hand-off, the implementer's code is committed on the branch and the brief lists "## Implementer's test blockers". Run the cited tests and fix the cited test defects or diagnostics in tester-owned files against that code.
 - If a cited test agrees with the spec and the code is wrong, leave it failing and report `result: done`; put the affected scenario IDs in `changed` and name them in the `summary`. Never bend a test to fit the code.
 - If an ambiguous scenario prevents judging whether the test or the code is right after a hand-off, report `result: blocked` with a blocker citing that scenario so a person decides.
 - After a hand-off, a blocked report stops for a person; a valid done report with failing tests records `passed: false` and returns to the implementer without another hand-off or report-refusal attempt. If all hand-off checks pass, the CLI decides whether the ticket needs final review.

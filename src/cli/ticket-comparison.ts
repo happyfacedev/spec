@@ -11,6 +11,7 @@ import { statusOf } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFileBatch, checkedOutLocalBranch, currentBranch, git, isRepo, mergeBase, projectRelative, resolveBaseRef, resolveCommit } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
+import type { TicketGitState } from '../io/ticket-git';
 import { loadSetupPaths, loadStageStartRecord, readStageRouting } from '../io/ticket-state';
 import { treeKey } from '../io/test-run-store';
 import type { Workspace } from '../io/workspace';
@@ -60,7 +61,7 @@ export function projectBaseBranch(ws: Workspace): string {
 
 /** Resolve the admission ref, or derive it from the committed primary checkout for a legacy ticket. */
 export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | null, mode: 'check' | 'comparison' | 'direct' | 'start' = 'check',
-  root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot): TicketPolicy | TicketPolicyFailure {
+  root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot, snapshot?: TicketGitState['baseResolution']): TicketPolicy | TicketPolicyFailure {
   const branch = ticket === undefined ? checkedOutLocalBranch(root) : null;
   const checkedOut = branch?.startsWith('ticket/') ? branch.slice('ticket/'.length) : undefined;
   const id = typeof ticket === 'string' ? ticket : ticket?.id ?? checkedOut;
@@ -81,6 +82,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
   const path = toPosix(join(prefix, relative(root, join(ws.specRoot, 'config.json'))));
   const syncPin = ' (sync the ticket worktree with main to update its pinned CLI)';
   const isTicketRef = (ref: string) => /^(?:refs\/heads\/|refs\/remotes\/[^/]+\/)?ticket\//.test(ref);
+  const pinned = snapshot?.result && 'tip' in snapshot.result ? snapshot.result : null;
   let baseBranch = recorded;
   let source: { ref: string; tip: string; policy: ReturnType<typeof configAt>; direct: boolean } | undefined;
   if (baseBranch === undefined) {
@@ -107,7 +109,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
         : { ...refusal, directTicketSwitch: true, provisional: { baseBranch: syncBase, base: ref.tip, syncRef: ref.ref } };
     }
     const ref = `refs/heads/${branch}`;
-    const tip = resolveCommit(root, ref);
+    const tip = pinned?.ref === ref ? pinned.tip : resolveCommit(root, ref);
     const policy = tip === null ? null : configAt(ws, tip, root);
     if (tip === null || !policy?.config) {
       const missing = tip === null ? resolveCommit(root, 'HEAD') === null : policy !== null && 'missing' in policy && policy.missing;
@@ -123,7 +125,8 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
     baseBranch = sourceConfig.baseBranch;
   }
   if (isTicketRef(baseBranch)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
-  const ref = resolveBaseRef(root, baseBranch, undefined, (name) => name === source?.ref ? source.tip : resolveCommit(root, name));
+  const ref = snapshot?.name === baseBranch ? snapshot.result
+    : resolveBaseRef(root, baseBranch, undefined, (name) => name === source?.ref ? source.tip : resolveCommit(root, name));
   if ('error' in ref) return { ...fail(ref.error, baseBranch), unresolvedBaseRef: true };
   if (isTicketRef(ref.ref)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
   const base = source?.direct ? source.tip : ref.tip;

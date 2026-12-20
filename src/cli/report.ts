@@ -773,8 +773,10 @@ function stubsLeftIn(ws: Workspace, ticket: Ticket, base: string, config = ws.co
   const testGlobs = config?.testGlobs ?? [];
   const added = addedLinesSince(root, base, config?.codeGlobs ?? []);
   const specPrefix = toPosix(relative(root, ws.specRoot));
+  // Generated outputs (format.Config.generated) are rebuilt from source; a marker in them is never a stub left behind.
+  const generatedGlobs = config?.generated?.globs ?? [];
   return filesAddingStubs(added.filter((f) =>
-    !isSpecPath(f.path, specPrefix, config?.specGlobs) && !matchesAny(f.path, testGlobs) && !setup.has(f.path)));
+    !isSpecPath(f.path, specPrefix, config?.specGlobs) && !matchesAny(f.path, testGlobs) && !matchesAny(f.path, generatedGlobs) && !setup.has(f.path)));
 }
 
 /**

@@ -20,9 +20,9 @@ import { loadStageStartRecord, rememberedModel, setupUnfinished } from '../io/ti
 import { busyCommand, lockOwner, startLockPath } from '../io/lock';
 import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
-import { briefFor } from './brief';
+import { briefFor, briefTicketPolicy } from './brief';
 import { ticketSpecEdits } from './spec-delta';
-import { resolveTicketPolicy, type TicketPolicy } from './ticket-comparison';
+import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
 import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
@@ -193,9 +193,9 @@ export const taskFilePath = (checkout: string, ticket: string, role: StageRole):
 const reportFilePath = (ws: Workspace, worktree: string, ticket: string, role: StageRole): string =>
   join(dirname(worktreeCheckout(ws, worktree)), `${ticket}-${role}-report.md`);
 
-function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null, pinned?: TicketPolicy): { task: string; brief: BriefMeasure | undefined } | null {
+function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: string, local: string | null, planned: boolean, taskFile: string | null, pinned?: TicketPolicy | TicketPolicyFailure | null): { task: string; brief: BriefMeasure | undefined } | null {
   const current = ws.tickets.tickets.find((t) => t.id === ticket);
-  const resolved = pinned ?? (current === undefined ? null : resolveTicketPolicy(ws, current));
+  const resolved = pinned !== undefined ? pinned : current === undefined ? null : briefTicketPolicy(ws, current);
   const policy = resolved && 'config' in resolved ? resolved : null;
   const prompt = rolePrompt(ws, role, policy);
   if (prompt === null) return null;
@@ -230,7 +230,9 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   }
   const cli = projectCli(ws);
   const rooted = `${cli} --root ${shellQuote(worktreeSpecRoot(ws, worktree))}`;
-  const brief = briefFor(ws, role, ticket, null, '', edits, resolved ?? undefined);
+  const brief = briefFor(ws, role, ticket, null, '', {
+    edits, policy: resolved, hasWorktree: !planned || realPath(worktree) === realPath(ws.projectRoot),
+  });
   const task = [
     local === null ? roleText : `${roleText.trimEnd()}\n\n${local}`,
     [
@@ -252,7 +254,7 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   return { task, brief: brief.measure };
 }
 
-function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null, policy?: TicketPolicy) {
+function delegateTask(ws: Workspace, ticket: string, role: StageRole, worktree: string, planned = false, taskFile: string | null = null, policy?: TicketPolicy | TicketPolicyFailure | null) {
   const local = localRoleText(ws, role);
   if (local !== null && typeof local === 'object') return fail(local.error);
   return taskFor(ws, role, ticket, worktree, local, planned, taskFile, policy) ?? fail(`no valid spec/roles/${role}.md prompt`);
@@ -418,7 +420,9 @@ async function runningEntry(ws: Workspace, id: string, ticket?: Ticket, diagnost
     const target = await workspaceAt(ws, worktree);
     const live = { ...target, spec: committedGateSpec(target, id) };
     const advance = advanceCommandFor(live, id, stage, worktree);
-    const prepared = delegateTask(live, id, stage, worktree);
+    const current = live.tickets.tickets.find((t) => t.id === id);
+    const policy = current === undefined ? null : briefTicketPolicy(live, current, ws.ticketGit.baseResolution);
+    const prepared = delegateTask(live, id, stage, worktree, false, null, policy);
     return { ...running, worktree, branch, advance, ...('task' in prepared ? { task: prepared.task } : {}) };
   } catch {
     // A missing checkout or unreadable spec never turns a running stage into permission to start.

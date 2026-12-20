@@ -12,6 +12,7 @@ import { eventPath } from '../core/ticket-events';
 import { ticketAt } from '../io/ticket-git';
 import { buildIndex } from '../core/units';
 import { filesAt, git, mergeBase } from '../io/git';
+import { REVIEW_DIFF_FLAGS } from './reviewer-diff';
 
 /** The spec unit's feature, or its contract for a field; any other unit stands for itself. */
 function holder(id: string): string {
@@ -45,8 +46,8 @@ const sameRecord = (a: Stage, b: Stage): boolean => a.at === b.at && a.role === 
  * stage's own done "approve" record, added by that commit; its position in the history is
  * returned with it. The working-tree history only confirms it (INV-009).
  */
-function approveStage(cwd: string, ticket: Ticket): { commit: string; index: number } | null {
-  const log = git(cwd, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', 'HEAD', '--', ticket.file, eventPath(ticket.file)]);
+function approveStage(cwd: string, ticket: Ticket, head: string): { commit: string; index: number } | null {
+  const log = git(cwd, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', head, '--', ticket.file, eventPath(ticket.file)]);
   if (log.code !== 0) return null;
   const prefix = `${ticket.id} spec-review: `;
   const trailer = `Spec-Ticket: ${ticket.id}`;
@@ -76,16 +77,15 @@ function approveStage(cwd: string, ticket: Ticket): { commit: string; index: num
  * The approved spec with what the base branch brought since applied to it, as a tree; null when
  * that does not apply without a conflict or git cannot tell.
  */
-function approvedTree(cwd: string, folder: string, excluded: readonly string[], base: string, commit: string): string | null {
+function approvedTree(cwd: string, folder: string, excluded: readonly string[], base: string, commit: string, fork: string): string | null {
   const before = mergeBase(cwd, base, commit);
-  const after = mergeBase(cwd, base, 'HEAD');
-  if (!before || !after) return null;
+  if (!before) return null;
   const scratch = mkdtempSync(join(tmpdir(), 'spec-round-'));
   try {
     const env = { GIT_INDEX_FILE: join(scratch, 'index') };
     if (git(cwd, ['read-tree', commit], env).code !== 0) return null;
-    if (before !== after) {
-      const patch = git(cwd, ['diff', '--binary', '--no-renames', '--no-color', '--no-ext-diff', before, after, '--', folder, ...excluded]);
+    if (before !== fork) {
+      const patch = git(cwd, ['diff', ...REVIEW_DIFF_FLAGS, '--binary', before, fork, '--', folder, ...excluded]);
       if (patch.code !== 0) return null;
       if (patch.stdout !== '') {
         const top = git(cwd, ['rev-parse', '--show-toplevel']);
@@ -107,13 +107,16 @@ function approvedTree(cwd: string, folder: string, excluded: readonly string[], 
  * removes is cited by a counted finding recorded after the approve, or sits in a feature or
  * contract that holds a cited unit. Null whenever the full delta applies (R15).
  */
-export function narrowedSpecDiff(cwd: string, ticket: Ticket, base: string, folder: string, excluded: readonly string[]): (ReviewDiff & { from: string }) | null {
+export function narrowedSpecDiff(
+  cwd: string, ticket: Ticket, base: string, folder: string, excluded: readonly string[],
+  { tip, head, fork }: { tip: string; head: string; fork: string },
+): (ReviewDiff & { from: string }) | null {
   const history = ticket.data.history;
   // The approval is the committed stage record; the working-tree history only confirms it (INV-009).
-  const stage = approveStage(cwd, ticket);
+  const stage = approveStage(cwd, ticket, head);
   if (!stage) return null;
   const { commit } = stage;
-  const later = git(cwd, ['log', '--first-parent', '--no-merges', '--format=%s%x1f%b%x1e', `${commit}..HEAD`]);
+  const later = git(cwd, ['log', '--first-parent', '--no-merges', '--format=%s%x1f%b%x1e', `${commit}..${head}`]);
   if (later.code !== 0 || later.stdout.split('\x1e').some((record) => {
     const [subject, body] = record.trimStart().split('\x1f');
     return subject?.startsWith(`${ticket.id}: renumber IDs colliding with `)
@@ -121,18 +124,18 @@ export function narrowedSpecDiff(cwd: string, ticket: Ticket, base: string, fold
   })) return null;
   const cites = countedCites(history.slice(stage.index + 1));
   if (cites.length === 0) return null;
-  const tree = approvedTree(cwd, folder, excluded, base, commit);
+  const tree = approvedTree(cwd, folder, excluded, tip, commit, fork);
   if (!tree) return null;
 
   const was = filesAt(cwd, tree, folder);
-  const now = filesAt(cwd, 'HEAD', folder);
+  const now = filesAt(cwd, head, folder);
   if (!was || !now) return null;
   const d = specDelta(base, buildIndex(parseSpec(was)), buildIndex(parseSpec(now)));
   const cited = new Set(cites);
   const holders = new Set(cites.map(holder));
   if ([...d.added, ...d.changed, ...d.reworded, ...d.removed, ...d.unretired].some((id) => !cited.has(id) && !holders.has(holder(id)))) return null;
 
-  const diff = git(cwd, ['diff', '--no-renames', '--no-color', tree, 'HEAD', '--', folder, ...excluded]);
+  const diff = git(cwd, ['diff', ...REVIEW_DIFF_FLAGS, tree, head, '--', folder, ...excluded]);
   if (diff.code !== 0 || diff.stdout === '') return null;
   const short = git(cwd, ['rev-parse', '--short', commit]);
   return { base, from: tree, paths: [folder], text: diff.stdout, error: null, since: short.code === 0 ? short.stdout.trim() : commit };

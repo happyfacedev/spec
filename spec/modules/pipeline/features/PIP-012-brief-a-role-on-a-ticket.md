@@ -21,11 +21,11 @@ Given a ticket the gate passes
 When pipeline.Brief runs for each role
 Then the "## " groups appear in this order, each left out when it has nothing to say (R2):
 | role | groups |
-| spec-writer | Ticket, Reopened by, Merge test failures, Review findings, Spec review findings, Assume unless told otherwise, Features in scope, IDs in flight, Contracts, Invariants, Decisions, Screens, Terms, Re-verify, Modules, Conventions, Case checklist, Executable models, Neighbours, Expand |
-| spec-review | Ticket, Reopened by, Review findings, Spec review findings, Assume unless told otherwise, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Spec-writer's checklist, Spec delta, Executable models, Neighbours, Expand |
-| implementer | Ticket, Reopened by, Merge test failures, Review findings, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Executable models, Neighbours, Expand |
-| tester | Ticket, Reopened by, Implementer's test blockers, Review findings, Assume unless told otherwise, New in the spec, Uncovered scenarios (docs lane only), Features in scope, Contracts, Invariants, Terms, Executable models, Neighbours, Expand |
-| reviewer | Ticket, Reopened by, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Re-verify, Review checklist, Diff, Executable models, Neighbours, Expand |
+| spec-writer | Ticket, Reopened by, Merge test failures, Review findings, Spec review findings, Path guidance, Assume unless told otherwise, Features in scope, IDs in flight, Contracts, Invariants, Decisions, Screens, Terms, Re-verify, Modules, Conventions, Case checklist, Executable models, Neighbours, Expand |
+| spec-review | Ticket, Reopened by, Review findings, Spec review findings, Path guidance, Merge-base comparison, Assume unless told otherwise, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Spec-writer's checklist, Spec delta, Executable models, Neighbours, Expand |
+| implementer | Ticket, Reopened by, Merge test failures, Review findings, Path guidance, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Terms, Executable models, Neighbours, Expand |
+| tester | Ticket, Reopened by, Implementer's test blockers, Review findings, Path guidance, Assume unless told otherwise, New in the spec, Uncovered scenarios (docs lane only), Features in scope, Contracts, Invariants, Terms, Executable models, Neighbours, Expand |
+| reviewer | Ticket, Reopened by, Path guidance, Merge-base comparison, Assume unless told otherwise, New in the spec, Features in scope, Contracts, Invariants, Decisions, Screens, Re-verify, Review checklist, Diff, Executable models, Neighbours, Expand |
 And the last group is always "## Expand" with "Run `spec show <ID>` for anything listed by title only."
 But if an in-flight branch takes a new ID in the proposal’s scope between otherwise identical spec-writer brief requests, the second brief updates "## IDs in flight" without changing the group order (R1, R2, PIP-035/R6)
 
