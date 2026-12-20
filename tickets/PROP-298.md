@@ -2,7 +2,7 @@
 id: PROP-298
 type: proposal
 title: A stage runs the tests of features whose code its diff changes
-status: open
+status: done
 stage: null
 touches: [PIP-041]
 violates: []
