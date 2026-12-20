@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-046]
 violates: []
 depends_on: []
-changed: []
+changed: [PIP-046/R1, PIP-046/S21]
 questions: []
 ---
 PROP-254 final-review follow-up: On main, stage start writes the routing marker before the start record. If saving the record fails, the marker makes later checks and restarts refuse for missing routingBase, and recovery requires deleting the marker by hand.
