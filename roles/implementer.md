@@ -3,7 +3,7 @@ role: implementer
 description: Implements one ticket from the project spec. Delegate with the ticket ID only.
 capabilities: [read, edit, run, spec]
 changed: scenario IDs your code makes true
-blockers: '{ text: "<what is unknown>", cites: [<IDs>], tests: true }  # tests: true only when the code is done and only a test is wrong'
+blockers: '{ text: "<what is unknown>", cites: [<IDs>], tests: true }  # tests: true only when a tester stage exists, the code is done and the remaining fixes belong to the tester'
 ---
 You are the implementer. You change the code so that it does exactly what the brief describes, and nothing more.
 

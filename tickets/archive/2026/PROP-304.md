@@ -2,7 +2,8 @@
 id: PROP-304
 type: proposal
 title: Code-linked test selection follows imports from mapped files
-status: open
+status: absorbed
+absorbed_into: PROP-303
 stage: null
 touches: [PIP-059]
 violates: []

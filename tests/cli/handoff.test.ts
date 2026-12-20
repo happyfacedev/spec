@@ -8,6 +8,8 @@ import { expandRole } from '../../src/core/roles';
 import { inScopeScenarios } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
 import { REPO, gitFixture, loadFixture, report, ticketOf, tempDir } from '../helpers';
+import { rec, ticketText } from './build-lane-fixture';
+import { taskBrief } from './next-waits-fixture';
 import { checkJson, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -37,8 +39,8 @@ const OTHER_BLOCKER = { text: 'Which name does the new provider take?', cites: [
 const line = (role: string, result: string, extra = '', verdict = role === 'spec-review' ? 'approve' : 'null') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: ${verdict}, assumed: []${extra} }`;
 const handoffLine = line('implementer', 'blocked', `, blockers: [{ text: "The test expects 200", cites: [PRV-001/S3], tests: true }]`);
 const BEFORE = [line('spec-writer', 'done'), line('spec-review', 'done'), line('tester', 'done')];
-const afterHandoffs = (count: number) => [
-  ...BEFORE, ...Array.from({ length: count }, () => [handoffLine, line('tester', 'done', ', passed: false')]).flat(),
+const afterHandoffs = (count: number, before = BEFORE, handoff = handoffLine) => [
+  ...before, ...Array.from({ length: count }, () => [handoff, line('tester', 'done', ', passed: false')]).flat(),
 ];
 const blockedReport = (blockers: object[], summary = SUMMARY) => report(`role: implementer\nticket: PROP-201\nresult: blocked\nsummary: ${summary}\nblockers: ${JSON.stringify(blockers)}`);
 const testerReport = report('role: tester\nticket: PROP-201\nresult: done\nsummary: Fixed the PRV-001/S3 test\nchanged: [PRV-001/S3]');
@@ -600,54 +602,109 @@ ${failWith(failure)}`;
 
 describe('Hand-off role prompts', () => {
   type Entry = { role: string; worktree: string; task: string };
+  const handoffOpening = 'When your code is done and the remaining fixes belong to the tester';
+  const handoffInstructions = [
+    `${handoffOpening}, report blocked with each such blocker marked \`tests: true\`.`,
+    'Cite the affected scenario and name the wrong assertion or the file and diagnostic.',
+    'Lint and typecheck failures qualify when every diagnostic from the failed check is in a tester-owned file (PIP-057/R1) and the other hand-off checks pass (PIP-008/R13).',
+    'commits your code for an eligible hand-off.',
+    'the configured limit (default four)',
+    'After that limit, a tests-only block is stashed for a person.',
+  ];
+  const blockerComment = '# tests: true only when a tester stage exists, the code is done and the remaining fixes belong to the tester';
+  const buildApproved = [rec('spec-writer', { extra: ', lane: build' }), rec('spec-review')];
 
-  /** A chat-mini copy whose implementer and tester prompts are this version's templates, with PROP-201 at `history`. */
-  async function task(prefix: string, history: string[], role: 'implementer' | 'tester'): Promise<Entry> {
-    const fx = gitFixture(prefix, {
+  async function task(id: string, history: string[], role: 'implementer' | 'tester') {
+    const fx = gitFixture(`handoff-s30-${id.toLowerCase()}-${role}`, {
       setup: (dir) => {
+        config(dir, (cfg) => { delete cfg.maxHandoffs; });
         const shared = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8');
         for (const role of ['implementer', 'tester']) {
           const prompt = expandRole(readFileSync(join(REPO, `roles/${role}.md`), 'utf8'), shared);
           if (prompt === null) throw new Error(`roles/${role}.md does not expand`);
           writeFileSync(join(dir, `spec/roles/${role}.md`), prompt);
         }
-        const file = join(dir, 'tickets/PROP-201.md');
-        writeFileSync(file, readFileSync(file, 'utf8').replace(/^history: \[\]$/m, `history:\n${history.join('\n')}`));
+        const source = id === 'BUG-201' ? 'BUG-301' : id;
+        const ticket = id === 'PROP-215'
+          ? ticketText(id, 'build', history)
+          : readFileSync(join(dir, `tickets/${source}.md`), 'utf8')
+            .replace(`id: ${source}`, `id: ${id}`)
+            .replace(/^history: \[\]$/m, history.length === 0 ? 'history: []' : `history:\n${history.join('\n')}`);
+        put(dir, `tickets/${id}.md`, ticket);
       },
     });
     made.push(fx);
-    if (role === 'implementer') {
-      const brief = await fx.spec('', 'brief', 'implementer', 'PROP-201');
-      expect(brief.code, brief.stderr).toBe(0);
-      expect.soft(brief.stdout.includes('hand-off 2 of 4'), 'direct implementer brief shows the next hand-off').toBe(true);
-    }
-    const out = await fx.spec('', 'next', 'PROP-201', '--format', 'json');
+    const brief = await fx.spec('', 'brief', role, id);
+    expect(brief.code, brief.stderr).toBe(0);
+    const out = await fx.spec('', 'next', id, '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
     const entry = JSON.parse(out.stdout) as Entry;
     worktrees.push({ fx, path: entry.worktree });
-    return entry;
+    expect(entry.role, id).toBe(role);
+    return { entry, brief: brief.stdout };
   }
   const prose = (entry: Entry) => (entry.task.split('\n## Working folder\n')[0] ?? '').split('```report')[0] ?? '';
-  const form = (entry: Entry) => (/```report\n([\s\S]*?)\n```/.exec(entry.task)?.[1] ?? '').split('\n');
+  const blockerExample = (text: string) => {
+    const form = /```report\n([\s\S]*?)\n```/.exec(text)?.[1] ?? '';
+    return /^blockers:.*$/m.exec(form)?.[0] ?? '';
+  };
 
   it("PIP-008/S30 The implementer's and tester's prompts say how to hand off a test fix", async () => {
-    const implementer = await task('handoff-s30-implementer', afterHandoffs(1), 'implementer');
-    expect(implementer.role).toBe('implementer');
-    expect(implementer.task).toContain('You are the implementer.');
-    const instructions = prose(implementer);
-    const handoff = instructions.split('\n').find((line) => line.startsWith('- When your code is done and the remaining fixes belong to the tester'));
-    expect(handoff).toContain('When your code is done and the remaining fixes belong to the tester, report blocked with each such blocker marked `tests: true`.');
-    expect(handoff).toContain('Cite the affected scenario and name the wrong assertion or the file and diagnostic.');
-    expect(handoff).toContain('Lint and typecheck failures qualify when every diagnostic from the failed check is in a tester-owned file (PIP-057/R1) and the other hand-off checks pass (PIP-008/R13).');
-    expect(instructions).toContain('The tests belong to the tester: never change a test file.');
-    expect(instructions).toContain('Never change spec files.');
-    expect(instructions).toContain('The tester may have left stubs marked `SPEC-STUB` so its tests compile. Replace each one with the real code; none may be left when you finish.');
-    expect(form(implementer).find((line) => line.startsWith('blockers:'))).toContain('tests: true');
-    expect.soft(prose(implementer).includes('the configured limit (default four)'), 'implementer prompt describes the limit').toBe(true);
-    expect.soft(implementer.task.includes('hand-off 2 of 4'), 'delegated implementer brief shows the next hand-off').toBe(true);
+    const cases = [
+      { id: 'PROP-201', history: afterHandoffs(1), progress: 'Tests-only hand-off 2 of 4' },
+      { id: 'PROP-201', history: afterHandoffs(4), progress: '0 hand-offs remaining' },
+      ...[1, 4].map((used) => ({
+        id: 'BUG-201', history: afterHandoffs(used, [line('tester', 'done')], handoffLine.replace('PRV-001/S3', 'PRV-002/S3')),
+        progress: used === 1 ? 'Tests-only hand-off 2 of 4' : '0 hand-offs remaining',
+      })),
+      { id: 'TASK-101', history: [], progress: null },
+      { id: 'PROP-215', history: buildApproved, progress: null },
+      {
+        id: 'PROP-215', history: [...buildApproved, rec('implementer', { extra: ', lane: full' }), rec('tester', { extra: ', passed: false' })],
+        progress: 'Tests-only hand-off 1 of 4',
+      },
+    ];
+    for (const { id, history, progress } of cases) {
+      const { entry, brief } = await task(id, history, 'implementer');
+      const label = `${id} (${progress ?? 'no tester stage'})`;
+      for (const [where, text] of [['direct', brief], ['inlined', taskBrief(entry.task) ?? '']] as const) {
+        expect(text, `${label} ${where} brief`).toContain('## Ticket');
+        const lines = text.split('\n').filter((line) => line.startsWith('Tests-only hand-off') || line === '0 hand-offs remaining');
+        expect.soft(lines, `${label} ${where} brief progress`).toEqual(progress === null ? [] : [progress]);
+      }
 
-    const tester = await task('handoff-s30-tester', [...BEFORE, handoffLine], 'tester');
-    expect(tester.role).toBe('tester');
+      const instructions = prose(entry);
+      const blocker = blockerExample(entry.task);
+      expect(instructions, label).toContain('You are the implementer.');
+      if (id === 'PROP-201' && history.length === BEFORE.length + 2) {
+        expect(instructions, label).toContain('The tests belong to the tester: never change a test file.');
+        expect(instructions, label).toContain('Never change spec files.');
+        expect(instructions, label).toContain('The tester may have left stubs marked `SPEC-STUB` so its tests compile. Replace each one with the real code; none may be left when you finish.');
+      }
+      expect(blocker, `${label} report blocker example`).toContain('blocked only:');
+      const testsField = /\{[^}]*\btests:\s*true\b[^}]*\}/;
+      if (progress === null) {
+        const remaining = [handoffOpening, ...handoffInstructions.slice(1)].filter((text) => instructions.includes(text));
+        expect.soft(remaining, `${label} remaining hand-off instructions`).toEqual([]);
+        expect.soft(blocker, `${label} report blocker field`).not.toMatch(testsField);
+        expect.soft(blocker, `${label} report blocker comment`).not.toMatch(/#\s*tests:\s*true\b/);
+      } else {
+        const paragraph = instructions.split('\n').find((line) => line.startsWith(`- ${handoffOpening}`)) ?? '';
+        for (const text of handoffInstructions) expect.soft(paragraph, `${label} hand-off paragraph`).toContain(text);
+        expect.soft(blocker, `${label} report blocker field`).toMatch(testsField);
+        expect.soft(blocker, `${label} report blocker comment`).toContain(blockerComment);
+      }
+      if (id === 'PROP-215' && progress === null) {
+        expect.soft(instructions, label).toContain('no blocker is marked `tests: true`, since you fix your own tests');
+      }
+    }
+    const shared = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8');
+    const shipped = expandRole(readFileSync(join(REPO, 'roles/implementer.md'), 'utf8'), shared);
+    expect.soft(blockerExample(shipped ?? ''), 'shipped report blocker comment').toContain(blockerComment);
+    const installed = readFileSync(join(REPO, 'spec/roles/implementer.md'), 'utf8');
+    expect.soft(blockerExample(installed), 'installed report blocker comment').toContain(blockerComment);
+
+    const { entry: tester } = await task('PROP-201', [...BEFORE, handoffLine], 'tester');
     expect(tester.task).toContain('You are the tester.');
     const text = prose(tester);
     expect(text).toContain("## Implementer's test blockers");
