@@ -2,7 +2,7 @@
 id: PROP-293
 type: proposal
 title: The bypass approval file is named in the spec
-status: open
+status: done
 stage: null
 touches: [INS-025]
 violates: []
