@@ -539,14 +539,14 @@ describe('the stage record', () => {
       },
     });
     fixtures.push(fx);
-    expect((await at(fx, STARTED, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
-    fx.apply('reference/BUG-301.implementer.patch');
-    remembered(fx, 'BUG-301', 'claude-sonnet-5-5');
-    const done = report('role: implementer\nticket: BUG-301\nresult: done\nsummary: Implementation ready\nchanged: [PRV-002/S3]');
     const added = await fx.spec('', 'worktree', 'add', 'TASK-101', '--format', 'json');
     expect(added.code, added.stderr).toBe(0);
     const ticketTree = (JSON.parse(added.stdout) as { project: string }).project;
     worktrees.push({ fx, path: ticketTree });
+    expect((await at(fx, STARTED, '', 'ticket', 'start', 'BUG-301', 'implementer')).code).toBe(0);
+    fx.apply('reference/BUG-301.implementer.patch');
+    remembered(fx, 'BUG-301', 'claude-sonnet-5-5');
+    const done = report('role: implementer\nticket: BUG-301\nresult: done\nsummary: Implementation ready\nchanged: [PRV-002/S3]');
     const holder = startCliTest(ticketTree);
     let advancing: ReturnType<typeof run> | undefined;
     try {

@@ -117,6 +117,14 @@ describe('WSP-001: Give a ticket its own worktree', () => {
     const tip = r.fx.git('rev-parse', 'ticket/TASK-101').stdout.trim();
     expect(tip).toBe(r.fx.git('rev-parse', 'develop').stdout.trim());
     expect(tip).not.toBe(r.fx.git('rev-parse', 'main').stdout.trim());
+
+    const tagOnly = repo('spec-wt-add-tag-only', (cfg) => { cfg.baseBranch = 'develop'; });
+    expect(tagOnly.fx.git('tag', 'develop').code).toBe(0);
+    const refused = await tagOnly.add('TASK-101');
+    expect.soft(refused.code, refused.stdout + refused.stderr).toBe(1);
+    expect.soft(refused.stderr).toContain('format.Config.baseBranch names a tag (develop). Configure a branch instead');
+    expect.soft(tagOnly.fx.git('show-ref', '--verify', '--quiet', 'refs/heads/ticket/TASK-101').code).toBe(1);
+    expect.soft(existsSync(tagOnly.tree('TASK-101'))).toBe(false);
   }, 60_000);
 
   it('WSP-001/S5 An existing branch is checked out as it is', async () => {

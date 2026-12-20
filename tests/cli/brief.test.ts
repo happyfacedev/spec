@@ -68,12 +68,19 @@ describe('spec brief (CLI)', () => {
   });
 
   it('INS-016/S7/S3 reviewer diff preserves a governed source renamed out of its globs', async () => {
-    g('checkout', '-q', '-b', 'ticket/TASK-102', 'main');
-    g('mv', 'src/settings/providers.ts', 'README.providers.ts');
-    g('commit', '-q', '-m', 'rename governed source outside its globs');
-    const out = await brief('reviewer', 'TASK-101');
-    expect(out.code).toBe(0);
-    expect(out.stdout).toContain('-// SET-001 Enable providers.');
+    const fx = gitFixture('spec-brief-rename');
+    const ticketTree = tempDir('spec-brief-rename-ticket-');
+    try {
+      gitText(fx.repo, 'worktree', 'add', '-q', '-b', 'ticket/TASK-102', ticketTree, 'main');
+      gitText(ticketTree, 'mv', 'src/settings/providers.ts', 'README.providers.ts');
+      gitText(ticketTree, 'commit', '-q', '-m', 'rename governed source outside its globs');
+      const out = await cli(ticketTree, ['brief', 'reviewer', 'TASK-102']);
+      expect(out.code).toBe(0);
+      expect(out.stdout).toContain('-// SET-001 Enable providers.');
+    } finally {
+      fx.git('worktree', 'remove', '--force', ticketTree);
+      fx.cleanup();
+    }
   });
 
   it('PIP-016/S3 A base that does not exist', async () => {

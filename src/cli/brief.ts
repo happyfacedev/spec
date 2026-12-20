@@ -25,6 +25,7 @@ import { depsOf } from './tickets';
 import { idsInFlight } from './ids-in-flight';
 import { memberOnlyFor } from './overlap';
 import { readModelImpact } from '../io/model-impact';
+import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 interface SpecFolderDiff extends ReviewDiff {
   readonly fork?: string;
@@ -32,11 +33,16 @@ interface SpecFolderDiff extends ReviewDiff {
 }
 
 /** `git diff` of the spec folder against the merge base with the base branch, committed changes only, generated files left out (PIP-012/R11). */
-export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null): SpecFolderDiff {
-  const base = ws.config?.baseBranch ?? 'main';
+export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null, policy = resolveTicketPolicy(ws, ticket, 'comparison')): SpecFolderDiff {
+  const base = policy.baseBranch ?? 'base';
+  if ('config' in policy) ws = { ...ws, projectRoot: policy.project, config: policy.config };
   const folder = toPosix(relative(ws.projectRoot, ws.specRoot)) || '.';
-  if (!isRepo(ws.projectRoot)) return { base, paths: [folder], text: null, error: 'not a git repository' };
-  const fork = mergeBase(ws.projectRoot, base, 'HEAD');
+  if (!isRepo(ws.projectRoot)) {
+    // PIP-012/S29 preserves the full-delta intro even when there can be no committed comparison.
+    return { base: ws.config?.baseBranch ?? 'main', paths: [folder], text: null, error: 'not a git repository' };
+  }
+  if ('error' in policy) return { base, paths: [folder], text: null, error: policy.error };
+  const fork = mergeBase(ws.projectRoot, policy.base, 'HEAD');
   if (!fork) return { base, paths: [folder], text: null, error: `no merge base with ${base}` };
   const excluded = generatedPaths(ws).map((p) => (/[*?[\]{}]/.test(p) ? `:(exclude,glob)${p}` : `:(exclude)${p}`));
   const globs = ws.config?.specGlobs ?? [];
@@ -48,8 +54,8 @@ export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null): Spe
       folder !== '.' && !path.startsWith(folder + '/') && matchesAny(path, globs)));
   }
   // PIP-012/R15: a change outside the parsed spec cannot be attributed to cited units.
-  const narrowed = extra.length === 0 && ticket?.data.type === 'proposal' ? narrowedSpecDiff(ws.projectRoot, ticket, base, folder, excluded) : null;
-  if (narrowed) return { ...narrowed, fork };
+  const narrowed = extra.length === 0 && ticket?.data.type === 'proposal' ? narrowedSpecDiff(ws.projectRoot, ticket, policy.base, folder, excluded) : null;
+  if (narrowed) return { ...narrowed, base, fork };
   const paths = [folder, ...extra];
   const r = git(ws.projectRoot, ['diff', '--no-renames', '--no-color', fork, 'HEAD', '--', folder, ...extra.map((path) => `:(literal)${path}`), ...excluded]);
   if (r.code !== 0) return { base, fork, paths, text: null, error: r.stderr.trim().split('\n')[0] ?? 'git diff failed' };
@@ -99,19 +105,25 @@ function reviewReverify(ws: Workspace, ticket: Ticket, diff: SpecFolderDiff): Re
 }
 
 /** The brief for one role and ID, with what only git knows: the reviewer's diff, a proposal's spec delta. */
-export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>) {
+export function briefFor(ws: Workspace, role: string, id: string, base: string | null = null, query = '', preparedEdits?: ReturnType<typeof ticketSpecEdits>, preparedPolicy?: TicketPolicy | TicketPolicyFailure) {
   const r = role.trim();
   const ticket = ws.tickets.tickets.find((t) => t.id === id.trim());
-  const diff = r === 'reviewer' ? reviewDiff(ws, base ?? ws.config?.baseBranch ?? 'main') : null;
+  const proposal = ticket?.data.type === 'proposal' && (ROLES as readonly string[]).includes(r);
+  const selected = preparedPolicy ?? (proposal || r === 'spec-review' || (r === 'reviewer' && base === null)
+    ? resolveTicketPolicy(ws, ticket ?? null, 'comparison') : null);
+  const policy = selected !== null && 'config' in selected ? selected : null;
+  const baseWorkspace = policy === null ? ws : { ...ws, projectRoot: policy.project, config: policy.config };
+  const reviewBase = base ?? selected;
+  const diff = r === 'reviewer' && reviewBase !== null ? reviewDiff(ws, reviewBase) : null;
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
   const edits = preparedEdits !== undefined ? preparedEdits
-    : ticket?.data.type === 'proposal' && (ROLES as readonly string[]).includes(r) ? ticketSpecEdits(ws) : null;
-  const delta = edits?.delta ?? null;
+    : proposal && policy ? ticketSpecEdits(baseWorkspace, policy.base) : null;
+  const delta = edits && policy ? { ...edits.delta, base: policy.baseBranch } : edits?.delta ?? null;
   const wordingOnly = r === 'spec-review' && edits ? wordingCandidates(edits.delta, edits.before, edits.after) : [];
-  const specDiff = r === 'spec-review' && ticket !== undefined ? specFolderDiff(ws, ticket) : null;
-  const reverifyEvidence = specDiff && ticket?.data.type === 'proposal' ? reviewReverify(ws, ticket, specDiff) : null;
+  const specDiff = r === 'spec-review' && ticket !== undefined && selected !== null ? specFolderDiff(ws, ticket, selected) : null;
+  const reverifyEvidence = specDiff && proposal ? reviewReverify(baseWorkspace, ticket, specDiff) : null;
   const budgets = diff ? (diff.budget === undefined ? {} : { 'brief.reviewer': diff.budget }) : ws.config?.budgets;
-  const advice = r === 'spec-writer' && ticket?.data.type === 'proposal' ? idsInFlight(ws, ticket) : [];
+  const advice = r === 'spec-writer' && proposal && policy ? idsInFlight(baseWorkspace, ticket, policy.base) : [];
   // Every role gets the models its ticket touches, with instructions for its role (PIP-036/R1).
   const models = readModelImpact(ws.projectRoot);
   const tickets = PATTERNS.ticket.test(r) && !ws.tickets.tickets.some((t) => t.id === r) ? ws.allTickets() : ws.tickets;

@@ -34,6 +34,7 @@ Then workspace.Worktree.path is "/work/trees/TASK-101", resolved from the projec
 Given format.Config.baseBranch is "develop", and no branch "ticket/TASK-101" exists
 When "spec worktree add TASK-101" runs through workspace.AddWorktree
 Then branch "ticket/TASK-101" is created from "develop" (R1)
+But when the committed project config still names "develop" and only a tag of that name remains, the add exits 1 with the PIP-045/R2 tag reason and creates neither a branch nor a worktree (R1)
 
 ### S5: An existing branch is checked out as it is
 Given branch "ticket/TASK-101" exists with commits "main" does not have, and no worktree has it checked out
@@ -204,7 +205,7 @@ Then setup runs in the existing linked worktree and the common failure file is r
 And the response has action "delegate" and names that checkout for the stage
 
 ## Rules
-- R1: A ticket's worktree has `ticket/<ID>` checked out; the branch is made from `baseBranch` only when it does not exist yet
+- R1: A ticket's worktree has `ticket/<ID>` checked out. If this branch does not exist, create it from the resolved base commit (PIP-046/R1, PIP-045/R2). If that base is unavailable, give the applicable reason as the worktree refusal and create neither a branch nor a worktree (PIP-046/S18).
 - R2: worktreeSetup runs when the worktree is made, and again on each later add until it succeeds; once it has succeeded, or for a worktree whose setup never failed, it does not run again. It runs in the worktree's project root, with SPEC_MAIN_ROOT set to the project root of the tree that ran the command and SPEC_TICKET set to the ticket ID
 - R3: An untracked `.spec/bin/` is copied only when the main tree has it and the new tree does not; committed copies arrive from the checked-out branch. An older `.claude/skills/<name>/scripts/` CLI is copied for legacy installs only when it exists in the main tree and not the new tree
 - R4: Once a worktree's setup succeeds, whether when the worktree is made or on a later add, its untracked paths, untracked symlinks included, are recorded in "spec/setup/<ID>.txt" in the repository's common git directory, so no stage's check counts them (PIP-005); after a re-run they include what the failed runs left

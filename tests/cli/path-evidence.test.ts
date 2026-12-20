@@ -7,6 +7,7 @@ import {
 } from './member-overlap-fixture';
 import { commit, config, delegate, entry, g, hook, invoke, next, read, replace, ticket, ticketPath, write } from './next-waits-fixture';
 import { CONTRACT as PROVIDER_ID, PROVIDER_CONTRACTS, head, history, plan, start, wave } from './overlap-fixture';
+import { diffGroup, patches } from './reviewer-diff-helpers';
 
 const APP = 'src/app.ts';
 const OTHER = 'TASK-903';
@@ -429,6 +430,12 @@ it('PIP-045/S4 The configured ref determines the base for overlap', async () => 
   ] as const) {
     const r = remotePathRepo(base, options);
     await refusal(r, r.dir, SAME, pathReason, pathWait);
+    if (base === 'origin/main' && 'tag' in options) {
+      const reviewer = await invoke(r.older, ['brief', 'reviewer', SIBLING]);
+      expect.soft(reviewer.code, reviewer.stderr).toBe(0);
+      expect.soft(patches(diffGroup(reviewer.stdout))).toContain('diff --git a/src/app.ts b/src/app.ts');
+      expect.soft(patches(diffGroup(reviewer.stdout))).toContain('+export const first = 1;');
+    }
   }
   const ambiguous = remotePathRepo('origin/main', { tag: true, local: true });
   await refusal(ambiguous, ambiguous.dir, SAME, AMBIGUOUS_BASE);
