@@ -550,6 +550,7 @@ async function waitForTreeExit(tree: ReturnType<typeof stopTimedOutTree>): Promi
 
 async function waitWithoutTurn(
   runDir: string,
+  ownerPid: number,
   command: TestRunCommand,
   maxTestRuns: number,
   noticeIntervalMs: number,
@@ -568,7 +569,7 @@ async function waitWithoutTurn(
     try {
       const observed = holdersInOrder(runDir);
       const bootTime = Date.now() - uptime() * 1000;
-      holders = observed.filter(({ pid }) => !recordIsFree(recordFile(runDir, pid), pid, bootTime));
+      holders = observed.filter(({ pid }) => pid !== ownerPid && !recordIsFree(recordFile(runDir, pid), pid, bootTime));
     } catch {
       if (pendingTurnlessNotice !== '') write(pendingTurnlessNotice);
       return;
@@ -805,13 +806,14 @@ export async function runTestCommandWithTurn(
 
   const acquire = async (required: boolean): Promise<HeldTurn | null> => {
     if (runDir === null || request === null) return null;
-    const hasCapacity = (holders: Holder[]) => holders.length < limit && !holders.some(({ pid }) => pid === ownerPid);
+    // A run never counts, waits on or names a record named after its own pid; its new turn replaces that record.
+    const othersOf = (holders: Holder[]) => holders.filter(({ pid }) => pid !== ownerPid);
     const blockingHolders = (): Holder[] | null => {
       try {
         if (!request.isPublished()) return null;
         accessSync(runDir, constants.W_OK | constants.X_OK);
-        const holders = liveHoldersInOrder(runDir);
-        return hasCapacity(holders) ? null : holders;
+        const holders = othersOf(liveHoldersInOrder(runDir));
+        return holders.length < limit ? null : holders;
       } catch (error) {
         if (!isFileSystemError(error)) throw error;
         // Confirm directory loss or inaccessibility under the gate before deciding how to wait.
@@ -828,10 +830,11 @@ export async function runTestCommandWithTurn(
         if (observed === null) {
           const turn = await underGate(runDir, wasInterrupted, pause, pollIntervalMs, (holdsGate) => {
             reapStale(runDir);
-            holders = liveHoldersInOrder(runDir);
+            const live = liveHoldersInOrder(runDir);
+            holders = othersOf(live);
             try {
               request.publish();
-              if (!hasCapacity(holders) || !request.isNext(holders.length)) return null;
+              if (holders.length >= limit || !request.isNext(live.map(({ pid }) => pid))) return null;
             } catch (error) {
               if (!isFileSystemError(error)) throw error;
               waitingForAccess = `cannot keep a test turn request in ${request.directory}; waiting for access`;
@@ -853,7 +856,7 @@ export async function runTestCommandWithTurn(
         if (!required) {
           request.clear();
           const notice = `${options.command}: no turn can be kept in ${runDir}: ${errorMessage(error)}; running without one\n`;
-          await waitWithoutTurn(runDir, options.command, limit, noticeIntervalMs, pollIntervalMs, pause, wasInterrupted, write, notice);
+          await waitWithoutTurn(runDir, ownerPid, options.command, limit, noticeIntervalMs, pollIntervalMs, pause, wasInterrupted, write, notice);
           return null;
         }
         try {
