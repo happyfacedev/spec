@@ -2,7 +2,8 @@
 id: TASK-023
 type: task
 title: CI reports in about 15 minutes and never skips the model suite
-status: open
+status: absorbed
+absorbed_into: TASK-024
 stage: null
 touches: []
 violates: []
