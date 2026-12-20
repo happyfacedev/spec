@@ -72,9 +72,9 @@ And "TASK-103" runs through `spec ticket start` and `spec ticket advance`: a don
 And its question is answered by `spec ticket answer TASK-103 Q1` run on "main" while no worktree has "ticket/TASK-103" checked out
 And "main" then gains the ticket-file-only commit of `spec ticket new`, so the next `spec ticket start TASK-103 reviewer` syncs the branch with "main", and that reviewer stage is approved
 When `spec merge TASK-103` merges it and `spec verify-history --since <start>` runs
-Then each commit of "ticket/TASK-103" that "main" lacked before the merge carries exactly one trailer line "Spec-Ticket: TASK-103": the stage commits "TASK-103 implementer: …" and "TASK-103 reviewer: …", the answer commit "TASK-103: answer Q1", and the sync "TASK-103: sync with main" (R12)
-And `spec verify-history` prints "history clean (<n> first-parent commits checked on main)" and exits 0 (R12)
-But when one more commit that changes "src/fallback.ts" is made by hand on "ticket/TASK-103" with `git commit --no-verify` and no trailer before the merge, `spec verify-history` lists it with "invalid side commit: side commit must carry exactly Spec-Ticket: TASK-103 and cite the same ticket TASK-103" and exits 1, as it lists every governed side commit that lacks the trailer (R1, R12)
+Then each commit spec made on "ticket/TASK-103" that "main" lacked before the merge carries exactly one trailer line "Spec-Ticket: TASK-103": the stage commits "TASK-103 implementer: …" and "TASK-103 reviewer: …", the answer commit "TASK-103: answer Q1", and the sync "TASK-103: sync with main" (R12)
+And `spec verify-history` prints "history clean (<n> first-parent commits checked on main)" and exits 0, including when a hand-written side commit changing "src/fallback.ts" is added before the merge with `Co-Authored-By: Alice <alice@example.com>` beside its single `Spec-Ticket: TASK-103` trailer (R12, R24)
+But when that hand-written commit carries only the attribution trailer, `spec verify-history` lists it and exits 1. With no trailers at all, it lists the commit with "invalid side commit: side commit must carry exactly Spec-Ticket: TASK-103 and cite the same ticket TASK-103" and exits 1 (R1, R12, R24)
 ### S10: spec init records the project in the common Git directory
 Given a project folder "app" inside a parent repository that has no commits and whose `core.hooksPath` points outside the common Git directory
 When `spec init` runs in "app" and the before-edit hook then checks a governed file of "app" on the configured base branch
