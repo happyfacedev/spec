@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { BYPASS_LOG } from '../../src/io/bypass-log';
+import { git } from '../../src/io/git';
 import { gitFixture, installPinnedCli, tempDir } from '../helpers';
 import { runCli } from '../run-cli';
 import { config, g, invoke, tree, write } from './next-waits-fixture';
@@ -81,6 +82,10 @@ it('PIP-046/S19 An approved bypass permits repair of a missing committed base re
   expect(refused.code).not.toBe(0);
   expect(refused.stderr).toContain('base ref release does not exist');
   expect(head(fx.repo)).toBe(before);
+  expect.soft(refused.stderr).toContain('spec bypass "<reason>" --approved-by-person');
+  expect.soft(refused.stderr).toMatch(/\bprimary checkout\b/i);
+  expect.soft(refused.stderr).toMatch(/\b(?:repair|baseBranch|corrected config)\b/i);
+  expect.soft(refused.stderr).toMatch(/\bcommit\s+.*\bhooks\s+(?:still\s+)?enabled\b/is);
 
   const reason = 'Repair the deleted base ref';
   const cli = join(fx.repo, '.spec/bin/spec');
@@ -102,19 +107,41 @@ it('PIP-046/S19 An approved bypass permits repair of a missing committed base re
   expect(JSON.parse(bypass.stdout)).toMatchObject({ active: false });
 });
 
-it('PIP-046/S20 A fresh non-base branch can make its setup commit', async () => {
-  const repo = tempDir('fresh-non-base-');
-  g(repo, 'init', '-q', '-b', 'master');
-  g(repo, 'config', 'user.name', 'test');
-  g(repo, 'config', 'user.email', 'test@example.com');
-  installPinnedCli(repo);
-  await installHooks(repo);
-  expect(JSON.parse(readFileSync(join(repo, CONFIG), 'utf8'))).toMatchObject({ baseBranch: 'main' });
+it('PIP-046/S20 Setup uses the configured branch before the first committed config', async () => {
+  const freshMaster = async (prefix: string) => {
+    const repo = tempDir(prefix);
+    g(repo, 'init', '-q', '-b', 'master');
+    g(repo, 'config', 'user.name', 'test');
+    g(repo, 'config', 'user.email', 'test@example.com');
+    installPinnedCli(repo);
+    await installHooks(repo);
+    return repo;
+  };
 
+  const withOverride = await freshMaster('setup-non-base-');
+  config(withOverride, { baseBranch: 'main' });
+  g(withOverride, 'add', '-A');
+  g(withOverride, 'commit', '-qm', 'Set up spec with main configured');
+  expect(g(withOverride, 'rev-list', '--count', 'master')).toBe('1');
+  expect(JSON.parse(g(withOverride, 'show', `master:${CONFIG}`))).toMatchObject({ baseBranch: 'main' });
+
+  const repo = await freshMaster('setup-on-base-');
+  expect(JSON.parse(readFileSync(join(repo, CONFIG), 'utf8'))).toMatchObject({ baseBranch: 'master' });
   g(repo, 'add', '-A');
+  const opened = await runCli(repo, join(repo, '.spec/bin/spec'), ['bypass', 'Set up spec on master', '--approved-by-person', '--format', 'json']);
+  expect(opened.status, opened.stderr).toBe(0);
+  const { id } = JSON.parse(opened.stdout) as { id: string };
   g(repo, 'commit', '-qm', 'Set up spec on master');
-
-  expect(g(repo, 'symbolic-ref', '--short', 'HEAD')).toBe('master');
   expect(g(repo, 'rev-list', '--count', 'master')).toBe('1');
-  expect(JSON.parse(g(repo, 'show', `master:${CONFIG}`))).toMatchObject({ baseBranch: 'main' });
+  expect(JSON.parse(g(repo, 'show', `master:${CONFIG}`))).toMatchObject({ baseBranch: 'master' });
+  expect(g(repo, 'log', '-1', '--format=%(trailers:key=Spec-Bypass)', 'master')).toBe(`Spec-Bypass: ${id}`);
+
+  const setup = g(repo, 'rev-parse', 'master');
+  const path = 'src/after-setup.ts';
+  write(repo, path, 'export const afterSetup = true;\n');
+  g(repo, 'add', '--', path);
+  const refused = git(repo, ['commit', '-qm', 'Change governed code without authorization']);
+  expect(refused.code, refused.stderr).not.toBe(0);
+  expect(refused.stderr).toContain(`governed paths are staged (${path})`);
+  expect(g(repo, 'rev-parse', 'master')).toBe(setup);
 });
