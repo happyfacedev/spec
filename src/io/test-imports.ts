@@ -115,7 +115,7 @@ function discovery(read: (file: string) => string | undefined, command: string):
 }
 
 const loaders = new Set([
-  'require', 'createRequire', 'importScripts', 'importOriginal', 'eval', 'Function', 'Worker', 'fork', 'dlopen',
+  'require', 'createRequire', 'importScripts', 'importOriginal', 'eval', 'Function', 'Worker', 'dlopen',
   'getBuiltinModule', 'registerHooks',
 ]);
 const mockLoaders = new Set(['mock', 'doMock', 'unmock', 'doUnmock', 'importActual', 'importMock', 'requireActual', 'requireMock']);
@@ -126,6 +126,27 @@ const pathReaders = new Set([
 function member(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+}
+
+function isProcess(node: ts.Expression): boolean {
+  if (ts.isIdentifier(node)) return node.text === 'process';
+  // vi.mocked returns its input unchanged.
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+  const { expression, name } = node.expression;
+  const [argument] = node.arguments;
+  return ts.isIdentifier(expression) && expression.text === 'vi' && name.text === 'mocked' &&
+    argument !== undefined && ts.isIdentifier(argument) && argument.text === 'process';
+}
+
+function isIdentityComparison(node: ts.Node, expectNames: ReadonlySet<string>): boolean {
+  const matcher = node.parent;
+  if (!ts.isCallExpression(matcher) || matcher.arguments[0] !== node || !ts.isPropertyAccessExpression(matcher.expression) ||
+    matcher.expression.name.text !== 'toBe') return false;
+  const assertion = matcher.expression.expression;
+  if (!ts.isCallExpression(assertion)) return false;
+  const callee = assertion.expression;
+  return ts.isIdentifier(callee) && expectNames.has(callee.text) || ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) && expectNames.has(callee.expression.text) && callee.name.text === 'soft';
 }
 
 const isImportMeta = (node: ts.Node) => ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword;
@@ -173,24 +194,43 @@ function staticPath(
   }
 }
 
+interface ModuleReference {
+  readonly specifier: string;
+  readonly typeOnly: boolean;
+}
+
 function references(
   source: ts.SourceFile, sourcePath: string, byPath: ((value: string, pathInput?: boolean) => boolean) | undefined, checkTime: () => void,
-): { imports: string[]; uncertain: boolean } {
-  const imports: string[] = [];
+): { imports: ModuleReference[]; uncertain: boolean } {
+  const imports: ModuleReference[] = [];
   const readers = new Set(pathReaders);
   const mockObjects = new Set(['vi', 'vitest', 'jest']);
+  const expectNames = new Set<string>();
+  const namedLoaders = new Set(loaders);
   const pathCalls = new Map<string, (parts: string[]) => string | undefined>();
   let unknown = source.referencedFiles.length > 0;
   for (const statement of source.statements) {
+    // A locally defined function with a runner's name is just a function. Its body is scanned below.
+    if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const)) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) {
+          mockObjects.delete(name.text);
+        }
+      }
+    }
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const binding = statement.importClause?.namedBindings;
-    if (!binding || !ts.isNamedImports(binding)) continue;
+    const clause = statement.importClause;
+    const binding = clause?.namedBindings;
+    if (!binding || !ts.isNamedImports(binding) || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
     for (const specifier of binding.elements) {
+      if (specifier.isTypeOnly) continue;
       const imported = (specifier.propertyName ?? specifier.name).text;
       const module = statement.moduleSpecifier.text;
       const local = specifier.name.text;
       if (/^(?:node:)?fs(?:\/promises)?$/.test(module) && pathReaders.has(imported)) readers.add(local);
       if (module === 'vitest' && (imported === 'vi' || imported === 'vitest')) mockObjects.add(local);
+      if (module === 'vitest' && imported === 'expect') expectNames.add(local);
+      if ((module === 'node:child_process' || module === 'child_process') && imported === 'fork') namedLoaders.add(local);
       if (module === 'node:path' || module === 'path') {
         if (imported === 'join') pathCalls.set(local, (parts) => posix.join(...parts));
         if (imported === 'resolve') pathCalls.set(local, (parts) => parts.some((part) => posix.isAbsolute(part)) ? posix.resolve(...parts) : undefined);
@@ -203,8 +243,8 @@ function references(
       }
     }
   }
-  const add = (specifier: ts.Node | undefined) => {
-    if (specifier && ts.isStringLiteralLike(specifier)) imports.push(specifier.text);
+  const add = (specifier: ts.Node | undefined, typeOnly = false) => {
+    if (specifier && ts.isStringLiteralLike(specifier)) imports.push({ specifier: specifier.text, typeOnly });
     else unknown = true;
   };
   const readByPath = (value: ts.Expression | undefined) => {
@@ -215,10 +255,14 @@ function references(
   const visit = (node: ts.Node): void => {
     checkTime();
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      if (node.moduleSpecifier) add(node.moduleSpecifier);
+      const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword : node.isTypeOnly;
+      if (node.moduleSpecifier) add(node.moduleSpecifier, typeOnly);
       return;
     }
-    if ((ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) || ts.isImportTypeNode(node)) unknown = true;
+    // Type syntax is erased. A class's extends expression still runs at runtime.
+    if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isTypeParameterDeclaration(node) ||
+      ts.isTypeNode(node) && (!ts.isExpressionWithTypeArguments(node) || ts.isPartOfTypeNode(node))) return;
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) unknown = true;
     if (isImportMeta(node) && (!member(node.parent) || member(node.parent) === 'glob')) unknown = true;
     if (byPath && ts.isNewExpression(node) && moduleUrlArgument(node)) {
       readByPath(node);
@@ -248,12 +292,23 @@ function references(
         return;
       }
     }
-    if (ts.isIdentifier(node) && loaders.has(node.text)) unknown = true;
+    if (ts.isIdentifier(node) && ts.isPropertyAssignment(node.parent) && node.parent.name === node) return;
+    if (ts.isIdentifier(node) && namedLoaders.has(node.text)) unknown = true;
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const key = node.propertyName ?? node.name;
+      if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === 'fork') unknown = true;
+    }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const key = member(node);
+      // Node's process API cannot load a local file, even when the method is copied.
+      if (key === 'getBuiltinModule' && isProcess(node.expression)) {
+        visit(node.expression);
+        return;
+      }
       const receiver = ts.isIdentifier(node.expression) ? node.expression.text : member(node.expression);
       if (isImportMeta(node.expression) && (key === 'url' || key === 'filename')) readByPath(node);
-      if (key && loaders.has(key)) unknown = true;
+      // Vitest's identity assertion compares the value without calling it.
+      if (key && (loaders.has(key) || key === 'fork' && !isIdentityComparison(node, expectNames))) unknown = true;
       if (receiver && mockObjects.has(receiver) && (!key || mockLoaders.has(key))) unknown = true;
     }
     if (ts.isIdentifier(node) && mockObjects.has(node.text) &&
@@ -377,18 +432,20 @@ export function changedTestSelection(
     };
     findTests('');
     const external = packageNames(read);
-    const resolveImport = (file: string, specifier: string): string | undefined => {
+    const resolveImport = (file: string, { specifier, typeOnly }: ModuleReference): string | undefined => {
       if (isBuiltin(specifier)) return;
       if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
         const name = /^(?:@[\w.-]+\/)?[\w.-]+(?=\/|$)/.exec(specifier)?.[0];
-        if (name && external.has(name) && !/[?#\\]/.test(specifier) && !specifier.split('/').includes('..')) return;
+        if (name && !/[?#\\]/.test(specifier) && !specifier.split('/').includes('..') &&
+          (external.has(name) || typeOnly && external.has(`@types/${name.replace(/^@/, '').replace('/', '__')}`))) return;
         return uncertain();
       }
       const target = posix.normalize(`${posix.dirname(file)}/${specifier}`);
       if (/[?#\\\0]/.test(target) || target === '..' || target.startsWith('../')) return uncertain();
       const ext = posix.extname(target);
-      const candidates = [target, ...(ext ? (substitutions.get(ext) ?? []).map((suffix) => target.slice(0, -ext.length) + suffix)
-        : extensions.map((suffix) => target + suffix))];
+      const substitutes = (substitutions.get(ext) ?? []).map((suffix) => target.slice(0, -ext.length) + suffix);
+      // The runner also tries appending its extensions to dotted stems such as *.invariants.
+      const candidates = [target, ...substitutes, ...extensions.map((suffix) => target + suffix)];
       if (probe(target)?.isDirectory()) {
         if (probe(target + '/package.json')) return uncertain();
         candidates.push(...extensions.map((suffix) => `${target}/index${suffix}`));
@@ -443,7 +500,7 @@ export function changedTestSelection(
       if (scanned.has(file)) return;
       scanned.add(file);
       active.add(file);
-      let imports: string[] = [];
+      let imports: ModuleReference[] = [];
       try {
         if (file.endsWith('.json')) JSON.parse(read(file) ?? uncertain());
         else {
