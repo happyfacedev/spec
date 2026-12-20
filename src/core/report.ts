@@ -144,6 +144,8 @@ export interface StageContext {
   readonly stubsLeft: readonly string[];
   /** Problems from format.Config.checkCommands, already worked out by the caller (PIP-006/R7). */
   readonly checkProblems?: readonly string[];
+  /** A refusing check command skipped every otherwise required full run, so only a selected run may hold results (PIP-037/R1). */
+  readonly fullTestsSkipped?: boolean;
 }
 
 /**
@@ -800,6 +802,13 @@ function earlyEndProblems(ctx: StageContext): string[] {
 
 function testProblems(ctx: StageContext, role: Role, documented: Claims): string[] {
   if (ctx.selectionProblem !== undefined) return [ctx.selectionProblem];
+  if (ctx.fullTestsSkipped === true) {
+    // PIP-037/R1: the refusing check is the refusal; a selected run still reports what it found.
+    const selected = ctx.selectedTests;
+    if (!selected) return [];
+    if (selected.error !== null) return selected.endedEarly ? [] : [noResults(selected.error)];
+    return role === 'implementer' ? failedRunProblem(selected) : [];
+  }
   const run = ctx.tests;
   if (!run) return ['the test command was not run'];
   const selected = ctx.selectedTests;

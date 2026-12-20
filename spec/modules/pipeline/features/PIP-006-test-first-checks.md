@@ -108,10 +108,10 @@ Then pipeline.ReportCheck.ok is true (R6)
 And a line that held "SPEC-STUB" on "main" and that the branch only edited is no stub either
 
 ### S19: A lint error in a tester's own test file is refused
-Given format.Config.checkCommands is ["npm run lint"], "PROP-205" is in its "tester" stage, and "npm run lint" exits 1 with the line "test/cnv_001.test.ts:12 no-unused-vars" in its output, a file under testGlobs
+Given "PROP-205" is in its "tester" stage and requires only the full test command, format.Config.checkCommands is ["npm run lint"], and "npm run lint" exits 1 with the line "test/cnv_001.test.ts:12 no-unused-vars" in its output, a file under testGlobs
 When the tester's done report is checked through pipeline.CheckReport
-Then the only problem is "npm run lint fails on test/cnv_001.test.ts: test/cnv_001.test.ts:12 no-unused-vars; fix it before the implementer starts" (R7)
-And with the project at "/work/app" and the output's line "/work/app/test/cnv_001.test.ts" on its own, above "12:5 error no-unused-vars", the only problem is "npm run lint fails on test/cnv_001.test.ts: /work/app/test/cnv_001.test.ts; fix it before the implementer starts", an absolute path being read as its form relative to the project (R7)
+Then the only problem starts with "npm run lint fails on test/cnv_001.test.ts: test/cnv_001.test.ts:12 no-unused-vars; fix it before the implementer starts" and ends with the skipped-test notice of PIP-037/R1 (R7)
+And with the project at "/work/app" and the output's line "/work/app/test/cnv_001.test.ts" on its own, above "12:5 error no-unused-vars", the problem starts with "npm run lint fails on test/cnv_001.test.ts: /work/app/test/cnv_001.test.ts; fix it before the implementer starts" and has the same notice, an absolute path being read as its form relative to the project (R7, PIP-037/R1)
 
 ### S20: A failure outside the test files does not refuse the tester
 Given format.Config.checkCommands is ["npm run lint"], "PROP-205" is in its "tester" stage, and "npm run lint" exits 1 naming only "src/app.ts", a file outside testGlobs
@@ -119,10 +119,10 @@ When the tester's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true (R7)
 
 ### S21: An implementer is refused when any check command fails
-Given format.Config.checkCommands is ["npm run lint", "npm run typecheck"], "TASK-101" is in its "implementer" stage, every test passes, and "npm run typecheck" exits 1 with the first output line "src/app.ts:3 type error"
+Given "TASK-101" is in its "implementer" stage and requires only the full test command, format.Config.checkCommands is ["npm run lint", "npm run typecheck"], and "npm run typecheck" exits 1 with the output line "src/app.ts:3 type error"
 When the implementer's done report is checked through pipeline.CheckReport
-Then the only problem is "npm run typecheck fails (exit 1): src/app.ts:3 type error" (R7)
-And the output is cut to its first 5 lines, joined by "; "
+Then the only problem starts with "npm run typecheck fails (exit 1): src/app.ts:3 type error" and ends with the skipped-test notice of PIP-037/R1 (R7)
+And if typecheck prints more lines, the diagnostic still includes only its first 5 lines, joined by "; ", before that notice (R7, PIP-037/R1)
 
 ### S22: Without checkCommands nothing changes
 Given format.Config.checkCommands is not set or the report is blocked, or it is a done reviewer or spec-writer report and the configured commands are strings
