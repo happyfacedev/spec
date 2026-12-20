@@ -1,4 +1,4 @@
-// A ticket's scope and its scope gaps. impact and gate share this one rule.
+// A ticket's scope and shared contract matching for scope gaps.
 import { classifyId, parseContractRef, refsMatch, uniqueSorted } from './ids';
 import { type Feature, PRODUCER_LINKS, type Spec } from './model';
 import type { TicketFrontmatter } from './schemas';
@@ -41,15 +41,21 @@ export function ticketScope(t: Pick<TicketFrontmatter, 'touches' | 'violates' | 
   return { units, features, contracts };
 }
 
-/**
- * Every active feature that writes or emits a contract in touches or changed must itself be in
- * scope. A whole-entity ref and its field refs match each other.
- */
+/** GRF-011/R4 includes all producers whose status permits impact reporting. */
 export function scopeGaps(spec: Spec, scope: TicketScope, ticketFile?: string): ScopeGap[] {
+  return findScopeGaps(spec, scope, (feature) => feature.status !== 'removed', ticketFile);
+}
+
+/** TKT-008/R5 and PIP-008/R7 require confirmed, active providers. */
+export function activeScopeGaps(spec: Spec, scope: TicketScope, ticketFile?: string): ScopeGap[] {
+  return findScopeGaps(spec, scope, (feature) => feature.status === 'active' && feature.draft === null, ticketFile);
+}
+
+function findScopeGaps(spec: Spec, scope: TicketScope, eligible: (feature: Feature) => boolean, ticketFile?: string): ScopeGap[] {
   const inScope = new Set(scope.features);
   const gaps: ScopeGap[] = [];
   for (const f of spec.features) {
-    if (f.status === 'removed' || inScope.has(f.id)) continue;
+    if (!eligible(f) || inScope.has(f.id)) continue;
     const hits = producerLinksMatching(f, scope.contracts);
     if (hits.length === 0) continue;
     const fix = ticketFile === undefined ? 'add it to touches' : `add ${f.id} to touches in ${ticketFile}`;

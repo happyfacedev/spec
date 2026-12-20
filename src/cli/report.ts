@@ -14,7 +14,7 @@ import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestRun, coversScenario, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
-import { scopeGaps, ticketScope } from '../core/scope';
+import { activeScopeGaps, ticketScope } from '../core/scope';
 import { buildIndex, isLive, statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
 import { isSpecPath, matchesAny } from '../core/glob';
@@ -1345,10 +1345,8 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
     specIndex = edits.after;
     specChanged = recordedSpecUnits(edits);
     const scope = ticketScope({ touches: ticket.data.touches, violates: [], changed: specChanged });
-    const active = new Set(stage.spec.features.filter((feature) => feature.status === 'active').map(({ id }) => id));
     // R7 tests whether the provider ID itself is named, even when a numbered unit implies its feature.
-    providers = scopeGaps(stage.spec, { ...scope, features: scope.units })
-      .map(({ id }) => id).filter((id) => active.has(id));
+    providers = activeScopeGaps(stage.spec, { ...scope, features: scope.units }).map(({ id }) => id);
   }
   const at = now();
   // Keep the pending file: a stats reader that already saw the running stage can still read its count.
