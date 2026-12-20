@@ -82,6 +82,8 @@ const tester = report('role: tester\nticket: PROP-205\nresult: done\nsummary: Te
 const implementer = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Extracted provider selection');
 const reviewerDone = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Checked the extraction\nverdict: approve');
 const countCheck = 'echo "$SPEC_CHECK_BASE" >> .git/check-count';
+/** PIP-037/R1: the notice on the first refusing check when a refusing check skipped a full run. */
+const SKIPPED_TESTS = ' (tests did not run because this check failed)';
 const counted = (fx: Fx) => readFileSync(join(fx.repo, '.git/check-count'), 'utf8').trimEnd().split('\n');
 
 describe('PIP-037 stage check command reuse', () => {
@@ -275,7 +277,9 @@ describe('PIP-006: check commands', () => {
       setup: (dir) => {
         const config = join(dir, 'spec/config.json');
         const cfg = JSON.parse(readFileSync(config, 'utf8')) as Record<string, unknown>;
-        cfg.testCommand = 'test -f .git/string-check-ran && touch .git/test-command-ran && cp test-report.json "{report}"';
+        // The implementer's changed paths are in the project, so only the selected command is due (PIP-026/R1).
+        cfg.testCommand = 'touch .git/full-command-ran && cp test-report.json "{report}"';
+        cfg.stageTestCommand = 'test -f .git/string-check-ran && touch .git/test-command-ran && cp test-report.json {report}';
         cfg.checkCommands = ['touch .git/string-check-ran && echo model guard refused && exit 1'];
         writeFileSync(config, `${JSON.stringify(cfg, null, 2)}\n`);
         writeFileSync(join(dir, 'test-report.json'), results(['PRV-001/S1 Streams tokens', 'failed']));
@@ -284,6 +288,8 @@ describe('PIP-006: check commands', () => {
       },
     });
     made.push(fx);
+    // Changed-path selection compares the ticket's branch with its merge base on main.
+    gitOk(fx, 'switch', '-qc', 'ticket/PROP-205');
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
     const done = report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action');
     const path = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
@@ -297,9 +303,11 @@ describe('PIP-006: check commands', () => {
     expect(out.code, out.stderr).toBe(1);
     expect(streamed.find(({ text }) => /^checks: .*fails \(exit 1\): model guard refused\n/.test(text))).toMatchObject({ testStarted: false });
     for (const marker of ['test-command-ran', 'string-check-ran']) expect(existsSync(join(fx.repo, '.git', marker)), marker).toBe(true);
+    expect(existsSync(join(fx.repo, '.git/full-command-ran')), 'no full run is due').toBe(false);
     if (command === 'check-report') {
       expect(JSON.parse(out.stdout)).toMatchObject({ ok: false, problems: [
-        path, expect.stringContaining('fails (exit 1): model guard refused'), expect.stringMatching(/^tests fail \(exit /),
+        path, 'touch .git/string-check-ran && echo model guard refused && exit 1 fails (exit 1): model guard refused',
+        expect.stringMatching(/^tests fail \(exit /),
       ] });
     } else {
       const refusal = out.stderr.split('report refused (attempt 1 of 3):')[1];
@@ -307,6 +315,8 @@ describe('PIP-006: check commands', () => {
       expect(refusal).toContain(path);
       expect(refusal).toContain('fails (exit 1): model guard refused');
       expect(refusal).toContain('tests fail (exit ');
+      expect(refusal).not.toContain('did not run because this check failed');
+      expect(loadReportRefusals(fx.repo, 'PROP-205', 'implementer')).toBe(1);
     }
 
     const stage = await documentationStage({
@@ -360,15 +370,18 @@ describe('PIP-006: check commands', () => {
     const cmd = "echo 'tests/CNV-001.test.ts:12 no-unused-vars'; exit 1";
     const fx = await stage('PROP-205', 'tester', [cmd], TESTER_RESULTS);
     expect((await check(fx, 'tester', 'PROP-205', tester)).problems).toEqual([
-      `${cmd} fails on tests/CNV-001.test.ts: tests/CNV-001.test.ts:12 no-unused-vars; fix it before the implementer starts`,
+      `${cmd} fails on tests/CNV-001.test.ts: tests/CNV-001.test.ts:12 no-unused-vars; fix it before the implementer starts${SKIPPED_TESTS}`,
     ]);
+    // The tester needs only the full command here, so the refusing check skips it.
+    expect(existsSync(join(fx.repo, '.git/test-command-ran'))).toBe(false);
 
     // The same failure printed as ESLint does: the absolute path alone on a line, the position on the next.
     const absoluteCmd = "echo '{repo}/tests/CNV-001.test.ts'; echo '  12:5  error  no-unused-vars'; exit 1";
     const absolute = await stage('PROP-205', 'tester', [absoluteCmd], TESTER_RESULTS);
     expect((await check(absolute, 'tester', 'PROP-205', tester)).problems).toEqual([
-      `${absoluteCmd.replaceAll('{repo}', absolute.repo)} fails on tests/CNV-001.test.ts: ${absolute.repo}/tests/CNV-001.test.ts; fix it before the implementer starts`,
+      `${absoluteCmd.replaceAll('{repo}', absolute.repo)} fails on tests/CNV-001.test.ts: ${absolute.repo}/tests/CNV-001.test.ts; fix it before the implementer starts${SKIPPED_TESTS}`,
     ]);
+    expect(existsSync(join(absolute.repo, '.git/test-command-ran'))).toBe(false);
   }, 120_000);
 
   it('PIP-006/S20 A failure outside the test files does not refuse the tester', async () => {
@@ -380,7 +393,10 @@ describe('PIP-006: check commands', () => {
     const lint = 'echo lint ok';
     const typecheck = "echo 'src/app.ts:3 type error'; echo e2; echo e3; echo e4; echo e5; echo e6; exit 1";
     const fx = await stage('TASK-101', 'implementer', [lint, typecheck], IMPLEMENTER_RESULTS);
-    expect((await check(fx, 'implementer', 'TASK-101', implementer)).problems).toEqual([`${typecheck} fails (exit 1): src/app.ts:3 type error; e2; e3; e4; e5`]);
+    expect((await check(fx, 'implementer', 'TASK-101', implementer)).problems).toEqual([
+      `${typecheck} fails (exit 1): src/app.ts:3 type error; e2; e3; e4; e5${SKIPPED_TESTS}`,
+    ]);
+    expect(existsSync(join(fx.repo, '.git/test-command-ran'))).toBe(false);
   }, 120_000);
 
   it('PIP-006/S22 Without checkCommands nothing changes', async () => {
@@ -405,7 +421,9 @@ describe('PIP-006: check commands', () => {
       gitOk(fx, 'worktree', 'add', '-q', baseRoot, 'main');
       config(baseRoot, (cfg) => { cfg.checkCommands = [legacy, { command, stages: 'all' }]; });
       commit(fx, 'Require the all-stage check on the resolved base only', baseRoot);
-      expect((await check(fx, role, 'PROP-205', message)).problems).toContain(`${command} fails (exit 1): base ${base}`);
+      // A tester's refusing check also skips its full run and says so (PIP-037/R1); the spec-writer runs no tests.
+      expect((await check(fx, role, 'PROP-205', message)).problems)
+        .toContain(`${command} fails (exit 1): base ${base}${role === 'tester' ? SKIPPED_TESTS : ''}`);
       expect(existsSync(join(fx.repo, 'string-check.marker'))).toBe(role === 'tester');
     }
   }, 120_000);
