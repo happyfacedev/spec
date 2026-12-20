@@ -212,7 +212,8 @@ describe('WSP-007/R4: untracked files block a merge only where it writes', () =>
     const before = head(fx);
     const out = await fx.spec('', 'merge', ID);
     expect(out.stdout.startsWith(`${ID}: not merged, after merging ticket/${ID} tests fail (${TITLE}`)).toBe(true);
-    expect(out.stdout.endsWith(`); ticket/${ID} stays unmerged; next: implementer\n`)).toBe(true);
+    expect(out.stdout).toContain(`); ticket/${ID} stays unmerged`);
+    expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
     expect(out.code).toBe(1);
     expect(head(fx)).toBe(before);
     expect(mergeInProgress(fx)).toBe(false);

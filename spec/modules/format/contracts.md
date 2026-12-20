@@ -76,7 +76,7 @@ The configured Git base name. Only the readers listed in PIP-045/R2 use its shar
 Shell checks in execution order. Strings run for done tester and implementer stages. A format.StageCheckCommand runs for every done role (PIP-006/R13). A format.ProtocolCheckCommand uses changed paths at stages. A "protocol" entry is eligible at tester and implementer checks and runs on every merge candidate (PIP-036/R4). An "intent" entry is eligible at every done stage and runs only at stages (PIP-036/R9). `spec merge` uses the merge-eligible commands from the base revision's list on the candidate before its tests (WSP-011). Default: none. Type: (string | format.StageCheckCommand | format.ProtocolCheckCommand)[]?
 
 #### format.Config.checkCache
-Stage cache tree policy. Use "strict" if check or test commands read the ticket directory. See PIP-008/R12 and PIP-037/R2. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
+Ticket directory policy for stage cache trees (PIP-008/R12, PIP-037/R2) and merge test result reuse on a moved base (WSP-011/R9). Use "strict" if a check or test command reads the ticket directory. Default: "tickets-excluded". Type: ("tickets-excluded" | "strict")?
 
 #### format.Config.worktrees
 The folder ticket worktrees go in, relative to the project root. Type: string?
