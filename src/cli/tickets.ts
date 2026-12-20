@@ -911,8 +911,8 @@ async function applySync(ws: Workspace, id: string, branch: string, base: string
   }
   if (mode !== 'merge' && moved()) return abandon(retry());
   if (currentBranch(root) !== checkedOut || resolveCommit(root, 'HEAD') !== tip) return no(branchMoved(branch));
-  const trailers = [...plan.mapping].map(([old, next]) => `Renumbered: ${old} -> ${next}`).join('\n');
-  const message = `${id}: renumber IDs colliding with ${base}\n\n${trailers}\nSpec-Ticket: ${id}`;
+  const mapping = [...plan.mapping].map(([old, next]) => `Renumbered: ${old} -> ${next}`).join('\n');
+  const message = `${id}: renumber IDs colliding with ${base}\n\n${mapping}\n\nSpec-Ticket: ${id}`;
   const commit = git(root, ['commit', '-q', '-m', message]);
   if (commit.code !== 0) return abandon(no(`git could not commit the renumbering of ${branch}: ${commit.stderr.trim() || commit.stdout.trim()}`));
   attempt.recordCommit();
@@ -924,7 +924,7 @@ async function applySync(ws: Workspace, id: string, branch: string, base: string
   const trailersFound = recorded.stdout.split('\n').filter((line) => /^(Spec-Ticket|Renumbered):/.test(line));
   const verified = resultTree.code === 0 && resultTree.stdout.trim() === expectedTree && recorded.code === 0
     && recorded.stdout.startsWith(`${id}: renumber IDs colliding with ${base}\n`)
-    && trailersFound.join('\n') === `${trailers}\nSpec-Ticket: ${id}`;
+    && trailersFound.join('\n') === `${mapping}\nSpec-Ticket: ${id}`;
   if (parent !== tip) {
     // Drop our commit without dropping the intervening parent or a commit we did not make.
     const refusal = no(branchMoved(branch));
