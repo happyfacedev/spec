@@ -4,77 +4,12 @@
 // Every wait is for an event; the bounds only catch a run that never gets there.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
-  emptyWait, notice as noticeWithin, observed as observedWithin, passed, suspended, turnFixture as orderedTurnFixture, turnWait,
-  type Cli, type Request, type TurnFixture,
-} from './ordered-turn-fixture';
-
-/** How long one step of a trace may take under machine load. */
-const waitMs = 120_000;
-const limit = 900_000;
-const observed = <T>(probe: () => T | undefined, why: string, cli?: Cli) => observedWithin(probe, why, cli, waitMs);
-const notice = (cli: Cli, line: string) => noticeWithin(cli, line, waitMs);
-const turnFixture = () => orderedTurnFixture({ testTimeout: 1_800, flakyRerun: false }, { waitMs });
-
-const mergeArgs = ['merge', 'TASK-103'];
-const stageCommand = 'spec check-report';
-const mergeCommand = 'spec merge';
-const gapsCommand = 'spec gaps';
-const resume = (cli: Cli) => cli.child.kill('SIGCONT');
-
-const markPath = (f: TurnFixture, pid: number) => join(f.requests, `${pid}.passed`);
-const mark = (f: TurnFixture, pid: number) => {
-  const file = markPath(f, pid);
-  expect(existsSync(file), `no passed mark for pid ${pid}`).toBe(true);
-  return readFileSync(file, 'utf8').trim();
-};
-
-async function waiting(f: TurnFixture, cli: Cli, command: string): Promise<Request> {
-  await notice(cli, `${command}: ${turnWait}`);
-  const request = f.request(cli);
-  expect(request).toMatchObject({ pid: cli.pid, command });
-  return request;
-}
-
-async function holder(f: TurnFixture) {
-  const cli = f.start('holder', ['test']);
-  await f.started('holder', cli);
-  return cli;
-}
-
-/** The first merge holds merge.lock while it tests; a person removes it so a second merge reaches the test gate. */
-async function secondMerge(f: TurnFixture, first: Cli): Promise<{ cli: Cli; request: Request }> {
-  rmSync(join(f.repo, '.git/spec/merge.lock'), { force: true });
-  const cli = f.start('merge2', mergeArgs);
-  await notice(cli, `${mergeCommand}: ${turnWait} "spec merge" in the main checkout (pid ${first.pid})`);
-  const request = f.request(cli);
-  expect(request).toMatchObject({ pid: cli.pid, command: mergeCommand });
-  return { cli, request };
-}
-
-/** The first merge's test fails, so it gives up its turn and leaves main where it was. */
-async function failFirstMerge(f: TurnFixture, merge: Cli) {
-  // A failed merge gate reruns the named failures once as a diagnostic under the same turn.
-  f.finish('merge', 2, 'failed');
-  f.finish('merge', 1, 'failed');
-  await observed(() => merge.closed ? true : undefined, 'the first merge did not end', merge);
-  const out = await merge.done;
-  expect(out.code, out.stdout + out.stderr).toBe(1);
-}
-
-async function nextRequest(f: TurnFixture, cli: Cli, previous: Request) {
-  return observed(() => {
-    try {
-      const request = JSON.parse(readFileSync(f.requestPath(cli.pid), 'utf8')) as Request;
-      return request.requestId === previous.requestId ? undefined : request;
-    } catch (error) {
-      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
-    }
-  }, 'waiter did not publish a fresh request', cli);
-}
+  armMarkReads, failFirstMerge, faulty, gapsCommand, holder, limit, mark, markPath, mergeArgs, mergeCommand, nextRequest,
+  observed, pausedAtMarkRead, resume, resumeMarkRead, secondMerge, stageCommand, turnFixture, waiting, writeMark,
+} from './merge-mark-fixture';
+import { emptyWait, passed, suspended, turnWait } from './ordered-turn-fixture';
 
 it('PIP-039/S20 A merge passes a waiting stage run only once', async () => {
   const f = turnFixture();
@@ -180,6 +115,55 @@ it('PIP-039/S21 A passed mark counts only for the request it names', async () =>
       }
     } finally { await f.clean(); }
   }
+
+  // The mark changes after a run reads the stale pair and before its cleanup's final check: the current mark stays.
+  const f = turnFixture();
+  try {
+    f.candidate();
+    const active = await holder(f);
+    const gaps = f.start('gaps', ['gaps']);
+    const old = await waiting(f, gaps, gapsCommand);
+    const merge = f.start('merge', mergeArgs);
+    await waiting(f, merge, mergeCommand);
+    f.finish('holder');
+    await passed(active);
+    await f.started('merge', merge);
+    expect(mark(f, gaps.pid)).toBe(old.requestId);
+    rmSync(f.requestPath(gaps.pid));
+    const renewed = await nextRequest(f, gaps, old);
+    const seen = gaps.stderr.length;
+    await observed(() => gaps.stderr.slice(seen).includes(`${gapsCommand}: ${turnWait}`) ? true : undefined,
+      'the renewed waiter gave no later notice', gaps);
+    writeMark(f, gaps.pid, old.requestId);
+    // The renewed waiter stays verifiable while it is suspended, so only the second merge reads the stale pair.
+    gaps.child.kill('SIGSTOP');
+    await suspended(gaps);
+    armMarkReads(f, 'merge2', true);
+    const second = await secondMerge(f, merge, faulty(f));
+
+    await failFirstMerge(f, merge);
+    await observed(() => pausedAtMarkRead(f, second.cli, 'merge2') ? true : undefined, 'the second merge read no passed mark', second.cli);
+    writeMark(f, gaps.pid, renewed.requestId);
+    armMarkReads(f, 'merge2', false);
+    const from = second.cli.stderr.length;
+    resumeMarkRead(f, second.cli, 'merge2');
+    const next = await observed(() => {
+      if (f.names().includes('start-merge2-1')) return 'started';
+      return second.cli.stderr.slice(from).includes(`${mergeCommand}: ${emptyWait}`) ? 'waiting' : undefined;
+    }, 'the second merge neither started nor kept waiting', second.cli);
+    expect(next, 'the cleanup removed the mark that names the renewed request').toBe('waiting');
+    expect(mark(f, gaps.pid)).toBe(renewed.requestId);
+    expect(f.holders()).toEqual([]);
+
+    resume(gaps);
+    await f.started('gaps', gaps);
+    expect(f.holders()).toEqual([gaps.pid]);
+    f.finish('gaps');
+    await passed(gaps);
+    await f.started('merge2', second.cli);
+    f.finish('merge2');
+    await passed(second.cli);
+  } finally { await f.clean(); }
 }, limit);
 
 it('PIP-039/S22 Each waiting stage run waits behind at most one later merge', async () => {

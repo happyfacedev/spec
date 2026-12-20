@@ -189,7 +189,7 @@ it('PIP-039/S13 Repeated rejection of a newly taken turn ends the invocation', a
   }, { ...options, testTimeout: 180, testLoad: { max1m: 1, maxWaitSeconds: 1 } });
 }, limit);
 
-it('PIP-039/S14 A timed-out process check preserves the waiting order', async () => {
+it('PIP-039/S14 An incomplete process check preserves the waiting order', async () => {
   await withFixture(async (f) => {
     const holder = f.start('holder', ['test']);
     await f.started('holder', holder);
@@ -203,13 +203,23 @@ it('PIP-039/S14 A timed-out process check preserves the waiting order', async ()
     const restoreClock = testRunClock({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
     const spawn = childProcess.spawnSync;
     const inspections: (number | undefined)[] = [];
+    // The deadline with no output and with partial output, then a ps error, a nonzero exit and an output overflow.
+    const incomplete: { code?: string; status: number | null; partial: boolean }[] = [
+      { code: 'ETIMEDOUT', status: null, partial: false },
+      { code: 'ETIMEDOUT', status: null, partial: true },
+      { code: 'EAGAIN', status: null, partial: false },
+      { status: 1, partial: true },
+      { code: 'ENOBUFS', status: null, partial: true },
+    ];
     const inspection = vi.spyOn(childProcess, 'spawnSync').mockImplementation((command, args, settings) => {
       if (command === '/bin/ps' && Array.isArray(args) && args.includes('ppid=')) {
         inspections.push(settings?.timeout);
-        if (inspections.length <= 2) {
-          const stdout = inspections.length === 1 ? '' : `${earlier.pid} 1 T suspended\n`;
-          const error = Object.assign(new Error('spawnSync /bin/ps ETIMEDOUT'), { code: 'ETIMEDOUT' });
-          return { error, status: null, signal: 'SIGTERM', stdout, stderr: '', pid: 0, output: [null, stdout, ''] };
+        const outcome = incomplete[inspections.length - 1];
+        if (outcome) {
+          const { code, status, partial } = outcome;
+          const stdout = partial ? `${earlier.pid} 1 T suspended\n` : '';
+          const error = code ? Object.assign(new Error(`spawnSync /bin/ps ${code}`), { code }) : undefined;
+          return { error, status, signal: code === 'ETIMEDOUT' || code === 'ENOBUFS' ? 'SIGTERM' : null, stdout, stderr: '', pid: 0, output: [null, stdout, ''] };
         }
       }
       return spawn(command, args, settings);
@@ -230,7 +240,8 @@ it('PIP-039/S14 A timed-out process check preserves the waiting order', async ()
       f.finish('holder');
       await passed(holder);
 
-      for (let poll = 1; poll <= 3; poll++) {
+      // Five incomplete inspections, then a completed one while the earlier waiter is still suspended.
+      for (let poll = 1; poll <= incomplete.length + 1; poll++) {
         const offset = stderr.length;
         await vi.advanceTimersByTimeAsync(15);
         expect.soft(inspections).toEqual(Array<number>(poll).fill(1_000));
