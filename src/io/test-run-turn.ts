@@ -254,7 +254,32 @@ function ownsTurn(turn: HeldTurn): boolean {
   }
 }
 
+/**
+ * Turns taken by runs in this process and not yet given back. Runs of one process share its pid, so a record named
+ * after that pid can be another of its runs' turn rather than a run's own record.
+ */
+const turnsInProcess = new Set<HeldTurn>();
+
+/**
+ * Whether a run counts the held record named after its own pid as a holder. It never does once it has held a turn in
+ * this invocation, or when the record has an acquisition ID that no other run of this process holds: its new turn
+ * replaces that record. Another run of this process holding that record, and a record without an acquisition file
+ * (a pre-PIP-039 holder, such as a parent run's turn), still count.
+ */
+function countsOwnRecord(runDir: string, pid: number, replacing: boolean): boolean {
+  const path = recordFile(runDir, pid);
+  for (const turn of turnsInProcess) if (turn.path === path) return true;
+  if (replacing) return false;
+  try {
+    return !lstatSync(acquisitionFile(path), { throwIfNoEntry: false });
+  } catch (error) {
+    if (!isFileSystemError(error)) throw error;
+    return false;
+  }
+}
+
 function releaseTurn(turn: HeldTurn): void {
+  turnsInProcess.delete(turn);
   try {
     if (!ownsTurn(turn)) return;
     rmSync(turn.path, { force: true });
@@ -571,7 +596,8 @@ async function waitWithoutTurn(
     try {
       const observed = holdersInOrder(runDir);
       const bootTime = Date.now() - uptime() * 1000;
-      holders = observed.filter(({ pid }) => pid !== ownerPid && !recordIsFree(recordFile(runDir, pid), pid, bootTime));
+      const countsOwn = countsOwnRecord(runDir, ownerPid, false);
+      holders = observed.filter(({ pid }) => (pid !== ownerPid || countsOwn) && !recordIsFree(recordFile(runDir, pid), pid, bootTime));
     } catch {
       if (pendingTurnlessNotice !== '') write(pendingTurnlessNotice);
       return;
@@ -806,10 +832,15 @@ export async function runTestCommandWithTurn(
     };
   });
 
+  // Set once this invocation has taken a turn: a later request replaces the record under its pid instead of counting it.
+  let tookTurn = false;
   const acquire = async (required: boolean): Promise<HeldTurn | null> => {
     if (runDir === null || request === null) return null;
     // A run never counts, waits on or names a record named after its own pid; its new turn replaces that record.
-    const othersOf = (holders: Holder[]) => holders.filter(({ pid }) => pid !== ownerPid);
+    const othersOf = (holders: Holder[]) => {
+      const countsOwn = countsOwnRecord(runDir, ownerPid, tookTurn);
+      return holders.filter(({ pid }) => pid !== ownerPid || countsOwn);
+    };
     const blockingHolders = (): Holder[] | null => {
       try {
         if (!request.isPublished()) return null;
@@ -849,6 +880,8 @@ export async function runTestCommandWithTurn(
               return null;
             }
             request.clear();
+            turnsInProcess.add(taken);
+            tookTurn = true;
             return taken;
           });
           if (turn !== null) return turn;
