@@ -37,6 +37,8 @@ export interface RunContext {
   readonly base?: string;
   readonly worktreeSetup?: string;
   readonly scopedProof?: true;
+  /** The proof run resolved direct suite imports before removing the proof tree. */
+  readonly proofSuitePaths?: true;
   /** Actual mode of a scoped proof, which may have lost all of its selected files. */
   readonly proofMode?: ProofMode;
 }
@@ -180,10 +182,11 @@ export function usableRun(value: unknown, allowRetry = true): value is TestRun {
   const { error, exitCode, tests, endedEarly, failedFiles, suiteExecutionFailed, outputTail, entries, rerun, retryTargets } = value as Record<string, unknown>;
   const rows = (items: unknown, valid: (row: Record<string, unknown>) => boolean) =>
     Array.isArray(items) && items.every((row: unknown) => row !== null && typeof row === 'object' && valid(row as Record<string, unknown>));
+  const strings = (value: unknown) => Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
   const identity = (value: unknown) => value === undefined || (value !== null && typeof value === 'object'
     && 'kind' in value && (value.kind === 'file' || value.kind === 'suite') && 'name' in value && typeof value.name === 'string'
-    && (!('path' in value) || value.path === null || typeof value.path === 'string'));
-  const strings = (value: unknown) => Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+    && (!('path' in value) || value.path === null || typeof value.path === 'string')
+    && (!('suitePaths' in value) || strings(value.suitePaths)));
   return (rerun === undefined || (allowRetry && usableRun(rerun, false)))
     && (retryTargets === undefined || (rerun !== undefined && Array.isArray(tests) && Array.isArray(retryTargets)
       && retryTargets.every((i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < tests.length)))
@@ -249,7 +252,7 @@ export function sameRunContext(a: RunContext, b: RunContext): boolean {
     && a.excludedTickets === b.excludedTickets && a.flakyRerun === b.flakyRerun
     && a.namePattern === b.namePattern
     && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.scopedProof === b.scopedProof && a.fullRun === b.fullRun
-    && a.retainFull === b.retainFull
+    && a.retainFull === b.retainFull && a.proofSuitePaths === b.proofSuitePaths
     && (x === undefined ? y === undefined : y !== undefined && x.command === y.command && x.base === y.base
       && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode
       && JSON.stringify(x.scenario?.files) === JSON.stringify(y.scenario?.files));

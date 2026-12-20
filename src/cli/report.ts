@@ -305,6 +305,8 @@ function mainProjectRoot(ws: Workspace): string {
 }
 
 interface ProofRunOptions {
+  readonly source: ReturnType<typeof proofTests>;
+  readonly testGlobs: readonly string[];
   readonly selection?: StageSelection;
   readonly namePattern?: string;
   readonly fullRunReason?: FullRunReason;
@@ -329,7 +331,7 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
         projectRoot: ws.projectRoot,
         tree,
         base,
-        testGlobs: config.testGlobs,
+        testGlobs: options.testGlobs,
         specGlobs: config.specGlobs,
         specPrefix: toPosix(relative(ws.projectRoot, ws.specRoot)),
         ticketsPrefix: ws.ticketsRel,
@@ -362,10 +364,10 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
         ? { fullRun: { tree: 'proof tree' as const, reason: options.fullRunReason ?? 'unavailable evidence' } } : {}),
       ...stageTurnOptions(use),
       beforeStart: () => { say(use, 'tests: running the proof run on the code before the build\n'); },
-      onEnd: remove,
+      onEnd: (signal) => { if (signal !== null) remove(); },
     });
     if (!use.stderr) use.notices = `${use.notices ?? ''}${execution.stderr}`;
-    return execution.run;
+    return options.source.captureSuitePaths(set.project, execution.run);
   } finally {
     remove();
   }
@@ -383,7 +385,8 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   const context = stages?.context;
   if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
   const scoped = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
-  const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', ...(scoped ? { scopedProof: true } : {}) };
+  const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', proofSuitePaths: true,
+    ...(scoped ? { scopedProof: true } : {}) };
   let at = use.at;
   let proofMode: ProofMode | undefined;
   const reuse = (mode?: ProofMode) => {
@@ -394,7 +397,10 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     return kept.run;
   };
   const stageReason = context.retainFull ? (stages.full ?? stages.run).fullRunReason : undefined;
+  const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
   const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, testPolicy, use, {
+    source: tests,
+    testGlobs: ctx.testGlobs,
     selection: scoped,
     fullRunReason: scoped ? undefined : stageReason,
     setupPaths: documentation?.setupPaths,
@@ -406,7 +412,6 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     sayStageStartLoad(use, testPolicy, run);
     return { problems: [noResults(`${BEFORE_BUILD}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)] };
   }
-  const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
   const problems = proofProblems(build ? ctx.newScenarios : [], claims, ctx.changedScenarios ?? [], run, tests, build, documentation !== undefined);
   if (problems.length > 0) {
     sayStageStartLoad(use, testPolicy, run);
@@ -734,10 +739,11 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane test command did not honor name selection')], true));
   }
   const proof = proofTests(project, fork, tree, config.testGlobs);
+  const withSuites = proof.captureSuitePaths(project, run);
   const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
   const problems = failedRunProblem(run);
   for (const id of uncovered) {
-    const hasPass = run.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id)
+    const hasPass = withSuites.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id)
       && !!test.identity?.path && isTest(test.identity.path) && proof.match(test, true, unloaded).kind === 'qualified');
     if (!hasPass) problems.push(`docs lane: ${id} needs a passing test that the branch added or changed`);
   }
@@ -746,11 +752,12 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   const needsProof = deltaScenarios(delta).filter((id) => uncovered.includes(id));
   if (needsProof.length > 0 && result.ok) {
     const proofUse = use ?? { mode: 'check', at: '', command: 'spec check-report' };
-    const proofContext = { ...context, namePattern: docsTestPattern(needsProof), worktreeSetup: config.worktreeSetup ?? '' };
+    const proofContext = { ...context, namePattern: docsTestPattern(needsProof), worktreeSetup: config.worktreeSetup ?? '', proofSuitePaths: true as const };
     const reused = keptProof !== null && reusable(keptProof, proofContext);
     if (reused) sayReuse(proofUse, keptProof, true);
     const prior = reused ? keptProof.run
-      : await proofRun({ ...stage, specRoot: resolve(project, specPrefix) }, ticket, tree, fork, testPolicy, proofUse, { namePattern: proofContext.namePattern });
+      : await proofRun({ ...stage, specRoot: resolve(project, specPrefix) }, ticket, tree, fork, testPolicy, proofUse,
+        { namePattern: proofContext.namePattern, source: proof, testGlobs: config.testGlobs });
     if (prior.error !== null) return withChecks(refuseWith(result, 'unavailableEvidence', [noResults(BEFORE_BUILD + prior.error)], true));
     if (prior.tests.some((test) => test.status !== 'skipped' && !needsProof.some((id) => coversScenario(test.name, id)))) {
       return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true));
