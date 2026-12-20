@@ -2,7 +2,7 @@
 id: PROP-183
 type: proposal
 title: Keep verified merge results and report test and stage refusals
-status: open
+status: done
 stage: null
 touches: [WSP-011, WSP-010, PIP-022, PIP-054]
 violates: []
