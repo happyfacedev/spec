@@ -2,7 +2,7 @@
 id: PROP-286
 type: proposal
 title: This project's intent check also runs when a Quint model changes
-status: open
+status: done
 stage: null
 touches: [PIP-036]
 violates: []
