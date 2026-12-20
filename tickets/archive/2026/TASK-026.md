@@ -2,7 +2,8 @@
 id: TASK-026
 type: task
 title: Completeness checks and history verification run as stage and merge check commands
-status: open
+status: absorbed
+absorbed_into: PROP-305
 stage: null
 touches: [PIP-036]
 violates: []

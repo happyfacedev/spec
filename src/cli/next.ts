@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { deltaScenarios } from '../core/delta';
 import { mergeHoldText } from '../core/merge-order';
-import { isBuildStage, nextStage } from '../core/pipeline';
+import { isBuildStage, nextStage, pipelineOf } from '../core/pipeline';
 import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
 import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type BriefMeasure, type Effort, type Role, type StageRole } from '../core/schemas';
@@ -202,13 +202,19 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   const data = current?.data;
   const edits = policy && data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role))
     ? ticketSpecEdits({ ...ws, projectRoot: policy.project }, policy.base) : undefined;
-  const report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
+  let report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
   let roleText = prompt
     .replace(/\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/, '')
     .replace(/^- If your first message has no brief, .+$/gm, '- Your brief is below; do not run brief again.')
     .replace(/`[^`]*ticket advance[^`]*`/g, 'the stage-advance command')
     .replace(/(check-report \S+ )<ticket ID>/g, `$1${ticket}`)
     .replace('End your final message with exactly one report block, in this form:', 'End your final message with exactly one report block, as shown under Report block below.');
+  if (role === 'implementer' && data !== undefined && !pipelineOf(data.type, data.lane, data.history).includes('tester')) {
+    roleText = roleText.replace(/^- When your code is done and the remaining fixes belong to the tester[^\r\n]*(?:\r?\n[ \t]+[^\r\n]+)*\r?\n?/m, '');
+    report = report.replace(/^blockers:[^\r\n]*/m, (line) => line
+      .replace(/,[ \t]*tests:[ \t]*true(?=[ \t]*\})/, '')
+      .replace(/[ \t]+#[ \t]*tests:[ \t]*true\b.*$/, ''));
+  }
   if (role === 'reviewer' && data !== undefined && data.type !== 'proposal') {
     // Remove the built-in proposal directions from the installed prompt before adding the bug/task rule.
     roleText = roleText
