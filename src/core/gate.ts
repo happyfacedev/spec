@@ -4,7 +4,7 @@ import { PATTERNS, classifyId, closestId, compareIds, sortIds } from './ids';
 import { questionKind } from './lint/rules';
 import { LINK_KINDS, type OwnedQuestion, type Spec, type Ticket } from './model';
 import { ticketTypeProblems } from './schemas';
-import { scopeGaps, ticketScope } from './scope';
+import { activeScopeGaps, ticketScope } from './scope';
 import { absorptionEnd } from './ticket-absorption';
 import { type UnitIndex, draftOf, statusOf } from './units';
 
@@ -148,12 +148,12 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
 
   // 4. No scope gap.
   if (!options.deferScope) {
-    let gaps = scopeGaps(spec, ticketScope(ticket.data), options.ticketFile);
+    let gaps = activeScopeGaps(spec, ticketScope(ticket.data), options.ticketFile);
     // The recorded delta lists the parent for reporting, but a member-only edit does not
     // require sibling writers. A whole contract explicitly in touches still does.
     if (gaps.length > 0 && memberOnly && ticket.data.changed.some((id) => classifyId(id) === 'contract' && !ticket.data.touches.includes(id))) {
       const narrow = memberOnly(ticket);
-      if (narrow?.size) gaps = scopeGaps(spec, ticketScope(ticket.data, narrow), options.ticketFile);
+      if (narrow?.size) gaps = activeScopeGaps(spec, ticketScope(ticket.data, narrow), options.ticketFile);
     }
     for (const g of gaps) blockers.push({ kind: 'scope_gap', id: g.id, text: g.text });
   }

@@ -6,7 +6,7 @@ status: active
 invariants: [INV-022]
 ---
 ## Intent
-A ticket may start only when everything it names exists and is current, a person has confirmed what it builds on, and its scope holds every feature that produces a contract it changes. Each refusal names the unit and, where it can, the fix: the ID it probably meant, or the unit that replaced a removed one.
+A ticket may start only when everything it names exists and may be worked on, a person has confirmed what it builds on, and its scope holds every active feature that produces a contract it changes. Each refusal names the unit and, where it can, the fix: the ID it probably meant, or the unit that replaced a removed one.
 
 ## Behaviour
 ### S1: An ID that does not exist, with a suggestion
@@ -129,12 +129,20 @@ Then the start fails with pipeline.StageRefused and the R7 wait text naming "PRO
 When the unit lands in the configured base and the developer reruns `spec plan PROP-902` through tickets.Plan
 Then "PROP-902" is in tickets.PlanResult.now with no tickets.PlanEntry.after entry for "PROP-901" (R7, TKT-011/R12)
 
+### S20: A deprecated writer does not block the gate after recording
+Given the active feature "SET-002" and the deprecated feature "SET-003" both write "settings.ApiKey.secret"
+And the spec-writer for "PROP-939" changes only "settings.ApiKey.secret", with neither writer in the ticket's touches or prior changed
+When the developer records the done report through pipeline.AdvanceTicket
+Then tickets.Ticket.changed includes "settings.ApiKey.secret" and "SET-002" and excludes "SET-003" (PIP-008/R7)
+When the developer runs `spec gate PROP-939 --format json` through tickets.Gate
+Then tickets.GateResult.blockers contains no tickets.GateBlocker of kind "scope_gap" (R5)
+
 ## Rules
 - R1: Every ID in touches and violates names a unit of the spec; one that does not is refused, with the closest ID when one is near enough to be a typo
 - R2: A removed unit is history and is refused, naming what superseded it when anything did; a deprecated unit is still served, so work on it may start
 - R3: A unit whose module is removed is refused, once per module, whatever its own status
 - R4: Work never builds on a draft: a drafted unit in scope is refused, as is any draft that a feature in scope names in its links, directly or through the types those contracts use; a scenario, rule or member is reported as its feature or contract
-- R5: Every active feature that writes or emits a contract in touches or changed must itself be in scope; a contract and its members match each other. When the ticket is a file and has a worktree, the scope-gap blocker ends with "add <feature ID> to touches in <absolute path to the ticket file in its worktree>", using its ticket folder (TKT-003/R1) regardless of the caller's checkout. Without a worktree or with a command-backed ticket, the blocker ends with "add it to touches".
+- R5: The gate requires every active feature that writes or emits a contract or member in touches or changed to be in scope. It uses the same provider eligibility and contract matching as spec-writer recording (PIP-008/R7). A deprecated feature creates no scope gap. A ticket may still name it directly under R2. When the ticket is a file and has a worktree, the scope-gap blocker ends with "add <feature ID> to touches in <absolute path to the ticket file in its worktree>", using its ticket folder (TKT-003/R1) regardless of the caller's checkout. Without a worktree or with a command-backed ticket, the blocker ends with "add it to touches".
 - R6: A retired scenario or rule with a `moved:` entry is refused as removed, with its replacement named from that map
 - R7: For a full unit ID in touches or the ticket body that is absent from the configured base, identify the introducing ticket from the verified addition in its recorded, unmerged spec stage. The unit must still be present at that ticket's committed branch tip. Reservations, ticket claims and unrecorded edits do not prove an introduction. Report one dependency blocker per introducing ticket in place of unresolved blockers for the matched units. Its ID is the introducing ticket and its text is "waits for <TICKET> to land <UNIT>" with distinct unit IDs in natural ID order, separated by ", " for more than one. The wait ends when the cited unit is present on the configured base. If the introducing ticket cannot be determined, a missing declared ID follows R1 and a citation in the body alone adds no blocker.
 
