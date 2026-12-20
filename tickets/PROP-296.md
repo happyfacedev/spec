@@ -2,7 +2,7 @@
 id: PROP-296
 type: proposal
 title: Briefs offer a tests-only hand-off only where a tester stage exists
-status: open
+status: done
 stage: null
 touches: [PIP-008, PIP-017, PIP-057]
 violates: []
