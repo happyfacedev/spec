@@ -215,6 +215,7 @@ function packageNames(read: (file: string) => string | undefined): Set<string> {
 /** PIP-041/R3: classify changed test paths, then find importers only when helpers changed. */
 export function changedTestSelection(
   root: string, changed: readonly string[], present: ReadonlySet<string>, reported: ReadonlySet<string>, command: string,
+  testGlobs: readonly string[],
 ): { changedTests: Set<string>; importers: string[] } | null {
   const changedTests = new Set<string>();
   const deadline = performance.now() + 2000;
@@ -267,6 +268,11 @@ export function changedTestSelection(
     }
     if (!helpers.size) return { changedTests, importers: [] };
     const { test, directory, setup } = discover();
+    // A configured setup path can consume a changed helper directly, without an import edge.
+    for (const name of setup) {
+      const file = extant(name).path;
+      if (file && helpers.has(file)) return null;
+    }
     const inventory = new Set<string>();
     for (const name of reported) {
       if (!probe(name)) continue;
@@ -323,6 +329,7 @@ export function changedTestSelection(
       if (value.toLowerCase().split(/[/\\\s'"`]/).some((part) => helperNames.has(part) || pathLike && stems.has(part))) uncertain();
     };
     const seen = new Map<string, boolean | null>();
+    const isTestSide = (file: string) => matchesAny(file, testGlobs);
     const reaches = (file: string): boolean => {
       checkTime();
       const earlier = seen.get(file);
@@ -334,13 +341,13 @@ export function changedTestSelection(
       else {
         for (const specifier of references(source(file), byPath, checkTime)) {
           const target = resolveImport(file, specifier);
-          if (target !== undefined && reaches(target)) found = true;
+          // Resolve and confine every local edge, then stop at files outside the test globs.
+          if (target !== undefined && (isTestSide(target) ? reaches(target) : helpers.has(target))) found = true;
         }
       }
       seen.set(file, found);
       return found;
     };
-    for (const name of setup) if (reaches(extant(name).path ?? uncertain())) return null;
     const importers = [...inventory].filter(reaches);
     checkTime();
     return { changedTests, importers };

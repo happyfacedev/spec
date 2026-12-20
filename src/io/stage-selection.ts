@@ -161,7 +161,7 @@ async function scenarioFiles(
     const project = listed && projectPaths(listed, prefix);
     if (!project) return unavailable;
     const { changedTestSelection } = await import('./test-imports');
-    const tests = changedTestSelection(root, testChanges, new Set(project), new Set(report.times.keys()), config.testCommand);
+    const tests = changedTestSelection(root, testChanges, new Set(project), new Set(report.times.keys()), config.testCommand, config.testGlobs);
     if (!tests) return unavailable;
     changed = tests.changedTests;
     for (const file of changed) files.add(file);
