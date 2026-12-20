@@ -4,35 +4,130 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    strategy:
+    strategy: &node_versions
+      fail-fast: false
       matrix:
-        node: [22, 24]
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[22, 24]' || '[22]') }}
     steps:
-      - uses: actions/checkout@v4
+      - &checkout_history
+        uses: actions/checkout@v4
         with:
-          # INV-007's test and lint --ci (L035) read the base branch's history and its merge base.
           fetch-depth: 0
-      - name: Make the base branch exist locally
-        # A pull request job checks out a detached merge commit: there is no local main to compare with.
+      - &local_main
+        name: Make the base branch exist locally
+        # INV-007's test and lint --ci (L035) read main, which PR checkouts may lack locally.
         run: git rev-parse --verify --quiet refs/heads/main || git fetch origin main:main
-      - uses: actions/setup-node@v4
+      - &setup_node_matrix
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - name: Install zsh
-        # INS-012/S27 is about zsh; ubuntu-latest does not ship it.
-        run: sudo apt-get update && sudo apt-get install -y zsh
-      - run: npm ci
+      - &install_dependencies
+        run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run build
+      - run: ./dist/spec --version
+      - name: Fixture spec lints clean
+        run: ./dist/spec lint --ci --root fixtures/chat-mini/spec
+      - name: This repository's own spec lints clean
+        run: .spec/bin/spec lint --ci
+
+  changes:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      tickets-only: ${{ steps.paths.outputs.tickets-only }}
+    steps:
+      - *checkout_history
+      - name: Check for ticket-only changes
+        id: paths
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          base=$BEFORE_SHA
+          head=HEAD
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            head=$PR_HEAD_SHA
+            base=$(git merge-base "$PR_BASE_SHA" "$head") || exit 0
+          fi
+          # Only skip tests when the diff is available and contains a ticket change.
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            exit 0
+          fi
+          # Disable rename detection so moving a file across the boundary counts on both sides.
+          other_paths=$(git diff --name-only --no-renames "$base" "$head" -- . ':(exclude)tickets/') || exit 0
+          ticket_paths=$(git diff --name-only --no-renames "$base" "$head" -- tickets/) || exit 0
+          if [[ -z "$other_paths" && -n "$ticket_paths" ]]; then
+            echo 'tickets-only=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tickets-only != 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - *checkout_history
+      - *local_main
+      - &setup_node_22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - &install_zsh
+        name: Install zsh
+        # INS-012/S27 is about zsh; ubuntu-latest does not ship it.
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - *install_dependencies
+      - run: npm test -- --shard=${{ matrix.shard }}/4
+
+  test-node24:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout_history
+      - *local_main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - *install_zsh
+      - *install_dependencies
       - run: npm test
+
+  models:
+    runs-on: ubuntu-latest
+    strategy: *node_versions
+    steps:
+      - *checkout_history
+      - *setup_node_matrix
+      - *install_dependencies
       - name: Full model suite (backstop for D6)
-        # Stages and merges now run only the protocol models (PIP-036). CI runs every model check on each push to main and
-        # each pull request: completeness (surface, code map, exports), the scenarios gate, the intent guard and Quint.
+        # Includes Quint, the TypeScript models, the surface report and other completeness checks.
+        run: npm run --silent models -- --all
+
+  model-intent:
+    runs-on: ubuntu-latest
+    strategy: *node_versions
+    steps:
+      - *checkout_history
+      - *setup_node_matrix
+      - *install_dependencies
+      - name: Compare model intent
         env:
           BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -51,26 +146,26 @@ jobs:
           if [[ -z "$base" ]]; then
             base=$(git rev-parse --verify HEAD^)
           fi
-          npm run --silent models -- --guard "$base" --all
-      - run: npm run build
-      - run: ./dist/spec --version
-      - name: Fixture spec lints clean
-        run: ./dist/spec lint --ci --root fixtures/chat-mini/spec
-      - name: This repository's own spec lints clean
-        run: .spec/bin/spec lint --ci
+          npm run --silent models -- --guard "$base" --intent-only
+
+  verify-history:
+    runs-on: ubuntu-latest
+    strategy: *node_versions
+    steps:
+      - *checkout_history
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
       - name: Verify spec history
         run: .spec/bin/spec verify-history --base origin/main
 
   runtime-node20:
     # dist/spec targets Node 20; the dev toolchain (vitest 5, eslint 10) needs 22.12+.
-    needs: check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - *setup_node_22
       - run: npm ci && npm run build
       - uses: actions/setup-node@v4
         with:
