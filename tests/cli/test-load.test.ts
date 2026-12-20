@@ -111,8 +111,8 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
       child.stdout.setEncoding('utf8').on('data', (s: string) => { secondOut += s; });
       child.stderr.setEncoding('utf8').on('data', (s: string) => { secondErr += s; });
       waiterClosed = new Promise((resolve) => { child.once('exit', (code) => { resolve(code); }); });
-      await waitFor(() => secondErr.includes('waiting for a test run to finish'), waiterClosed, 'second worktree waits for the holder');
-      expect(secondErr.split('\n')[0]).toBe(`spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${process.pid})`);
+      await waitFor(() => secondErr.includes(`(pid ${process.pid})\n`), waiterClosed, 'second worktree waits for the holder');
+      expect(secondErr.split('\n')[0]).toBe(`spec test: waiting for a test run to finish: "spec test" in the main checkout (pid ${process.pid})`);
       await vi.advanceTimersByTimeAsync(59_999);
       expect([...new Set(samples)]).toEqual([0, 15_000, 30_000, 45_000]);
       expect(loadLines(stderr)).toEqual([]);
