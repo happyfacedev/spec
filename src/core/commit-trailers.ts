@@ -41,6 +41,14 @@ function isRenumberTrailer(entry: FooterLine): boolean {
   return entry.key === 'Renumbered' && entry.continuations.length === 0 && /^ \S+ -> \S+$/.test(entry.firstValue);
 }
 
+/** The literal branch-name rules of `git check-ref-format --branch`. */
+function isBranchName(name: string): boolean {
+  if (name === 'HEAD' || name.startsWith('-') || name.endsWith('.') || name.includes('..') || name.includes('@{')) return false;
+  // eslint-disable-next-line no-control-regex -- Git forbids ASCII controls, space and DEL in ref names.
+  if (/[\x00-\x20\x7f~^:?*[\\]/.test(name)) return false;
+  return name.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
 function readParagraph(lines: readonly string[]): FooterLine[] {
   const entries: FooterLine[] = [];
   for (const line of lines) {
@@ -81,8 +89,9 @@ export function readCommitFooter(message: string) {
   const classified = entries.map((entry) => ({ entry, candidate: specCandidate(entry) }));
   const candidates = classified.flatMap(({ candidate }) => candidate === null ? [] : [candidate]);
   const first = candidates[0];
-  const subjectTicket = /^([^\s]+): renumber IDs colliding with \S+$/.exec(paragraphs[0]?.join(' ') ?? '')?.[1];
-  const renumberCommit = candidates.length === 1 && first?.key === 'ticket' && first.id !== null && first.id === subjectTicket;
+  const [, subjectTicket, base] = /^(\S+): renumber IDs colliding with (.+)$/s.exec(paragraphs[0]?.join(' ') ?? '') ?? [];
+  const renumberCommit = candidates.length === 1 && first?.key === 'ticket' && first.id === subjectTicket
+    && base !== undefined && isBranchName(base);
   const issues: { entry: FooterLine; reason: string }[] = [];
   for (const { entry, candidate } of classified) {
     // PIP-035 maps IDs alongside the ticket trailer. Only the spec trailer supplies evidence.

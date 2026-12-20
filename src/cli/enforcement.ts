@@ -1772,11 +1772,16 @@ function historyTrailerIssue(
   if (footer.candidates.length > 0) return footerIssue(footer) ?? 'invalid spec trailer';
 
   const archive = specialTrailerLines(footer, 'spec-archive');
+  const close = specialTrailerLines(footer, 'spec-close');
+  if (archive.length > 0 || close.length > 0) {
+    const mapping = footer.entries.find(({ key }) => key?.trimEnd().toLowerCase() === 'renumbered');
+    if (mapping !== undefined) return withTrailerLine(mapping.line, 'unknown trailer');
+  }
   if (archive.length > 0) {
     const parents = historyCommit(root, commit).parents;
     const [parent] = parents;
     if (archive.length !== 1 || archive[0]?.line !== 'Spec-Archive: tickets' || parents.length !== 1 || parent === undefined
-      || specialTrailerLines(footer, 'spec-close').length > 0) {
+      || close.length > 0) {
       return 'Spec-Archive: tickets requires one parent and no other authorization trailer';
     }
     const tickets = toPosix(relative(root, ws.ticketsDir));
@@ -1786,7 +1791,6 @@ function historyTrailerIssue(
         return source.code === 0 ? source.stdout : null;
       });
   }
-  const close = specialTrailerLines(footer, 'spec-close');
   if (close.length > 0) return resolvedCloseIssue(ws, root, commit, close.map(({ line }) => line));
   if (specialTrailerLines(footer, 'spec-roles').length > 0) return rolesCommitIssue(ws, root, commit, footer);
   return footerIssue(footer) ?? 'missing Spec-Ticket or Spec-Bypass trailer';
