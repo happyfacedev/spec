@@ -37,6 +37,10 @@ function attributionIssue(entry: FooterLine): string | null {
   return value === '' ? 'empty attribution trailer' : null;
 }
 
+function isRenumberTrailer(entry: FooterLine): boolean {
+  return entry.key === 'Renumbered' && entry.continuations.length === 0 && /^ \S+ -> \S+$/.test(entry.firstValue);
+}
+
 function readParagraph(lines: readonly string[]): FooterLine[] {
   const entries: FooterLine[] = [];
   for (const line of lines) {
@@ -75,8 +79,11 @@ export function readCommitFooter(message: string) {
 
   const candidates: SpecTrailer<string | null>[] = [];
   const issues: { entry: FooterLine; reason: string }[] = [];
-  for (const entry of [...preceding, ...final]) {
-    const candidate = specCandidate(entry);
+  const entries = [...preceding, ...final].map((entry) => ({ entry, candidate: specCandidate(entry) }));
+  const hasValidTicket = entries.some(({ candidate }) => candidate?.key === 'ticket' && candidate.id !== null);
+  for (const { entry, candidate } of entries) {
+    // PIP-035 maps IDs alongside the ticket trailer. Only the spec trailer supplies evidence.
+    if (hasValidTicket && isRenumberTrailer(entry)) continue;
     const reason = candidate === null ? attributionIssue(entry)
       : candidates.length > 0 ? 'multiple spec trailers'
         : candidate.id === null ? 'invalid spec trailer' : null;
