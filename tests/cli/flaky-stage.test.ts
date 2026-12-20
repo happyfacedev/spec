@@ -269,7 +269,9 @@ it('PIP-032/S6 The stage keeps its turn across both commands', async () => {
       const originalTurn = fstatSync(fd).ino;
       let waitingStderr = '';
       waiting = cli(waitingTree, 'spec', '', ['test'], {}, (chunk) => { waitingStderr += chunk; });
-      await waitFor(() => waitingStderr.includes('waiting for a test run to finish'), waiting, 'other worktree waits for the stage');
+      await waitFor(() => waitingStderr.includes(`(pid ${holder.pid})\n`), waiting, 'other worktree waits for the stage');
+      const description = nested ? '"spec test" in the main checkout' : `"spec check-report" on ${TASK}`;
+      expect(waitingStderr).toContain(`spec test: waiting for a test run to finish: ${description} (pid ${holder.pid})\n`);
       rmSync(join(f.scratch, 'first'));
       await waitFor(() => f.calls().length === 2, running, 'rerun starts under the stage turn');
       expect(f.calls()[1]?.turn).toBe(marker);

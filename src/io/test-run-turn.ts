@@ -338,13 +338,13 @@ function displayHolder(holder: Holder): string {
   const record = holder.record;
   if (!record || !(TEST_RUN_COMMANDS as readonly string[]).includes(record.command)) return `an unknown run (pid ${holder.pid})`;
   if (record.ticket !== null && PATTERNS.ticket.test(record.ticket) && record.location === 'ticket') {
-    return `''${record.command}'' on ${record.ticket} (pid ${holder.pid})`;
+    return `"${record.command}" on ${record.ticket} (pid ${holder.pid})`;
   }
   if (record.ticket === null && record.location === 'main') {
-    return `''${record.command}'' in the main checkout (pid ${holder.pid})`;
+    return `"${record.command}" in the main checkout (pid ${holder.pid})`;
   }
   if (record.ticket === null && record.location === 'worktree') {
-    return `''${record.command}'' in a worktree without a ticket (pid ${holder.pid})`;
+    return `"${record.command}" in a worktree without a ticket (pid ${holder.pid})`;
   }
   return `an unknown run (pid ${holder.pid})`;
 }

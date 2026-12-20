@@ -180,14 +180,20 @@ export function saveStageStart(cwd: string, ticket: string, stage: string, start
   const measure = readBriefMeasure(brief);
   const remembered = entries !== undefined && Number.isInteger(entries) && entries >= 0 && (savedModel !== undefined || measure !== undefined)
     ? { model: savedModel, brief: measure, entries } : {};
-  const dir = stateDir(cwd, 'stages');
-  if (dir !== null && routingBase !== undefined) {
-    mkdirSync(dir, { recursive: true });
-    const marker = join(dir, `${ticket}.routing`);
-    if (entries !== undefined && entries > 0) rememberRecordedRouting(cwd, ticket);
-    else if (!existsSync(marker)) replaceFileSync(marker, '');
-  }
   writeStageStartRecord(cwd, ticket, { stage, started, ...remembered, routingBase, ticketTip });
+  if (routingBase !== undefined) ensureStageRoutingMarker(cwd, ticket, entries);
+}
+
+/** Completes routing evidence for a saved routing base, preserving an existing recorded phase. */
+export function ensureStageRoutingMarker(cwd: string, ticket: string, entries?: number): void {
+  if (entries !== undefined && entries > 0) {
+    rememberRecordedRouting(cwd, ticket);
+    return;
+  }
+  const dir = stateDir(cwd, 'stages');
+  if (dir === null) return;
+  const marker = join(dir, `${ticket}.routing`);
+  if (!existsSync(marker)) replaceFileSync(marker, '');
 }
 
 /** Withdraws the start record while the caller still holds the ticket's start lock. */

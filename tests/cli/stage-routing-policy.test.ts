@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { basename, dirname, join } from 'node:path';
+import { expect, it, vi } from 'vitest';
 import { parseTicket } from '../../src/core/parse/tickets';
 import type { Role } from '../../src/core/schemas';
+import * as fsOps from '../../src/io/fs';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { REPO, report, validSpecWriterChecklist } from '../helpers';
 import { safeJson } from './build-lane-fixture';
@@ -15,12 +16,13 @@ import {
 
 const output = (out: { stdout: string; stderr: string }) => out.stdout + out.stderr;
 const recordPath = (f: Selection, id: string) => join(f.fx.repo, '.git/spec/stages', id + '.json');
+const routingPath = (f: Selection, id: string) => join(f.fx.repo, '.git/spec/stages', id + '.routing');
 const startRecord = (f: Selection, id: string) => {
   const file = recordPath(f, id);
   return existsSync(file) ? safeJson<Record<string, unknown>>(readFileSync(file, 'utf8')) : undefined;
 };
 const routingEvidence = (f: Selection, id: string) => {
-  const file = join(f.fx.repo, '.git/spec/stages', `${id}.routing`);
+  const file = routingPath(f, id);
   return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
 };
 const ticket = (dir: string, id: string) => {
@@ -340,4 +342,39 @@ it('PIP-046/S16 A direct start from main records main as its routing base', asyn
   expect.soft(f.fx.git('merge-base', '--is-ancestor', main, 'HEAD').code).toBe(0);
   expect.soft(ticket(f.fx.repo, TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
   expect(startRecord(f, TASK)).toMatchObject({ stage: 'implementer', routingBase: 'main' });
+}, TIMEOUT);
+
+it('PIP-046/S21 A failed routing write leaves a stage start retryable', async () => {
+  for (const blocked of ['record', 'marker'] as const) {
+    const f = routingFixture();
+    const record = recordPath(f, PROP);
+    const marker = routingPath(f, PROP);
+    const blockedPath = blocked === 'record' ? record : marker;
+    const replace = fsOps.replaceFileSync;
+    let injected = false;
+    const write = vi.spyOn(fsOps, 'replaceFileSync').mockImplementation((path, ...args) => {
+      if (basename(path) === basename(blockedPath) && fsOps.realPath(dirname(path)) === fsOps.realPath(dirname(blockedPath))) {
+        injected = true;
+        throw new Error(`injected stage-start ${blocked} write failure`);
+      }
+      return replace(path, ...args);
+    });
+    const failed = await start(f.wt, PROP, 'spec-writer').finally(() => { write.mockRestore(); });
+
+    expect(injected, output(failed)).toBe(true);
+    expect.soft(failed.code, output(failed)).not.toBe(0);
+    if (blocked === 'record') {
+      expect.soft(existsSync(record), 'stage-start record after its failed write').toBe(false);
+    } else {
+      expect.soft(startRecord(f, PROP), 'stage-start record after the failed marker write').toMatchObject({ routingBase: 'release' });
+    }
+    expect.soft(existsSync(marker), `routing marker after the failed ${blocked} write`).toBe(false);
+
+    const retried = ticket(f.wt, PROP)?.status === 'in_progress'
+      ? await cli(f.wt, 'spec', '', ['next', PROP, '--restart', '--format', 'json'])
+      : await start(f.wt, PROP, 'spec-writer');
+    expect.soft(retried.code, output(retried)).toBe(0);
+    expect.soft(startRecord(f, PROP)).toMatchObject({ routingBase: 'release' });
+    expect.soft(routingEvidence(f, PROP)).toBe('');
+  }
 }, TIMEOUT);

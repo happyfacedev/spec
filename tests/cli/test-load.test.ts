@@ -111,8 +111,8 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
       child.stdout.setEncoding('utf8').on('data', (s: string) => { secondOut += s; });
       child.stderr.setEncoding('utf8').on('data', (s: string) => { secondErr += s; });
       waiterClosed = new Promise((resolve) => { child.once('exit', (code) => { resolve(code); }); });
-      await waitFor(() => secondErr.includes('waiting for a test run to finish'), waiterClosed, 'second worktree waits for the holder');
-      expect(secondErr.split('\n')[0]).toBe(`spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${process.pid})`);
+      await waitFor(() => secondErr.includes(`(pid ${process.pid})\n`), waiterClosed, 'second worktree waits for the holder');
+      expect(secondErr.split('\n')[0]).toBe(`spec test: waiting for a test run to finish: "spec test" in the main checkout (pid ${process.pid})`);
       await vi.advanceTimersByTimeAsync(59_999);
       expect([...new Set(samples)]).toEqual([0, 15_000, 30_000, 45_000]);
       expect(loadLines(stderr)).toEqual([]);
@@ -125,7 +125,8 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
       const out = await first;
       expect(out.code, stderr + out.stderr).toBe(0);
       expect(out.stdout).toBe(`PASS ${PASS}\n1 passed, 0 failed, 0 skipped (exit 0)\n`);
-      expect(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual(['2000']);
+      // The waiter is a separate process, so once the turn is free it may already have run its own call.
+      expect(f.calls().filter(({ cwd }) => cwd === realpathSync(repo)).map(({ timeoutMs }) => timeoutMs)).toEqual(['2000']);
       if (local) expect(testTimingLines(stderr + out.stderr)[0]).toContain('; maxTestRuns=1 maxWorkers=off testLoad=3.5/4.5');
       await vi.advanceTimersByTimeAsync(100);
       expect(await waiterClosed, secondErr + secondOut).toBe(0);
