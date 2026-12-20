@@ -1086,8 +1086,11 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     : null;
   let showIdsInFlight = extras.idsInFlight.length > 0;
   const render = (includeComparison = false, warning: string | null = null) => {
-    const [ticketGroup = null, ...groups] = GROUPS[role].map((g) => (g === comparison && !includeComparison) || (g === 'idsInFlight' && !showIdsInFlight) ? null : renderGroup(g, role, spec, scope, shrink, extras));
-    return assemble(header(role, id, spec), [handoffProgress, ticketGroup, guidance, configOwner, replay, ...groups], warning);
+    const order = GROUPS[role];
+    const groups = order.map((g) => (g === comparison && !includeComparison) || (g === 'idsInFlight' && !showIdsInFlight) ? null : renderGroup(g, role, spec, scope, shrink, extras));
+    // Path guidance, config ownership and the review comparison follow the recovery groups (PIP-012/S2).
+    const at = order.indexOf('assume');
+    return assemble(header(role, id, spec), [handoffProgress, ...groups.slice(0, at), guidance, configOwner, replay, ...groups.slice(at)], warning);
   };
   const finish = (text: string) => {
     const tokens = estimateTokens(text + omissionListing(diff));
