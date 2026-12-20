@@ -170,5 +170,5 @@ The caller supplies the report file and can change its modification time, includ
 ### INV-033: Only a person can issue approval for an agent bypass
 Status: active
 Applies to: install.ProjectCli
-The CLI verifies the source of a person request independently of inputs the agent controls. Agent signals can rule out a person request. Their absence, interactivity, Git user, arguments and caller-supplied data cannot establish one. Only the person's verified terminal can issue approval. At opening, the CLI checks the approval's origin, scope, age and unused status against evidence the agent cannot set or reset. Writing, copying or restoring bytes under the common Git directory cannot create or replenish approval (INS-025).
+An agent cannot approve its own bypass through the CLI. Arguments, flags and environment values an agent passes never confer approval, and agent signals always rule a request out. Approval is issued only by `spec bypass --approve` run with no agent signals from an interactive terminal, and at opening the CLI checks the approval's scope, age and unused status before consuming it. A process running as the person's own OS user that fakes a terminal or writes under the common Git directory is outside this guarantee, as for every local governed record (INS-025).
 

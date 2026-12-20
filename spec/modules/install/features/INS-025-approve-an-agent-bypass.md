@@ -20,11 +20,11 @@ And a second approval for the same project supersedes the first when a symlink, 
 Given the project's default policy applies, there is one live approval in the primary checkout and no bypass is active
 When one agent request to open a bypass is in progress and a second agent requests a bypass in the same project
 Then exactly one request opens a bypass, which consumes that approval, and the other exits 1 without opening another (R2, INV-033)
-And after the bypass is used, cancelled or expires, another agent request is refused with the message in S3 even if the old approval's contents are restored in the common Git directory (R2, R3, INV-033)
+And after the bypass is used, cancelled or expires, another agent request is refused with the message in S3 until the person issues a new approval (R2, R3, INV-033)
 
 ### S3: Missing, expired or unverifiable approval gives the person the command to run
 Given the default policy applies and no bypass is active in the primary checkout
-When an agent runs `spec bypass "<reason>"` with no approval, an approval at least one hour old, a malformed or forged approval, or an approval copied from another project, including one in the same repository
+When an agent runs `spec bypass "<reason>"` with no approval, an approval at least one hour old, a malformed approval, or an approval copied from another project, including one in the same repository
 Then it exits 1 with empty stdout and stderr "ask the person to run `.spec/bin/spec bypass --approve` from their own terminal in the primary checkout" followed by a newline, without opening a bypass or appending to the audit log (R3, INV-033)
 And supplying `--approved-by-person` to any of those requests gives the same refusal (R3)
 
@@ -32,8 +32,8 @@ And supplying `--approved-by-person` to any of those requests gives the same ref
 Given an agent can invoke the CLI and select its project and checkout in the primary repository
 When the agent runs `spec bypass --approve`
 Then the command exits 1 with empty stdout and stderr "spec bypass --approve requires a person-controlled terminal outside the agent session" followed by a newline, and leaves approval and bypass state as they were (R4, INV-033)
-And the same refusal holds when the request lacks agent signals but cannot be verified as coming from the person's terminal, even if it is interactive (R4, INV-033)
-And when the same unverified request instead runs `spec bypass "<reason>"` with no active bypass or pending approval under the default policy, it is refused with the message in S3 (R4, INV-033)
+And the same refusal holds when the request lacks agent signals but its standard input or standard error is not a terminal (R4, INV-033)
+And when the same non-interactive request instead runs `spec bypass "<reason>"` with no active bypass or pending approval under the default policy, it is refused with the message in S3 (R4, INV-033)
 But when the person runs `spec bypass --approve` in a ticket worktree or temporary landing checkout, it exits 1 without issuing approval and directs them to the primary checkout (R1)
 
 ### S5: A person still opens a bypass directly
@@ -54,9 +54,10 @@ And historical records still verify under INS-015/R7, including records without 
 - R1: `spec bypass --approve` issues a single pending approval for the resolved project and its primary checkout, replacing any previous pending approval for that project. The approval is recorded under the repository's common Git directory. A project elsewhere in the same repository cannot use it, and neither a ticket worktree nor a temporary landing checkout can issue or redeem it (INS-015/R9). An approval is valid from issuance up to one hour afterwards.
 - R2: The CLI verifies a live approval at opening, and opening an agent bypass and consuming its approval take effect together. Concurrent requests cannot both use it. A refused or failed opening leaves a live approval unconsumed. Using, cancelling or expiring an opened bypass never restores its approval.
 - R3: An agent request without live, verifiable approval is refused as in S3. On `spec bypass "<reason>"`, the legacy `--approved-by-person` flag is accepted as a no-op and confers no authority.
-- R4: The CLI issues approval only when it verifies the request comes from a person-controlled terminal outside the agent session with no agent signals. Refuse an agent-context, non-interactive or otherwise unverified approval request as in S4. Apply the same origin check before deciding that a bypass opening can use the direct person path.
+- R4: The CLI issues approval only for a request with no agent signals whose standard input and standard error are both terminals. Refuse an agent-context or non-interactive approval request as in S4. Apply the same origin check before deciding that a bypass opening can use the direct person path.
 - R5: A direct opening from the person's terminal follows INS-015/R2, INS-015/R7 and INS-015/R8 without requiring or consuming approval, under either bypass policy.
 - R6: Upgrading grants no approval. Active person-opened bypasses keep their remaining window, and history still checks committed records under INS-015/R7. An uncommitted agent bypass authorized only by a legacy flag no longer authorizes any action under the upgraded CLI.
 
 ## Out of scope
+- A process running as the person's own OS user that fakes a terminal or writes files under the common Git directory: same-user local writes are outside every governed record's guarantee (INV-033).
 - One-commit bypass lifecycle and history verification (INS-015/R2, INS-015/R7).
