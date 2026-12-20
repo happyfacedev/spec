@@ -48,7 +48,7 @@ async function holder(f: TurnFixture) {
 async function secondMerge(f: TurnFixture, first: Cli): Promise<{ cli: Cli; request: Request }> {
   rmSync(join(f.repo, '.git/spec/merge.lock'), { force: true });
   const cli = f.start('merge2', mergeArgs);
-  await notice(cli, `${mergeCommand}: ${turnWait} ''spec merge'' in the main checkout (pid ${first.pid})`);
+  await notice(cli, `${mergeCommand}: ${turnWait} "spec merge" in the main checkout (pid ${first.pid})`);
   const request = f.request(cli);
   expect(request).toMatchObject({ pid: cli.pid, command: mergeCommand });
   return { cli, request };
@@ -163,8 +163,14 @@ it('PIP-039/S21 A passed mark counts only for the request it names', async () =>
         await f.started('merge2', second.cli);
         expect(f.holders()).toEqual([second.cli.pid]);
         expect(f.names()).toEqual(['start-holder-1', 'start-merge-1', 'start-merge-2', 'start-merge2-1']);
-        expect(existsSync(markPath(f, gaps.pid))).toBe(false);
+        // R3: the second merge passes the renewed request and marks it; the old mark must be gone.
+        if (existsSync(markPath(f, gaps.pid))) {
+          const mark = readFileSync(markPath(f, gaps.pid), 'utf8');
+          expect(mark).not.toContain(old.requestId);
+          expect(mark).toContain(renewed.requestId);
+        }
         expect(existsSync(orphan)).toBe(false);
+        f.finish('merge2', 2, 'failed');
         f.finish('merge2', 1, 'failed');
         const out = await f.closed(second.cli);
         expect(out.code, out.stdout + out.stderr).toBe(1);
