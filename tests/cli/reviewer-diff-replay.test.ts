@@ -182,15 +182,15 @@ it('PIP-016/S17 A project in a repository subfolder', async () => {
 it('PIP-016/S18 The base revision supplies generated globs and reviewer budgets', async () => {
   const bundle = 'src/gen/bundle.js';
   const ordinary = 'src/handwritten.ts';
-  const repo = makeRepo('review-base-settings');
+  const repo = makeRepo('review-base-settings', (dir) => { config(dir, { baseBranch: 'release' }); });
   const base = rev(repo, 'main');
   onTicket(repo);
-  config(repo, { ...reviewerBudgets(1, 1), baseBranch: 'release', generated: { globs: [ordinary] } });
+  config(repo, { ...reviewerBudgets(1, 1), baseBranch: 'main', generated: { globs: [ordinary] } });
   put(repo, bundle, 'generated on ticket\n');
   put(repo, ordinary, 'handwritten on ticket\n');
   const tip = commit(repo, 'ticket tries to replace review settings');
   gitText(repo, 'checkout', '-qb', 'release', 'main');
-  config(repo, { ...reviewerBudgets(22_500, 20_000), codeGlobs: [], testGlobs: [], generated: { globs: ['src/gen/**'] } });
+  config(repo, { ...reviewerBudgets(22_500, 20_000), generated: { globs: ['src/gen/**'] } });
   put(repo, 'src/base-only.ts', 'not part of the ticket\n');
   commit(repo, 'selected base supplies different review settings');
   gitText(repo, 'checkout', '-q', 'ticket/TASK-101');
