@@ -16,6 +16,7 @@ import { canClose, exactClose } from '../core/ticket-close';
 import {
   BYPASS_LOG, LOG_BYPASS_ID, bypassRecordIssue, clearPendingBypassRecord, loggedBypass, stageBypassRecord, type BypassRecord,
 } from '../io/bypass-log';
+import { claimApproval, issueApproval, nativeRealPath } from '../io/bypass-approval';
 import { closeResolution } from '../io/close-resolution';
 import { realPath, relativeInside, toPosix } from '../io/fs';
 import { catFileBatch, checkedOutLocalBranch, commonDir, currentBranch, git, gitContext, gitWithInput, isRepo, resolveCommit, resolveLocalBase } from '../io/git';
@@ -72,7 +73,9 @@ function readBypass(root: string, now: string | (() => string), prune = true, he
     const expiresAt = Date.parse(state.expiresAt);
     const currentTime = Date.parse(typeof now === 'string' ? now : now());
     const mayPrune = () => prune && !isMergeCheckout(root) && currentBranch(root)?.startsWith('ticket/') !== true;
-    if (!Number.isFinite(expiresAt) || !Number.isFinite(currentTime) || expiresAt <= currentTime) {
+    // An agent bypass opened by the legacy flag alone, without a person's approval, authorizes nothing (INS-025/R6).
+    const legacyAgent = typeof state.who?.agent === 'string' && state.who.approvalId === undefined;
+    if (legacyAgent || !Number.isFinite(expiresAt) || !Number.isFinite(currentTime) || expiresAt <= currentTime) {
       if (mayPrune() && (!LOG_BYPASS_ID.test(state.id) || clearPendingBypassRecord(root, state.id))) unlinkSync(file);
       return null;
     }
@@ -125,7 +128,15 @@ export function cancelBypass(root: string, removeUncommittedAdr = false): boolea
   return true;
 }
 
-export function openBypass(ws: Workspace, reason: string, now: string, actor: { user: string; agent: string | null; approved: boolean }): { ok: true; id: string } | { ok: false; error: string } {
+/** The refusal for an agent request without a live person approval (INS-025/S3). */
+export const NEEDS_APPROVAL = 'ask the person to run `.spec/bin/spec bypass --approve` from their own terminal in the primary checkout';
+
+/**
+ * Opens a bypass. A person (no agent harness) opens it directly; an agent's opening consumes the
+ * project's live person approval in the same step (INS-015/R8, INS-025/R2). `approved` is the
+ * legacy flag and confers nothing (INS-025/R3).
+ */
+export function openBypass(ws: Workspace, reason: string, now: string, actor: { user: string; agent: string | null; approved?: boolean }): { ok: true; id: string } | { ok: false; error: string } {
   const why = reason.trim();
   if (!why) return { ok: false, error: 'spec bypass needs a reason' };
   if (Array.from(why).length > BYPASS_REASON_LIMIT) return { ok: false, error: `the bypass reason must be at most ${BYPASS_REASON_LIMIT} characters` };
@@ -134,24 +145,30 @@ export function openBypass(ws: Workspace, reason: string, now: string, actor: { 
   if (isMergeCheckout(ws.projectRoot)) return { ok: false, error: 'spec bypass cannot be opened from a temporary merge checkout; use the base checkout' };
   if (readBypass(ws.projectRoot, now) !== null) return { ok: false, error: 'a bypass is already active; use spec bypass --status or --cancel first' };
   if (actor.agent !== null && ws.config?.enforce.bypass === 'person') return { ok: false, error: 'project policy is person-only; agents cannot open a bypass' };
-  if (actor.agent !== null && !actor.approved) return { ok: false, error: `ask the person whether to open a bypass (\`.spec/bin/spec bypass "${why}"\`)` };
   const file = bypassPath(ws.projectRoot);
-  if (file === null) return { ok: false, error: 'could not resolve the common git directory' };
+  const common = commonDir(ws.projectRoot);
+  if (file === null || common === null) return { ok: false, error: 'could not resolve the common git directory' };
+  const approval = actor.agent === null ? null : claimApproval(common, ws.projectRoot, ws.specRoot, now);
+  if (actor.agent !== null && approval === null) return { ok: false, error: NEEDS_APPROVAL };
   const id = 'BYPASS-' + randomBytes(16).toString('hex');
-  mkdirSync(dirname(file), { recursive: true });
   try {
+    mkdirSync(dirname(file), { recursive: true });
     const state: BypassState = {
       id,
       reason: why,
       createdAt: now,
       expiresAt: new Date(Date.parse(now) + BYPASS_TTL_MS).toISOString(),
-      who: { user: actor.user, agent: actor.agent, approvedByPerson: actor.agent === null || actor.approved },
+      who: approval === null
+        ? { user: actor.user, agent: null, approvedByPerson: true }
+        : { user: actor.user, agent: actor.agent, approvedByPerson: true, approvalId: approval.id },
       openedByPerson: actor.agent === null,
     };
     writeFileSync(file, JSON.stringify(state, null, 2) + '\n', { flag: 'wx' });
   } catch {
+    approval?.release();
     return { ok: false, error: 'a bypass is already active; use spec bypass --status or --cancel first' };
   }
+  approval?.consume();
   return { ok: true, id };
 }
 
@@ -958,7 +975,7 @@ function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: b
   let enforcement = policy?.workspace ?? ws;
   const root = enforcement.projectRoot;
   const repair = policy?.unresolvedBaseRef
-    ? '. Open an approved bypass in the primary checkout with `spec bypass "<reason>" --approved-by-person` and commit the repair with the hooks enabled.'
+    ? '. Ask the person to run `spec bypass "<reason>"` from their own terminal in the primary checkout and commit the corrected baseBranch with the hooks enabled.'
     : '';
   const unavailable = policy !== null && 'error' in policy ? {
     canRecover: policy.unresolvedBaseRef,
@@ -2106,6 +2123,35 @@ export function cmdVerifyHistory(ws: Workspace, args: Args): Out {
   });
 }
 
+const BYPASS_USAGE = 'usage: spec bypass "<reason>" | --status | --cancel';
+
+/**
+ * The agent harness behind a request, or null for a person at their own interactive terminal
+ * (INS-025/R4). Any agent marker wins; without one, standard input or standard error that is not
+ * a terminal makes the request non-interactive.
+ */
+function agentHarness(env: Readonly<Record<string, string | undefined>>): string | null {
+  if (env.ASTRO_HOOK !== undefined || env.ASTRO_RUN_ID !== undefined) return 'Astro';
+  if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT !== undefined) return 'Claude Code';
+  return process.stdin.isTTY && process.stderr.isTTY ? null : 'non-interactive';
+}
+
+/** `spec bypass --approve`: a person issues one approval for the primary checkout (INS-025/R1, R4). */
+function approveBypass(ws: Workspace, agent: string | null, now: string): Out {
+  const refuse = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
+  if (agent !== null) return refuse('spec bypass --approve requires a person-controlled terminal outside the agent session');
+  if (!isRepo(ws.projectRoot)) return refuse('spec bypass --approve requires a git repository');
+  const common = commonDir(ws.projectRoot);
+  if (common === null) return refuse('could not resolve the common git directory');
+  const gitDir = git(ws.projectRoot, ['rev-parse', '--absolute-git-dir']);
+  const primary = gitDir.code === 0 && nativeRealPath(gitDir.stdout.trimEnd()) === nativeRealPath(common);
+  if (!primary || inTicketWorktree(ws, ws.projectRoot) || isMergeCheckout(ws.projectRoot)) {
+    return refuse('spec bypass --approve must run in the primary checkout, not a ticket worktree or temporary landing checkout');
+  }
+  issueApproval(common, ws.projectRoot, ws.specRoot, now);
+  return ok('bypass approval available for one use within one hour\n');
+}
+
 export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string, string | undefined>>, now = new Date().toISOString()): Out {
   if (args.bypassStatus && args.bypassCancel) return usageError('use either --status or --cancel', USAGE);
   if (args.bypassStatus) {
@@ -2134,14 +2180,14 @@ export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string
     const cancelled = cancelBypass(ws.projectRoot, true);
     return args.format === 'json' ? json({ cancelled }) : ok(cancelled ? 'bypass cancelled\n' : 'no active bypass\n');
   }
-  if (args.positionals.length !== 1) return usageError('usage: spec bypass "<reason>" | --status | --cancel', USAGE);
+  const agent = agentHarness(env);
+  if (args.bypassApprove) {
+    if (args.positionals.length > 0) return usageError(BYPASS_USAGE, USAGE);
+    return approveBypass(ws, agent, now);
+  }
+  if (args.positionals.length !== 1) return usageError(BYPASS_USAGE, USAGE);
   const user = git(ws.projectRoot, ['config', '--get', 'user.name']).stdout.trim() || 'unknown';
-  const agent = env.ASTRO_HOOK !== undefined || env.ASTRO_RUN_ID !== undefined
-    ? 'Astro'
-    : env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT !== undefined
-      ? 'Claude Code'
-      : process.stdin.isTTY ? null : 'non-interactive';
-  const result = openBypass(ws, args.positionals[0] ?? '', now, { user, agent, approved: args.approvedByPerson });
+  const result = openBypass(ws, args.positionals[0] ?? '', now, { user, agent });
   if (!result.ok) return { stdout: '', stderr: `${result.error}\n`, code: 1 };
   return args.format === 'json' ? json({ active: true, id: result.id, reason: args.positionals[0], expiresAt: new Date(Date.parse(now) + BYPASS_TTL_MS).toISOString() }) : ok(`bypass ${result.id} active for one commit or one hour\n`);
 }
