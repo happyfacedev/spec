@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect } from 'vitest';
-import { cli, commit, gitOk, names, passed, put, selectionFixture, setTicket, TASK, type Mode, type Row, type Selection } from './stage-selection-fixture';
+import { append, cli, commit, gitOk, names, passed, put, selectionFixture, setTicket, TASK, type Mode, type Row, type Selection } from './stage-selection-fixture';
 
 export const FIRST = 'tests/PRV-002.test.ts';
 export const OTHER = 'tests/unrelated.test.ts';
@@ -23,6 +23,16 @@ export function withScenarioCommand(settings: Settings = {}): Settings {
 
 export const scenarioCommand = (selected: string) =>
   selected.replace(' selected ', ' scenario ').replace('{report} {base} {files}', '{testFiles} --outputFile="{report}"');
+
+export function scopeWithoutScenarios(dir: string) {
+  append(dir, 'spec/modules/providers/contracts.md', `
+### providers.FixtureSetting
+Kind: type · Status: active
+A fixture setting with no linked feature.
+Type: string
+`);
+  setTicket(dir, TASK, (t) => t.replace('touches: [PRV-002]', 'touches: [providers.FixtureSetting]'));
+}
 
 export function scenarioFixture(settings: Settings = {}) {
   const f = selectionFixture(withScenarioCommand({

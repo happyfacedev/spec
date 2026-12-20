@@ -15,16 +15,20 @@ it('PIP-041/S22 This project\'s full-suite globs cover test infrastructure', () 
     fullSuiteGlobs: string[];
   };
   const infrastructure = [
-    ...projectFiles('tests').filter((path) => !path.endsWith('.test.ts')),
+    'tests/setup.ts', 'tests/global-setup.ts', 'tests/tmp.ts', 'tests/git-environment.ts', 'tests/fixture-template.ts',
+    'tests/cli/partitioned-it.ts', 'tests/cli/collect-partitioned-tests.ts',
+    'tests/cli/config-set-lock-child.ts', 'tests/io/lock-child.ts',
+    ...projectFiles('tests').filter((path) => path.startsWith('tests/cli/') && path.endsWith('-suite.ts')),
+    ...projectFiles('tests').filter((path) => /\.(json|ya?ml|md|txt|sh|[cm]?js)$/.test(path)),
     ...projectFiles('fixtures'),
+    ...projectFiles('evals'),
     'evals/hidden/chat-mini/PROP-201.hidden.test.ts',
-    'evals/reference/PROP-201.tester.patch',
-    'evals/reference-dart/PROP-101.tester.patch',
-    'evals/diffs/clean-refactor.patch',
-    'examples/ticket-adapters/json-file.mjs',
+    ...projectFiles('examples/ticket-adapters'),
+    'examples/ticket-adapters/nested/fixture.ts',
     'scripts/build.ts', 'scripts/gen-assets.ts', 'scripts/gen-role-manifest.ts',
     'package.json', 'package-lock.json', 'tsconfig.json', 'models/tsconfig.json', 'vitest.config.ts', 'spec/config.json',
   ];
   expect(infrastructure.filter((path) => !matchesAny(path, fullSuiteGlobs))).toEqual([]);
-  expect(projectFiles('src').filter((path) => matchesAny(path, fullSuiteGlobs))).toEqual([]);
+  const importOnly = ['tests/helpers.ts', 'tests/cli/build-lane-fixture.ts', ...projectFiles('src')];
+  expect(importOnly.filter((path) => matchesAny(path, fullSuiteGlobs))).toEqual([]);
 });

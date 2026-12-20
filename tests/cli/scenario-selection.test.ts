@@ -8,7 +8,7 @@ import {
   quote, setTicket, start, testsDone, withHistory, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import {
-  callsSince, CONFIG, file, FIRST, inventory, OTHER, runningBaseline, scenarioFixture, seed, store,
+  callsSince, CONFIG, file, FIRST, inventory, OTHER, runningBaseline, scenarioFixture, scopeWithoutScenarios, seed, store,
 } from './scenario-selection-fixture';
 
 const PRV_FEATURE = 'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md';
@@ -284,10 +284,13 @@ it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timin
 it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'base tip adds glob', 'ticket clears glob', 'empty selection', 'outside root'] as const)(
   'PIP-041/S6 A shared path forces the full command (%s)', async (variant) => {
     const setup = 'tests/setup.ts';
+    const importer = 'tests/setup-user.test.ts';
+    const hasImporter = variant !== 'outside root' && variant !== 'empty selection';
     const f = scenarioFixture({
       setup(dir) {
         if (variant !== 'add') put(dir, setup, '// Shared setup.\n');
-        if (variant === 'empty selection') setTicket(dir, TASK, (t) => t.replace('touches: [PRV-002]', 'touches: [CNV-003]'));
+        if (hasImporter) put(dir, importer, variant === 'add' ? "import '../package-test.json';\n" : "import './setup';\n");
+        if (variant === 'empty selection') scopeWithoutScenarios(dir);
         if (variant === 'outside root') {
           put(dir, 'outside.txt', 'Outside the project.\n');
           put(dir, 'app/keep', 'Configured project.\n');
@@ -299,6 +302,11 @@ it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'base tip ad
         if (variant === 'outside root') cfg.projectRoot = '../app';
       },
     });
+    if (hasImporter) {
+      const importerResult = file(importer, [passed('Uses the shared setup')], 1000);
+      f.results('full', [], { files: [...inventory(f.rows), importerResult] });
+      f.results('scenario', [], { files: [file(FIRST, f.rows), importerResult] });
+    }
     await seed(f);
     if (variant === 'outside root') {
       const flags = ['--tickets', join(f.fx.repo, 'app/tickets')];
@@ -328,9 +336,15 @@ it.each(['add', 'edit', 'delete', 'rename', 'base tip clears glob', 'base tip ad
     else if (variant !== 'empty selection') append(f.fx.repo, setup, '\n// Changed fixture setup.\n');
     else editCode(f.fx.repo);
     const before = f.calls().length;
-    expect.soft(checkJson(await check(f)).ok).toBe(true);
-    if (variant === 'base tip clears glob') callsSince(f, before, ['scenario'], [FIRST, setup]);
-    else callsSince(f, before, ['full'], []);
+    const out = await check(f);
+    expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
+    if (variant === 'base tip clears glob') callsSince(f, before, ['scenario'], [FIRST, importer]);
+    else {
+      callsSince(f, before, ['full'], []);
+      if (variant !== 'ticket clears glob' && variant !== 'empty selection') {
+        expect.soft(out.stderr).toContain('tests: full run on stage tree: fullSuiteGlobs match');
+      }
+    }
   }, TIMEOUT);
 
 it.each(['literal paths', 'escaped path'] as const)('PIP-041/S10 Selected arguments are literal and stay inside the project (%s)', async (variant) => {
