@@ -1410,13 +1410,16 @@ describe('INS-015 enforcement', () => {
   }, 120_000);
 
   it('INS-016/S11/S5 an unresolvable enforceSince refuses the pull with could not validate incoming history', async () => {
-    const { fx } = await pendingPull('spec-ins016-pull-bad-since', localDoc, remoteDoc);
+    const { fx } = await pendingPull('spec-ins016-pull-bad-since', (repo) => {
+      const configPath = join(repo.repo, 'spec/config.json');
+      const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      config.enforceSince = '0123456789abcdef0123456789abcdef01234567';
+      writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+      expect(repo.git('add', 'spec/config.json').code).toBe(0);
+      expect(gitAt(repo.repo, 'commit', '--no-verify', '-q', '-m', 'commit unresolvable enforceSince').status).toBe(0);
+    }, remoteDoc);
     const pull = gitAt(fx.repo, 'pull', '--no-rebase', '--no-commit');
     expect(pull.status, pull.stdout + pull.stderr).toBe(0);
-    const configPath = join(fx.repo, 'spec/config.json');
-    const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-    config.enforceSince = '0123456789abcdef0123456789abcdef01234567';
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
     const commit = gitAt(fx.repo, 'commit', '--no-edit', '-q');
     expectPullRefused(fx.repo, commit);
     expect(commit.stdout + commit.stderr).toContain('could not validate incoming history');
