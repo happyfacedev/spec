@@ -93,7 +93,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
     const switched = id !== undefined && mode !== 'start' && inPrimary && checkedOut === `ticket/${id}`;
     const previous = switched ? git(primary, ['rev-parse', '--symbolic-full-name', '@{-1}']).stdout.trim() : '';
     const branch = previous.startsWith('refs/heads/') ? previous.slice('refs/heads/'.length) : checkedOut;
-    if (branch === null) return fail('the primary checkout is detached');
+    if (branch === null) return { ...fail('the primary checkout is detached'), detachedSource: true };
     if (branch.startsWith('ticket/')) {
       const refusal = fail(`the primary checkout is on ticket branch ${branch}`, null, null,
         switched && previous.startsWith('refs/heads/') ? branch : undefined);
@@ -110,9 +110,10 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
     const tip = resolveCommit(root, ref);
     const policy = tip === null ? null : configAt(ws, tip, root);
     if (tip === null || !policy?.config) {
+      const missing = tip === null ? resolveCommit(root, 'HEAD') === null : policy !== null && 'missing' in policy && policy.missing;
       return {
         ...fail(`cannot read committed config ${path} on primary checkout branch ${branch}${policy?.newer ? syncPin : ''}`),
-        missingSource: tip === null ? resolveCommit(root, 'HEAD') === null : policy !== null && 'missing' in policy && policy.missing,
+        ...(missing ? { missingSource: { tip } } : {}),
       };
     }
     // A standalone comparison can follow a manual checkout through its preceding branch's
@@ -123,7 +124,7 @@ export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | nu
   }
   if (isTicketRef(baseBranch)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
   const ref = resolveBaseRef(root, baseBranch, undefined, (name) => name === source?.ref ? source.tip : resolveCommit(root, name));
-  if ('error' in ref) return fail(ref.error, baseBranch);
+  if ('error' in ref) return { ...fail(ref.error, baseBranch), unresolvedBaseRef: true };
   if (isTicketRef(ref.ref)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
   const base = source?.direct ? source.tip : ref.tip;
   const policy = base === source?.tip ? source.policy : configAt(ws, base, root);
@@ -191,7 +192,9 @@ export interface TicketPolicyFailure {
   readonly base: string | null;
   readonly error: string;
   readonly recorded: boolean;
-  readonly missingSource?: boolean;
+  readonly missingSource?: { readonly tip: string | null };
+  readonly detachedSource?: true;
+  readonly unresolvedBaseRef?: true;
   readonly sourceConfig?: Config | undefined;
   readonly restoreBranch?: string;
   readonly directTicketSwitch?: true;

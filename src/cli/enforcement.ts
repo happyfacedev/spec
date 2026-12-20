@@ -920,19 +920,32 @@ function commitHookPolicy(ws: Workspace, checkout: string, branch: string) {
       base: policy.syncRef.startsWith('refs/heads/') ? policy.syncRef.slice('refs/heads/'.length) : null,
     };
   }
-  // An installation with no committed config keeps its setup commit and bypass policy.
+  // Before the first config commit, only the configured local branch is guarded.
   if (policy.missingSource && ws.config !== null) {
-    const ref = resolveLocalBase(ws.projectRoot, ws.config.baseBranch, { allowUnborn: true });
-    if ('branch' in ref && ref.branch === branch) {
+    const name = ws.config.baseBranch;
+    const configured = name.startsWith('refs/') ? name : `refs/heads/${name}`;
+    const ref = configured === `refs/heads/${branch}` ? resolveLocalBase(ws.projectRoot, name, { allowUnborn: true }) : null;
+    if (ref === null || 'branch' in ref) {
       const path = toPosix(relative(checkout, join(ws.specRoot, 'config.json')));
-      const history = ref.tip === null ? null : git(checkout, ['log', '-1', '--format=%H', ref.tip, '--', `:(literal)${path}`]);
-      if (history === null || (history.code === 0 && history.stdout === '')) return { workspace: ws, base: ref.branch };
+      // A deleted committed config is a policy failure, not a new installation.
+      const tips = [...new Set([policy.missingSource.tip, ref === null ? resolveCommit(checkout, 'HEAD') : ref.tip])]
+        .filter((tip) => tip !== null);
+      const history = tips.length === 0 ? null : git(checkout, ['log', '-1', '--format=%H', ...tips, '--', `:(literal)${path}`]);
+      if (history === null || (history.code === 0 && history.stdout === '')) return { workspace: ws, base: ref?.branch ?? null };
     }
   }
   return {
     workspace: policy.sourceConfig === undefined ? ws : commitPolicyWorkspace(ws, policy.sourceConfig),
     error: policy.error,
+    unresolvedBaseRef: policy.unresolvedBaseRef === true,
   };
+}
+
+function readCommitBypass(root: string, branch: string | null, now: string, recoveringBase: boolean): BypassState | null {
+  if (recoveringBase && branch?.startsWith('ticket/')) return null;
+  const bypass = readBypass(root, now);
+  if (recoveringBase && (!bypass || !LOG_BYPASS_ID.test(bypass.id) || bypass.who?.approvedByPerson !== true)) return null;
+  return bypass;
 }
 
 function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: boolean): Out {
@@ -944,11 +957,11 @@ function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: b
   const policy = branch === null || detachedMerge ? null : commitHookPolicy(ws, checkout, branch);
   let enforcement = policy?.workspace ?? ws;
   const root = enforcement.projectRoot;
-  if (policy !== null && 'error' in policy) {
-    if (!stagePaths(root).some(treeGovernor(enforcement)) && !stagePaths(ws.projectRoot).some(treeGovernor(ws))) return ok('');
-    return { stdout: '', stderr: `spec refused this base-branch commit: ${policy.error}\n`, code: 1 };
-  }
-  if (policy !== null && (enforcement.config?.enforce.commits === false || branch !== policy.base)) return ok('');
+  const unavailable = policy !== null && 'error' in policy ? {
+    canRecover: policy.unresolvedBaseRef,
+    refusal: { stdout: '', stderr: `spec refused this base-branch commit: ${policy.error}\n`, code: 1 },
+  } : null;
+  if (policy !== null && 'base' in policy && (enforcement.config?.enforce.commits === false || branch !== policy.base)) return ok('');
   const staged = stagePaths(root);
   const badToken: Out = { stdout: '', stderr: 'spec refused the merge candidate: its merge token does not match the commit.\n', code: 1 };
   if (detachedMerge) {
@@ -962,12 +975,16 @@ function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: b
     enforcement = { ...ws, config };
   }
   const changed = staged.filter(treeGovernor(enforcement));
+  if (unavailable !== null) {
+    if (changed.length === 0 && !stagePaths(ws.projectRoot).some(treeGovernor(ws))) return ok('');
+    if (!unavailable.canRecover) return unavailable.refusal;
+  }
   const refused = stagedSymlinkRefusal(root, changed);
   if (refused !== null) return { stdout: '', stderr: refused, code: 1 };
   const token = consumeCommitToken(enforcement, staged, now, consumeToken);
   if (token) return ok('');
   if (detachedMerge) return badToken;
-  const bypass = readBypass(root, now);
+  const bypass = readCommitBypass(root, branch, now, unavailable !== null);
   if (bypass !== null && LOG_BYPASS_ID.test(bypass.id) && changed.some((path) => path !== BYPASS_LOG)) {
     if (bypass.who === undefined) return { stdout: '', stderr: 'the active bypass has no actor record\n', code: 1 };
     const issue = stageBypassRecord(root, {
@@ -976,6 +993,7 @@ function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: b
     });
     return issue === null ? ok('') : { stdout: '', stderr: issue + '\n', code: 1 };
   }
+  if (unavailable !== null) return unavailable.refusal;
   if (bypass !== null && !LOG_BYPASS_ID.test(bypass.id) && staged.includes(bypassAdrPath(enforcement, bypass.id))) return ok('');
   try {
     const pullIssues = pendingPullMergeIssues(enforcement, !consumeToken);
@@ -1012,13 +1030,13 @@ function appendBypassTrailer(ws: Workspace, checkout: string, msgPath: string, m
   if (branch === null) return ok('');
   const policy = commitHookPolicy(ws, checkout, branch);
   ws = policy.workspace;
-  if ('error' in policy) return ok('');
+  if ('error' in policy && !policy.unresolvedBaseRef) return ok('');
   if (branch.startsWith('ticket/')) return appendTicketTrailer(ws, msgPath, message, branch.slice('ticket/'.length));
-  if (ws.config?.enforce.commits === false || branch !== policy.base) return ok('');
+  if ('base' in policy && (ws.config?.enforce.commits === false || branch !== policy.base)) return ok('');
   const root = ws.projectRoot;
   const staged = stagePaths(root);
   if (!staged.some(treeGovernor(ws))) return ok('');
-  const state = readBypass(root, now);
+  const state = readCommitBypass(root, branch, now, 'error' in policy);
   if (state === null) return ok('');
   if (LOG_BYPASS_ID.test(state.id)) {
     if (!staged.includes(BYPASS_LOG)) return ok('');

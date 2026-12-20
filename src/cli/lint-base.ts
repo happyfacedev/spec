@@ -80,7 +80,7 @@ export function compareWithBase(ws: Workspace, base: string | null): BaseCompari
   if (base === null) {
     if (!isRepo(ws.specRoot)) return { findings: [] };
     const policy = resolveTicketPolicy(ws, undefined, 'comparison');
-    if ('error' in policy) return policy.missingSource ? { findings: [] } : { refused: policy.error + '\n' };
+    if ('error' in policy) return policy.missingSource || policy.detachedSource ? { findings: [] } : { refused: policy.error + '\n' };
     ({ base: tip, baseBranch: ref, project: cwd } = policy);
   } else {
     ref = base;
