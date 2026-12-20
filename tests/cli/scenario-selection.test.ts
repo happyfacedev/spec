@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import * as testTurns from '../../src/io/test-run-turn';
 import { safeJson } from './build-lane-fixture';
 import {
-  append, check, checkJson, cli, commit, config, failed, gitOk, message, names, passed, pending, put,
+  advance, append, check, checkJson, cli, commit, config, failed, gitOk, message, names, passed, pending, put,
   quote, setTicket, start, testsDone, withHistory, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import {
@@ -204,6 +204,49 @@ it.each(['unchanged missing', 'new mapped', 'new missing', 'wrong file for new m
     const modes = variant === 'unchanged missing' ? ['full'] as const
       : variant === 'new mapped' ? ['scenario'] as const : ['scenario', 'full'] as const;
     callsSince(f, before, [...modes]);
+  }, TIMEOUT);
+
+it.each([
+  ['unchanged missing', 'check-report'], ['unchanged missing', 'advance'],
+  ['new missing', 'check-report'], ['new missing', 'advance'],
+] as const)(
+  'PIP-041/S4 Missing scope coverage falls back to the full command (check refuses, %s, then %s)', async (variant, later) => {
+    const lint = (scratch: string) => `test ! -f ${quote(join(scratch, 'lint-fails'))} || { echo 'src/app.ts:3 unused'; exit 1; }`;
+    const f = scenarioFixture({ configure(cfg, _selected, _full, scratch) { cfg.checkCommands = [lint(scratch)]; } });
+    const problem = `${lint(f.scratch)} fails (exit 1): src/app.ts:3 unused`;
+    const notice = variant === 'unchanged missing'
+      ? ' (tests did not run because this check failed)' : ' (full tests did not run because this check failed)';
+    // Only the selected command may run while the check refuses: none for an unchanged test set.
+    const refusedModes = variant === 'unchanged missing' ? [] : ['scenario'] as const;
+    const mapped = f.rows.slice(0, -1);
+    f.results('full', [], { files: inventory(mapped) });
+    await seed(f);
+    await start(f, 'implementer');
+    if (variant === 'new missing') put(f.fx.repo, 'tests/new.test.ts', '// Added during the ticket.\n');
+    f.results('scenario', [], { files: [file(FIRST, mapped)] });
+    f.results('full', [], { files: inventory(f.rows) });
+    put(f.scratch, 'lint-fails', '');
+
+    let before = f.calls().length;
+    const checked = await check(f);
+    expect.soft(checked.code, checked.stdout + checked.stderr).toBe(1);
+    expect.soft(checkJson(checked).problems).toContain(problem + notice);
+    callsSince(f, before, [...refusedModes]);
+    expect.soft(existsSync(f.kept(TASK)), 'check-report keeps no stage-tree result').toBe(false);
+
+    before = f.calls().length;
+    const refused = await advance(f);
+    expect.soft(refused.code, refused.stdout + refused.stderr).toBe(1);
+    expect.soft(refused.stderr).toContain(`- ${problem}${notice}\n`);
+    expect.soft(refused.stderr).not.toMatch(/^tests: reused/m);
+    callsSince(f, before, [...refusedModes]);
+    expect.soft(existsSync(f.kept(TASK)), 'advance keeps no stage-tree result').toBe(false);
+
+    rmSync(join(f.scratch, 'lint-fails'));
+    before = f.calls().length;
+    const passing = later === 'check-report' ? await check(f) : await advance(f);
+    expect.soft(passing.code, passing.stdout + passing.stderr).toBe(0);
+    callsSince(f, before, variant === 'unchanged missing' ? ['full'] : ['scenario', 'full']);
   }, TIMEOUT);
 
 it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timing', 'missing failed suite timing', 'zero total'] as const)(

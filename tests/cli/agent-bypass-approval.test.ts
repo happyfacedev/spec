@@ -106,7 +106,6 @@ function gitDirFiles(repo: string): Map<string, string> {
 }
 const changedFiles = (before: Map<string, string>, after: Map<string, string>) =>
   [...after.keys()].filter((path) => before.get(path) !== after.get(path)).sort();
-const gitDirText = (repo: string) => [...gitDirFiles(repo).values()].join('\n');
 
 /** Asserts a refusal that opened no bypass and appended nothing to the audit log. */
 function expectNeedsApproval(repo: string, out: { code: number; stdout: string; stderr: string }) {
@@ -133,10 +132,15 @@ const lastAuditRecord = (repo: string) => {
 describe('INS-025 approve an agent\'s bypass from a person\'s terminal', () => {
   it('INS-025/S1 A person issues one approval from the primary checkout', async () => {
     const fx = await project('s1');
-    const before = gitDirFiles(fx.repo);
+    const commonDir = g(fx.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+    const approvalDir = join(commonDir, 'spec', 'bypass-approvals');
     await approve(fx.repo);
-    const recorded = changedFiles(before, gitDirFiles(fx.repo));
-    expect(recorded.length, 'the approval is recorded under the common Git directory').toBeGreaterThan(0);
+    const files = readdirSync(approvalDir);
+    expect(files).toHaveLength(1);
+    const [filename = ''] = files;
+    expect(filename).toMatch(/^.+\.json$/);
+    const approvalPath = join(approvalDir, filename);
+    const readApprovalId = () => (JSON.parse(readFileSync(approvalPath, 'utf8')) as { id: string }).id;
     expect(existsSync(join(fx.repo, STATE)), 'no bypass opens').toBe(false);
     expect(existsSync(join(fx.repo, BYPASS_LOG)), 'nothing is appended to the audit log').toBe(false);
     expect((await person(fx.repo, ['bypass', '--status'])).stdout).toBe('no active bypass\n');
@@ -151,16 +155,18 @@ describe('INS-025 approve an agent\'s bypass from a person\'s terminal', () => {
     ];
     const caseAlias = join(dirname(fx.repo), basename(fx.repo).toUpperCase());
     if (caseAlias !== fx.repo && existsSync(caseAlias)) aliases.push(['case alias', { cwd: caseAlias, root: join(caseAlias, 'spec') }]);
-    for (const [label, options] of aliases) {
-      const first = gitDirText(fx.repo);
+    for (const [index, [label, options]] of aliases.entries()) {
+      if (index > 0) await approve(fx.repo);
+      const firstId = readApprovalId();
       await approve(fx.repo, options);
-      const second = gitDirText(fx.repo);
+      expect(readdirSync(approvalDir), label).toEqual([filename]);
+      const replacementId = readApprovalId();
+      expect(replacementId, label).not.toBe(firstId);
       const opened = await agent(fx.repo, ['bypass', `opened after ${label}`]);
       expect(opened.code, `${label}: ${opened.stderr}`).toBe(0);
       const approvalId = state(fx.repo).who.approvalId ?? '';
       expect(approvalId, label).not.toBe('');
-      expect(second.includes(approvalId), `${label}: the second approval is the one consumed`).toBe(true);
-      expect(first.includes(approvalId), `${label}: the first approval was superseded`).toBe(false);
+      expect(approvalId, label).toBe(replacementId);
       expect((await person(fx.repo, ['bypass', '--cancel'])).code).toBe(0);
       expectNeedsApproval(fx.repo, await agent(fx.repo, ['bypass', `second use after ${label}`]));
     }
