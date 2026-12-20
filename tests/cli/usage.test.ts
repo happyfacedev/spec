@@ -84,6 +84,12 @@ describe('CLI-001 Run a command, or print the usage', () => {
     expect(out.code).toBe(0);
     expect(out.stderr).toBe('');
     expect(out.stdout).toBe(FULL_USAGE);
+    // The commands list carries the land line between merge --status and bypass.
+    const lines = out.stdout.split('\n');
+    const land = lines.indexOf('  land <TICKET> [<TICKET>...]         gate and publish a batch under an approved bypass');
+    expect(land).toBeGreaterThan(0);
+    expect(lines[land - 1]).toBe('  merge --status                     show the running merge, if any');
+    expect(lines[land + 1]?.startsWith('  bypass "<reason>" | --approve | --status | --cancel ')).toBe(true);
   });
 
   it('CLI-001/S2 --help prints the usage and runs no command', async () => {

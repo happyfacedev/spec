@@ -29,8 +29,7 @@ Every `spec` invocation starts the same way: the first word that is not an optio
 ### S1: No command prints the usage
 Given no spec root can be found
 When the developer runs `spec` with no arguments through cli.Run
-Then cli.CommandResult.exitCode is 0 and cli.CommandResult.stderr is empty
-And cli.CommandResult.stdout is exactly the usage text (R1):
+Then cli.CommandResult.exitCode is 0, cli.CommandResult.stderr is empty, and cli.CommandResult.stdout is exactly the usage text (R1):
 ```text
 usage: spec <command> [options]
 
@@ -66,6 +65,7 @@ commands:
   worktree add|remove <TICKET>        a ticket's own git worktree; worktree list
   merge <TICKET>...                   merge done tickets when the merged result passes
   merge --status                     show the running merge, if any
+  land <TICKET> [<TICKET>...]         gate and publish a batch under an approved bypass
   bypass "<reason>" | --approve | --status | --cancel open, approve, inspect or cancel a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
