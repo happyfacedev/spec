@@ -2,7 +2,7 @@
 id: PROP-287
 type: proposal
 title: Merge priority on the test turn is bounded, so a waiting stage recording is not starved
-status: open
+status: done
 stage: null
 touches: [PIP-009, PIP-039]
 violates: []
