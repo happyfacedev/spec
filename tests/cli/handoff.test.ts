@@ -541,44 +541,62 @@ ${failWith(failure)}`;
   const oldType = 'const status: number = providerStatus();';
   const newType = 'const status: string = providerStatus();';
   const harness = (lint: string, type: string) => `import { providerStatus } from '../src/app';\nexport ${type}\nexport const label = ${lint};\n`;
-  const { fx } = await atDiagnosticHandoff('handoff-repaired-harness', {
-    lint: checkHarness(oldLint, newLint, `\n${PROVIDER_HARNESS}\n  3:36  error  Unsafe call of a type that could not be resolved  @typescript-eslint/no-unsafe-call\n\n✖ 1 problem (1 error, 0 warnings)\n`),
-    types: checkHarness(oldType, newType, tscError(PROVIDER_HARNESS, 2)),
-    setup(dir) {
-      appendFileSync(join(dir, 'src/app.ts'), 'export function providerStatus(): number { return 200; }\n');
-      put(dir, PROVIDER_HARNESS, harness(oldLint, oldType));
-    },
-  });
-  const app = join(fx.repo, 'src/app.ts');
-  writeFileSync(app, readFileSync(app, 'utf8').replace('providerStatus(): number { return 200; }', "providerStatus(): string { return 'created'; }"));
-  const handed = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
-  expect(handed.code, handed.stderr).toBe(0);
-  expect(handed.stdout.split('\n')[1], handed.stdout).toBe('next: tester');
-  expect(existsSync(fx.marker)).toBe(false);
-  const started = await fx.spec('', 'ticket', 'start', 'PROP-201', 'tester');
-  expect(started.code, started.stderr).toBe(0);
+  // With only the full command, a refusing check skips it. With changed-path selection the tester's
+  // selected run is still due and only its full inventory is skipped (PIP-037/R1, PIP-026/R4).
+  for (const selection of [false, true]) {
+    const selectedReport = join(scratch, `selected-report-${counter}.json`);
+    const selectedMarker = join(scratch, `selected-ran-${counter}.marker`);
+    writeFileSync(selectedReport, results());
+    const { fx } = await atDiagnosticHandoff('handoff-repaired-harness', {
+      lint: checkHarness(oldLint, newLint, `\n${PROVIDER_HARNESS}\n  3:36  error  Unsafe call of a type that could not be resolved  @typescript-eslint/no-unsafe-call\n\n✖ 1 problem (1 error, 0 warnings)\n`),
+      types: checkHarness(oldType, newType, tscError(PROVIDER_HARNESS, 2)),
+      setup(dir) {
+        appendFileSync(join(dir, 'src/app.ts'), 'export function providerStatus(): number { return 200; }\n');
+        put(dir, PROVIDER_HARNESS, harness(oldLint, oldType));
+        if (selection) config(dir, (cfg) => { cfg.stageTestCommand = `echo ran >> ${quote(selectedMarker)} && cp ${quote(selectedReport)} {report}`; });
+      },
+    });
+    const label = selection ? 'changed-path selection' : 'full command only';
+    const app = join(fx.repo, 'src/app.ts');
+    writeFileSync(app, readFileSync(app, 'utf8').replace('providerStatus(): number { return 200; }', "providerStatus(): string { return 'created'; }"));
+    const handed = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
+    expect(handed.code, handed.stderr).toBe(0);
+    expect(handed.stdout.split('\n')[1], handed.stdout).toBe('next: tester');
+    expect(existsSync(fx.marker)).toBe(false);
+    const started = await fx.spec('', 'ticket', 'start', 'PROP-201', 'tester');
+    expect(started.code, started.stderr).toBe(0);
+    rmSync(selectedMarker, { force: true });
 
-  for (const { lint, type, command } of [
-    { lint: oldLint, type: newType, command: VERIFY_A },
-    { lint: newLint, type: oldType, command: VERIFY_B },
-  ]) {
-    put(fx.repo, PROVIDER_HARNESS, harness(lint, type));
+    for (const { lint, type, command } of [
+      { lint: oldLint, type: newType, command: VERIFY_A },
+      { lint: newLint, type: oldType, command: VERIFY_B },
+    ]) {
+      put(fx.repo, PROVIDER_HARNESS, harness(lint, type));
+      const checked = await fx.spec(testerReport, 'check-report', 'tester', 'PROP-201', '--format', 'json');
+      expect(checked.code, checked.stdout + checked.stderr).toBe(1);
+      const result = checkJson(checked);
+      expect(result.ok).toBe(false);
+      const refusing = result.problems.filter((problem) => problem.startsWith(`${command} fails`));
+      expect(refusing).toContainEqual(expect.stringContaining(PROVIDER_HARNESS));
+      const notice = selection ? ' (full tests did not run because this check failed)' : ' (tests did not run because this check failed)';
+      expect.soft((refusing.at(0) ?? '').endsWith(notice), `${label}: ${refusing.at(0) ?? ''} ends with${notice}`).toBe(true);
+      expect.soft(existsSync(fx.marker), `${label}: the full run is skipped`).toBe(false);
+      expect.soft(existsSync(selectedMarker), `${label}: the selected run is still due`).toBe(selection);
+      rmSync(fx.marker, { force: true });
+      rmSync(selectedMarker, { force: true });
+    }
+
+    put(fx.repo, PROVIDER_HARNESS, harness(newLint, newType));
     const checked = await fx.spec(testerReport, 'check-report', 'tester', 'PROP-201', '--format', 'json');
-    expect(checked.code, checked.stdout + checked.stderr).toBe(1);
-    const result = checkJson(checked);
-    expect(result.ok).toBe(false);
-    expect(result.problems.filter((problem) => problem.startsWith(`${command} fails`))).toContainEqual(expect.stringContaining(PROVIDER_HARNESS));
+    expect(checked.code, checked.stdout + checked.stderr).toBe(0);
+    expect(checkJson(checked).ok).toBe(true);
+    const advanced = await fx.spec(testerReport, 'ticket', 'advance', 'PROP-201');
+    expect(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
+    expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: true });
+    expect(existsSync(fx.marker)).toBe(true);
+    expect(existsSync(selectedMarker), label).toBe(selection);
   }
-
-  put(fx.repo, PROVIDER_HARNESS, harness(newLint, newType));
-  const checked = await fx.spec(testerReport, 'check-report', 'tester', 'PROP-201', '--format', 'json');
-  expect(checked.code, checked.stdout + checked.stderr).toBe(0);
-  expect(checkJson(checked).ok).toBe(true);
-  const advanced = await fx.spec(testerReport, 'ticket', 'advance', 'PROP-201');
-  expect(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
-  expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: true });
-  expect(existsSync(fx.marker)).toBe(true);
-}, 180_000);
+}, 360_000);
 
 describe('Hand-off role prompts', () => {
   type Entry = { role: string; worktree: string; task: string };
