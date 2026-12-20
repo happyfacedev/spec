@@ -131,8 +131,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const ticketRole = ticket !== undefined && (ROLES as readonly string[]).includes(r);
   const proposal = ticket?.data.type === 'proposal' && ticketRole;
   const selected = prepared !== undefined ? prepared.policy
-    : ticketRole ? briefTicketPolicy(ws, ticket, undefined, 'comparison')
-    : r === 'spec-review' || (r === 'reviewer' && base === null) ? resolveTicketPolicy(ws, ticket ?? null, 'comparison') : null;
+    : ticketRole ? briefTicketPolicy(ws, ticket, undefined, 'comparison') : null;
   const policy = selected !== null && 'config' in selected ? selected : null;
   const baseWorkspace = policy === null ? ws : { ...ws, projectRoot: policy.project, config: policy.config };
   const pathPolicy = selected === null || !ticketRole ? undefined : {
@@ -141,14 +140,14 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const editingProposal = ticket?.data.type === 'proposal' && (r === 'spec-writer' || r === 'tester' || r === 'implementer');
   const sharedConfigPath = editingProposal
     ? toPosix(join(policy?.specPrefix ?? relative(ws.projectRoot, ws.specRoot), 'config.json')) : undefined;
-  const reviewBase = base ?? selected;
-  const diff = r === 'reviewer' && reviewBase !== null ? reviewDiff(ws, reviewBase) : null;
+  // Both review groups report unavailable diffs even when there is no Git-backed path policy.
+  const diff = r === 'reviewer' ? reviewDiff(ws, base ?? selected ?? resolveTicketPolicy(ws, ticket ?? null, 'comparison')) : null;
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
   const edits = prepared?.edits !== undefined ? prepared.edits
     : proposal && policy ? ticketSpecEdits(baseWorkspace, policy.base) : null;
   const delta = edits && policy ? { ...edits.delta, base: policy.baseBranch } : edits?.delta ?? null;
   const wordingOnly = r === 'spec-review' && edits ? wordingCandidates(edits.delta, edits.before, edits.after) : [];
-  const specDiff = r === 'spec-review' && ticket !== undefined && selected !== null ? specFolderDiff(ws, ticket, selected) : null;
+  const specDiff = r === 'spec-review' && ticket !== undefined ? specFolderDiff(ws, ticket, selected ?? undefined) : null;
   const reviewComparisonCommand = ticket && (r === 'reviewer' || r === 'spec-review')
     ? prepared?.hasWorktree === false ? null : (diff ?? specDiff)?.comparisonCommand ?? null
     : undefined;
