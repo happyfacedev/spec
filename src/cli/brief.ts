@@ -37,7 +37,10 @@ export function specFolderDiff(ws: Workspace, ticket: Ticket | null = null, poli
   const base = policy.baseBranch ?? 'base';
   if ('config' in policy) ws = { ...ws, projectRoot: policy.project, config: policy.config };
   const folder = toPosix(relative(ws.projectRoot, ws.specRoot)) || '.';
-  if (!isRepo(ws.projectRoot)) return { base, paths: [folder], text: null, error: 'not a git repository' };
+  if (!isRepo(ws.projectRoot)) {
+    // PIP-012/S29 preserves the full-delta intro even when there can be no committed comparison.
+    return { base: ws.config?.baseBranch ?? 'main', paths: [folder], text: null, error: 'not a git repository' };
+  }
   if ('error' in policy) return { base, paths: [folder], text: null, error: policy.error };
   const fork = mergeBase(ws.projectRoot, policy.base, 'HEAD');
   if (!fork) return { base, paths: [folder], text: null, error: `no merge base with ${base}` };
