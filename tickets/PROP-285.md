@@ -2,7 +2,7 @@
 id: PROP-285
 type: proposal
 title: A test run never waits on a turn record that names its own process
-status: open
+status: done
 stage: null
 touches: [PIP-039, PIP-009]
 violates: []
