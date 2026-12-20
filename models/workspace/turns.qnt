@@ -1,4 +1,6 @@
 // Repository-wide test-run turns, from PIP-009/R3, PIP-009/R4, PIP-009/R5, PIP-054/R2 and INV-016.
+// PIP-009/R4 formats holder commands in plain double quotes and keeps the unknown-run form.
+// The model abstracts the notice text and tracks the wait and its ordering.
 // Admission publishes the held record before its acquisition file. Release unlinks the record
 // first, and reaping under the gate unlinks the acquisition file first. Operations on these two
 // files are separate actions so a crash can leave one without the other.
