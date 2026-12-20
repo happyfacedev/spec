@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture, tempDir } from '../helpers';
+import { asPerson } from '../person-terminal';
 
 const openedAt = '2026-10-27T12:00:00.000Z';
 const expiresAt = '2026-10-27T13:00:00.000Z';
@@ -32,6 +33,17 @@ function bypassAt(cwd: string, now: string, ...args: string[]) {
     scriptPath: undefined,
     now: () => now,
   });
+}
+
+/** The person opens a bypass from their own terminal, with no agent marker (INS-025/S5). */
+function personBypassAt(cwd: string, now: string, ...args: string[]) {
+  return asPerson(() => run({
+    argv: ['bypass', ...args, '--root', join(cwd, 'spec')],
+    env: {},
+    cwd,
+    scriptPath: undefined,
+    now: () => now,
+  }));
 }
 
 function expectUsage(out: { code: number; stdout: string; stderr: string }, firstLine: string) {
@@ -102,7 +114,7 @@ it('INS-024/S1 Inspect or cancel the current bypass', async () => {
   const { repo } = gitFixture('spec-ins024-status');
   const invoke = (...args: string[]) => bypassAt(repo, openedAt, ...args);
   for (const format of ['text', 'json']) {
-    expect(await invoke('--approved-by-person', reason)).toMatchObject({ code: 0, stderr: '' });
+    expect(await personBypassAt(repo, openedAt, reason)).toMatchObject({ code: 0, stderr: '' });
     const state = JSON.parse(readFileSync(join(repo, '.git/spec-bypass.json'), 'utf8')) as { id: string };
     const active = { active: true, id: state.id, reason, expiresAt };
     for (const now of [openedAt, '2026-10-27T12:30:00.000Z']) {
@@ -138,7 +150,7 @@ it('INS-024/S2 Bypass usage rejects incompatible modes or the wrong reason count
 
 it('INS-024/S3 Bypass state is shared and expiry is checked on access', async () => {
   const fx = gitFixture('spec-ins024-shared');
-  expect(await bypassAt(fx.repo, openedAt, '--approved-by-person', reason)).toMatchObject({ code: 0, stderr: '' });
+  expect(await personBypassAt(fx.repo, openedAt, reason)).toMatchObject({ code: 0, stderr: '' });
   const linked = join(tempDir('spec-ins024-worktrees-'), 'linked');
   const added = fx.git('worktree', 'add', '-qb', 'linked', linked);
   expect(added.code, added.stderr).toBe(0);
@@ -147,7 +159,7 @@ it('INS-024/S3 Bypass state is shared and expiry is checked on access', async ()
   expect(state.id).toMatch(/^BYPASS-[0-9a-f]{32}$/);
   expect(state).toMatchObject({
     reason, createdAt: openedAt, expiresAt,
-    who: { user: 'test', agent: 'Claude Code', approvedByPerson: true }, openedByPerson: false,
+    who: { user: 'test', agent: null, approvedByPerson: true }, openedByPerson: true,
   });
   for (const cwd of [fx.repo, linked]) {
     const out = await bypassAt(cwd, '2026-10-27T12:59:59.999Z', '--status', '--format', 'json');

@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { testGitEnv } from '../git-environment';
 import { REPO, gitFixture } from '../helpers';
+import { asPerson } from '../person-terminal';
 
 const hooks = ['pre-commit', 'pre-merge-commit', 'commit-msg'] as const;
 const path = 'spec/core/overview.md';
@@ -111,7 +112,7 @@ it('INS-007/S17 Commit-msg writes the message file supplied by Git', async () =>
   }
 
   fx.git('checkout', '-q', 'main');
-  expect(await fx.spec('', 'bypass', '--approved-by-person', 'a base repair', '--format', 'json')).toMatchObject({ code: 0, stderr: '' });
+  expect(await asPerson(() => fx.spec('', 'bypass', 'a base repair', '--format', 'json'))).toMatchObject({ code: 0, stderr: '' });
   expect(await fx.spec('', 'hook', 'git', 'pre-commit')).toEqual(silent);
   const log = join(fx.repo, bypassLog);
   const entry = JSON.parse(readFileSync(log, 'utf8')) as { id: string; scope: { parent: string; paths: string[] } };
@@ -161,7 +162,7 @@ it('INS-007/S19 Commit-msg refuses a missing or unreadable message file', async 
     }
   };
 
-  expect(await fx.spec('', 'bypass', '--approved-by-person', 'a base repair', '--format', 'json')).toMatchObject({ code: 0, stderr: '' });
+  expect(await asPerson(() => fx.spec('', 'bypass', 'a base repair', '--format', 'json'))).toMatchObject({ code: 0, stderr: '' });
   expect(await fx.spec('', 'hook', 'git', 'pre-commit')).toEqual(silent);
   await checkPaths('base branch with a staged bypass');
   fx.git('reset', '-q', 'HEAD', '--', path, bypassLog);

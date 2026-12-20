@@ -21,6 +21,7 @@ import { run } from '../../src/cli/run';
 import { gitFixture, REPO, report, tempDir, traceChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
 import { runCli } from '../run-cli';
+import { asPerson, personEnv } from '../person-terminal';
 import { laterCli } from './later-cli-fixture';
 
 const emptyTestReport = `printf '%s' '{"testResults":[]}' > "{report}"`;
@@ -39,6 +40,8 @@ const fixture = (name: string) => {
 // Exercise the installed launcher when the scenario checks the process or a different pinned version.
 const callPinned = (repo: string, ...args: string[]) => traceChild('spec', args, () => spawnSync(join(repo, '.spec/bin/spec'), args, { env: testGitEnv(), cwd: repo, encoding: 'utf8' }));
 const call = (repo: string, ...argv: string[]) => runCli(repo, join(repo, '.spec/bin/spec'), argv);
+// A person at their own terminal: no agent marker, standard input and error on a terminal (INS-025/R4).
+const personCall = (repo: string, ...argv: string[]) => asPerson(() => runCli(repo, join(repo, '.spec/bin/spec'), argv, personEnv()));
 const hook = async (fx: ReturnType<typeof gitFixture>, event: string, input: unknown) =>
   fx.spec(JSON.stringify(input), 'hook', 'claude-code', event);
 const historyFixture = (name: string, generatedGlobs: string[] = [], taskStatus = 'open', options: { afterMerge?: string; testCommand?: string; reviewRiskGlobs?: string[] } = {}) => {
@@ -137,7 +140,7 @@ const installFixtureHooks = async (repo: string, commitSetup: boolean): Promise<
     expect(gitAt(repo, 'checkout', '--', '.claude/settings.json').status).toBe(0);
     return;
   }
-  const bypass = await call(repo, 'bypass', '--approved-by-person', 'fixture setup');
+  const bypass = await personCall(repo, 'bypass', 'fixture setup');
   expect(bypass.status, bypass.stdout + bypass.stderr).toBe(0);
   expect(gitAt(repo, 'add', '-A').status).toBe(0);
   const committed = gitAt(repo, 'commit', '-q', '-m', 'spec hook setup');
@@ -368,7 +371,7 @@ describe('INS-015 enforcement', () => {
       now: () => now,
       stdin: () => Promise.resolve(''),
     });
-    const opened = await invoke(before, 'bypass', '--approved-by-person', 'expires');
+    const opened = await asPerson(() => invoke(before, 'bypass', 'expires'));
     expect(opened.code).toBe(0);
     const state = join(fx.repo, '.git/spec-bypass.json');
     expect(existsSync(state)).toBe(true);
@@ -401,11 +404,11 @@ describe('INS-015 enforcement', () => {
     writeFileSync(join(fx.repo, 'spec/decisions/ADR-003-reserved.md'), '---\nid: ADR-003\ntitle: reserved on ticket branch\nstatus: accepted\n---\n## Decision\nReserved.\n\n## Consequences\nNone.\n\n## Context\nNone.\n\n## Alternatives\nNone.\n');
     fx.git('add', 'spec/decisions/ADR-003-reserved.md');
     expect(fx.git('commit', '-q', '-m', 'reserve ADR-003').code).toBe(0);
-    const refusedInTree = await call(fx.repo, 'bypass', '--approved-by-person', 'not from a ticket tree');
+    const refusedInTree = await personCall(fx.repo, 'bypass', 'not from a ticket tree');
     expect(refusedInTree.status).toBe(1);
     expect(refusedInTree.stderr).toContain('cannot be opened from a ticket worktree');
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
-    const opened = await call(fx.repo, 'bypass', '--approved-by-person', 'reserve an emergency');
+    const opened = await personCall(fx.repo, 'bypass', 'reserve an emergency');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     expect(opened.stdout).toMatch(/BYPASS-[0-9a-f]{32}/);
     expect(fx.git('status', '--short', '--', 'spec/decisions').stdout).toBe('');
@@ -897,7 +900,7 @@ describe('INS-015 enforcement', () => {
     });
     fixtures.push(fx);
     expect((await call(fx.repo, 'init', '.', '--name', 'chat')).status).toBe(0);
-    expect((await call(fx.repo, 'bypass', '--approved-by-person', 'initial test setup')).status).toBe(0);
+    expect((await personCall(fx.repo, 'bypass', 'initial test setup')).status).toBe(0);
     fx.git('add', '-A');
     expect(fx.git('commit', '-q', '-m', 'initial test setup').code).toBe(0);
     expect(fx.git('checkout', '-q', '-b', 'ticket/TASK-999').code).toBe(0);
@@ -1028,7 +1031,7 @@ describe('INS-015 enforcement', () => {
   it('INS-016/S2/S3 accepts a real hooked pull containing a CLI-authorized bypass commit', async () => {
     const { fx, peer } = await pullFixture('spec-ins016-pull-bypass');
     const since = fx.git('rev-parse', 'HEAD').stdout.trim();
-    const opened = await call(peer, 'bypass', '--approved-by-person', 'remote emergency');
+    const opened = await personCall(peer, 'bypass', 'remote emergency');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     writeFileSync(join(peer, 'src/remote-bypass.ts'), 'export const remoteBypass = true;\n');
     expect(gitAt(peer, 'add', 'src/remote-bypass.ts').status).toBe(0);
@@ -1081,7 +1084,7 @@ describe('INS-015 enforcement', () => {
 
   it('INS-016/S2/S6 refuses a real hooked pull with a reused bypass citation', async () => {
     const { fx, peer } = await pullFixture('spec-ins016-pull-bypass-reuse');
-    const opened = await call(peer, 'bypass', '--approved-by-person', 'remote emergency');
+    const opened = await personCall(peer, 'bypass', 'remote emergency');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     const bypassId = /BYPASS-[a-f0-9]{32}/.exec(opened.stdout)?.[0];
     expect(bypassId).toBeDefined();
@@ -1319,7 +1322,7 @@ describe('INS-015 enforcement', () => {
 
   it('INS-016/S11/S2 an older commit citing a bypass ID makes it used for an incoming commit', async () => {
     const { fx, peer } = await pullFixture('spec-ins016-pull-used-bypass');
-    const opened = await call(peer, 'bypass', '--approved-by-person', 'remote emergency');
+    const opened = await personCall(peer, 'bypass', 'remote emergency');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     const bypassId = /BYPASS-[a-f0-9]{32}/.exec(opened.stdout)?.[0] ?? '';
     expect(bypassId).not.toBe('');
@@ -1547,7 +1550,7 @@ describe('INS-015 enforcement', () => {
     expect(fx.git('add', 'tickets/TASK-900.md').code).toBe(0);
     expect(gitAt(fx.repo, 'commit', '-q', '-m', 'complete ticket').status).toBe(0);
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
-    const opened = await call(fx.repo, 'bypass', '--approved-by-person', 'refresh the main generated output');
+    const opened = await personCall(fx.repo, 'bypass', 'refresh the main generated output');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     mkdirSync(join(fx.repo, 'src/generated'), { recursive: true });
     writeFileSync(join(fx.repo, 'src/generated/output.ts'), 'main generated output\n');
@@ -1580,7 +1583,7 @@ describe('INS-015 enforcement', () => {
     expect(fx.git('add', 'tickets/TASK-900.md').code).toBe(0);
     expect(gitAt(fx.repo, 'commit', '-q', '-m', 'complete ticket').status).toBe(0);
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
-    const opened = await call(fx.repo, 'bypass', '--approved-by-person', 'change the other side of a conflict');
+    const opened = await personCall(fx.repo, 'bypass', 'change the other side of a conflict');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     writeFileSync(join(fx.repo, 'src/hand-conflict.ts'), 'base branch version\n');
     expect(fx.git('add', 'src/hand-conflict.ts').code).toBe(0);
@@ -1659,14 +1662,14 @@ describe('INS-015 enforcement', () => {
     expect(gitAt(fx.repo, 'commit', '-q', '-m', 'complete ticket').status).toBe(0);
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
 
-    const baseBypass = await call(fx.repo, 'bypass', '--approved-by-person', 'edit the base conflict side');
+    const baseBypass = await personCall(fx.repo, 'bypass', 'edit the base conflict side');
     expect(baseBypass.status, baseBypass.stdout + baseBypass.stderr).toBe(0);
     writeFileSync(join(fx.repo, 'src/hand-bypass-conflict.ts'), 'base branch version\n');
     expect(fx.git('add', 'src/hand-bypass-conflict.ts').code).toBe(0);
     const baseEdit = gitAt(fx.repo, 'commit', '-q', '-m', 'authorized base conflict side');
     expect(baseEdit.status, baseEdit.stdout + baseEdit.stderr).toBe(0);
 
-    const mergeBypass = await call(fx.repo, 'bypass', '--approved-by-person', 'resolve the merge conflict');
+    const mergeBypass = await personCall(fx.repo, 'bypass', 'resolve the merge conflict');
     expect(mergeBypass.status, mergeBypass.stdout + mergeBypass.stderr).toBe(0);
     const conflict = gitAt(fx.repo, 'merge', '--no-ff', 'ticket/TASK-900');
     expect(conflict.status).not.toBe(0);
@@ -1945,13 +1948,13 @@ describe('INS-015 enforcement', () => {
     expect(installed.stdout).toContain('.spec/bin/spec hook git pre-commit "$@"');
   });
 
-  it('INS-015/S4 the installed hooks refuse a governed base commit and append merge/bypass trailers', () => {
+  it('INS-015/S4 the installed hooks refuse a governed base commit and append merge/bypass trailers', async () => {
     const fx = fixture('spec-ins015-hooks');
     const original = fx.git('rev-parse', 'HEAD').stdout.trim();
     const installed = callPinned(fx.repo, 'init', '.', '--name', 'chat');
     expect(installed.status, installed.stdout + installed.stderr).toBe(0);
     // Init baselines history; the person explicitly records the first setup commit.
-    const setupBypass = callPinned(fx.repo, 'bypass', '--approved-by-person', 'initial spec setup');
+    const setupBypass = await personCall(fx.repo, 'bypass', 'initial spec setup');
     expect(setupBypass.status, setupBypass.stdout + setupBypass.stderr).toBe(0);
     fx.git('add', '-A');
     const setup = fx.git('commit', '-q', '-m', 'setup spec');
@@ -1963,7 +1966,7 @@ describe('INS-015 enforcement', () => {
     const refused = fx.git('commit', '-m', 'plain governed commit');
     expect(refused.code).not.toBe(0);
     expect(refused.stderr).toContain('spec refused this base-branch commit');
-    const opened = callPinned(fx.repo, 'bypass', '--approved-by-person', 'smoke');
+    const opened = await personCall(fx.repo, 'bypass', 'smoke');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     expect(opened.stdout).toContain('bypass BYPASS-');
     const status = callPinned(fx.repo, 'bypass', '--status');
@@ -2262,7 +2265,7 @@ describe('INS-015 enforcement', () => {
 
   it('INS-015/S6 records and can cancel a one-commit bypass', async () => {
     const fx = fixture('spec-ins015-bypass');
-    const opened = await fx.spec('', 'bypass', '--approved-by-person', 'manual reason');
+    const opened = await asPerson(() => fx.spec('', 'bypass', 'manual reason'));
     expect(opened.code).toBe(0);
     const status = await fx.spec('', 'bypass', '--status');
     expect(status.stdout).toContain('BYPASS-');
@@ -2274,7 +2277,7 @@ describe('INS-015 enforcement', () => {
 
   it('INS-015/S32 Cancelling before a commit leaves no bypass log', async () => {
     const fx = fixture('spec-ins015-cancel-untracked-bypass');
-    expect((await fx.spec('', 'bypass', '--approved-by-person', 'cancel before commit')).code).toBe(0);
+    expect((await asPerson(() => fx.spec('', 'bypass', 'cancel before commit'))).code).toBe(0);
     expect(existsSync(join(fx.repo, BYPASS_LOG))).toBe(false);
     expect((await fx.spec('', 'bypass', '--cancel')).code).toBe(0);
     expect((await fx.spec('', 'bypass', '--status')).stdout).toBe('no active bypass\n');
@@ -2282,7 +2285,7 @@ describe('INS-015 enforcement', () => {
 
   it('INS-015/S32/S2 cancel clears the bypass line left by an interrupted commit', async () => {
     const fx = fixture('spec-ins015-cancel-staged-bypass');
-    expect((await fx.spec('', 'bypass', '--approved-by-person', 'cancel staged')).code).toBe(0);
+    expect((await asPerson(() => fx.spec('', 'bypass', 'cancel staged'))).code).toBe(0);
     writeFileSync(join(fx.repo, 'src/bypass-staged.ts'), 'export const staged = true;\n');
     expect(fx.git('add', 'src/bypass-staged.ts').code).toBe(0);
     const prepared = await fx.spec('', 'hook', 'git', 'pre-commit');
@@ -2295,7 +2298,7 @@ describe('INS-015 enforcement', () => {
 
   it('INS-015/S32/S3 cancel preserves a bypass record already committed', async () => {
     const fx = await hookedHistoryFixture('spec-ins015-cancel-committed-bypass');
-    expect((await call(fx.repo, 'bypass', '--approved-by-person', 'keep committed')).status).toBe(0);
+    expect((await personCall(fx.repo, 'bypass', 'keep committed')).status).toBe(0);
     writeFileSync(join(fx.repo, 'src/bypass-committed.ts'), 'export const committed = true;\n');
     expect(fx.git('add', 'src/bypass-committed.ts').code).toBe(0);
     const commit = fx.git('commit', '-q', '-m', 'keep bypass record');
@@ -2310,7 +2313,7 @@ describe('INS-015 enforcement', () => {
     const fx = fixture('spec-ins015-bypass-tree');
     const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
     expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    expect((await call(fx.repo, 'bypass', '--approved-by-person', 'base emergency')).status).toBe(0);
+    expect((await personCall(fx.repo, 'bypass', 'base emergency')).status).toBe(0);
     const tree = tempDir('spec-ins015-bypass-tree-');
     made.push(tree);
     rmSync(tree, { recursive: true, force: true });
@@ -2329,7 +2332,7 @@ describe('INS-015 enforcement', () => {
   it('INS-015/S14 a non-governed base commit neither uses nor consumes a bypass', async () => {
     const fx = fixture('spec-ins015-bypass-nongoverned');
     expect((await call(fx.repo, 'init', '.', '--name', 'chat')).status).toBe(0);
-    expect((await call(fx.repo, 'bypass', '--approved-by-person', 'leave active')).status).toBe(0);
+    expect((await personCall(fx.repo, 'bypass', 'leave active')).status).toBe(0);
     writeFileSync(join(fx.repo, 'README.md'), 'non-governed commit\n');
     fx.git('add', 'README.md');
     expect(fx.git('commit', '-q', '-m', 'non-governed change').code).toBe(0);
@@ -2341,7 +2344,7 @@ describe('INS-015 enforcement', () => {
     const fx = fixture('spec-ins015-bypass-log-stage');
     const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
     expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    expect((await call(fx.repo, 'bypass', '--approved-by-person', 'base emergency')).status).toBe(0);
+    expect((await personCall(fx.repo, 'bypass', 'base emergency')).status).toBe(0);
     const parent = fx.git('rev-parse', 'HEAD').stdout.trim();
     writeFileSync(join(fx.repo, 'src/emergency.ts'), 'export const emergency = true;\n');
     expect(fx.git('add', 'src/emergency.ts').code).toBe(0);
@@ -2366,34 +2369,11 @@ describe('INS-015 enforcement', () => {
     expect(state).toMatchObject({ who: { user: 'test', agent: null, approvedByPerson: true } });
   });
 
-  it('INS-015/S13 agents need person approval and policy can prohibit agent bypasses', async () => {
-    const fx = fixture('spec-ins015-agent-bypass');
-    const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
-    expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    const cli = join(fx.repo, '.spec/bin/spec');
-    const env = { ...process.env, ASTRO_HOOK: 'PreToolUse', ASTRO_RUN_ID: 'agent-approval-test' };
-    const refused = spawnSync(cli, ['bypass', 'agent request'], { cwd: fx.repo, env: testGitEnv(env), encoding: 'utf8' });
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('ask the person');
-    const approved = spawnSync(cli, ['bypass', '--approved-by-person', 'agent request'], { cwd: fx.repo, env: testGitEnv(env), encoding: 'utf8' });
-    expect(approved.status, approved.stdout + approved.stderr).toBe(0);
-    const state = JSON.parse(readFileSync(join(fx.repo, '.git/spec-bypass.json'), 'utf8')) as unknown;
-    expect(state).toMatchObject({ who: { user: 'test', agent: 'Astro', approvedByPerson: true } });
-    expect((await call(fx.repo, 'bypass', '--cancel')).status).toBe(0);
-    const configPath = join(fx.repo, 'spec/config.json');
-    const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-    config.enforce = { ...(config.enforce as object), bypass: 'person' };
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
-    const policy = spawnSync(cli, ['bypass', '--approved-by-person', 'agent request'], { cwd: fx.repo, env: testGitEnv(env), encoding: 'utf8' });
-    expect(policy.status).toBe(1);
-    expect(policy.stderr).toContain('person-only');
-  });
-
   it('INS-015/S10 an active bypass allows governed base edits', async () => {
     const fx = fixture('spec-ins015-bypass-edit');
     const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
     expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    const opened = await fx.spec('', 'bypass', '--approved-by-person', 'setup authoring');
+    const opened = await asPerson(() => fx.spec('', 'bypass', 'setup authoring'));
     expect(opened.code).toBe(0);
     expect(existsSync(join(fx.repo, BYPASS_LOG))).toBe(false);
     const edit = await hook(fx, 'before-edit', {
@@ -2713,7 +2693,7 @@ describe('INS-015 enforcement', () => {
 
   it('TKT-012/S15 A dirty target cleared by following the advice', async () => {
     const dirtyLine =
-      'tickets/PROP-212.md has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file under the bypass, then close PROP-212; an approved agent must use --approved-by-person';
+      'tickets/PROP-212.md has uncommitted changes: ask the person to open a bypass with spec bypass from their own terminal in the primary checkout, or to run spec bypass --approve there if policy allows the agent to open it. Commit that file under the bypass, then close PROP-212';
     const fx = await hookedTicketsFixture('spec-tkt012-s15', {
       'PROP-063': proposalText('PROP-063', 'done'),
       'PROP-212': proposalText('PROP-212', 'blocked', { questions: Q1_OPEN }),
@@ -2737,7 +2717,7 @@ describe('INS-015 enforcement', () => {
     expect(second.code).toBe(1);
 
     // A person approves a bypass; the file and the ADR it wrote go in one commit under that ADR's trailer.
-    const opened = await call(fx.repo, 'bypass', '--approved-by-person', 'commit the answer to PROP-212');
+    const opened = await personCall(fx.repo, 'bypass', 'commit the answer to PROP-212');
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     const adr = /BYPASS-[a-f0-9]{32}/.exec(opened.stdout)?.[0];
     expect(adr).toBeDefined();
@@ -3173,17 +3153,21 @@ describe('INS-015 enforcement', () => {
     }, 120_000);
   });
 
-  it('INS-015/S8 upgrade installs common Git hooks and records an initial baseline', () => {
+  it('INS-015/S8 Setup documents the workflow and establishes a history baseline: upgrade installs common Git hooks, records an initial baseline and says how to get a bypass', async () => {
     const fx = fixture('spec-ins015-upgrade');
     const base = fx.git('rev-parse', 'HEAD').stdout.trim();
     const upgraded = spawnSync(join(REPO, 'plugin/scripts/spec'), ['upgrade', '.'], { env: testGitEnv(), cwd: fx.repo, encoding: 'utf8' });
     expect(upgraded.status, upgraded.stdout + upgraded.stderr).toBe(0);
+    // The person opens a bypass, or issues approval from their own terminal so an agent can open one.
+    expect(upgraded.stdout).toContain('ask the person whether to open a bypass before committing them');
+    expect(upgraded.stdout).toContain('spec bypass --approve from their own terminal in the primary checkout');
+    expect(upgraded.stdout).not.toContain('--approved-by-person');
     expect(readFileSync(join(fx.repo, '.git/hooks/pre-commit'), 'utf8')).toContain('# spec-managed-hook v1');
     expect(readFileSync(join(fx.repo, '.git/hooks/commit-msg'), 'utf8')).toContain('hook git commit-msg');
     expect((JSON.parse(readFileSync(join(fx.repo, 'spec/config.json'), 'utf8')) as { enforceSince: string }).enforceSince).toBe(base);
     expect(readFileSync(join(fx.repo, 'CLAUDE.md'), 'utf8')).toContain('<!-- spec:begin -->');
     expect(callPinned(fx.repo, 'bypass', '--status').stdout).toBe('no active bypass\n');
-    expect(callPinned(fx.repo, 'bypass', '--approved-by-person', 'upgrade setup').status).toBe(0);
+    expect((await personCall(fx.repo, 'bypass', 'upgrade setup')).status).toBe(0);
     expect(callPinned(fx.repo, 'bypass', '--status').stdout).toContain('bypass active: BYPASS-');
   });
 });
@@ -3295,7 +3279,7 @@ describe('INS-016 symlinks and the pinned CLI', () => {
   };
   /** Opens a bypass and returns its ID. */
   const openApprovedBypass = async (repo: string, reason: string): Promise<string> => {
-    const opened = await call(repo, 'bypass', '--approved-by-person', reason);
+    const opened = await personCall(repo, 'bypass', reason);
     expect(opened.status, opened.stdout + opened.stderr).toBe(0);
     return (JSON.parse((await call(repo, 'bypass', '--status', '--format', 'json')).stdout) as { id: string }).id;
   };
@@ -3621,7 +3605,7 @@ describe('INS-016 symlinks and the pinned CLI', () => {
     const result = JSON.parse(upgraded.stdout) as { upgraded: boolean; oldVersion: string; notes: string[] };
     expect(result.upgraded).toBe(true);
     expect(result.oldVersion).toBe('0.0.1');
-    expect(result.notes).toContain('setup wrote governed files; ask the person whether to open a bypass before committing them; an approved agent must use --approved-by-person');
+    expect(result.notes).toContain('setup wrote governed files; ask the person whether to open a bypass before committing them. If policy allows the agent to open it, ask the person to run spec bypass --approve from their own terminal in the primary checkout');
     expect(readFileSync(join(bin, 'spec.cjs'))).toEqual(readFileSync(join(REPO, 'plugin/scripts/spec.cjs')));
     expect(headOf(fx)).toBe(head);
   }, 300_000);

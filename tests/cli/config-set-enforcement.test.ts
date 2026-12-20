@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { gitFixture, LINT_BASE, tempDir } from '../helpers';
 import { type ConfigFixture, configCli, configFiles, EXPIRES_AT, holdConfigLock, IGNORE, LOCAL, readConfig, SHARED, ticketCheckout } from './config-set-helpers';
 import { earlyConfigSet } from './config-set-probe';
+import { asPerson } from '../person-terminal';
 
 const decisions = 'spec/decisions';
 const bypassState = '.git/spec-bypass.json';
@@ -41,16 +42,14 @@ function set(cwd: string, key: string, value: string, flags: string[] = [], opti
 }
 
 async function personBypass(cwd: string, ...args: string[]) {
-  // A non-interactive CLI invocation is considered an agent; simulate a terminal person.
-  const stdin = process.stdin;
-  const previous = Object.getOwnPropertyDescriptor(stdin, 'isTTY');
-  Object.defineProperty(stdin, 'isTTY', { value: true, configurable: true });
-  try {
-    return await configCli(cwd, ['bypass', ...args, '--format', 'json']);
-  } finally {
-    if (previous) Object.defineProperty(stdin, 'isTTY', previous);
-    else Reflect.deleteProperty(stdin, 'isTTY');
-  }
+  // A non-interactive CLI invocation is considered an agent; simulate a terminal person (INS-025/R4).
+  return asPerson(() => configCli(cwd, ['bypass', ...args, '--format', 'json']));
+}
+
+/** The person issues a one-use approval for an agent's bypass (INS-025/S1). */
+async function personApproval(cwd: string) {
+  const out = await asPerson(() => configCli(cwd, ['bypass', '--approve']));
+  expect(out, 'person approval').toEqual({ code: 0, stdout: 'bypass approval available for one use within one hour\n', stderr: '' });
 }
 
 async function status(cwd: string) {
@@ -154,15 +153,17 @@ it('INS-016/S21 Only a person-opened bypass can remove the base\'s person-only p
   const change = (repo: string, env: Record<string, string> = {}) => set(repo, 'enforce', JSON.stringify(replacement), [], { env });
 
   const before = snapshot(fx);
-  const request = await configCli(fx.repo, ['bypass', '--approved-by-person', 'agent request'], { env: agent });
-  expect(request.code, request.stderr).toBe(1);
-  expect(request.stderr).toContain('person-only');
+  await personApproval(fx.repo);
+  const request = await configCli(fx.repo, ['bypass', 'agent request'], { env: agent });
+  expect(request).toEqual({ code: 1, stdout: '', stderr: 'project policy is person-only; agents cannot open a bypass\n' });
   expectGoverned(await change(fx.repo, agent));
   expect(snapshot(fx)).toEqual(before);
   expect(existsSync(join(fx.repo, bypassState))).toBe(false);
 
+  // Under the earlier default policy the agent opened its bypass with the person's approval.
   const earlier = fixture({ edits: false });
-  const existing = await configCli(earlier.repo, ['bypass', '--approved-by-person', 'earlier agent request'], { env: agent });
+  await personApproval(earlier.repo);
+  const existing = await configCli(earlier.repo, ['bypass', 'earlier agent request'], { env: agent });
   expect(existing.code, existing.stderr).toBe(0);
   // Change the fixture policy without spending the earlier agent's bypass.
   writeFileSync(join(earlier.repo, SHARED), JSON.stringify({ ...readConfig(earlier.repo), enforce: protectedPolicy }, null, 2) + '\n');

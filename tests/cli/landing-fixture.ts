@@ -4,6 +4,7 @@ import { expect } from 'vitest';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { APP, FIRST, SECOND, branch, g, gitAt, project, read, type Project } from './merge-candidate-fixture';
 import { cli, entry, put, quote, withHistory } from './stage-selection-fixture';
+import { asPerson } from '../person-terminal';
 
 export const auditPath = '.spec/bypasses.jsonl';
 export const baseline = 'landing-baseline';
@@ -72,9 +73,10 @@ export function batch(f: Project) {
 }
 
 export async function openBypass(repo: string) {
-  const out = await cli(repo, join(repo, 'spec'), '', [
-    'bypass', '--approved-by-person', 'coordinator landing', '--format', 'json',
-  ], {}, undefined, new Date().toISOString());
+  // The person opens the landing's bypass from their own terminal (INS-025/S5).
+  const out = await asPerson(() => cli(repo, join(repo, 'spec'), '', [
+    'bypass', 'coordinator landing', '--format', 'json',
+  ], {}, undefined, new Date().toISOString()));
   expect(out.code, out.stdout + out.stderr).toBe(0);
   const { id } = JSON.parse(out.stdout) as { id: string };
   expect(id).toMatch(/^BYPASS-/);
