@@ -2,7 +2,7 @@
 id: PROP-289
 type: proposal
 title: Only a person can approve an agent's bypass
-status: open
+status: done
 stage: null
 touches: [INS-015]
 violates: []
