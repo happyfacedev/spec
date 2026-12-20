@@ -166,7 +166,7 @@ it('PIP-036/R9 The project configures intent selection before the Quint protocol
     { command: intentCommand, stages: 'intent' },
     { command: protocolCommand, stages: 'protocol' },
   ]);
-  for (const glob of intentGlobs) expect(modelChecks[0]?.protocolGlobs).toContain(glob);
+  for (const glob of [...intentGlobs, 'models/**/*.qnt']) expect(modelChecks[0]?.protocolGlobs).toContain(glob);
 });
 
 it('PIP-036/R9 A matching intent check is eligible for spec-review', () => checkIntentEligibility('spec-review'), TIMEOUT);
