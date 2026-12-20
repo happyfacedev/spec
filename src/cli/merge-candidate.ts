@@ -246,9 +246,10 @@ export async function prepareCandidate(
     return { error: landing ? 'git could not commit the merge with the expected parents' : 'git could not commit the merge' };
   }
   const message = mergeGit(path, ['show', '-s', '--format=%B', commit]);
-  const { final, authorization } = readCommitFooter(message.stdout);
+  const { entries, authorization } = readCommitFooter(message.stdout);
   const expectedTrailer = landing ? `Spec-Bypass: ${landing.bypass}` : `Spec-Ticket: ${ticket.id}`;
-  const valid = final.length === 1 && authorization?.line === expectedTrailer;
+  const lineCount = entries.reduce((count, entry) => count + 1 + entry.continuations.length, 0);
+  const valid = lineCount === 1 && authorization?.line === expectedTrailer;
   if (message.code !== 0 || !valid) return { error: landing ? 'git could not commit the merge with the expected trailer' : 'git could not commit the merge' };
   const restored = restoreCandidate(candidate, commit);
   if (restored !== null) return { error: restored };

@@ -59,7 +59,7 @@ function readParagraph(lines: readonly string[]): FooterLine[] {
 export function readCommitFooter(message: string) {
   const paragraphs: string[][] = [];
   let paragraph: string[] = [];
-  for (const line of message.split('\n')) {
+  for (const line of message.split(/\r?\n/)) {
     if (/^[ \t]*$/.test(line)) {
       paragraph = [];
     } else {
@@ -77,23 +77,24 @@ export function readCommitFooter(message: string) {
     if (previous.some((entry) => specCandidate(entry) !== null)) preceding = previous;
   }
 
-  const candidates: SpecTrailer<string | null>[] = [];
+  const entries = [...preceding, ...final];
+  const classified = entries.map((entry) => ({ entry, candidate: specCandidate(entry) }));
+  const candidates = classified.flatMap(({ candidate }) => candidate === null ? [] : [candidate]);
+  const first = candidates[0];
+  const subjectTicket = /^([^\s]+): renumber IDs colliding with \S+$/.exec(paragraphs[0]?.join(' ') ?? '')?.[1];
+  const renumberCommit = candidates.length === 1 && first?.key === 'ticket' && first.id !== null && first.id === subjectTicket;
   const issues: { entry: FooterLine; reason: string }[] = [];
-  const entries = [...preceding, ...final].map((entry) => ({ entry, candidate: specCandidate(entry) }));
-  const hasValidTicket = entries.some(({ candidate }) => candidate?.key === 'ticket' && candidate.id !== null);
-  for (const { entry, candidate } of entries) {
+  for (const { entry, candidate } of classified) {
     // PIP-035 maps IDs alongside the ticket trailer. Only the spec trailer supplies evidence.
-    if (hasValidTicket && isRenumberTrailer(entry)) continue;
+    if (renumberCommit && isRenumberTrailer(entry)) continue;
     const reason = candidate === null ? attributionIssue(entry)
-      : candidates.length > 0 ? 'multiple spec trailers'
+      : candidate !== first ? 'multiple spec trailers'
         : candidate.id === null ? 'invalid spec trailer' : null;
     if (reason !== null) issues.push({ entry, reason });
-    if (candidate !== null) candidates.push(candidate);
   }
-  const first = candidates[0];
   const authorization: SpecTrailer<string> | null = issues.length === 0 && first?.id != null
     ? { ...first, id: first.id } : null;
-  return { final, candidates, issues, authorization };
+  return { entries, candidates, issues, authorization };
 }
 
 /** Read the ticket from the footer alone, as in INS-022/R1 and PIP-020/R13. */

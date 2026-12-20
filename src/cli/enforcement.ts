@@ -1427,16 +1427,30 @@ function bypassTrailerIds(footer: CommitFooter): string[] {
 }
 
 function specialTrailerLines(footer: CommitFooter, key: 'spec-archive' | 'spec-close' | 'spec-roles') {
-  return footer.final.filter((entry) => entry.key?.trimEnd().toLowerCase() === key);
+  return footer.entries.filter((entry) => entry.key?.trimEnd().toLowerCase() === key);
 }
 
 function withTrailerLine(line: string, reason: string): string {
   return `${line} — ${reason}`;
 }
 
-function footerIssue(footer: CommitFooter, except?: CommitFooter['final'][number]): string | null {
+function footerIssue(footer: CommitFooter, except?: CommitFooter['entries'][number]): string | null {
   const issue = footer.issues.find(({ entry }) => entry !== except);
   return issue === undefined ? null : withTrailerLine(issue.entry.line, issue.reason);
+}
+
+/** INS-026/R4: a pull without ticket or bypass evidence still checks its history and merge tree. */
+function trailerlessPullFooterIssues(footer: CommitFooter): string[] | null {
+  if (footer.candidates.length > 0) return null;
+  return footer.entries.flatMap(({ key, line }) => {
+    switch (key?.trimEnd().toLowerCase()) {
+      case 'renumbered': return [withTrailerLine(line, 'unknown trailer')];
+      case 'spec-archive': return ['Spec-Archive: tickets requires one parent and no other authorization trailer'];
+      case 'spec-close': return [withTrailerLine(line, 'Spec-Close requires one parent')];
+      case 'spec-roles': return ['Spec-Roles is valid only on a single-parent commit'];
+      default: return [];
+    }
+  });
 }
 
 /**
@@ -1800,9 +1814,10 @@ function validatePullSideHistory(
   validMerges: Map<string, string>,
   usedBypass: Set<string>,
   usedMergeTickets: Set<string>,
-  covered = new Set<string>(),
 ): HistoryOffender[] {
+  // The range already includes the incoming commits of nested pulls.
   const range = historyCommitsInRange(root, ['rev-list', '--reverse', secondParent, `^${firstParent}`]);
+  const covered = new Set<string>();
   const mergeIssues = new Map<string, HistoryOffender[]>();
   const offenders: HistoryOffender[] = [];
   for (const commit of range) {
@@ -1850,13 +1865,10 @@ function validatePullSideHistory(
       covered.add(commit);
       continue;
     }
-    if (parents.length === 2 && footer.candidates.length === 0 && footer.issues.length === 0) {
-      const first = parents[0] ?? '';
-      const second = parents[1] ?? '';
-      const contentIssues = mergeCommitIssues(ws, root, commit, parents, subject);
-      const nestedOffenders = validatePullSideHistory(ws, root, first, second, validMerges, usedBypass, usedMergeTickets, covered);
-      offenders.push(...contentIssues, ...nestedOffenders);
-      covered.add(commit);
+    const pullIssues = parents.length === 2 ? trailerlessPullFooterIssues(footer) : null;
+    if (pullIssues !== null) {
+      for (const reason of pullIssues) offenders.push({ commit, subject, paths, reason });
+      offenders.push(...mergeCommitIssues(ws, root, commit, parents, subject));
       continue;
     }
     if (paths.length === 0 && parents.length !== 2 && specialTrailerLines(footer, 'spec-close').length === 0) {
@@ -1921,7 +1933,8 @@ function pendingPullMergeIssuesWithHistoryRead(ws: Workspace, allowFetchHeadFall
     return null;
   }
   if (mergeHead.code !== 0 && message === '' && !allowFetchHeadFallback) return null;
-  if (readCommitFooter(message).candidates.length > 0) return null;
+  const pullIssues = trailerlessPullFooterIssues(readCommitFooter(message));
+  if (pullIssues === null) return null;
   const second = mergeHead.code === 0
     ? mergeHead.stdout.trim()
     : allowFetchHeadFallback
@@ -1934,7 +1947,7 @@ function pendingPullMergeIssuesWithHistoryRead(ws: Workspace, allowFetchHeadFall
   const context = priorHistoryContext(ws);
   const side = validatePullSideHistory(ws, root, first, second, context.validMerges, context.usedBypass, context.usedMergeTickets);
   const result = mergeResultIssues(ws, first, second, resultTree.stdout.trim());
-  return [...side.map((entry) => entry.reason), ...result.map((entry) => entry.reason)];
+  return [...pullIssues, ...side.map((entry) => entry.reason), ...result.map((entry) => entry.reason)];
 }
 
 export function verifyHistory(ws: Workspace, sinceArg: string | null, baseArg: string | null = null): HistoryVerification {
@@ -2009,16 +2022,18 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
           if (key === 'ticket' && id !== null) usedMergeTickets.add(id);
         }
       }
+      const pullIssues = parents.length === 2 ? trailerlessPullFooterIssues(footer) : null;
       // A symlink under a governed path that leaves the project is listed whatever the trailer (INS-016/R14, INV-011).
       const links = commitLinkIssues(root, commit, governed);
       if (links.length > 0) {
         offenders.push({ commit, subject, paths: links.map((link) => link.path), reason: links.map(describeLink).join('; ') });
         for (const id of citedBypass) usedBypass.add(id);
-        continue;
+        if (pullIssues === null) continue;
       }
-      if (parents.length === 2 && footer.candidates.length === 0 && footer.issues.length === 0) {
+      if (pullIssues !== null) {
         const contentIssues = mergeCommitIssues(ws, root, commit, parents, subject);
         const pullOffenders = validatePullSideHistory(ws, root, parents[0] ?? '', parents[1] ?? '', validMerges, usedBypass, usedMergeTickets);
+        for (const reason of pullIssues) offenders.push({ commit, subject, paths, reason });
         offenders.push(...contentIssues, ...pullOffenders);
         continue;
       }
