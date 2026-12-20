@@ -2,7 +2,7 @@
 id: PROP-294
 type: proposal
 title: Recorded spec-writer scope keeps a deprecated writer out of the gate's way
-status: open
+status: done
 stage: null
 touches: [PIP-008, TKT-008]
 violates: []
