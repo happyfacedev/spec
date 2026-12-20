@@ -24,12 +24,12 @@ questions:
 ---
 ## Intent
 Every `spec` invocation starts the same way: the first word that is not an option names the command, and the options may sit anywhere on the line. With no command, or with `--help`, the CLI prints its usage and succeeds, so a person can always find out what it takes. A word that names no command is refused with the usage, before anything else is looked at.
+
 ## Behaviour
 ### S1: No command prints the usage
 Given no spec root can be found
 When the developer runs `spec` with no arguments through cli.Run
-Then cli.CommandResult.exitCode is 0 and cli.CommandResult.stderr is empty
-And cli.CommandResult.stdout is exactly the usage text (R1):
+Then cli.CommandResult.exitCode is 0, cli.CommandResult.stderr is empty, and cli.CommandResult.stdout is exactly the usage text (R1):
 ```text
 usage: spec <command> [options]
 
