@@ -140,8 +140,11 @@ export class TestTurnRequest {
     }
   }
 
-  /** Called under the turn gate, after publication and once this run has capacity. */
-  isNext(held: number): boolean {
+  /**
+   * Called under the turn gate, after publication and once this run has capacity. `holders` are the pids of the live
+   * held records; each request counts all of them but the one named after its own pid.
+   */
+  isNext(holders: readonly number[]): boolean {
     const own = this.published?.request;
     if (!own || !this.published || !this.matches(this.published.hash)) return false;
     const earlier: TurnRequest[] = [];
@@ -149,7 +152,7 @@ export class TestTurnRequest {
       const pid = Number(entry);
       if (!Number.isSafeInteger(pid) || pid <= 0 || entry !== String(pid) || pid === own.pid) continue;
       const request = readRequest(join(this.directory, entry), pid, this.commands);
-      if (request && held < request.maxTestRuns && precedes(request, own)) earlier.push(request);
+      if (request && holders.filter((holder) => holder !== pid).length < request.maxTestRuns && precedes(request, own)) earlier.push(request);
     }
     if (earlier.length === 0) return true;
     const registrations = registeredDigests();
