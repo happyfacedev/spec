@@ -2,7 +2,7 @@
 id: PROP-259
 type: proposal
 title: Role briefs take their allowed paths from codeGlobs, and config edits a rule names go to a role
-status: open
+status: done
 stage: null
 touches: [PIP-005, PIP-017]
 violates: []
