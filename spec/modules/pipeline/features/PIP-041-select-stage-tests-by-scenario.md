@@ -8,7 +8,7 @@ retired: [S9]
 invariants: [INV-002, INV-004, INV-015, INV-016, INV-023]
 ---
 ## Intent
-Spec selects whole test files from the scenarios the ticket affects. A stage checks its own evidence, including the tester's red result and the implementer's green result. Merge checks the full suite on its candidate.
+Spec selects whole test files from the scenarios the ticket affects and from imports of changed test helpers. A stage checks its own evidence, including the tester's red result and the implementer's green result. Merge checks the full suite on its candidate.
 
 ## Behaviour
 ### S1: The selected files cover the ticket and its test changes
@@ -67,6 +67,7 @@ Then only the unfiltered format.Config.testCommand runs, including when only the
 And if the base tip alone clears its glob list after the ticket diverges and selection is otherwise usable, the selected command runs (R1, R5)
 And if the base tip adds the matching glob after the ticket diverges, the full command runs even though the ticket and merge base lack it (R1, R5)
 And the full command also runs when the ticket clears the list in its own config and edits "tests/setup.ts" (R5)
+And a changed path on the base glob list forces full even if its test importers are known and below the file time limit (R3, R5)
 And a change outside the checked project root or an empty file selection likewise runs only the full command (R5, INV-023)
 
 ### S7: Test first and the hand-off use the stage-tree result
@@ -174,29 +175,68 @@ And when the pin cannot read the config's version or keys, that problem ends wit
 ### S22: This project's full-suite globs cover test infrastructure
 Given the spec project's own format.Config.fullSuiteGlobs
 When the globs are matched against this project's paths
-Then they cover the shared test setup and helpers, the fixture inputs, the build scripts and the test and build configuration (R10)
+Then they cover the shared setup and its inputs, fixtures and scripts loaded by path, the build scripts and the test and build configuration (R10)
 And every file under "evals/" and "examples/ticket-adapters/" matches as a shared test input (R10)
-And no product source path under "src/" matches, including generated product source (R10)
+And a partitioned suite discovered by reading the test directory matches even when its part files import it (R10)
+And "tests/helpers.ts", "tests/cli/build-lane-fixture.ts" and product source under "src/", including generated source, do not match (R10)
+
+### S23: Only the tests that import the changed helper are selected
+Given a usable full report for more than two test files, exactly two of which import the same helper under the base revision's format.Config.testGlobs
+And the helper changes, both importers are still present, their combined historical file time is under half, and no other path would be selected under R3
+When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage
+Then format.Config.scenarioTestCommand runs once with exactly the two importer paths in project-relative order, and no full test command runs (R1, R3, R4, R5)
+And the same importers are selected when only the resolved base tip added the glob matching the helper after the ticket diverged (R1, R3, PIP-046/R2)
+
+### S24: A test imports a changed helper through another file
+Given a retained full report and a changed helper under the base revision's format.Config.testGlobs whose only importer is an unchanged helper that re-exports it
+And one unchanged test imports the re-exporting helper and a second unchanged test reaches it through a literal dynamic import
+And an unrelated test is selected by scenario and the union stays below half the full file seconds
+When pipeline.CheckReport checks the stage
+Then the selected command receives the unrelated file and both importer paths once, with neither helper passed as an argument (R3, R4, R5)
+And a new runner-discovered test file outside format.Config.testGlobs that imports the re-exporting helper is also included (R3)
+
+### S25: An uncertain helper closure requires the full command
+Given a usable report and an otherwise usable selection, including a changed path under the base revision's format.Config.testGlobs that was a helper in each comparison tree where it existed
+When pipeline.CheckReport checks a stage where an import on the helper's test dependency chain cannot be resolved, the helper was deleted or renamed away, the chain contains a cycle, or a dynamic import could reach the helper but its target cannot be determined
+Then only the unfiltered format.Config.testCommand runs, with the unavailable-evidence reason of PIP-026/R7 (R3, R5)
+And a removed helper still forces full when all its old imports were removed in the same change (R3, R5)
+And a purported dependency that could reach the helper only by following a symlink outside the real project root is also unresolved (R3, R4, R5, INV-023)
+
+### S26: Helper importers count toward the time limit
+Given a usable full report and a selection that takes no more than half of its total file seconds before adding the tests importing a changed helper
+And adding those tests once each makes the union exceed half of the full file seconds
+When pipeline.CheckReport checks the stage
+Then only the unfiltered format.Config.testCommand runs, with the selection-above-half reason of PIP-026/R7 (R3, R4, R5)
+
+### S27: Proof uses the same helper importers
+Given a done build report whose stage selection picks two tests through a changed helper and supplies stage-tree evidence
+And both test files are still present on the proof tree, where a restored code file no longer links one of them to the helper
+When pipeline.CheckReport runs the required proof
+Then it runs format.Config.scenarioTestCommand with the same two paths as on the stage tree (R7, PIP-024/R2)
+And a helper with unresolved importers or a selection over the time limit makes both runs use the full command (R5, R7)
 
 ## Rules
 - R1: Read the committed config at the resolved base tip (PIP-046/R1). It supplies format.Config.scenarioTestCommand, format.Config.fullSuiteGlobs, format.Config.alwaysRunTestGlobs and the format.Config.testGlobs used by R3. Use the merge base from PIP-026/R2 for comparisons. Apply R5 before choosing a selection mode. Otherwise a scenario command in that config takes precedence over changed-path selection, including in the tests lane, hand-off, build and merge recovery. Only an otherwise required run is selected. When the valid base config omits the scenario command, use PIP-026/R1. Standalone spec test and spec gaps keep their own commands. The first merge test run is always full (WSP-010/R1).
 - R2: Retain the original finished report from unfiltered `spec test`, the unfiltered stage fallback in `spec check-report` or `spec ticket advance`, or the first unfiltered run on a merge candidate that is published (WSP-010/R1), only if the applicable valid config sets format.Config.scenarioTestCommand. For standalone tests use the tested project's config; for a stage fallback use the base revision's config from R1; for merge use the attempt's base revision.
   Before and after the test command the tested tree must correspond to the same Git commit, with no staged, unstaged or non-ignored untracked changes. A finished timeout retry under PIP-034 can supply that run's original result. Failed assertions are eligible. Filtered runs, proofs, flaky reruns, early-ended runs and discarded merge candidates do not write records. A stage publishes its record after its checks finish.
   Keep complete JSON records in "spec/full-test-reports" in the repository's common Git directory, shared across its worktrees. Each record holds the repository-relative project root, tested commit ID, completion time and full result, with file identities normalized relative to the tested project root under R4 so the reading worktree can resolve them. Concurrent readers see only complete records.
-- R3: Select the union of extant in-project files matching the base revision's format.Config.alwaysRunTestGlobs, the changed test files below, and the report files for the scenarios in this rule. Use PIP-011 to match test names to scenarios, including old names absent from the current spec.
+- R3: Select the union of extant in-project files matching the base revision's format.Config.alwaysRunTestGlobs, the changed test files and helper importers below, and the report files for the scenarios in this rule. Use PIP-011 to match test names to scenarios, including old names absent from the current spec.
   Include every report file matching a current scenario of a feature in the ticket's scope (GRF-011/R1), a scenario added, changed, reworded, retired or renumbered relative to the merge base (both IDs of a renumbering), or a scenario listed on an entry of graph.Impact.mustChange for the ticket.
-  Changed test files are extant paths matching format.Config.testGlobs from the resolved base revision's config (PIP-046/R1, PIP-046/R2) that differ from the merge base under PIP-026/R2 or from the retained report's tested commit, in both cases comparing with the tree to be tested and including additions and rename destinations. For merge recovery also include every extant file that the report associates with a current pipeline.StageRecord.mergeFailures entry by test name, suite name or test file path. The import graph supplies no files.
+  Consider paths matching the base revision's format.Config.testGlobs (PIP-046/R1, PIP-046/R2) that differ under PIP-026/R2 from the merge base or the retained report's tested commit, compared with the stage tree. Include additions and both names of renames. An extant changed path that the report identifies as a test file or that the runner's statically determinable file discovery identifies as a test file is selected itself. Other changed paths are helper candidates. A path absent from the stage tree is omitted if it is known to have been a test file, and a removed helper or old helper name is unresolved.
+  For helper candidates, use a static import scan on the stage tree. Establish the test file inventory from the usable report and statically determinable runner discovery, including new files, without executing project code. Select the extant test files with direct or transitive imports of a changed helper, including local re-exports and dynamic imports with a statically known target. Resolve local targets as the runner resolves them, with the path confinement of R4. Known built-ins and external packages supply no local import edges. A complete scan may find no importers.
+  Treat the closure as unresolved if the scan cannot establish the test inventory or rule out a missing, unreadable or ambiguous local dependency, a cycle, or a dynamic import with an unknown target on a path that could reach a changed helper. A cycle on a known chain to a changed helper is unresolved. A dependency shown unable to reach any changed helper does not make the closure unresolved.
+  For merge recovery also include every extant file that the report associates with a current pipeline.StageRecord.mergeFailures entry by test name, suite name or test file path. Imports of changes outside format.Config.testGlobs supply no files.
 - R4: Normalize file identities under PIP-032/R2 using the project root of the tree that produced the report. Select only paths still resolving to files inside the real project root of the tree to be tested. Deduplicate paths, sort them lexicographically by project-relative spelling and pass them as literal arguments with the path protections of PIP-026/R2. Command expansion follows FMT-002/R18.
   Use the longest finite, nonnegative time from pipeline.TestRun.fileDurations once per normalized file (PIP-034/R4). A reported file with no tests or only skipped tests counts as zero seconds, unless it has an independent file or suite failure. Every other reported file needs usable timing. Compare the selected files' known seconds with the full report's positive finite total. A new file absent from the report contributes no historical time.
 - R5: A missing, unreadable or invalid committed config at the base revision stops the stage under PIP-046/R3 before any test command or reuse. With valid base policy, a removed config.json in the checked tree gives a counted lint refusal (PIP-022/S4, PIP-046/R3). If a valid config.json is added or edited relative to the merge base under PIP-026/R2, use the unfiltered format.Config.testCommand from the resolved base revision's config (PIP-046/R1, PIP-046/R2). This applies regardless of which keys changed or whether scenario selection is enabled.
-  For scenario selection also start with only the full command when no report is usable, the selection is empty, the selection exceeds half the full file seconds, any changed path matches format.Config.fullSuiteGlobs from the resolved base revision's config (PIP-046/R1, PIP-046/R2), any changed path is outside the project root, any graph.Impact.mustChange entry lists no scenarios, or any recorded merge failure required by R3 has no extant file.
+  For scenario selection also start with only the full command when no report is usable, the selection is empty, the deduplicated selection including helper importers exceeds half the full file seconds, any changed path matches format.Config.fullSuiteGlobs from the resolved base revision's config (PIP-046/R1, PIP-046/R2), any changed path is outside the project root, any graph.Impact.mustChange entry lists no scenarios, any recorded merge failure required by R3 has no extant file, or a changed helper's import closure is unresolved under R3. Treat an unresolved closure as unavailable evidence in the precedence of PIP-026/R7.
   A current scope scenario without an extant mapped file also requires a full run when there are no extant changed test files. Otherwise use the finished selected report to check that every current scope scenario has a test under PIP-011. For an unmapped scenario the test must be in a changed test file from R3.
   If a finished selected report lacks that coverage or lists no executed test on a changed task, run the full command once and use its result as the sole stage-tree evidence, including for rerun targets. A run that gives no results follows PIP-022 and PIP-034. Invalid checked-project config and an indeterminate merge base or change list follow PIP-026/R5. Failure and timeout reruns follow their own rules.
 - R6: Apply the normal stage checks to the selected result or its full fallback under R5. The tester reads its original result for PIP-006/R1 to R4 and R8, and applies PIP-032 to required passes under PIP-006/R10. A selected report may establish scope coverage. The implementer, tests lane and hand-off read the required pass from the same authoritative run after PIP-032, retaining their check-command and stub guards. A build also checks coverage and names of absent scenarios from that result under PIP-024/R1. A docs-lane spec-writer and a spec-review approval start no run, so they never select by scenario (PIP-021/R5, PIP-044/R2, S21). A rerun of the selected command can use its file selection.
-- R7: When a separate proof is required and the stage-tree check used scenario selection as evidence, use the same selection on the proof tree, omitting paths absent there. If the stage used the full command as evidence or no selected path remains on the proof tree, run the full command on the proof tree. Test results are read only as PIP-024 and PIP-033 specify. A stage-tree result cannot replace a proof or vice versa.
+- R7: When a separate proof is required and the stage-tree check used scenario selection as evidence, use the same selection, including helper importers, on the proof tree. Omit paths absent there, apply R4's path confinement in that tree, and do not recalculate imports there. If the stage used the full command as evidence or no selected path remains on the proof tree, run the full command on the proof tree. Test results are read only as PIP-024 and PIP-033 specify. A stage-tree result cannot replace a proof or vice versa.
 - R8: At advance, recompute the mode and any selection. Reuse a selected run or full fallback only under PIP-026/R6 and PIP-008/R12.
 - R9: Use the retained usable report for the same repository and project root with the latest completion time among reports for commits the ticket tip contains, including the tip itself. A usable report has interpretable file identities for all reported tests and failed files or suites (PIP-010) and usable timing under R4. Skip malformed records and reports with a path escaping the project root. If completion times tie, use the lexicographically first tested commit ID, then the lexicographically first file paths, titles and durations in path order.
-- R10: The spec project's own format.Config.fullSuiteGlobs covers its shared test setup and helpers, fixtures, build scripts, test and build configuration, and the shared test inputs under "evals/" and "examples/ticket-adapters/". It excludes product source under "src/". Projects configure their own list under FMT-002/R18. Stage fallbacks identify their reason under PIP-026/R7. The merge gate still runs the full suite under WSP-010/R1.
+- R10: The spec project's own format.Config.fullSuiteGlobs covers inputs whose effect is not captured by imports from test files: shared setup and its dependencies, fixtures or scripts loaded by path, build scripts, test and build configuration (including package manifests), and the shared test inputs under "evals/" and "examples/ticket-adapters/". It excludes import-only test helpers and product source under "src/". Projects configure their own list under FMT-002/R18. Stage fallbacks identify their reason under PIP-026/R7. The merge gate still runs the full suite under WSP-010/R1.
 
 ## Out of scope
 - Test report formats (PIP-010), test name matching (PIP-011) and the merge gate (WSP-010)
