@@ -93,15 +93,25 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
     let doneWaiting = false;
     let stderr = '';
     let secondErr = '';
-    let waiter: ReturnType<typeof cli> | undefined;
+    let secondOut = '';
+    let waiter: ReturnType<typeof spawn> | undefined;
+    let waiterClosed: Promise<number | null> = Promise.resolve(null);
     vi.stubEnv('SPEC_TEST_RUN_TIMEOUT_MS', '2000');
     const first = cli(repo, 'spec', '', ['test'], {}, (s) => { stderr += s; });
     try {
       await waitFor(() => samples.length > 0 && vi.getTimerCount() > 0, first, 'the first run is waiting for load after sampling');
       expect(existsSync(turn)).toBe(true);
       const inode = statSync(turn).ino;
-      waiter = cli(second, 'spec', '', ['test'], {}, (s) => { secondErr += s; });
-      await waitFor(() => secondErr.includes('waiting for a test run to finish'), waiter, 'second worktree waits for the holder');
+      // A run never waits on its own turn record, so the waiting run is a separate process, as in two worktrees.
+      const child = trackChild(spawn(process.execPath, [
+        '--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), join(REPO, 'src/cli/main.ts'),
+        '--root', join(second, 'spec'), 'test',
+      ], { cwd: second, env: { ...process.env, ...childLoad([0, 0, 0]).env }, stdio: ['ignore', 'pipe', 'pipe'] }));
+      waiter = child;
+      child.stdout.setEncoding('utf8').on('data', (s: string) => { secondOut += s; });
+      child.stderr.setEncoding('utf8').on('data', (s: string) => { secondErr += s; });
+      waiterClosed = new Promise((resolve) => { child.once('exit', (code) => { resolve(code); }); });
+      await waitFor(() => secondErr.includes('waiting for a test run to finish'), waiterClosed, 'second worktree waits for the holder');
       expect(secondErr.split('\n')[0]).toBe(`spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${process.pid})`);
       await vi.advanceTimersByTimeAsync(59_999);
       expect([...new Set(samples)]).toEqual([0, 15_000, 30_000, 45_000]);
@@ -118,8 +128,7 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
       expect(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual(['2000']);
       if (local) expect(testTimingLines(stderr + out.stderr)[0]).toContain('; maxTestRuns=1 maxWorkers=off testLoad=3.5/4.5');
       await vi.advanceTimersByTimeAsync(100);
-      const next = await waiter;
-      expect(next.code, secondErr + next.stderr).toBe(0);
+      expect(await waiterClosed, secondErr + secondOut).toBe(0);
       doneWaiting = true;
       expect(f.calls().map(({ cwd }) => cwd)).toEqual([realpathSync(repo), realpathSync(second)]);
       expect(existsSync(turn)).toBe(false);
@@ -128,8 +137,9 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
         await vi.advanceTimersByTimeAsync(Math.max(100, 75_100 - (Date.now() - epoch)));
         await first;
         await vi.advanceTimersByTimeAsync(100);
-        await waiter;
       }
+      if (waiter && waiter.exitCode === null && waiter.signalCode === null) waiter.kill('SIGTERM');
+      await waiterClosed;
       stop();
       clock();
       vi.unstubAllEnvs();

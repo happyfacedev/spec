@@ -270,21 +270,23 @@ def stale_gate_reclaim(repo, merge=False):
         repo.resume("first", "publish")
         repo.wait("first", "active")
         repo.finish("first")
-        print("T2 original equal-priority trace: ordered admission deferred the third run")
+        print("T2 prevented (equal priority): ordered admission deferred the third run")
         return
     third = repo.start("third", "publish", command=("merge", "TASK-103"))
     repo.wait("third", "publish")
     assert (gate / "owner").read_text() == str(third)
     repo.resume("third", "publish")
     repo.wait("third", "active")
+    # The first run publishes after its gate was moved away, finds its token gone and gives the turn back.
     repo.resume("first", "publish")
-    repo.wait("first", "active")
-    assert repo.mark("third", "active").is_file()
-    assert (repo.turns / str(first)).is_file()
+    repo.waiting("first", "waiting for a test")
+    assert not (repo.turns / str(first)).exists()
+    assert not repo.mark("first", "active").exists()
     assert (repo.turns / str(third)).is_file()
-    print("T2 reproduced (S14/S20): merge priority admits a second command and held record with the default limit")
-    repo.finish("first")
+    print("T2 prevented (S14/S20): the run whose live gate was moved gives its turn back; one command and one record")
     repo.finish("third")
+    repo.wait("first", "active")
+    repo.finish("first")
     repo.resume("reclaimer", "displaced")
     repo.wait("reclaimer", "active")
     repo.finish("reclaimer")
@@ -295,6 +297,9 @@ def stale_gate_reclaim_with_merge(repo):
 
 
 def removal_during_publish(repo):
+    # The folder exists before the run, as in PIP-009/S25. In a repository where it was never made, making it the
+    # first time is the run's one restore for that attempt (PIP-009/R3), so a removal during that attempt falls back.
+    repo.turns.mkdir(parents=True)
     pid = repo.start("waiter", "publish")
     repo.wait("waiter", "publish")
     assert any(repo.turns.glob(f".tmp-{pid}-*"))
@@ -303,9 +308,9 @@ def removal_during_publish(repo):
     shutil.rmtree(removed)
     repo.resume("waiter", "publish")
     repo.wait("waiter", "active")
-    assert not repo.turns.exists()
-    assert "no turn can be kept" in repo.mark("waiter", "stderr").read_text()
-    print("T3 reproduced: removal between write and rename starts the command without restoring the folder")
+    assert (repo.turns / str(pid)).is_file()
+    assert "no turn can be kept" not in repo.mark("waiter", "stderr").read_text()
+    print("T3 prevented: the folder removed between write and rename is made again, and the run takes its turn there")
     repo.finish("waiter")
 
 
@@ -318,13 +323,10 @@ def reused_gate_pid(repo):
     os.utime(owner, (old, old))
     os.utime(gate, (old, old))
     repo.start("waiter")
-    repo.wait("waiter", "collision-2")
-    assert not repo.mark("waiter", "active").exists()
-    assert repo.children["waiter"].poll() is None
-    assert "waiting for a test run" not in repo.mark("waiter", "stderr").read_text()
-    shutil.rmtree(gate)
     repo.wait("waiter", "active")
-    print("T4 reproduced: a pre-boot gate naming a live unrelated PID blocks silently until its removal")
+    assert not gate.exists()
+    assert "waiting for a test run" not in repo.mark("waiter", "stderr").read_text()
+    print("T4 prevented: a gate left before boot is taken over although its owner number names a live process")
     repo.finish("waiter")
 
 
@@ -333,37 +335,33 @@ def detached_descendant_on_interrupt(repo):
     repo.start("holder", escape=True)
     repo.wait("holder", "active")
     repo.wait("escaped", "active")
+    escaped = int(repo.mark("escaped", "active").read_text())
     repo.start("waiter", command=("merge", "TASK-103"))
     repo.waiting("waiter")
     holder = repo.children["holder"]
     holder.terminate()
     assert holder.wait(timeout=10) in (-signal.SIGTERM, 128 + signal.SIGTERM)
     repo.wait("waiter", "active")
-    escaped = int(repo.mark("escaped", "active").read_text())
-    os.kill(escaped, 0)
-    print("T5 reproduced: SIGTERM releases the turn while a detached test descendant is still alive")
+    # A stopped process its new parent has not reaped yet is a zombie: it runs nothing.
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(escaped)], capture_output=True, text=True).stdout.strip()
+    assert state == "" or state.startswith("Z"), state
+    print("T5 prevented: SIGTERM stops the detached test descendant before the turn is given back")
     repo.finish("waiter")
 
 
-def changed_acquisition_waits_on_self(repo):
+def changed_acquisition_replaces_own_record(repo):
     pid = repo.start("waiter", "before-test")
     repo.wait("waiter", "before-test")
     record = repo.turns / str(pid)
-    original = record.read_bytes()
     acquisition = repo.turns / f"{pid}.acquisition"
     changed = str(uuid.uuid4())
     acquisition.write_text(changed)
     repo.resume("waiter", "before-test")
-    notice = f"waiting for a test run to finish: ''spec test'' in the main checkout (pid {pid})"
-    repo.until(lambda: repo.mark("waiter", "stderr").read_text().count(notice) >= 2,
-               "waiter", "did not repeatedly name its own PID")
-    assert (repo.turns.parent / "spec-test-requests" / str(pid)).is_file()
-    assert record.read_bytes() == original and acquisition.read_text() == changed
-    assert not repo.mark("waiter", "active").exists()
-    record.unlink()
+    # PROP-285 (PIP-039/S17): nobody removes the record; the run replaces it with its replacement turn.
     repo.wait("waiter", "active")
-    assert acquisition.read_text() != changed
-    print("Self-wait reproduced: the replacement request names its own live record until that record is removed")
+    assert f"(pid {pid})" not in repo.mark("waiter", "stderr").read_text()
+    assert record.is_file() and acquisition.read_text() != changed
+    print("Self-wait prevented (PIP-039/S17): the run replaces its own record and starts without waiting on itself")
     repo.finish("waiter")
 
 
@@ -403,7 +401,7 @@ def main():
         )
         for scenario in (removed_waiter, stale_gate_reclaim, stale_gate_reclaim_with_merge,
                          removal_during_publish, reused_gate_pid, detached_descendant_on_interrupt,
-                         changed_acquisition_waits_on_self, mixed_checkout_limits):
+                         changed_acquisition_replaces_own_record, mixed_checkout_limits):
             repo = Repository(base / scenario.__name__, cli, env)
             try:
                 scenario(repo)
