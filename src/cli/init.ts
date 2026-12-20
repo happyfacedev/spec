@@ -25,6 +25,9 @@ import { VERSION } from './version';
 
 const asset = (path: string): string => ASSETS[path] ?? '';
 
+/** How to get a bypass for setup's governed files: a person opens it, or approves an agent's (INS-015/S8, INS-025/S1). */
+const BYPASS_ADVICE = 'ask the person whether to open a bypass before committing them. If policy allows the agent to open it, ask the person to run spec bypass --approve from their own terminal in the primary checkout';
+
 /** The settings file when it was kept as it is: its reason is the whole skip line. */
 const SETTINGS_KEPT = '.claude/settings.json (spec permissions and plugin state already present)';
 
@@ -707,11 +710,11 @@ export function cmdUpgrade(args: Args, cwd: string, scriptPath: string | undefin
   const afterMergeWarning = afterMergeUpgradeNote(config);
   if (afterMergeWarning !== null) plan.notes.push(afterMergeWarning);
   if (isRepo(repo) && plan.written.includes('spec/config.json (enforceSince initialized)')) {
-    plan.notes.push('setup changed governed files; ask the person whether to open a bypass before committing them; an approved agent must use --approved-by-person');
+    plan.notes.push(`setup changed governed files; ${BYPASS_ADVICE}`);
   }
   // The pinned CLI under .spec/bin is governed (INS-016/R15): upgrade writes it and commits nothing.
   if (upgraded && isRepo(repo) && currentBranch(repo) === (config?.baseBranch ?? 'main')) {
-    plan.notes.push('setup wrote governed files; ask the person whether to open a bypass before committing them; an approved agent must use --approved-by-person');
+    plan.notes.push(`setup wrote governed files; ${BYPASS_ADVICE}`);
   }
   const hooks = installGitHooks(repo);
   plan.written.push(...hooks.written);
@@ -815,7 +818,7 @@ export async function cmdInit(args: Args, cwd: string, scriptPath: string | unde
   ensureGuidance(repo, plan);
 
   if (isRepo(repo) && (freshSpec || plan.written.includes('spec/config.json (enforceSince initialized)'))) {
-    plan.notes.push('setup wrote governed files; ask the person whether to open a bypass before committing them; an approved agent must use --approved-by-person');
+    plan.notes.push(`setup wrote governed files; ${BYPASS_ADVICE}`);
   }
   // The generated graph and index, so a new install passes `spec lint --ci` at once.
   const built = await writeGenerated(await loadWorkspace(join(repo, specDir), null, cwd));

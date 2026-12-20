@@ -122,7 +122,7 @@ And `spec verify-history` gives that verdict by reading each commit's ".spec/bin
 And the same change committed with an active bypass whose ADR is staged with it is accepted by pre-commit and by `spec verify-history` (R15)
 And on a ticket branch a commit that changes only ".spec/bin/", such as an implementer's rebuilt bundle, is allowed and commit-msg adds `Spec-Ticket: <ID>`, so the ticket's `spec merge` that carries it is accepted by `spec verify-history` (R15)
 And a ticket-filing, combine or `Spec-Roles` commit that also changes ".spec/bin/" is an offender (R15)
-And `spec upgrade` that replaces ".spec/bin/" on the base branch commits nothing, and install.UpgradeResult.notes holds "setup wrote governed files; ask the person whether to open a bypass before committing them; an approved agent must use --approved-by-person" (R15)
+And `spec upgrade` that replaces ".spec/bin/" on the base branch commits nothing, and install.UpgradeResult.notes holds "setup wrote governed files; ask the person whether to open a bypass before committing them. If policy allows the agent to open it, ask the person to run spec bypass --approve from their own terminal in the primary checkout" (R15, INS-025/S1)
 
 ### S14: A shell command that writes a file tracked in a ticket worktree is refused
 Given the project root "<root>" is the base checkout on "main", "PROP-201" has its worktree "<wt>" on "ticket/PROP-201", edit enforcement is on, and "src/app.ts" is tracked in that worktree's Git index
@@ -176,7 +176,7 @@ Then it exits 1 with the bypass message in S18 and changes no file (R20)
 But with a valid bypass on "main", or in a ticket worktree without a bypass, the same set exits 0 and saves the value in the selected checkout (R20)
 ### S21: Only a person-opened bypass can remove the base's person-only policy
 Given governed "main" has format.EnforceConfig.bypass "person", edit enforcement off and no active bypass
-When an agent tries to open a bypass with `--approved-by-person` and then uses cli.ConfigSet to set `enforce '{"edits":false}'`
+When an agent with live approval tries `spec bypass "<reason>"` and then uses cli.ConfigSet to set `enforce '{"edits":false}'`
 Then the bypass request is refused under INS-015/S13 and the set exits 1 with the bypass message in S18 without changing any file (R20)
 And even a still-active bypass opened by an agent under an earlier policy cannot authorize any shared set on the base (R20)
 But with a bypass opened by a person under the current policy, the set saves the replacement object with no "bypass" key (R20, CLI-008/R6)

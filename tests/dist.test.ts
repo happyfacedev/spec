@@ -131,20 +131,29 @@ describe('dist/spec', () => {
 
   it('INS-015/S33 Spec-init asks for a bypass before authoring on the enforced base: spec-init asks for approval before writing initial spec files', () => {
     const skill = readFileSync(join(pluginBuild, 'plugin/skills/spec-init/SKILL.md'), 'utf8');
-    expect(skill).toContain('Before writing any initial spec files on an enforced base checkout, ask the person whether to open a bypass.');
-    expect(skill).toContain('do not write files until they approve.');
+    // The person issues approval from their own terminal; the agent then opens the bypass itself.
+    expect(skill).toContain('.spec/bin/spec bypass --approve');
+    expect(skill).toMatch(/own terminal in the primary checkout/);
+    expect(skill).toContain('.spec/bin/spec bypass "initial spec setup"');
+    // Under the person-only policy the person opens it and the agent waits for an active bypass.
+    expect(skill).toMatch(/"person"/);
+    expect(skill).toMatch(/wait[^.]*active bypass/i);
+    // The flag no longer grants anything (INS-025/R3).
+    expect(skill).not.toContain('--approved-by-person');
   });
 
-  it('INS-015/S33/S2 spec-init explains the one-hour expiry and reopening after it expires', () => {
+  it('INS-015/S33/S2 spec-init explains the one-hour expiry and asks again after it expires', () => {
     const skill = readFileSync(join(pluginBuild, 'plugin/skills/spec-init/SKILL.md'), 'utf8');
     expect(skill).toContain('one hour');
-    expect(skill).toContain('If the hour expires before authoring is complete, stop and ask the person to open a new bypass before writing more.');
+    expect(skill).toMatch(/hour expires[^.]*stop/i);
+    expect(skill).toMatch(/fresh approval/i);
   });
 
-  it('INS-015/S33/S3 spec-init asks to reopen after the one governed commit is consumed', () => {
+  it('INS-015/S33/S3 spec-init asks again after the one governed commit is consumed', () => {
     const skill = readFileSync(join(pluginBuild, 'plugin/skills/spec-init/SKILL.md'), 'utf8');
     expect(skill).toContain('one governed base-branch commit');
-    expect(skill).toContain('If that commit is consumed before setup is complete, stop and ask the person to open a new bypass before writing more.');
+    expect(skill).toMatch(/commit is consumed[^.]*stop/i);
+    expect(skill).toMatch(/person-opened bypass/i);
   });
 
   it('INS-014/S17 Namespaces command tokens without rewriting feature paths', () => {

@@ -25,7 +25,8 @@ export interface Args {
   readonly write: boolean;
   readonly bypassStatus: boolean;
   readonly bypassCancel: boolean;
-  readonly approvedByPerson: boolean;
+  /** bypass: issue a person's one-use approval for an agent's bypass (INS-025/R1). */
+  readonly bypassApprove: boolean;
   /** brief: the whole argument text a skill was loaded with. */
   readonly query: string | null;
   /** brief: the argument text arrives on standard input. */
@@ -110,6 +111,8 @@ const OPTIONS = new Map<string, Option>([
   ['--write', ['switch', 'migrate tickets']],
   ['--status', ['switch', 'bypass', 'merge']],
   ['--cancel', ['switch', 'bypass']],
+  ['--approve', ['switch', 'bypass']],
+  // Legacy: accepted on `spec bypass "<reason>"` as a no-op that confers no authority (INS-025/R3).
   ['--approved-by-person', ['switch', 'bypass']],
   ['--no-tests', ['switch', 'gaps']],
 ]);
@@ -201,7 +204,7 @@ export function parseArgs(argv: readonly string[]): Args {
     write: switches.has('--write'),
     bypassStatus: switches.has('--status'),
     bypassCancel: switches.has('--cancel'),
-    approvedByPerson: switches.has('--approved-by-person'),
+    bypassApprove: switches.has('--approve'),
     query: values.get('--query') ?? null,
     harness: values.get('--harness') ?? null,
     start: switches.has('--start'),
@@ -263,7 +266,7 @@ commands:
   merge <TICKET>...                   merge done tickets when the merged result passes
   merge --status                     show the running merge, if any
   land <TICKET> [<TICKET>...]         gate and publish a batch under an approved bypass
-  bypass "<reason>" [--approved-by-person] | --status | --cancel create or inspect a one-commit bypass
+  bypass "<reason>" | --approve | --status | --cancel open, approve, inspect or cancel a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
   confirm <ID>...                     a drafted unit, checked by a person, becomes ordinary spec

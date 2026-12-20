@@ -58,7 +58,7 @@ export function checkClose(ticket: Ticket, by: Ticket | null, facts: CloseFacts)
   const hadAbsorbedTickets = facts.tickets.some((t) => t.data.status === 'absorbed' && t.data.absorbed_into === id);
   if (hadAbsorbedTickets && ticket.data.stage !== null) problems.push(`${id} has a live ${ticket.data.stage} stage: a ticket that has absorbed others cannot be closed while a stage is running`);
   if (facts.uncommitted) {
-    problems.push(`${ticket.file} has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file under the bypass, then close ${id}; an approved agent must use --approved-by-person`);
+    problems.push(`${ticket.file} has uncommitted changes: ask the person to open a bypass with spec bypass from their own terminal in the primary checkout, or to run spec bypass --approve there if policy allows the agent to open it. Commit that file under the bypass, then close ${id}`);
   } else if (!final) {
     const base = facts.baseCopy;
     if (base === null) problems.push(`${id} has no valid file on ${facts.base}: ${ONLY}`);

@@ -383,9 +383,9 @@ const withTicketConfig = (tickets: Record<string, unknown>): Fx => {
   made.push(fx);
   return fx;
 };
-/** TKT-012/S13: the line for a dirty target; the advice is a bypass a person approves, which commits and so clears the condition (R9). */
+/** TKT-012/S13: the line for a dirty target; the advice is a bypass the person opens or approves, which commits and so clears the condition (R9). */
 const DIRTY_212 =
-  'tickets/PROP-212.md has uncommitted changes: ask the person whether to open a bypass with spec bypass, commit that file under the bypass, then close PROP-212; an approved agent must use --approved-by-person';
+  'tickets/PROP-212.md has uncommitted changes: ask the person to open a bypass with spec bypass from their own terminal in the primary checkout, or to run spec bypass --approve there if policy allows the agent to open it. Commit that file under the bypass, then close PROP-212';
 
 describe('TKT-012 spec ticket close', () => {
   it('TKT-012/S12 An open ticket in an older shape, with only a branch left', async () => {
