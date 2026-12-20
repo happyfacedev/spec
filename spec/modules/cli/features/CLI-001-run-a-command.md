@@ -24,7 +24,6 @@ questions:
 ---
 ## Intent
 Every `spec` invocation starts the same way: the first word that is not an option names the command, and the options may sit anywhere on the line. With no command, or with `--help`, the CLI prints its usage and succeeds, so a person can always find out what it takes. A word that names no command is refused with the usage, before anything else is looked at.
-
 ## Behaviour
 ### S1: No command prints the usage
 Given no spec root can be found
@@ -66,6 +65,7 @@ commands:
   worktree add|remove <TICKET>        a ticket's own git worktree; worktree list
   merge <TICKET>...                   merge done tickets when the merged result passes
   merge --status                     show the running merge, if any
+  land <TICKET> [<TICKET>...]         gate and publish a batch under an approved bypass
   bypass "<reason>" | --approve | --status | --cancel open, approve, inspect or cancel a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
