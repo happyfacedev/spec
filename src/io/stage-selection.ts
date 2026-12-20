@@ -166,6 +166,7 @@ async function scenarioFiles(
     changed = tests.changedTests;
     for (const file of changed) files.add(file);
     for (const file of tests.importers) files.add(file);
+    for (const file of tests.uncertainTests) files.add(file);
   }
   const mapped = new Set<string>();
   const recovery = new Set(activeMergeFailures(ticket.data.history));

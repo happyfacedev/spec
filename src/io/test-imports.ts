@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { posix } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { matchesAny } from '../core/glob';
 import { runnerPaths } from './test-command';
@@ -127,35 +128,88 @@ function member(node: ts.Node): string | undefined {
   if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
 }
 
-function staticPath(node: ts.Expression | undefined): string | undefined {
+const isImportMeta = (node: ts.Node) => ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword;
+
+function importMetaMember(node: ts.Expression): string | undefined {
+  if (ts.isParenthesizedExpression(node)) return importMetaMember(node.expression);
+  if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isImportMeta(node.expression)) {
+    return member(node);
+  }
+}
+
+function moduleUrlArgument(node: ts.Node): ts.Expression | undefined {
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'URL') {
+    const [value, base] = node.arguments ?? [];
+    if (base && importMetaMember(base) === 'url') return value;
+  }
+}
+
+function staticPath(
+  node: ts.Expression | undefined, sourcePath: string, pathCalls: ReadonlyMap<string, (parts: string[]) => string | undefined>,
+): string | undefined {
   if (!node) return;
   if (ts.isStringLiteralLike(node)) return node.text;
-  if (ts.isParenthesizedExpression(node)) return staticPath(node.expression);
+  if (ts.isParenthesizedExpression(node)) return staticPath(node.expression, sourcePath, pathCalls);
+  const meta = importMetaMember(node);
+  if (meta === 'url') return pathToFileURL(sourcePath).href;
+  if (meta === 'filename') return sourcePath;
+  if (meta === 'dirname') return posix.dirname(sourcePath);
+  const argument = moduleUrlArgument(node);
+  if (argument) {
+    if (!ts.isStringLiteralLike(argument)) return;
+    try { return new URL(argument.text, pathToFileURL(sourcePath)).href; } catch { return; }
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+    const resolve = pathCalls.get(node.expression.text);
+    if (resolve) {
+      const parts = node.arguments.map((part) => staticPath(part, sourcePath, pathCalls));
+      if (parts.every((part) => part !== undefined)) return resolve(parts);
+    }
+  }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = staticPath(node.left);
-    const right = staticPath(node.right);
+    const left = staticPath(node.left, sourcePath, pathCalls);
+    const right = staticPath(node.right, sourcePath, pathCalls);
     if (left !== undefined && right !== undefined) return left + right;
   }
 }
 
-function references(source: ts.SourceFile, byPath: (value: string, pathInput?: boolean) => void, checkTime: () => void): string[] {
+function references(
+  source: ts.SourceFile, sourcePath: string, byPath: (value: string, pathInput?: boolean) => boolean, checkTime: () => void,
+): { imports: string[]; uncertain: boolean } {
   const imports: string[] = [];
   const readers = new Set(pathReaders);
   const mockObjects = new Set(['vi', 'vitest', 'jest']);
-  if (source.referencedFiles.length) uncertain();
+  const pathCalls = new Map<string, (parts: string[]) => string | undefined>();
+  let unknown = source.referencedFiles.length > 0;
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     const binding = statement.importClause?.namedBindings;
     if (!binding || !ts.isNamedImports(binding)) continue;
     for (const specifier of binding.elements) {
       const imported = (specifier.propertyName ?? specifier.name).text;
-      if (/^(?:node:)?fs(?:\/promises)?$/.test(statement.moduleSpecifier.text) && pathReaders.has(imported)) readers.add(specifier.name.text);
-      if (statement.moduleSpecifier.text === 'vitest' && (imported === 'vi' || imported === 'vitest')) mockObjects.add(specifier.name.text);
+      const module = statement.moduleSpecifier.text;
+      const local = specifier.name.text;
+      if (/^(?:node:)?fs(?:\/promises)?$/.test(module) && pathReaders.has(imported)) readers.add(local);
+      if (module === 'vitest' && (imported === 'vi' || imported === 'vitest')) mockObjects.add(local);
+      if (module === 'node:path' || module === 'path') {
+        if (imported === 'join') pathCalls.set(local, (parts) => posix.join(...parts));
+        if (imported === 'resolve') pathCalls.set(local, (parts) => parts.some((part) => posix.isAbsolute(part)) ? posix.resolve(...parts) : undefined);
+      }
+      if ((module === 'node:url' || module === 'url') && imported === 'fileURLToPath') {
+        pathCalls.set(local, ([url]) => {
+          if (!url) return;
+          try { return fileURLToPath(url); } catch { return; }
+        });
+      }
     }
   }
   const add = (specifier: ts.Node | undefined) => {
-    if (!specifier || !ts.isStringLiteralLike(specifier)) return uncertain();
-    imports.push(specifier.text);
+    if (specifier && ts.isStringLiteralLike(specifier)) imports.push(specifier.text);
+    else unknown = true;
+  };
+  const readByPath = (value: ts.Expression | undefined) => {
+    const literal = staticPath(value, sourcePath, pathCalls);
+    if (literal === undefined || byPath(literal, true)) unknown = true;
   };
   const visit = (node: ts.Node): void => {
     checkTime();
@@ -163,38 +217,54 @@ function references(source: ts.SourceFile, byPath: (value: string, pathInput?: b
       if (node.moduleSpecifier) add(node.moduleSpecifier);
       return;
     }
-    if ((ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) || ts.isImportTypeNode(node)) uncertain();
-    if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword && member(node.parent) !== 'env') uncertain();
+    if ((ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) || ts.isImportTypeNode(node)) unknown = true;
+    if (isImportMeta(node) && (!member(node.parent) || member(node.parent) === 'glob')) unknown = true;
+    if (ts.isNewExpression(node) && moduleUrlArgument(node)) {
+      readByPath(node);
+      return;
+    }
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       if (callee.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(callee) && callee.text === 'require' ||
         ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && callee.expression.text === 'vi' &&
         (callee.name.text === 'mock' || callee.name.text === 'importActual')) {
-        if (node.questionDotToken || ts.isPropertyAccessExpression(callee) && callee.questionDotToken) uncertain();
-        add(node.arguments[0]);
-        for (const argument of node.arguments.slice(1)) visit(argument);
+        if (node.questionDotToken || ts.isPropertyAccessExpression(callee) && callee.questionDotToken) unknown = true;
+        else add(node.arguments[0]);
+        const [specifier, ...otherArguments] = node.arguments;
+        if (specifier && !ts.isStringLiteralLike(specifier)) visit(specifier);
+        for (const argument of otherArguments) visit(argument);
         return;
       }
       const called = ts.isIdentifier(callee) ? callee.text : member(callee);
-      if (called && readers.has(called)) byPath(staticPath(node.arguments[0]) ?? uncertain(), true);
+      if (called && readers.has(called)) {
+        const [argument, ...rest] = node.arguments;
+        const literal = staticPath(argument, sourcePath, pathCalls);
+        if (literal === undefined) {
+          unknown = true;
+          if (argument) visit(argument);
+        } else if (byPath(literal, true)) unknown = true;
+        for (const other of rest) visit(other);
+        return;
+      }
     }
-    if (ts.isIdentifier(node) && loaders.has(node.text)) uncertain();
+    if (ts.isIdentifier(node) && loaders.has(node.text)) unknown = true;
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const key = member(node);
       const receiver = ts.isIdentifier(node.expression) ? node.expression.text : member(node.expression);
-      if (key && loaders.has(key)) uncertain();
-      if (receiver && mockObjects.has(receiver) && (!key || mockLoaders.has(key))) uncertain();
+      if (isImportMeta(node.expression) && (key === 'url' || key === 'filename')) readByPath(node);
+      if (key && loaders.has(key)) unknown = true;
+      if (receiver && mockObjects.has(receiver) && (!key || mockLoaders.has(key))) unknown = true;
     }
     if (ts.isIdentifier(node) && mockObjects.has(node.text) &&
       !(ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent))) {
       // The runner API can supply a module loader when copied, destructured or passed elsewhere.
-      uncertain();
+      unknown = true;
     }
-    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) byPath(node.text);
+    if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && byPath(node.text)) unknown = true;
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return imports;
+  return { imports, uncertain: unknown };
 }
 
 function packageNames(read: (file: string) => string | undefined): Set<string> {
@@ -216,7 +286,7 @@ function packageNames(read: (file: string) => string | undefined): Set<string> {
 export function changedTestSelection(
   root: string, changed: readonly string[], present: ReadonlySet<string>, reported: ReadonlySet<string>, command: string,
   testGlobs: readonly string[],
-): { changedTests: Set<string>; importers: string[] } | null {
+): { changedTests: Set<string>; importers: string[]; uncertainTests: string[]; inventorySize: number } | null {
   const changedTests = new Set<string>();
   const deadline = performance.now() + 2000;
   const checkTime = () => { if (performance.now() > deadline) uncertain(); };
@@ -249,7 +319,8 @@ export function changedTestSelection(
     let runner: Discovery | undefined;
     const discover = () => runner ??= discovery(read, command);
     const helpers = new Set<string>();
-    const helperNames = new Set<string>();
+    const helperNames = new Map<string, string>();
+    const dataFiles = new Set<string>();
     for (const name of changed) {
       const file = present.has(name) ? extant(name).path : null;
       if (present.has(name) && !file) return null;
@@ -258,20 +329,25 @@ export function changedTestSelection(
         if (!test) return null;
         continue;
       }
-      source(file);
       if (test) changedTests.add(file);
       else {
+        if (script.test(file)) source(file);
+        else dataFiles.add(file);
         helpers.add(file);
-        helperNames.add(posix.basename(name).toLowerCase());
-        helperNames.add(posix.basename(file).toLowerCase());
+        helperNames.set(name, file);
+        helperNames.set(file, file);
       }
     }
-    if (!helpers.size) return { changedTests, importers: [] };
+    if (!helpers.size) return { changedTests, importers: [], uncertainTests: [], inventorySize: 0 };
     const { test, directory, setup } = discover();
+    const consumedData = new Set<string>();
+    let uncertainSetup = false;
     // A configured setup path can consume a changed helper directly, without an import edge.
     for (const name of setup) {
       const file = extant(name).path;
-      if (file && helpers.has(file)) return null;
+      if (!file || !helpers.has(file)) continue;
+      if (dataFiles.has(file)) return null;
+      uncertainSetup = true;
     }
     const inventory = new Set<string>();
     for (const name of reported) {
@@ -322,35 +398,90 @@ export function changedTestSelection(
       return matches.length === 1 && matches[0] !== undefined ? extant(matches[0]).path ?? uncertain() : uncertain();
     };
 
-    const stems = new Set([...helperNames].map((name) => posix.basename(name, posix.extname(name))));
+    const namesByBasename = new Map<string, Set<string>>();
+    const namesByStem = new Map<string, Set<string>>();
+    for (const [name, file] of helperNames) {
+      const base = posix.basename(name).toLowerCase();
+      const stem = posix.basename(base, posix.extname(base));
+      for (const [names, key] of [[namesByBasename, base], [namesByStem, stem]] as const) {
+        const files = names.get(key) ?? new Set<string>();
+        files.add(file);
+        names.set(key, files);
+      }
+    }
+    const matchPath = (file: string) => {
+      if (dataFiles.has(file)) consumedData.add(file);
+      return helpers.has(file);
+    };
     const byPath = (value: string, pathInput = false) => {
       // A reference by path can bypass imports (for example via readFile or a subprocess).
-      const pathLike = pathInput || /[/\\]/.test(value);
-      if (value.toLowerCase().split(/[/\\\s'"`]/).some((part) => helperNames.has(part) || pathLike && stems.has(part))) uncertain();
-    };
-    const seen = new Map<string, boolean | null>();
-    const isTestSide = (file: string) => matchesAny(file, testGlobs);
-    const reaches = (file: string): boolean => {
-      checkTime();
-      const earlier = seen.get(file);
-      if (earlier === null) return uncertain();
-      if (earlier !== undefined) return earlier;
-      seen.set(file, null);
-      let found = helpers.has(file);
-      if (file.endsWith('.json')) JSON.parse(read(file) ?? uncertain());
-      else {
-        for (const specifier of references(source(file), byPath, checkTime)) {
-          const target = resolveImport(file, specifier);
-          // Resolve and confine every local edge, then stop at files outside the test globs.
-          if (target !== undefined && (isTestSide(target) ? reaches(target) : helpers.has(target))) found = true;
-        }
+      if (pathInput && value.startsWith('file:')) {
+        try { return matchPath(extant(fileURLToPath(value)).path ?? ''); } catch { return true; }
       }
-      seen.set(file, found);
+      if (pathInput && posix.isAbsolute(value)) return matchPath(extant(value).path ?? '');
+      if (pathInput && /^[\w+.-]+:\/\//.test(value)) return false;
+      const pathLike = pathInput || /[/\\]/.test(value);
+      let found = false;
+      for (const part of value.toLowerCase().split(/[/\\\s'"`]/)) {
+        for (const file of namesByBasename.get(part) ?? []) if (matchPath(file)) found = true;
+        if (pathLike) for (const file of namesByStem.get(part) ?? []) if (matchPath(file)) found = true;
+      }
       return found;
     };
-    const importers = [...inventory].filter(reaches);
+    const scanned = new Set<string>();
+    const active = new Set<string>();
+    const uncertainFiles = new Set<string>();
+    const dependents = new Map<string, Set<string>>();
+    const isTestSide = (file: string) => matchesAny(file, testGlobs);
+    const scan = (file: string): void => {
+      checkTime();
+      if (active.has(file)) uncertainFiles.add(file);
+      if (scanned.has(file)) return;
+      scanned.add(file);
+      active.add(file);
+      let imports: string[] = [];
+      try {
+        if (file.endsWith('.json')) JSON.parse(read(file) ?? uncertain());
+        else {
+          const refs = references(source(file), path(file), byPath, checkTime);
+          imports = refs.imports;
+          if (refs.uncertain) uncertainFiles.add(file);
+        }
+      } catch {
+        checkTime();
+        uncertainFiles.add(file);
+      }
+      for (const specifier of imports) {
+        let target: string | undefined;
+        try { target = resolveImport(file, specifier); } catch {
+          checkTime();
+          uncertainFiles.add(file);
+          continue;
+        }
+        if (target === undefined) continue;
+        const parents = dependents.get(target) ?? new Set<string>();
+        parents.add(file);
+        dependents.set(target, parents);
+        // Resolve and confine every local edge, then stop at files outside the test globs.
+        if (isTestSide(target)) scan(target);
+      }
+      active.delete(file);
+    };
+    for (const file of inventory) scan(file);
+    if (consumedData.size > 0) return null;
+    const testsDependingOn = (seeds: ReadonlySet<string>) => {
+      const reached = new Set(seeds);
+      // The reverse walk also visits every member of a cycle from its marked back edge.
+      for (const file of reached) {
+        checkTime();
+        for (const dependent of dependents.get(file) ?? []) reached.add(dependent);
+      }
+      return [...inventory].filter((file) => reached.has(file));
+    };
+    const importers = testsDependingOn(helpers);
+    const uncertainTests = uncertainSetup ? [...inventory] : testsDependingOn(uncertainFiles);
     checkTime();
-    return { changedTests, importers };
+    return { changedTests, importers, uncertainTests, inventorySize: inventory.size };
   } catch {
     return null;
   }
