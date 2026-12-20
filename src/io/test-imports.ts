@@ -174,7 +174,7 @@ function staticPath(
 }
 
 function references(
-  source: ts.SourceFile, sourcePath: string, byPath: (value: string, pathInput?: boolean) => boolean, checkTime: () => void,
+  source: ts.SourceFile, sourcePath: string, byPath: ((value: string, pathInput?: boolean) => boolean) | undefined, checkTime: () => void,
 ): { imports: string[]; uncertain: boolean } {
   const imports: string[] = [];
   const readers = new Set(pathReaders);
@@ -208,6 +208,7 @@ function references(
     else unknown = true;
   };
   const readByPath = (value: ts.Expression | undefined) => {
+    if (!byPath) return;
     const literal = staticPath(value, sourcePath, pathCalls);
     if (literal === undefined || byPath(literal, true)) unknown = true;
   };
@@ -219,7 +220,7 @@ function references(
     }
     if ((ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) || ts.isImportTypeNode(node)) unknown = true;
     if (isImportMeta(node) && (!member(node.parent) || member(node.parent) === 'glob')) unknown = true;
-    if (ts.isNewExpression(node) && moduleUrlArgument(node)) {
+    if (byPath && ts.isNewExpression(node) && moduleUrlArgument(node)) {
       readByPath(node);
       return;
     }
@@ -236,7 +237,7 @@ function references(
         return;
       }
       const called = ts.isIdentifier(callee) ? callee.text : member(callee);
-      if (called && readers.has(called)) {
+      if (byPath && called && readers.has(called)) {
         const [argument, ...rest] = node.arguments;
         const literal = staticPath(argument, sourcePath, pathCalls);
         if (literal === undefined) {
@@ -260,7 +261,7 @@ function references(
       // The runner API can supply a module loader when copied, destructured or passed elsewhere.
       unknown = true;
     }
-    if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && byPath(node.text)) unknown = true;
+    if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && byPath?.(node.text)) unknown = true;
     ts.forEachChild(node, visit);
   };
   visit(source);
@@ -319,7 +320,7 @@ export function changedTestSelection(
     let runner: Discovery | undefined;
     const discover = () => runner ??= discovery(read, command);
     const helpers = new Set<string>();
-    const helperNames = new Map<string, string>();
+    const dataNames = new Map<string, string>();
     const dataFiles = new Set<string>();
     for (const name of changed) {
       const file = present.has(name) ? extant(name).path : null;
@@ -332,17 +333,19 @@ export function changedTestSelection(
       if (test) changedTests.add(file);
       else {
         if (script.test(file)) source(file);
-        else dataFiles.add(file);
+        else {
+          dataFiles.add(file);
+          dataNames.set(name, file);
+          dataNames.set(file, file);
+        }
         helpers.add(file);
-        helperNames.set(name, file);
-        helperNames.set(file, file);
       }
     }
     if (!helpers.size) return { changedTests, importers: [], uncertainTests: [], inventorySize: 0 };
     const { test, directory, setup } = discover();
     const consumedData = new Set<string>();
     let uncertainSetup = false;
-    // A configured setup path can consume a changed helper directly, without an import edge.
+    // The runner loads configured setup modules without an import edge.
     for (const name of setup) {
       const file = extant(name).path;
       if (!file || !helpers.has(file)) continue;
@@ -400,7 +403,7 @@ export function changedTestSelection(
 
     const namesByBasename = new Map<string, Set<string>>();
     const namesByStem = new Map<string, Set<string>>();
-    for (const [name, file] of helperNames) {
+    for (const [name, file] of dataNames) {
       const base = posix.basename(name).toLowerCase();
       const stem = posix.basename(base, posix.extname(base));
       for (const [names, key] of [[namesByBasename, base], [namesByStem, stem]] as const) {
@@ -410,8 +413,9 @@ export function changedTestSelection(
       }
     }
     const matchPath = (file: string) => {
-      if (dataFiles.has(file)) consumedData.add(file);
-      return helpers.has(file);
+      if (!dataFiles.has(file)) return false;
+      consumedData.add(file);
+      return true;
     };
     const byPath = (value: string, pathInput = false) => {
       // A reference by path can bypass imports (for example via readFile or a subprocess).
@@ -443,7 +447,8 @@ export function changedTestSelection(
       try {
         if (file.endsWith('.json')) JSON.parse(read(file) ?? uncertain());
         else {
-          const refs = references(source(file), path(file), byPath, checkTime);
+          // Path reads can affect selection only when a changed helper is data.
+          const refs = references(source(file), path(file), dataFiles.size > 0 ? byPath : undefined, checkTime);
           imports = refs.imports;
           if (refs.uncertain) uncertainFiles.add(file);
         }
