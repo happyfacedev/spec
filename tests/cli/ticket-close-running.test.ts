@@ -11,6 +11,7 @@ import {
   fixture, get, git, head, hook, inTree, keptStash, put, relativeRoot, snapshot, stashList, ticketPath, ticketText, tip,
 } from './ticket-close-fixture';
 import { testGitEnv } from '../git-environment';
+import { asPerson } from '../person-terminal-helpers';
 import { interceptGit } from './merge-candidate-fixture';
 
 const warning = (tree: string) => `a subagent may still be running tester in ${tree}`;
@@ -244,8 +245,9 @@ it('TKT-013/S2 Close while the delegate may still be writing', async () => {
 it('TKT-013/S3 Retire work settled by a committed decision', async () => {
   const fx = fixture({ id: SOURCE, status: 'blocked', hooks: true });
   const since = head(fx.repo);
-  const opened = fx.pinned('bypass', '--approved-by-person', 'Use the existing provider');
-  expect(opened.status, opened.stderr).toBe(0);
+  // The person opens it from their own terminal (INS-025/S5).
+  const opened = await asPerson(() => fx.spec('bypass', 'Use the existing provider'));
+  expect(opened.code, opened.stderr).toBe(0);
   const adr = decisionPath(ADR);
   put(fx.repo, adr, decisionText(ADR));
   put(fx.repo, 'src/resolution.ts', 'export const useExistingProvider = true;\n');

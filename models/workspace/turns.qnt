@@ -15,6 +15,9 @@ module turnProtocol {
   // removed under the gate is made again once before falling back; an interrupt stops the command's whole process tree.
   const TURN_REPAIRS: bool
   const REPLACE_OWN_RECORD: bool // PIP-039/R1, PIP-009/R3: a run never counts or waits on a record named after its own pid
+  // PIP-039/R3, S20, S21, S22: a merge admitted ahead of an earlier eligible request marks it passed; the mark ranks that
+  // request with the merges, so it is passed at most once. `passed` holds the marked request IDs (orders).
+  const BOUND_MERGE_PRIORITY: bool
   pure val PIDS = Set(1, 2, 3)
   pure val EMPTY: Record = { incarnation: 0, form: "absent", duringRemoval: false }
   pure val NO_REQUEST: Request = { incarnation: 0, order: 0, merge: false, limit: 0 }
@@ -48,6 +51,7 @@ module turnProtocol {
     acquisitions: int -> int,
     requests: int -> Request,
     lastRequest: int,
+    passed: Set[int],
     procs: int -> Proc,
     rmRemovedWaiters: Set[int],
     freed: Set[int],
@@ -99,10 +103,29 @@ module turnProtocol {
   pure def eligible(s: State, p: int): bool =
     verified(s, p) and (if (REPLACE_OWN_RECORD) not(ours(s, p)) else not(live(s, p))) and
       holdersFor(s, p) < s.requests.get(p).limit
+  // PIP-039/R3: a mark counts only while it names the request's current ID.
+  pure def marked(s: State, p: int): bool =
+    BOUND_MERGE_PRIORITY and s.requests.get(p).order != 0 and s.passed.contains(s.requests.get(p).order)
+  pure def mergeRank(s: State, p: int): bool = s.requests.get(p).merge or marked(s, p)
   pure def ahead(s: State, p: int, q: int): bool = {
     val a = s.requests.get(p)
     val b = s.requests.get(q)
-    if (a.merge != b.merge) a.merge else a.order < b.order or (a.order == b.order and p < q)
+    if (mergeRank(s, p) != mergeRank(s, q)) mergeRank(s, p) else a.order < b.order or (a.order == b.order and p < q)
+  }
+  // PIP-039/R3: the earlier eligible requests of other commands that a merge admitted now passes. Every variant records
+  // them, so inv_mergePassesOnce can see a second pass; only BOUND_MERGE_PRIORITY lets the mark change the order.
+  pure def passedBy(s: State, p: int): Set[int] = {
+    val x = s.procs.get(p)
+    if (x.ordered and x.merge)
+      PIDS.filter(q => q != p and eligible(s, q) and not(s.requests.get(q).merge) and
+        s.requests.get(q).order < x.registered.order)
+    else Set()
+  }
+  pure def markPassed(s: State, p: int, base: State): State = {
+    val passing = passedBy(s, p)
+    val twice = passing.exists(q => s.passed.contains(s.requests.get(q).order))
+    val noted = if (twice) say(base, "request-passed-twice") else base
+    noted.with("passed", noted.passed.union(passing.map(q => s.requests.get(q).order)))
   }
   // PIP-039/S14: a plausible predecessor requires inspection, whether or not its registration is genuine.
   pure def inspectionNeeded(s: State, p: int): bool =
@@ -169,7 +192,7 @@ module turnProtocol {
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
       records: PIDS.mapBy(p => if (p == 1) r else EMPTY),
       acquisitions: PIDS.mapBy(_ => 0),
-      requests: PIDS.mapBy(_ => NO_REQUEST), lastRequest: 0,
+      requests: PIDS.mapBy(_ => NO_REQUEST), lastRequest: 0, passed: Set(),
       procs: PIDS.mapBy(p => if (p == 1) x else IDLE)
     }
   }
@@ -357,6 +380,12 @@ module turnProtocol {
   action forgeMerge(p: int): bool = all {
     st.procs.get(p).phase == "waiting", verified(st, p), not(st.requests.get(p).merge),
     st' = st.with("requests", st.requests.set(p, st.requests.get(p).with("merge", true)))
+  }
+
+  // PIP-039/S21, INV-016: any local process can write a mark naming a waiting request's current ID.
+  action forgePassed(p: int): bool = all {
+    st.requests.get(p).order != 0,
+    st' = st.with("passed", st.passed.union(Set(st.requests.get(p).order)))
   }
 
   action take(p: int): bool = {
@@ -728,8 +757,10 @@ module turnProtocol {
       val admitted = canTake(st, p)
       val predecessor = PIDS.exists(q => q != p and eligible(st, q) and ahead(st, q, p))
       val result = proc(st, p, x.with("phase", if (admitted) "slot" else "full"))
-      val checked = if (x.ordered and admitted and (predecessor or not(eligible(st, p))))
+      val checked0 = if (x.ordered and admitted and (predecessor or not(eligible(st, p))))
         say(result, "admitted-out-of-order") else result
+      // PIP-039/R3: the merge marks what it passes as part of its admission, under the gate.
+      val checked = if (admitted) markPassed(st, p, checked0) else checked0
       st' = if (x.ordered and not(st.processInspectionAvailable) and inspectionNeeded(st, p) and
         holdersFor(st, p) < configuredLimit(st, p))
         say(checked, if (admitted) "admitted-without-inspection" else "waited-for-process-inspection")
@@ -751,7 +782,12 @@ module turnProtocol {
     all {
       x.phase == "temp", st.temps.contains(p), st.dir == "normal",
       val phase = if (x.ordered) "record-published" else "published"
-      val published = publishTurn(st.with("temps", st.temps.exclude(Set(p))), p, phase)
+      val published0 = publishTurn(st.with("temps", st.temps.exclude(Set(p))), p, phase)
+      // PIP-039/S20: a passed request takes the turn while a merge that asked after it still waits.
+      val published = if (not(x.merge) and marked(st, p) and
+        PIDS.exists(q => q != p and verified(st, q) and st.requests.get(q).merge and
+          st.requests.get(q).order > x.registered.order))
+        say(published0, "passed-run-before-later-merge") else published0
       st' = if (x.merge and st.seen.contains("earlier-stage-yielded") and
         PIDS.exists(q => q != p and verified(st, q) and not(st.requests.get(q).merge) and
           st.requests.get(q).order < x.registered.order))
@@ -863,7 +899,7 @@ module turnProtocol {
     any {
       request(p, 0), requestMerge(p), requestLegacy(p), all { ownActive(st, q), request(p, q) },
       restoreFolder(p), reapAcquisition(p, q), reap(p, q), waitForTurn(p), poll(p), loseRequest(p), repairRequest(p), forgeMerge(p),
-      nest(p), ignoreParent(p), take(p), withoutTurn(p), waitForAccess(p),
+      forgePassed(p), nest(p), ignoreParent(p), take(p), withoutTurn(p), waitForAccess(p),
       all { EXPLICIT_GATE, concrete(p) },
       prepareStart(p), prepareRerun(p), prepareRetry(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), stopWaiter(p),
       endBackoff(p, backoffMs(st.procs.get(p).rejectedTurns)),
@@ -915,6 +951,8 @@ module turnProtocol {
       (x.phase == "backoff" implies (1.to(2).contains(x.rejectedTurns) and st.requests.get(p) == NO_REQUEST))
   })
   val inv_noAdmissionAfterInspectionTimeout = not(st.seen.contains("admitted-without-inspection"))
+  // PIP-039/R3: no merge is admitted ahead of an eligible request that a merge has already passed.
+  val inv_mergePassesOnce = not(st.seen.contains("request-passed-twice"))
 
   // Reachability witnesses are expressed as negated predicates, as in concurrency.qnt.
   // A directed schedule for the progress witnesses. It starts with the same initial states
@@ -975,6 +1013,8 @@ module turnProtocol {
   val w_loadWaitHoldsTurn = not(PIDS.exists(p => waitingForLoad(st.procs.get(p)) and ours(st, p)))
   val w_interruptedLoadWait = not(st.seen.contains("interrupted-load-wait"))
   val w_laterMergeTakesReleasedTurn = not(st.seen.contains("later-merge-took-turn"))
+  // PIP-039/S20: progress for a waiting stage run while merges keep arriving.
+  val w_passedRunBeforeLaterMerge = not(st.seen.contains("passed-run-before-later-merge"))
   val w_turnRejectionExhausted = not(st.seen.contains("test-turn-could-not-run"))
   val w_inspectionTimeoutWaits = not(st.seen.contains("waited-for-process-inspection"))
   val w_machineLimitWaits = not(PIDS.exists(p => {
@@ -998,6 +1038,8 @@ module turnProtocol {
   action arrive(p: int): bool = request(p, 0).then(ignoreParent(p))
   action arriveMerge(p: int): bool = requestMerge(p).then(ignoreParent(p))
   action arriveLegacy(p: int): bool = requestLegacy(p).then(ignoreParent(p))
+  // Scripted runs only: a finished process slot starts a new run (merges keep arriving).
+  action retire(p: int): bool = all { st.procs.get(p).phase == "done", st' = proc(st, p, st.procs.get(p).with("phase", "idle")) }
   action spawnIfAuthorized(p: int): bool = if (st.procs.get(p).phase == "authorized") spawnChecked(p) else st' = st
   action elapseBackoff(p: int): bool =
     if (st.procs.get(p).phase == "backoff") endBackoff(p, backoffMs(st.procs.get(p).rejectedTurns)) else st' = st
@@ -1018,13 +1060,14 @@ module turnProtocol {
   action enterCollision(p: int): bool = makeCandidate(p).then(writeOwner(p)).then(collide(p))
 }
 
-module blind { import turnProtocol(EXPLICIT_GATE = false, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false).* }
-module code_now { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = true, REPLACE_OWN_RECORD = true).* }
-module prefix_prop148 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = false, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false).* }
-module prefix_prop230 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false).* }
+module blind { import turnProtocol(EXPLICIT_GATE = false, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false, BOUND_MERGE_PRIORITY = false).* }
+module code_now { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = true, REPLACE_OWN_RECORD = true, BOUND_MERGE_PRIORITY = true).* }
+module prefix_prop148 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = false, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false, BOUND_MERGE_PRIORITY = false).* }
+module prefix_prop287 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = true, REPLACE_OWN_RECORD = true, BOUND_MERGE_PRIORITY = false).* }
+module prefix_prop230 { import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false, BOUND_MERGE_PRIORITY = false).* }
 
 module turns {
-  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = true, REPLACE_OWN_RECORD = true).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = true, REPLACE_OWN_RECORD = true, BOUND_MERGE_PRIORITY = true).*
 
   // PIP-039/S13: no new request until the backoff has elapsed, and no fourth admission.
   run repeatedRejectionTest = setup(1, "none")
@@ -1215,6 +1258,41 @@ module turns {
   run stageRequestsFirstComeTest = samePriorityFirstCome(false)
   run mergeRequestsFirstComeTest = samePriorityFirstCome(true)
 
+  // PIP-039/S20, R3: merge 3 passes stage 2 once; the next merge, from the recycled slot 1, asks while 3 runs and
+  // waits behind the passed stage even when it polls first. Without the bound the stage is passed again.
+  run passedStageBeforeNextMergeTest = setup(1, "none")
+    .then(arriveMerge(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(arriveMerge(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(finish(1)).then(release(1)).then(poll(3)).then(admit(3)).then(start(3))
+    .then(all { st.passed.contains(st.requests.get(2).order), verified(st, 2), st' = st })
+    .then(retire(1)).then(arriveMerge(1)).then(enterGate(1)).then(countSlots(1)).then(unlock(1))
+    .then(finish(3)).then(release(3))
+    .then(poll(1)).then(enterGate(1)).then(countSlots(1)).then(unlock(1))
+    .then(all { st.procs.get(1).phase == "waiting", liveCount(st) == 0, st' = st })
+    .then(poll(2)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), not(w_passedRunBeforeLaterMerge), inv_orderedAdmission, inv_mergePassesOnce, st' = st })
+    .then(finish(2)).then(release(2)).then(poll(1)).then(admit(1)).then(start(1))
+    .then(all { ownActive(st, 1), inv_orderedAdmission, st' = st })
+
+  // PIP-039/S21: a request asked again starts unmarked and the merge asks after it, so a counted stale mark would put the
+  // stage first; a forged mark naming the new request reorders only.
+  action renewedRequest(forge: bool): bool = setup(1, "none")
+    .then(arriveMerge(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
+    .then(arriveMerge(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(finish(1)).then(release(1)).then(poll(3)).then(admit(3)).then(start(3))
+    .then(loseRequest(2)).then(poll(2)).then(repairRequest(2))
+    .then(all { not(marked(st, 2)), verified(st, 2), st.passed.size() == 1, st' = st })
+    .then(retire(1)).then(arriveMerge(1)).then(enterGate(1)).then(countSlots(1)).then(unlock(1))
+    .then(if (forge) forgePassed(2) else st' = st)
+    .then(finish(3)).then(release(3)).then(poll(1))
+    .then(if (forge) enterGate(1).then(countSlots(1)).then(unlock(1)) else enterGate(2).then(countSlots(2)).then(unlock(2)))
+    .then(all { st.procs.get(if (forge) 1 else 2).phase == "waiting", st' = st })
+    .then(if (forge) admit(2).then(start(2)).then(all { ownActive(st, 2), inv_orderedAdmission, inv_startHasRecord, st' = st })
+          else admit(1).then(start(1)).then(all { ownActive(st, 1), inv_orderedAdmission, st' = st }))
+  run renewedRequestRanksBehindMergeTest = renewedRequest(false)
+  // The forged mark ranks the stage with the merges by its own request time: ahead of a merge that asks after it.
+  run forgedMarkOnlyReordersTest = renewedRequest(true)
+
   run deadRequestLosesPlaceTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
     .then(arriveMerge(2)).then(enterGate(2)).then(countSlots(2)).then(unlock(2))
@@ -1337,7 +1415,7 @@ module turns {
 
 // T2 to T5 as the code had them before BUG-014, and the self-wait before PROP-285.
 module turns_before_bug014 {
-  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = true, CHECK_OWNERSHIP = true, BOUNDED_REPLACEMENT = true, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false, BOUND_MERGE_PRIORITY = false).*
 
   run directoryRemovedBetweenWriteAndRenameTest = setup(1, "none")
     .then(arriveLegacy(1)).then(enterGate(1)).then(countSlots(1)).then(writeTemporaryRecord(1))
@@ -1412,7 +1490,7 @@ module turns_before_bug014 {
 }
 
 module turns_before_prop230 {
-  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false).*
+  import turnProtocol(EXPLICIT_GATE = true, WAIT_FOR_LOAD = true, ORDER_REQUESTS = false, CHECK_OWNERSHIP = false, BOUNDED_REPLACEMENT = false, TURN_REPAIRS = false, REPLACE_OWN_RECORD = false, BOUND_MERGE_PRIORITY = false).*
   run missingRecordCouldAuthorizeStartTest = (st' = racePrefix(initial(1, "none", "normal", false), 10))
     .then(unlinkRecord(1)).then(removeFolder).then(prepareStart(1)).then(spawnChecked(1))
     .then(all { not(inv_startHasRecord), st' = st })

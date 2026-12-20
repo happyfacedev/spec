@@ -154,6 +154,10 @@
       "class": "internal-helper",
       "reason": "reached from commitFiles (tickets.CommitRefused)"
     },
+    "src/cli/enforcement.ts#NEEDS_APPROVAL": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); person-issued bypass approval (INS-025), with no contract of its own until `spec bypass` has one"
+    },
     "src/cli/enforcement.ts#beforeEditReason": {
       "class": "internal-helper",
       "reason": "reached from cmdHook (install.UnknownHarness, install.Hook)"
@@ -501,6 +505,10 @@
     "src/cli/run.ts#RunEnv": {
       "class": "internal-helper",
       "reason": "the input of cli.Run and its root resolution (cli.Run, cli.NoSpecRoot, cli.SkillPointer)"
+    },
+    "src/cli/spec-delta.ts#recordedSpecUnits": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
     "src/cli/spec-delta.ts#ticketDelta": {
       "class": "internal-helper",
@@ -1480,7 +1488,7 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/core/pipeline.ts#MAX_HANDOFFS": {
+    "src/core/pipeline.ts#DEFAULT_MAX_HANDOFFS": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
@@ -2411,6 +2419,26 @@
     "src/generated/role-manifest.ts#ROLE_MANIFEST": {
       "class": "internal-helper",
       "reason": "part of the git enforcement (cmdGitHook, cmdVerifyHistory, candidates); it has no contract of its own until they have"
+    },
+    "src/io/bypass-approval.ts#APPROVAL_TTL_MS": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); person-issued bypass approval (INS-025), with no contract of its own until `spec bypass` has one"
+    },
+    "src/io/bypass-approval.ts#ClaimedApproval": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); person-issued bypass approval (INS-025), with no contract of its own until `spec bypass` has one"
+    },
+    "src/io/bypass-approval.ts#claimApproval": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); person-issued bypass approval (INS-025), with no contract of its own until `spec bypass` has one"
+    },
+    "src/io/bypass-approval.ts#issueApproval": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); person-issued bypass approval (INS-025), with no contract of its own until `spec bypass` has one"
+    },
+    "src/io/bypass-approval.ts#nativeRealPath": {
+      "class": "internal-helper",
+      "reason": "part of cmdBypass (candidate); person-issued bypass approval (INS-025), with no contract of its own until `spec bypass` has one"
     },
     "src/io/bypass-log.ts#BYPASS_LOG": {
       "class": "internal-helper",

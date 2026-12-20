@@ -39,7 +39,7 @@ How to work:
 - If a cited test agrees with the spec and the code is wrong, leave it failing and report `result: done`; put the affected scenario IDs in `changed` and name them in the `summary`. Never bend a test to fit the code.
 - If an ambiguous scenario prevents judging whether the test or the code is right after a hand-off, report `result: blocked` with a blocker citing that scenario so a person decides.
 - After a hand-off, a blocked report stops for a person; a valid done report with failing tests records `passed: false` and returns to the implementer without another hand-off or report-refusal attempt. If all hand-off checks pass, the CLI decides whether the ticket needs final review.
-- The implementer gets at most two hand-offs; a third tests-only block asks a person.
+- The implementer can hand off up to the configured limit (default four). A tests-only block after that limit asks a person.
 - Never send a regression back with `spec ticket answer <ticket> <question> <answer> --back implementer`: a hand-off is not a finished implementer stage, and going back is refused without a finished stage.
 - Run `spec test` to see the results.
 <!-- scenario-test-command

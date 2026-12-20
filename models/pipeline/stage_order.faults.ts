@@ -632,7 +632,12 @@ export function recordsOf(state: State, stage: Role): Action<Input>[] {
   const second = { text: 'Second blocker', cites: [documented], external: true };
   const prefix = `${state.data.id} ${stage}: `.length;
   const pad = (length: number, gap?: number) => gap === undefined ? 'x'.repeat(length) : 'a'.repeat(gap) + ' ' + 'b'.repeat(length - gap - 1);
-  add('record.changed', { changed: ['EXP-001/S2', feature, 'EXP-001/S1', 'EXP-001/S2'] }, { specChanged: [rule, documented], prior: ['EXP-001/S2', 'EXP-001/R1'] });
+  const retired = stage === 'spec-writer' ? ['EXP-001/S3', 'EXP-001/R2'] : [];
+  add('record.changed', { changed: [undocumented, feature, documented, undocumented] }, {
+    specChanged: [rule, documented, ...retired],
+    prior: [undocumented, rule, ...retired],
+    retired,
+  });
   add('record.changed-blocked', { ...blocked, changed: [feature] }, { specChanged: [rule], prior: [documented, feature] });
   add('record.flaky', { }, { flakyTests: ['a flaky test', 'another flaky test'] });
   add('record.flaky-none', {}, { flakyTests: [] });

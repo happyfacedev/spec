@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { BYPASS_LOG } from '../../src/io/bypass-log';
 import { git } from '../../src/io/git';
 import { gitFixture, installPinnedCli, tempDir } from '../helpers';
+import { asPerson, personEnv } from '../person-terminal-helpers';
 import { runCli } from '../run-cli';
 import { config, g, invoke, tree, write } from './next-waits-fixture';
 
@@ -38,6 +39,27 @@ it('INS-015/S19 A non-spec merge into base is guarded before merge commit', asyn
   expect.soft(merged.code).not.toBe(0);
   expect.soft(merged.stderr).toContain('spec refused this base-branch commit');
   expect.soft(head(fx.repo)).toBe(before);
+
+  // With the committed base ref unresolvable, the refusal tells the person how to open a bypass.
+  const lost = gitFixture('pre-merge-missing-base', {
+    setup(dir) { config(dir, { baseBranch: 'release', enforce: { commits: true } }); },
+  });
+  g(lost.repo, 'branch', 'release');
+  await installHooks(lost.repo);
+  g(lost.repo, 'branch', '-D', 'release');
+  g(lost.repo, 'switch', '-qc', side);
+  write(lost.repo, path, 'export const unauthorized = true;\n');
+  g(lost.repo, 'add', '--', path);
+  g(lost.repo, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'Governed work on a side branch');
+  g(lost.repo, 'switch', '-q', 'main');
+  const lostBefore = head(lost.repo);
+  const refused = lost.git('merge', '--no-ff', '-m', 'Merge without a resolvable base', side);
+  expect.soft(refused.code).not.toBe(0);
+  expect.soft(refused.stderr).toContain('base ref release does not exist');
+  expect.soft(refused.stderr).toContain('spec bypass "<reason>"');
+  expect.soft(refused.stderr).toContain('from their own terminal in the primary checkout');
+  expect.soft(refused.stderr).not.toContain('--approved-by-person');
+  expect.soft(head(lost.repo)).toBe(lostBefore);
 });
 
 it('PIP-046/S18 Worktree creation and commit hooks use the committed project base', async () => {
@@ -82,14 +104,16 @@ it('PIP-046/S19 An approved bypass permits repair of a missing committed base re
   expect(refused.code).not.toBe(0);
   expect(refused.stderr).toContain('base ref release does not exist');
   expect(head(fx.repo)).toBe(before);
-  expect.soft(refused.stderr).toContain('spec bypass "<reason>" --approved-by-person');
-  expect.soft(refused.stderr).toMatch(/\bprimary checkout\b/i);
+  expect.soft(refused.stderr).toContain('spec bypass "<reason>"');
+  expect.soft(refused.stderr).toContain('from their own terminal in the primary checkout');
+  expect.soft(refused.stderr).not.toContain('--approved-by-person');
   expect.soft(refused.stderr).toMatch(/\b(?:repair|baseBranch|corrected config)\b/i);
   expect.soft(refused.stderr).toMatch(/\bcommit\s+.*\bhooks\s+(?:still\s+)?enabled\b/is);
 
   const reason = 'Repair the deleted base ref';
   const cli = join(fx.repo, '.spec/bin/spec');
-  const opened = await runCli(fx.repo, cli, ['bypass', '--approved-by-person', reason, '--format', 'json']);
+  // The person runs it from their own terminal (INS-025/S5).
+  const opened = await asPerson(() => runCli(fx.repo, cli, ['bypass', reason, '--format', 'json'], personEnv()));
   expect(opened.status, opened.stderr).toBe(0);
   const { id } = JSON.parse(opened.stdout) as { id: string };
   expect(id).toMatch(/^BYPASS-[0-9a-f]{32}$/);
@@ -128,7 +152,7 @@ it('PIP-046/S20 Setup uses the configured branch before the first committed conf
   const repo = await freshMaster('setup-on-base-');
   expect(JSON.parse(readFileSync(join(repo, CONFIG), 'utf8'))).toMatchObject({ baseBranch: 'master' });
   g(repo, 'add', '-A');
-  const opened = await runCli(repo, join(repo, '.spec/bin/spec'), ['bypass', 'Set up spec on master', '--approved-by-person', '--format', 'json']);
+  const opened = await asPerson(() => runCli(repo, join(repo, '.spec/bin/spec'), ['bypass', 'Set up spec on master', '--format', 'json'], personEnv()));
   expect(opened.status, opened.stderr).toBe(0);
   const { id } = JSON.parse(opened.stdout) as { id: string };
   g(repo, 'commit', '-qm', 'Set up spec on master');

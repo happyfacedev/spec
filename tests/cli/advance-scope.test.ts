@@ -6,13 +6,21 @@ import { gitFixture, report, validSpecWriterChecklist } from '../helpers';
 import { advanceMember, feature, featurePath, scenario } from './member-overlap-fixture';
 import { invoke, replace, ticket, ticketPath, tree, write } from './next-waits-fixture';
 import { overlapTicket } from './overlap-fixture';
+import { commit, setTicket } from './stage-selection-fixture';
 
-const fx = gitFixture('spec-advance-scope');
+const fx = gitFixture('spec-advance-scope', { setup(dir) {
+  setTicket(dir, 'PROP-201', (source) => source.replace('changed: []', 'changed: [PRV-002]'));
+} });
 afterAll(fx.cleanup);
 
 describe('spec ticket advance, scope', () => {
   it('PIP-008/S19 The features the gate\'s scope rule requires are added', async () => {
     expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer')).code).toBe(0);
+    const priorContract = join(fx.repo, 'spec/modules/conversation/contracts.md');
+    const original = readFileSync(priorContract, 'utf8');
+    writeFileSync(priorContract, original.replace('Delivery details.', 'Delivery details and retry metadata.'));
+    commit(fx, 'Earlier edit to conversation.Message.meta');
+    writeFileSync(priorContract, original);
     // The stage extends the contract itself; SET-002 is not in the ticket's touches.
     const contracts = join(fx.repo, 'spec/modules/settings/contracts.md');
     writeFileSync(contracts, readFileSync(contracts, 'utf8').replace('The credential used to call one provider.', 'The stored credential used to call one provider.'));
@@ -23,7 +31,9 @@ describe('spec ticket advance, scope', () => {
     expect(lines[0]).toBe('PROP-201 spec-writer: Extended the API key');
     expect(lines[1]).toBe('next: spec-review');
     expect(lines[2]).toBe('scope: added SET-002 to changed');
+    expect.soft(lines[3]).toBe('scope: removed PRV-002 from changed');
     expect(fx.ticket('PROP-201')?.changed).toEqual(expect.arrayContaining(['settings.ApiKey', 'SET-002']));
+    expect.soft(fx.ticket('PROP-201')?.changed).not.toContain('PRV-002');
     const gate = JSON.parse((await fx.spec('', 'gate', 'PROP-201', '--format', 'json')).stdout) as { blockers: { kind: string; id: string }[] };
     expect(gate.blockers.filter((b) => b.kind === 'scope_gap' && b.id === 'SET-002')).toEqual([]);
 
@@ -45,7 +55,8 @@ describe('spec ticket advance, scope', () => {
     const recorded = await advanceMember(dir, id, secret, 'SET-003/S1');
     expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
     const changed = ticket(dir, id)?.changed ?? [];
-    expect(changed).toEqual(expect.arrayContaining(['settings.ApiKey', secret, 'SET-002', 'SET-003']));
+    expect(changed).toEqual(expect.arrayContaining([secret, 'SET-002', 'SET-003']));
+    expect(changed).not.toContain('settings.ApiKey');
     expect(changed).not.toContain('SET-004');
     const notice = recorded.stdout.split('\n')[2];
     expect(notice).toBe('scope: added SET-002, SET-003 to changed');

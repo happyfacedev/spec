@@ -24,7 +24,7 @@ Given the "PROP-201" of S1, whose run holds a passing test for each of "PRV-001/
 When the implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true (R1)
 And the same evidence in the authoritative scenario-selected report passes coverage for an ordinary implementer, a build or a recovering implementer, and a full fallback must itself show that coverage (R1, PIP-041/R6)
-And in changed-path mode the ordinary implementer can show coverage in its selected report, or in the full report when there are no in-project paths to select (R1, PIP-026/R1, PIP-026/R3)
+And in changed-path mode the ordinary implementer can show coverage in its selected report, or in the full report when there is no selected run (no changed path, or any changed path outside the project root) (R1, PIP-026/R1, PIP-026/R3)
 
 ### S4: A ticket that names no scenario needs none
 Given "TASK-101", a task whose branch changes no spec file, is in its "implementer" stage, and the test command exits 0 with pipeline.TestRun.tests [] and pipeline.TestRun.error null

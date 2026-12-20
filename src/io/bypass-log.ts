@@ -10,7 +10,10 @@ export const LOG_BYPASS_ID = /^BYPASS-[0-9a-f]{32}$/;
 
 const RecordSchema = z.strictObject({
   id: z.string().regex(LOG_BYPASS_ID),
-  who: z.strictObject({ user: z.string().min(1), agent: z.string().min(1).nullable(), approvedByPerson: z.boolean() }),
+  // An agent opening also names the person's approval it consumed (INS-015/R2, INS-025/R2).
+  who: z.strictObject({
+    user: z.string().min(1), agent: z.string().min(1).nullable(), approvedByPerson: z.boolean(), approvalId: z.string().min(1).optional(),
+  }),
   when: z.iso.datetime({ offset: true }),
   reason: z.string().trim().min(1),
   scope: z.strictObject({

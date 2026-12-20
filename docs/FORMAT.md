@@ -12,8 +12,8 @@ in format 3. Upgrade the pinned CLI before migrating. Format 2 tickets with inli
 stay readable and lint warns with L039 when the file store still uses inline stage history.
 
 New one-commit bypasses have an audit record in `.spec/bypasses.jsonl`. Each appended UTF-8
-line is one JSON object with `id` (a `BYPASS-` ID), `who` (`user`, nullable `agent` and
-`approvedByPerson`), `when` (ISO timestamp), `reason`, and `scope` (`parent` commit ID or null
+line is one JSON object with `id` (a `BYPASS-` ID), `who` (`user`, nullable `agent`,
+`approvedByPerson`, and `approvalId` when an agent opened it with a person's approval), `when` (ISO timestamp), `reason`, and `scope` (`parent` commit ID or null
 and `paths`, the affected project-relative paths). The matching commit carries
 `Spec-Bypass: <ID>`. Historical `kind: bypass` ADRs remain valid evidence for their original
 commits. New ADRs record project decisions.
@@ -85,8 +85,9 @@ command, even when `generated` sets one. Its globs follow the same rules. `spec 
 while it is set; move its globs into `generated.globs` and remove it.
 
 `enforce` optionally switches the edit, commit and history guards off separately; omitted keys default
-to `true`. `enforce.bypass: "person"` refuses agent-context bypass requests; otherwise an agent needs
-`--approved-by-person` after the person approves in-session. `enforceSince` is a git ref used as the first
+to `true`. `enforce.bypass: "person"` refuses agent-context bypass requests; otherwise an agent opens
+one only by consuming a one-use approval the person issued with `spec bypass --approve` from their own
+terminal in the primary checkout. `enforceSince` is a git ref used as the first
 baseline for `spec verify-history`; init sets it to the current HEAD so older history is outside the check.
 
 ## IDs

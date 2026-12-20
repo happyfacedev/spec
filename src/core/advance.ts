@@ -5,6 +5,7 @@ import type { Ticket } from './model';
 import { hasSpecFinding, isBuildStage, laneOf, nextStage } from './pipeline';
 import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
 import type { TicketPatch } from './ticket-edit';
+import { type UnitIndex, isLive, statusOf } from './units';
 
 export interface AdvancePlan {
   readonly patch: TicketPatch;
@@ -35,6 +36,8 @@ export interface AdvanceOptions {
   readonly reviewRequired?: boolean | undefined;
   readonly uncoveredScenarios?: readonly string[] | undefined;
   readonly routingBase?: string | undefined;
+  /** The current spec, used to retain only live, declared units in a done spec-writer record. */
+  readonly specIndex?: UnitIndex | undefined;
   /** The CLI found, from git and its own test run, that the ticket needs a stage its light lane skips (PIP-021/R5 to R7). */
   readonly widen?: boolean;
 }
@@ -80,7 +83,7 @@ const subject = (s: string) => (s.length <= 120 ? s : `${s.slice(0, 119).trimEnd
 
 /**
  * Records a checked report. Blockers become blocker questions, so the gate refuses until answered.
- * `specChanged`: units the stage changed in the spec, read from the tree; merged like `changed`.
+ * `specChanged`: the spec-writer's tree delta and required providers (PIP-008/R3, R7).
  */
 export function planAdvance(ticket: Ticket, report: Report, at: string, specChanged: readonly string[] = [], measured: Measured = { duration_s: 0 }, stash: string | null = null, options: AdvanceOptions = {}): AdvancePlan {
   const d = ticket.data;
@@ -109,7 +112,21 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
     return problems.length === 0 ? kept : `${/[.!?]$/.test(kept.trim()) ? kept.trim() : `${kept.trim()}.`} Not handed to the tester: ${problems.join('; ')}`;
   };
   blockers.forEach((b, i) => questions.push(blockerQuestion(n++, i === blockers.length - 1 ? noted(b.text) : b.text, b.cites, report.role, b.external === true ? 'external' : 'blocker')));
-  const changed = report.result === 'done' ? [...new Set([...d.changed, ...report.changed, ...specChanged])].sort(compareIds) : [...d.changed];
+  let changed = [...d.changed];
+  if (report.result === 'done') {
+    if (report.role === 'spec-writer') {
+      const { specIndex } = options;
+      const retained = d.changed.filter((id) => {
+        if (!d.touches.includes(id)) return false;
+        if (specIndex === undefined) return true;
+        const unit = specIndex.byId.get(id);
+        return unit !== undefined && isLive(statusOf(unit, specIndex.byId));
+      });
+      changed = [...new Set([...specChanged, ...retained])].sort(compareIds);
+    } else {
+      changed = [...new Set([...d.changed, ...report.changed])].sort(compareIds);
+    }
+  }
 
   const next = nextStage(d.type, history, d.questions, d.lane, options.routingBase);
   let status: TicketFrontmatter['status'];

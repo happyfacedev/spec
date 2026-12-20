@@ -177,8 +177,10 @@ it('PIP-029/S5 Leave the regression failing after a hand-off', async () => {
   expectRule(prompt, 'done with failures records passed false and returns to the implementer without either cost',
     /\bdone\b/i, /\bfail\w*\b/i, /\bpassed: false\b/, /\bimplementer\b/i,
     /(?:without|does not|never|no)[^.]*\bhand[- ]off\b/i, /(?:without|does not|never|no)[^.]*\b(?:report.refusal|refusal attempt)\b/i);
-  expectRule(prompt, 'at most two implementer hand-offs', /\bimplementer\b/i, /\b(?:at most|only|limit|max\w*)\b/i, /\b(?:twice|two|2)\b/i, /\bhand[- ]offs?\b/i);
-  expectRule(prompt, 'third tests-only block asks a person', /\bthird\b/i, /\b(?:tests[- ]only|hand[- ]off)\b/i, /\b(?:person|human)\b/i);
+  expectRule(prompt, 'implementer hand-offs stop at the configured limit', /\bimplementer\b/i,
+    /\bhand[- ]offs?\b/i, /the configured limit \(default four\)/i);
+  expectRule(prompt, 'a tests-only block after the limit asks a person',
+    /\b(?:after|beyond|once|exhaust\w*|reach\w*)\b/i, /\btests[- ]only\b/i, /\b(?:person|human)\b/i);
   expectRule(prompt, 'do not use ticket answer to send the regression back', /\b(?:never|do not|don't)\b/i,
     /\.spec\/bin\/spec (?:--root \S+ )?ticket answer <ticket> <question> <answer> --back implementer/);
   expectRule(prompt, 'a hand-off is not a finished implementer stage', /\bhand[- ]off\b/i, /\bnot\b/i, /\b(?:finished|done|completed) implementer stage\b/i);

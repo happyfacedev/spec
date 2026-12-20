@@ -561,6 +561,8 @@ export const ConfigSchema = z.strictObject({
   /** First base-branch commit checked by `spec verify-history`; omitted means all history. */
   enforceSince: z.string().min(1).optional(),
   testCommand: z.string().min(1),
+  /** Tests-only hand-offs allowed by the committed base policy (PIP-008/R13). */
+  maxHandoffs: z.number().int().min(1).max(10).optional(),
   /** Seconds per invocation; defaults to 600. Merge uses its base config and falls back to testTimeout. */
   testTimeout: testTimeout.optional(),
   mergeTestTimeout: testTimeout.optional(),

@@ -76,6 +76,8 @@ export interface BriefInput {
   readonly pathPolicy?: BriefPathPolicy;
   readonly sharedConfigPath?: string;
   readonly reviewComparisonCommand?: string | null;
+  /** Implementer ticket briefs use the limit from the resolved base policy (PIP-008/R15). */
+  readonly maxHandoffs?: number | undefined;
   /** Reviewer only, computed by the caller: `git diff <base>...HEAD` on code and test globs. */
   readonly diff?: ReviewDiff | null;
   /** Spec review only, computed by the caller: the branch's committed changes to the spec folder (PIP-012/R11). */
@@ -1061,6 +1063,12 @@ function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefP
 
 function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, preferences: readonly GatePreference[]): RenderedBrief {
   const { spec, index, id } = input;
+  const limit = input.maxHandoffs;
+  let handoffProgress: string | null = null;
+  if (role === 'implementer' && ticket !== null && limit !== undefined) {
+    const used = ticket.data.history.filter(isHandoff).length;
+    handoffProgress = used < limit ? `Tests-only hand-off ${used + 1} of ${limit}` : '0 hand-offs remaining';
+  }
   const scope = scopeFor(spec, index, id, ticket, preferences, input.delta ?? null, input.deltaMemberOnly);
   const budget = budgetFor(role, input.budgets ?? {});
   const diff = role === 'reviewer' ? (input.diff ?? null) : null;
@@ -1079,7 +1087,7 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
   let showIdsInFlight = extras.idsInFlight.length > 0;
   const render = (includeComparison = false, warning: string | null = null) => {
     const [ticketGroup = null, ...groups] = GROUPS[role].map((g) => (g === comparison && !includeComparison) || (g === 'idsInFlight' && !showIdsInFlight) ? null : renderGroup(g, role, spec, scope, shrink, extras));
-    return assemble(header(role, id, spec), [ticketGroup, guidance, configOwner, replay, ...groups], warning);
+    return assemble(header(role, id, spec), [handoffProgress, ticketGroup, guidance, configOwner, replay, ...groups], warning);
   };
   const finish = (text: string) => {
     const tokens = estimateTokens(text + omissionListing(diff));

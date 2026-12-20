@@ -13,9 +13,9 @@ The spec is the source of truth for what the software does. Every part must be s
 
 ## Before writing the initial spec on the base branch
 
-Before writing any initial spec files on an enforced base checkout, ask the person whether to open a bypass. If no ticket worktree can hold the initial spec, do not write files until they approve. Never open or approve a bypass on your own; after the person approves, use `{cli} bypass "initial spec setup" --approved-by-person`.
+Before writing any initial spec files on an enforced base checkout, when no ticket worktree can hold the initial spec, get a bypass first. Ask the person to run `{cli} bypass --approve` from their own terminal in the primary checkout, then open the bypass with `{cli} bypass "initial spec setup"` before writing any files. If `enforce.bypass` in `spec/config.json` is `"person"`, agents cannot open a bypass: ask the person to run `{cli} bypass "initial spec setup"` themselves, and wait for an active bypass (check with `{cli} bypass --status`). Never write files without an active bypass, and never try to approve a bypass yourself.
 
-Explain that a bypass permits one governed base-branch commit or expires after one hour, whichever happens first. If the hour expires before authoring is complete, stop and ask the person to open a new bypass before writing more. If that commit is consumed before setup is complete, stop and ask the person to open a new bypass before writing more.
+Explain that a bypass permits one governed base-branch commit or expires after one hour, whichever happens first. If the hour expires before authoring is complete, stop writing and repeat the same request: a fresh approval, or a person-opened bypass under the `"person"` policy, before writing more. If that commit is consumed before setup is complete, stop writing and repeat the same request for a fresh approval or a person-opened bypass before writing more.
 
 ## 1. Set up
 

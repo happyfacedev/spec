@@ -41,7 +41,7 @@ commands:
   merge <TICKET>...                   merge done tickets when the merged result passes
   merge --status                     show the running merge, if any
   land <TICKET> [<TICKET>...]         gate and publish a batch under an approved bypass
-  bypass "<reason>" [--approved-by-person] | --status | --cancel create or inspect a one-commit bypass
+  bypass "<reason>" | --approve | --status | --cancel open, approve, inspect or cancel a one-commit bypass
   verify-history [--since <ref>] [--base <ref>] check first-parent base history trailers
   gaps [--no-tests]                   drafts, open questions, modules without features, contracts no feature uses, scenarios without a test, tests for no scenario and code pointers not found: what /spec-init asks about
   confirm <ID>...                     a drafted unit, checked by a person, becomes ordinary spec

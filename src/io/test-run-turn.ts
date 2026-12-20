@@ -874,6 +874,7 @@ export async function runTestCommandWithTurn(
               releaseTurn(taken);
               return null;
             }
+            request.markPassed();
             request.clear();
             turnsInProcess.add(taken);
             return taken;

@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -10,6 +9,7 @@ import { BYPASS_LOG } from '../../src/io/bypass-log';
 import { FileTicketStore } from '../../src/io/ticket-store';
 import { loadWorkspace } from '../../src/io/workspace';
 import { REPO, gitFixture, report, tempDir } from '../helpers';
+import { asPerson } from '../person-terminal-helpers';
 import { start } from './overlap-fixture';
 import { ALP2, RIGHT, collision } from './sync-renumber-fixture';
 
@@ -318,8 +318,13 @@ it('TKT-003/S12 verifies a completion merge that unions independent stage append
   passed(fx.git('add', 'tickets'));
   passed(fx.git('commit', '-m', 'complete ticket'));
   passed(fx.git('checkout', 'main'));
-  const opened = spawnSync(join(fx.repo, '.spec/bin/spec'), ['bypass', '--approved-by-person', 'Record the base stage'], { cwd: fx.repo, encoding: 'utf8' });
-  expect(opened.status, opened.stderr).toBe(0);
+  // The person opens it from their own terminal (INS-025/S5).
+  // At the real time, since the commit's hooks check the bypass against it.
+  const opened = await asPerson(() => run({
+    argv: ['bypass', 'Record the base stage', '--root', join(fx.repo, 'spec')],
+    env: {}, cwd: fx.repo, scriptPath: undefined, stdin: () => Promise.resolve(''),
+  }));
+  expect(opened.code, opened.stderr).toBe(0);
   appendFileSync(join(fx.repo, eventPath(md(id))), stageLines([{ ...record, summary: 'Base branch stage' }]));
   passed(fx.git('add', 'tickets'));
   passed(fx.git('commit', '-m', 'record the base stage'));

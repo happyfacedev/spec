@@ -6,6 +6,7 @@ import { gitFixture, LINT_BASE, tempDir, trackChild } from '../helpers';
 import { CONFIG_LOCK, configCli, configFiles, EXPIRES_AT, holdConfigLock, OPENED_AT, readConfig, SHARED, ticketCheckout } from './config-set-helpers';
 import { configProbe } from './config-set-probe';
 import { testGitEnv } from '../git-environment';
+import { asPerson } from '../person-terminal-helpers';
 
 it('INS-016/S24 Overlapping sets check and write under the common Git lock', async () => {
   for (const phase of ['active', 'expire-while-waiting', 'expire-after-read', 'expire-before-publish', 'dead-holder']) {
@@ -17,7 +18,7 @@ it('INS-016/S24 Overlapping sets check and write under the common Git lock', asy
     const control = tempDir('prop154-lock-barriers-');
     writeFileSync(join(control, 'first-clock'), OPENED_AT);
     writeFileSync(join(control, 'second-clock'), OPENED_AT);
-    const opened = await configCli(main, ['bypass', '--approved-by-person', 'overlapping config changes']);
+    const opened = await asPerson(() => configCli(main, ['bypass', 'overlapping config changes']));
     expect(opened.code, opened.stderr).toBe(0);
     const initial = readConfig(main);
     const first = configProbe(main, root, common, control, 'first', 'name', 'shop_next');

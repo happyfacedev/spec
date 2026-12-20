@@ -5,7 +5,7 @@ import type { Ticket } from '../../src/core/model';
 import type { StageContext } from '../../src/core/report';
 import type { TestRun } from '../../src/core/test-report';
 import { buildIndex } from '../../src/core/units';
-import { isBuildStage } from '../../src/core/pipeline';
+import { isBuildStage, isHandoff } from '../../src/core/pipeline';
 import type { Action } from '../explore';
 import type { Check, Intake, Invalid, Message } from './stage_order.faults';
 
@@ -58,7 +58,7 @@ export interface State {
 
 export type Evidence = 'green' | 'red' | 'missing' | 'bad-proof' | 'stub';
 export type Input =
-  | { kind: 'report'; report: Report; evidence: Evidence; record?: Recording; case?: string }
+  | { kind: 'report'; report: Report; evidence: Evidence; record?: Recording; case?: string; maxHandoffs?: number }
   | Check
   | Message
   | Intake
@@ -72,6 +72,7 @@ export interface Recording {
   /** Units the ticket already lists as changed when the stage is recorded. */
   readonly prior?: readonly string[];
   readonly specChanged?: readonly string[];
+  readonly retired?: readonly string[];
   readonly stash?: string | null;
   readonly flakyTests?: readonly string[];
   readonly model?: string;
@@ -130,8 +131,8 @@ export const testBlocker = { text: 'The test expects the wrong result.', cites: 
 
 export function* reports(state: State, role: Role): Iterable<Action<Input>> {
   const { data } = state;
-  function action(label: string, fields: Partial<Report>, evidence: Evidence = 'green'): Action<Input> {
-    return { label: role + ' ' + label, input: { kind: 'report', evidence, report: {
+  function action(label: string, fields: Partial<Report>, evidence: Evidence = 'green', maxHandoffs?: number): Action<Input> {
+    return { label: role + ' ' + label, input: { kind: 'report', evidence, ...(maxHandoffs === undefined ? {} : { maxHandoffs }), report: {
       role, ticket: data.id, result: 'done', summary: '  Stage   recorded.  ',
       changed: [], assumed: [], blockers: [], verdict: null, findings: [], ...fields,
     } } };
@@ -183,7 +184,14 @@ export function* reports(state: State, role: Role): Iterable<Action<Input>> {
       }
     }
     if (role === 'implementer') {
-      yield action('blocked tests', { result: 'blocked', blockers: [testBlocker] });
+      const testsOnly: Partial<Report> = { result: 'blocked', blockers: [testBlocker] };
+      if (data.history.filter(isHandoff).length === 2) {
+        // The existing probe uses the ordinary label for the two-hand-off policy at its boundary.
+        yield action('blocked tests', testsOnly, 'green', 2);
+        yield action('blocked tests with default limit', testsOnly);
+      } else {
+        yield action('blocked tests', testsOnly);
+      }
       yield action('blocked tests full', { result: 'blocked', blockers: [testBlocker], lane: 'full' });
       yield action('blocked tests stub', { result: 'blocked', blockers: [testBlocker] }, 'stub');
       yield action('blocked tests stub padded', { result: 'blocked', blockers: [{ ...testBlocker, text: '  The test expects the wrong result  ' }] }, 'stub');
