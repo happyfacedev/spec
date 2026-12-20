@@ -1,11 +1,14 @@
 // PIP-033: read definitions from the two Git trees, not from mutable runner output.
+import { posix, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { matchesAny } from '../core/glob';
 import type { ProofMatch, ProofTests } from '../core/report';
-import { coversScenario, type TestIdentity } from '../core/test-report';
+import { coversScenario, type TestCase, type TestIdentity, type TestRun } from '../core/test-report';
 import { toPosix } from './fs';
 import { catFiles, git } from './git';
 import { identifier, punctuator, quotedSpans, sourceTokens, testSourceExtension } from './proof-source-tokens';
+import { eachTitle, joinTitles, titleMatches, type ProofTitle } from './proof-titles';
+import { runnerPaths } from './test-command';
 
 type TestBlob = { hash: string; ext: string };
 
@@ -63,16 +66,42 @@ function stringValue(token: string, dart: boolean): string | undefined {
 }
 
 type Definition = {
-  title: string | undefined;
+  title: ProofTitle | undefined;
   fingerprint: string | null;
   spellings: readonly string[];
   expectedFailure: boolean;
-  groupTitles: readonly (string | undefined)[];
+  groupTitles: readonly GroupTitle[];
 };
+type GroupTitle = { title: ProofTitle | undefined; each: boolean };
 interface SourceTests {
   readonly definitions: Definition[];
   readonly identifiers: Set<string>;
+  readonly suiteImports: readonly string[];
   readonly uncertain?: { text: string; titles: readonly string[] };
+}
+
+const suiteSpecifier = /^\.\.?\/[^\\]*-suite(?:\.ts|\.js)?$/;
+const partitionShim = (path: string) => path.toLowerCase().endsWith('.test.ts');
+
+/** PIP-033/R3: accept only side-effect imports and directly awaited import calls. */
+function suiteImport(code: readonly string[], i: number, ends: ReadonlyMap<number, number>, topLevel: boolean): string | undefined {
+  const token = code[i + 1] ?? '';
+  const dynamic = token === '(';
+  if (dynamic) {
+    let start = i;
+    let end = ends.get(i + 1);
+    if (end === undefined || (end !== i + 3 && !(end === i + 4 && code[i + 3] === ','))) return;
+    while (code[start - 1] === '(' && ends.get(start - 1) === end + 1) {
+      start--;
+      end++;
+    }
+    if (code[start - 1] !== 'await' || code[start - 2] === '.' || code[start - 2] === '?.') return;
+    if (['.', '?.', '[', '('].includes(code[end + 1] ?? '')) return;
+  } else if (!topLevel || code[i - 1] === '.' || code[i - 1] === '?.') return;
+  const literal = dynamic ? code[i + 2] ?? '' : token;
+  if (literal[0] !== '"' && literal[0] !== "'") return;
+  const path = stringValue(literal, false);
+  return path && suiteSpecifier.test(path) ? path : undefined;
 }
 
 function definitions(source: string, ext: string): SourceTests {
@@ -80,6 +109,7 @@ function definitions(source: string, ext: string): SourceTests {
   const { code, unverifiable } = sourceTokens(source, ext);
   const ends = new Map<number, number>();
   const open: { index: number; close: string }[] = [];
+  const imports = new Map<number, boolean>();
   const identifiers = new Set<string>();
   const found: Definition[] = [];
   for (const [i, token] of code.entries()) {
@@ -92,18 +122,21 @@ function definitions(source: string, ext: string): SourceTests {
     }
     const name = code[i + 1];
     if ((token === 'def' || token === 'func' || token === 'function') && name && code[i + 2] === '(') identifiers.add(name);
+    if (ext === '.ts' && token === 'import') imports.set(i, open.length === 0);
   }
+  const suiteImports = [...imports].flatMap(([i, topLevel]) => suiteImport(code, i, ends, topLevel) ?? []);
   const value = (token: string) => stringValue(token, dart);
-  const groupCalls = new Map<number, string | undefined>();
+  const groupCalls = new Map<number, GroupTitle>();
   const testOpenings = new Set<number>();
-  const scopes: { title: string | undefined; end: number }[] = [];
+  const scopes: { group: GroupTitle; end: number }[] = [];
   for (const [i, token] of code.entries()) {
     while ((scopes.at(-1)?.end ?? Infinity) < i) scopes.pop();
     if (token === '(') {
       const end = ends.get(i);
+      const group = groupCalls.get(i);
       // An unknown callee can register the tests in its callback under a runtime prefix.
-      if (end !== undefined && (groupCalls.has(i) || (!dart && !testOpenings.has(i) && possibleCall(code, i)))) {
-        scopes.push({ title: groupCalls.get(i), end });
+      if (end !== undefined && (group || (!dart && !testOpenings.has(i) && possibleCall(code, i)))) {
+        scopes.push({ group: group ?? { title: undefined, each: false }, end });
       }
       continue;
     }
@@ -118,20 +151,31 @@ function definitions(source: string, ext: string): SourceTests {
       else if (!modifiers.has(modifier)) break;
       call += 2;
     }
+    const each = !dart && (token === 'it' || token === 'test' || token === 'describe') &&
+      code[call] === '.' && code[call + 1] === 'each';
+    if (each) call += 2;
+    const calleeEnd = call;
     if (code[call] !== '(') continue;
+    if (each) {
+      const tableEnd = ends.get(call);
+      if (tableEnd === undefined || code[tableEnd + 1] !== '(') continue;
+      testOpenings.add(call);
+      call = tableEnd + 1;
+    }
     let start = i;
     while (code[start - 1] === '.' && /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(code[start - 2] ?? '')) start -= 2;
     const titleAt = call + (dart && code[call + 1] === 'r' ? 2 : 1);
     const next = code[titleAt + 1];
-    const title = next === ',' || next === ')' || next === undefined
+    const literal = next === ',' || next === ')' || next === undefined
       ? value((titleAt === call + 2 ? 'r' : '') + (code[titleAt] ?? '')) : undefined;
+    const title = each && literal !== undefined ? eachTitle(literal) : literal;
     const end = ends.get(call);
     if (group) {
-      groupCalls.set(call, title);
+      groupCalls.set(call, { title, each });
       continue;
     }
     testOpenings.add(call);
-    const groupTitles = scopes.map((scope) => scope.title);
+    const groupTitles = scopes.map((scope) => scope.group);
     if (end === undefined) {
       if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure, groupTitles });
       continue;
@@ -141,7 +185,7 @@ function definitions(source: string, ext: string): SourceTests {
     let separator = call + 1;
     while (separator < end && code[separator] !== ',') separator = (ends.get(separator) ?? separator) + 1;
     const body = code.slice(separator + 1, end);
-    const callee = code.slice(start, call + 1);
+    const callee = [...code.slice(start, calleeEnd), '('];
     const spellings = new Set([...callee, ')']);
     const normal = body.flatMap((part, j) => {
       const after = body[j + 1] ?? ')';
@@ -162,28 +206,51 @@ function definitions(source: string, ext: string): SourceTests {
       return title === undefined ? [] : [title];
     }),
   } : undefined;
-  return { definitions: found, identifiers, ...(uncertain ? { uncertain } : {}) };
+  return { definitions: found, identifiers, suiteImports, ...(uncertain ? { uncertain } : {}) };
 }
 
-const titleMatches = (name: string, title: string | undefined) => title !== undefined && (name === title || name.endsWith(' ' + title));
+function matchTitle({ title, groupTitles }: Definition): ProofTitle | undefined {
+  if (title === undefined) return;
+  const firstEach = groupTitles.findIndex((group) => group.each);
+  if (firstEach === -1) return title;
+  const relevant = groupTitles.slice(firstEach);
+  if (relevant.some((group) => group.each && group.title === undefined)) return;
+  return joinTitles([...relevant.map((group) => group.title ?? ['', '']), title]);
+}
 
 function literalNames({ title, groupTitles }: Definition): string[] {
-  if (title === undefined) return [];
-  return groupTitles.length > 0 && groupTitles.every((part) => part !== undefined)
-    ? [title, [...groupTitles, title].join(' ')] : [title];
+  if (typeof title !== 'string') return [];
+  const withGroups = groupTitles.length > 0 && groupTitles.every((group) => typeof group.title === 'string')
+    ? [...groupTitles.map((group) => group.title), title].join(' ') : undefined;
+  return [...(groupTitles.some((group) => group.each) ? [] : [title]), ...(withGroups === undefined ? [] : [withGroups])];
 }
 
-function runtimeGroupCanCover({ groupTitles }: Definition, scenario: string): boolean {
-  const firstRuntime = groupTitles.indexOf(undefined);
+function runtimeGroupCanCover(groupTitles: readonly GroupTitle[], scenario: string): boolean {
+  const firstRuntime = groupTitles.findIndex((group) => group.title === undefined);
   if (firstRuntime < 0) return false;
-  const prefix = groupTitles.slice(0, firstRuntime).join(' ');
+  const prefix = groupTitles.slice(0, firstRuntime).map((group) => group.title).join(' ');
   return prefix === '' || prefix === scenario.split('/')[0] || coversScenario(prefix, scenario);
+}
+
+function deferredTitleCanCover(definition: Definition, scenario: string): boolean {
+  const title = matchTitle(definition);
+  if (title === undefined) return false;
+  const firstEach = definition.groupTitles.findIndex((group) => group.each);
+  if (typeof title === 'string' && firstEach < 0) return false;
+  const prefixes = definition.groupTitles.slice(0, firstEach < 0 ? undefined : firstEach);
+  const known = prefixes.map((group) => group.title);
+  const fixed = typeof title === 'string' ? title : title[0] ?? '';
+  const canStart = (prefix: string) => coversScenario(prefix, scenario) ||
+    [scenario, scenario.replace('/', ' '), scenario.replace(/[-/]/g, '_')].some((id) => (id + ' ').startsWith(prefix));
+  return canStart(fixed) || (known.every((group) => typeof group === 'string') && canStart([...known, fixed].join(' '))) ||
+    runtimeGroupCanCover(prefixes, scenario);
 }
 
 interface ProofSource extends ProofTests {
   match(...args: Parameters<ProofTests['match']>): ProofMatch;
   readableTrees(): boolean;
   candidates(scenario: string, changed: boolean): ProofMatch[] | null;
+  captureSuitePaths(project: string, run: TestRun): TestRun;
 }
 
 export function proofTests(root: string, base: string, tree: string, globs: readonly string[], omitted: readonly string[] = []): ProofSource {
@@ -232,12 +299,44 @@ export function proofTests(root: string, base: string, tree: string, globs: read
     const files = stage();
     if (!files) return [{ path: '', source: null }];
     const path = identity?.path ? toPosix(identity.path) : '';
-    const paths = identity?.kind !== 'file' ? [...files.keys()] : files.has(path) ? [path] : [];
+    const paths = identity?.kind !== 'file' ? [...files.keys()] : files.has(path)
+      ? [path, ...(identity.suitePaths ?? []).filter((suite) => files.has(suite))] : [];
     return read(files, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
   };
 
+  const captureSuitePaths = (project: string, run: TestRun): TestRun => {
+    const resolve = runnerPaths(project, true);
+    const files = stage();
+    const captured = new Map<string, readonly string[] | null>();
+    const attach = (test: TestCase): TestCase => {
+      const { identity } = test;
+      const path = identity?.path && toPosix(identity.path);
+      if (identity?.kind !== 'file' || !path || !partitionShim(identity.name) || !partitionShim(path) || !files?.has(path)) return test;
+      if (!captured.has(path)) {
+        const [shim] = read(files, [path]);
+        const imports = shim?.uncertain ? [] : shim?.suiteImports ?? [];
+        const suites = new Set<string>();
+        for (const specifier of imports) {
+          // Keep the original '..' components so the resolver follows any preceding symlink first.
+          const target = `${posix.dirname(path)}/${specifier}`.replaceAll('/', sep);
+          const candidates = target.endsWith('.ts') ? [target] : target.endsWith('.js')
+            ? [target, target.slice(0, -3) + '.ts'] : [target, target + '.ts', target + '.js'];
+          const resolved = candidates.map(resolve);
+          if (resolved.some(({ outside }) => outside)) continue;
+          const targets = new Set(resolved.flatMap(({ path }) => path ?? []));
+          const [suite] = targets;
+          if (targets.size === 1 && suite?.endsWith('-suite.ts') && files.has(suite)) suites.add(suite);
+        }
+        captured.set(path, imports.length === 0 ? null : [...suites]);
+      }
+      const suitePaths = captured.get(path);
+      return suitePaths ? { ...test, identity: { ...identity, suitePaths } } : test;
+    };
+    return { ...run, tests: run.tests.map(attach) };
+  };
+
   let baseTests: { path: string; source: SourceTests | null }[] | undefined;
-  const compareBase = (name: string, match: Definition, proofPath: string): ProofMatch => {
+  const compareBase = (name: string | undefined, match: Definition, proofPath: string): ProofMatch => {
     const files = baseBlobs();
     if (!files) return { kind: 'unverifiable-base', paths: [], unreadable: true };
     if (baseTests === undefined) {
@@ -255,36 +354,42 @@ export function proofTests(root: string, base: string, tree: string, globs: read
       }
       if (file.uncertain) {
         const { text, titles } = file.uncertain;
-        if (path === proofPath || titles.some((title) => titleMatches(name, title)) ||
+        if (path === proofPath || (name !== undefined && titles.some((title) => titleMatches(name, title) || titleMatches(name, eachTitle(title)))) ||
           match.spellings.every((spelling) => text.includes(spelling))) blocking.add(path);
         continue;
       }
-      for (const { title, fingerprint } of file.definitions) {
-        if (fingerprint === match.fingerprint) return { kind: 'unchanged' };
-        if (titleMatches(name, title)) {
-          if (fingerprint === null) blocking.add(path);
-          sameTitle++;
+      for (const definition of file.definitions) {
+        if (definition.fingerprint === match.fingerprint) return { kind: 'unchanged' };
+        const matches = name === undefined ? 0 : titleMatches(name, matchTitle(definition));
+        if (matches) {
+          if (definition.fingerprint === null) blocking.add(path);
+          sameTitle += matches;
         }
       }
     }
     if (blocking.size) return { kind: 'unverifiable-base', paths: [...blocking], unreadable };
     return { kind: sameTitle > 1 ? 'ambiguous-base' : 'qualified' };
   };
-  const matchSource = (name: string, files: ReturnType<typeof sources>, changed: boolean, unloaded: ReadonlySet<string>): ProofMatch => {
-    const matches = files.flatMap(({ path, source }) => (source?.definitions ?? [])
-      .filter(({ title }) => titleMatches(name, title)).map((definition) => ({ definition, path })));
-    const match = matches.length === 1 ? matches[0] : undefined;
+  const matchSource = (name: string, files: ReturnType<typeof sources>, changed: boolean, unloaded: ReadonlySet<string>, identity?: TestIdentity): ProofMatch => {
+    const matches = files.flatMap(({ path, source }) => (source?.definitions ?? []).flatMap((definition) => {
+      const count = titleMatches(name, matchTitle(definition));
+      return count ? [{ definition, path, count }] : [];
+    }));
+    const match = matches.length === 1 && matches[0]?.count === 1 ? matches[0] : undefined;
     if (match?.definition.expectedFailure) return { kind: 'expected-failure', name };
     if (files.some(({ source }) => !source || source.uncertain)) return { kind: 'unverifiable-proof' };
-    if (matches.length > 1) return { kind: 'ambiguous-proof' };
+    if (!match && matches.length > 0) return { kind: 'ambiguous-proof' };
     if (!match && files.some(({ source }) => source?.identifiers.has(name))) return { kind: 'identifier', name };
-    if (!match?.definition.fingerprint || unloaded.has(match.path)) return { kind: 'unmatched' };
+    if (!match?.definition.fingerprint || unloaded.has(match.path) || (identity?.path && unloaded.has(identity.path))) {
+      return { kind: 'unmatched', ...(!match && identity?.suitePaths ? { shim: identity.name } : {}) };
+    }
     return changed ? compareBase(name, match.definition, match.path) : { kind: 'qualified' };
   };
   let allSources: ReturnType<typeof sources> | undefined;
   const loaded = new Set<string>();
   return {
     readableTrees: () => stage() !== null && baseBlobs() !== null,
+    captureSuitePaths,
     candidates(scenario, changed) {
       allSources ??= sources(undefined);
       const results: ProofMatch[] = [];
@@ -294,7 +399,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
         // Let the proof runner settle Dart names and any calls the source pass cannot enumerate.
         if (testSourceExtension(path) === '.dart' && (!source || source.uncertain ||
           source.definitions.some((definition) => definition.title === undefined ||
-            literalNames(definition).some((name) => coversScenario(name, scenario)) || runtimeGroupCanCover(definition, scenario)) ||
+            literalNames(definition).some((name) => coversScenario(name, scenario)) || runtimeGroupCanCover(definition.groupTitles, scenario)) ||
           [...source.identifiers].some((name) => coversScenario(name, scenario)))) return null;
         uncertain ||= !source || source.uncertain !== undefined;
         if (!source) continue;
@@ -307,8 +412,13 @@ export function proofTests(root: string, base: string, tree: string, globs: read
             results.push(result);
           }
           const { title } = definition;
-          if (title !== undefined && definition.fingerprint && !definition.expectedFailure && !source.uncertain &&
-            runtimeGroupCanCover(definition, scenario)) {
+          if (definition.fingerprint && !definition.expectedFailure && !source.uncertain && deferredTitleCanCover(definition, scenario)) {
+            const result = changed ? compareBase(undefined, definition, path) : { kind: 'qualified' } as const;
+            if (result.kind === 'qualified') return null;
+            results.push(result);
+          }
+          if (typeof title === 'string' && !definition.groupTitles.some((group) => group.each) && definition.fingerprint &&
+            !definition.expectedFailure && !source.uncertain && runtimeGroupCanCover(definition.groupTitles, scenario)) {
             // The title alone tests conditions that a runtime prefix cannot fix, such as a copied definition.
             const result = matchSource(title, [file], changed, loaded);
             if (result.kind === 'qualified') return [result];
@@ -322,11 +432,11 @@ export function proofTests(root: string, base: string, tree: string, globs: read
       return results.length === 0 && uncertain ? [{ kind: 'unverifiable-proof' }] : results;
     },
     match(test, changed, unloaded) {
-      return matchSource(test.name, sources(test.identity), changed, unloaded);
+      return matchSource(test.name, sources(test.identity), changed, unloaded, test.identity);
     },
     isExpectedFailure(test) {
       return sources(test.identity).some(({ source }) => source?.definitions.some((definition) =>
-        definition.expectedFailure && titleMatches(test.name, definition.title)));
+        definition.expectedFailure && titleMatches(test.name, matchTitle(definition))));
     },
     fileCovers(identity, scenario) {
       return identity.kind === 'file' && sources(identity).some(({ source: file }) => file &&

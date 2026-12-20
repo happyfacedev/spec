@@ -644,7 +644,8 @@ function testNameProblems(ctx: StageContext, run: TestRun): string[] {
 export const noResults = (reason: string): string => `${NO_RESULTS}${reason}`;
 
 export type ProofMatch =
-  | { kind: 'qualified' | 'unchanged' | 'unmatched' | 'ambiguous-proof' | 'ambiguous-base' | 'unverifiable-proof' }
+  | { kind: 'qualified' | 'unchanged' | 'ambiguous-proof' | 'ambiguous-base' | 'unverifiable-proof' }
+  | { kind: 'unmatched'; shim?: string }
   | { kind: 'identifier'; name: string }
   | { kind: 'expected-failure'; name: string }
   | { kind: 'unverifiable-base'; paths: readonly string[]; unreadable: boolean };
@@ -667,10 +668,12 @@ export function documentationSourceProblem(scenario: string, changed: boolean, m
   }
   const causes = new Set<string>();
   const basePaths = new Set<string>();
-  for (const match of matches.length ? matches : [{ kind: 'unmatched' } as const]) {
+  const evidence: readonly ProofMatch[] = matches.length ? matches : [{ kind: 'unmatched' }];
+  for (const match of evidence) {
     switch (match.kind) {
       case 'unchanged': causes.add('the test definition is unchanged from the base'); break;
-      case 'unmatched': causes.add('no matching complete literal test title was found'); break;
+      case 'unmatched': causes.add(match.shim === undefined ? 'no matching complete literal test title was found'
+        : `no matching definition was found in "${terminalLine(match.shim)}" or its directly imported eligible suites`); break;
       case 'ambiguous-proof': causes.add('the matching literal test title is ambiguous in the proof source'); break;
       case 'ambiguous-base': causes.add('the matching literal test title is ambiguous in the base'); break;
       case 'unverifiable-proof': causes.add('the source comparison is unverifiable in the proof source'); break;
@@ -703,7 +706,8 @@ function needsDocumentationTest(scenario: string, changed: boolean): string {
 
 /** The existing proof-only checks keep their wording for matches the tester's early check did not consider. */
 function proofSourceProblem(scenario: string, changed: boolean, matches: readonly ProofMatch[], prechecked: boolean): string | null {
-  if (prechecked || matches.some((match) => match.kind === 'unverifiable-base' && match.unreadable)) {
+  if (prechecked || matches.some((match) => (match.kind === 'unverifiable-base' && match.unreadable) ||
+    (match.kind === 'unmatched' && match.shim !== undefined))) {
     return documentationSourceProblem(scenario, changed, matches);
   }
   if (matches.some(({ kind }) => kind === 'qualified')) return null;
