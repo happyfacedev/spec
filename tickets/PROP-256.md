@@ -2,7 +2,7 @@
 id: PROP-256
 type: proposal
 title: Landing checks that committed generated files match a fresh build
-status: open
+status: done
 stage: null
 touches: [WSP-012]
 violates: []
