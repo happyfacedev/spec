@@ -133,9 +133,11 @@ interface StageRun {
   readonly context: StageRunContext | null;
   readonly at: string;
   readonly publishFullReport?: () => void;
+  /** A refusing check command skipped the full run this stage-tree set needed (PIP-037/R1). */
+  readonly fullSkipped?: true;
 }
 
-type StageRunResult = StageRun | { readonly selectionProblem: string };
+type StageRunResult = StageRun | { readonly selectionProblem: string } | { readonly skipped: true };
 
 const runningTests = 'tests: running the test command\n';
 const failedToRun = (error: string): TestRun => ({ exitCode: null, tests: [], error });
@@ -189,9 +191,11 @@ function testerRetryPolicy(ticket: Ticket, report: Report, scenarios: readonly s
 /** Run the stage's required tests, or reuse the whole set on an exact match (PIP-026/R6). */
 async function testsFor(
   ws: Workspace, ticket: Ticket, role: Role, testPolicy: TestPolicy, use?: TestRunUse, testerPolicy?: ReturnType<typeof testerRetryPolicy>,
-  checks?: { problems: readonly string[]; selection: StageRunContext | null | undefined },
+  checks?: { problems: readonly string[]; selection: StageRunContext | null | undefined; refused?: boolean },
   policy?: TicketPolicy,
 ): Promise<StageRunResult> {
+  // PIP-037/R1: a refusing check command skips every full run, so only a selected-only set can still serve.
+  const skipFull = checks?.refused === true;
   const root = ws.projectRoot;
   const kept = use?.mode === 'advance' ? readTestRun(root, ticket.id) : null;
   if (use) dropTestRun(root, ticket.id);
@@ -200,7 +204,7 @@ async function testsFor(
   if (!config) return { run: failedToRun('config.json has no testCommand'), context: null, at };
   const context = checks === undefined && policy ? stageRunContext(ws, ticket, role, policy) : checks?.selection ?? null;
   if (context && 'error' in context) return { selectionProblem: context.error };
-  if (kept && context && reusable(kept, context)) {
+  if (kept && context && reusable(kept, context) && (!skipFull || (context.selection?.mode === 'selected' && kept.full === undefined))) {
     if (use) sayReuse(use, kept, false, context.selection?.mode === 'selected' ? kept.full : kept.run);
     return { ...kept, context };
   }
@@ -242,9 +246,12 @@ async function testsFor(
     return execution.run;
   };
   const selection = context?.selection;
+  if (skipFull && selection?.mode !== 'selected') return { skipped: true };
   const run = selection?.mode === 'selected' ? await execute(selection)
     : await execute(undefined, context?.fullRunReason ?? 'unavailable evidence');
-  const full = context !== null && needsFullRun(context, run) ? await execute(undefined, 'unavailable evidence') : undefined;
+  const fallback = context !== null && needsFullRun(context, run);
+  if (fallback && skipFull) return { run, context, at, timeoutRetried, timeoutRetryInputsChanged, fullSkipped: true };
+  const full = fallback ? await execute(undefined, 'unavailable evidence') : undefined;
   return { run, context, at, timeoutRetried, timeoutRetryInputsChanged, publishFullReport: retained?.publish,
     ...(full === undefined ? {} : { full }) };
 }
@@ -537,7 +544,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   // PIP-057/R2: for a tester after a hand-off, the live stage tree includes the kept code and the repair.
   const checks = stageCheckCommands(stage, ticket, role, use, policy, { report: parsed, index: facts.index });
-  const checkProblems = checks.problems;
+  let checkProblems = checks.problems;
   const checkDiagnostics = [...checkProblems, ...checks.unavailable];
   const documentationChanged = () => documentation !== undefined && policy !== null &&
     (documentation.tree !== treeKey(stage.projectRoot) || documentation.base !== mergeBase(stage.projectRoot, policy.base, 'HEAD'));
@@ -555,20 +562,33 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
   const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
-  const runs = needsTests(role) ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkDiagnostics, selection }, policy ?? undefined) : null;
-  if (runs && 'selectionProblem' in runs) {
-    return withUnavailableChecks(checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: runs.selectionProblem }), checks.unavailable);
+  // Only a command that ran and failed skips full runs; a report mismatch or an unselectable protocol check does not.
+  const refused = checks.failed.length > 0;
+  const tried = needsTests(role)
+    ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkDiagnostics, selection, refused }, policy ?? undefined) : null;
+  if (tried && 'selectionProblem' in tried) {
+    return withUnavailableChecks(checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: tried.selectionProblem }), checks.unavailable);
+  }
+  const runs = tried && 'skipped' in tried ? null : tried;
+  // PIP-037/R1: a refusing check skipped a full run; the first refusing problem says which tests did not run.
+  const fullSkipped = tried !== null && ('skipped' in tried || tried.fullSkipped === true);
+  if (fullSkipped) {
+    if (use) dropTestRun(ws.projectRoot, ticket.id);
+    const notice = runs === null ? ' (tests did not run because this check failed)' : ' (full tests did not run because this check failed)';
+    const at = checkProblems.indexOf(checks.failed[0] ?? '');
+    checkProblems = checkProblems.map((problem, i) => i === at ? problem + notice : problem);
   }
   if (runs) {
     // The test runner can leave changes. Apply the same pure rules to the tree it leaves.
     facts = stageContext(stage, ticket, role, done, lint, config, baseRef);
     pure = structure();
   }
-  const first = runs?.full ?? runs?.run ?? null;
+  const first = fullSkipped ? null : runs?.full ?? runs?.run ?? null;
   const fullResult = first && resolveTestGate(first, testerPolicy?.required);
-  const selectedResult = runs?.full === undefined || runs.context?.selection?.scenario ? null : resolveTestGate(runs.run);
+  const selectedResult = fullSkipped ? (runs && resolveTestGate(runs.run))
+    : runs?.full === undefined || runs.context?.selection?.scenario ? null : resolveTestGate(runs.run);
   const tests = fullResult?.run ?? null;
-  const ctx = { ...facts, tests: testerPolicy ? first : tests, checkProblems };
+  const ctx = { ...facts, tests: testerPolicy ? first : tests, checkProblems, ...(fullSkipped ? { fullTestsSkipped: true } : {}) };
   const testerRetryProblems: string[] = [];
   if (testerPolicy && fullResult && first.rerun?.error === null) {
     for (const test of fullResult.flipped.filter(testerPolicy.red)) {
@@ -626,7 +646,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (testsRefused || c.ok) sayStageStartLoad(use, testPolicy, first);
     if (use && needsProof) dropTestRun(ws.projectRoot, ticket.id);
     if (runs.run.error !== null && (runs.full === undefined || runs.full.error !== null)) return c;
-    return withUnavailableChecks(checkReportEvidence(pure, { ...ctx, tests: failedToRun('stage test selection inputs changed during the check; run it again') }), checks.unavailable);
+    return withUnavailableChecks(checkReportEvidence(pure, { ...ctx, fullTestsSkipped: false, tests: failedToRun('stage test selection inputs changed during the check; run it again') }), checks.unavailable);
   }
   if (use?.reusedTiming && !c.ok && !couldNotRun(c, ws.config !== null)) say(use, use.reusedTiming);
   if (testsRefused) {
@@ -637,7 +657,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     sayStageStartLoad(use, testPolicy, first);
   }
   keepProof?.();
-  if (runs && use) keepTestRun(ws.projectRoot, ticket.id, runs.context, runs.at, runs.run, 'whole', runs.full);
+  if (runs && use && !fullSkipped) keepTestRun(ws.projectRoot, ticket.id, runs.context, runs.at, runs.run, 'whole', runs.full);
   if (c.ok && wantsRisk && policy && (role === 'implementer' || c.passed === true)) {
     if (history.some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) {
       c = { ...c, reviewRequired: true };
@@ -794,7 +814,7 @@ async function laneWidens(ws: Workspace, ticket: Ticket, role: Role, use: TestRu
     const probe: TestRunUse = { ...use, mode: 'advance', at: use.at, saysReuse: false };
     const result = await testsFor(stage, ticket, role, use.testPolicy, probe, undefined, undefined, policy);
     use.notices = probe.notices;
-    if ('selectionProblem' in result) return true;
+    if ('selectionProblem' in result || 'skipped' in result) return true;
     const inputsChanged = result.timeoutRetryInputsChanged || (result.context && (result.context.selection || result.context.retainFull)
       && !selectionStillMatches(stage, ticket, role, result.context, policy));
     result.publishFullReport?.();

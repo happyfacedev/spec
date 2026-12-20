@@ -182,7 +182,7 @@ describe('PIP-024 a build stage is held to test first', () => {
         name: 'a check command that fails',
         apply: () => { c.flag('check-fail', true); },
         undo: () => { c.flag('check-fail', false); },
-        problem: `${c.checkCommand} fails (exit 1): src/app.ts:3 unused`,
+        problem: `${c.checkCommand} fails (exit 1): src/app.ts:3 unused (tests did not run because this check failed)`,
       },
       {
         name: 'a SPEC-STUB line the branch added',
@@ -203,8 +203,10 @@ describe('PIP-024 a build stage is held to test first', () => {
       resetRuns(c);
       const out = await c.check(row.report);
       expect(out.problems, row.name).toEqual([row.problem]);
-      // A missing mutation is a structural problem of the report, so no command runs (PIP-037/R1).
-      const expectedRuns = row.name === 'a failing test on the whole tree' ? 2 : row.name === 'no mutation for SET-001/S4' ? 0 : 1;
+      // A missing mutation is a structural problem of the report, so no command runs, and a refusing check
+      // skips the unfiltered whole-tree run (PIP-037/R1).
+      const expectedRuns = row.name === 'a failing test on the whole tree' ? 2
+        : row.name === 'no mutation for SET-001/S4' || row.name === 'a check command that fails' ? 0 : 1;
       expect(c.runCount(), `${row.name}: only whole-tree checks ran, including any needed rerun`).toBe(expectedRuns);
       expect(out.stderr, row.name).not.toContain(PROOF);
       row.undo();

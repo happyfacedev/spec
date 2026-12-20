@@ -34,7 +34,8 @@ Given a valid done implementer report whose finished run finds "saves a draft" a
 When the report is checked through pipeline.CheckReport or pipeline.AdvanceTicket and the rerun passes "opens a draft" but fails "saves a draft"
 Then the check refuses for "saves a draft" with the ordinary failure diagnostic, names only "opens a draft" as flaky after the verdict and does not run the tests a third time (R3, R5, PIP-006/R5)
 And advance does not record an accepted stage or count a flake in its history for this refused report (R5)
-And an independent file or suite error, lint problem or failed check command still refuses even if every retried test passes (R3)
+And an independent file or suite error or stage lint problem still refuses even if every retried test passes (R3)
+And when the initial run and its rerun are selected, a refusing check command still refuses even if every retried test passes (R3, PIP-037/R1)
 
 ### S4: The required red result is not retried as a flake
 Given a proposal whose tester needs a failing assertion to show new behaviour and the original stage-tree run, either scenario-selected or full, supplies it with "does not lose a draft"
