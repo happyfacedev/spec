@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { testGitEnv } from '../git-environment';
 import { REPO, gitFixture } from '../helpers';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 
 const hooks = ['pre-commit', 'pre-merge-commit', 'commit-msg'] as const;
 const path = 'spec/core/overview.md';

@@ -21,7 +21,7 @@ import { run } from '../../src/cli/run';
 import { gitFixture, REPO, report, tempDir, traceChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
 import { runCli } from '../run-cli';
-import { asPerson, personEnv } from '../person-terminal';
+import { asPerson, personEnv } from '../person-terminal-helpers';
 import { laterCli } from './later-cli-fixture';
 
 const emptyTestReport = `printf '%s' '{"testResults":[]}' > "{report}"`;

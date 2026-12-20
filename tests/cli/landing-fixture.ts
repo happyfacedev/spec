@@ -4,7 +4,7 @@ import { expect } from 'vitest';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { APP, FIRST, SECOND, branch, g, gitAt, project, read, type Project } from './merge-candidate-fixture';
 import { cli, entry, put, quote, withHistory } from './stage-selection-fixture';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 
 export const auditPath = '.spec/bypasses.jsonl';
 export const baseline = 'landing-baseline';

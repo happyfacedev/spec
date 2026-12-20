@@ -9,7 +9,7 @@ import { BYPASS_LOG } from '../../src/io/bypass-log';
 import { FileTicketStore } from '../../src/io/ticket-store';
 import { loadWorkspace } from '../../src/io/workspace';
 import { REPO, gitFixture, report, tempDir } from '../helpers';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 import { start } from './overlap-fixture';
 import { ALP2, RIGHT, collision } from './sync-renumber-fixture';
 

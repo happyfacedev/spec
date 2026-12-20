@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { gitFixture, LINT_BASE, tempDir } from '../helpers';
 import { type ConfigFixture, configCli, configFiles, EXPIRES_AT, holdConfigLock, IGNORE, LOCAL, readConfig, SHARED, ticketCheckout } from './config-set-helpers';
 import { earlyConfigSet } from './config-set-probe';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 
 const decisions = 'spec/decisions';
 const bypassState = '.git/spec-bypass.json';

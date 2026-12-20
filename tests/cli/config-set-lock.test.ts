@@ -6,7 +6,7 @@ import { gitFixture, LINT_BASE, tempDir, trackChild } from '../helpers';
 import { CONFIG_LOCK, configCli, configFiles, EXPIRES_AT, holdConfigLock, OPENED_AT, readConfig, SHARED, ticketCheckout } from './config-set-helpers';
 import { configProbe } from './config-set-probe';
 import { testGitEnv } from '../git-environment';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 
 it('INS-016/S24 Overlapping sets check and write under the common Git lock', async () => {
   for (const phase of ['active', 'expire-while-waiting', 'expire-after-read', 'expire-before-publish', 'dead-holder']) {

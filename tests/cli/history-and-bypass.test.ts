@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture, tempDir } from '../helpers';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 
 const openedAt = '2026-10-27T12:00:00.000Z';
 const expiresAt = '2026-10-27T13:00:00.000Z';

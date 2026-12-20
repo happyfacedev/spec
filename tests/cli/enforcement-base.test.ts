@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { BYPASS_LOG } from '../../src/io/bypass-log';
 import { git } from '../../src/io/git';
 import { gitFixture, installPinnedCli, tempDir } from '../helpers';
-import { asPerson, personEnv } from '../person-terminal';
+import { asPerson, personEnv } from '../person-terminal-helpers';
 import { runCli } from '../run-cli';
 import { config, g, invoke, tree, write } from './next-waits-fixture';
 

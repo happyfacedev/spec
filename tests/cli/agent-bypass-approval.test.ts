@@ -1,6 +1,6 @@
 // INS-025 and INS-015/S13: an agent opens a bypass only by consuming a person's one-use approval.
 // Every repository is a temp copy; the CLI runs in-process with a simulated terminal
-// (tests/person-terminal.ts), or as the pinned CLI where two requests must really race.
+// (tests/person-terminal-helpers.ts), or as the pinned CLI where two requests must really race.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
@@ -9,7 +9,7 @@ import { run } from '../../src/cli/run';
 import { BYPASS_LOG } from '../../src/io/bypass-log';
 import { gitFixture, tempDir, trackChild } from '../helpers';
 import { testGitEnv } from '../git-environment';
-import { personEnv, withTerminal } from '../person-terminal';
+import { personEnv, withTerminal } from '../person-terminal-helpers';
 
 const APPROVED = 'bypass approval available for one use within one hour\n';
 const NEEDS_APPROVAL = 'ask the person to run `.spec/bin/spec bypass --approve` from their own terminal in the primary checkout\n';

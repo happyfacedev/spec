@@ -11,7 +11,7 @@ import {
   fixture, get, git, head, hook, inTree, keptStash, put, relativeRoot, snapshot, stashList, ticketPath, ticketText, tip,
 } from './ticket-close-fixture';
 import { testGitEnv } from '../git-environment';
-import { asPerson } from '../person-terminal';
+import { asPerson } from '../person-terminal-helpers';
 import { interceptGit } from './merge-candidate-fixture';
 
 const warning = (tree: string) => `a subagent may still be running tester in ${tree}`;
