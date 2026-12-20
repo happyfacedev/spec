@@ -125,7 +125,8 @@ it('PIP-009/S31 Wait for load while holding the test turn', async () => {
       const out = await first;
       expect(out.code, stderr + out.stderr).toBe(0);
       expect(out.stdout).toBe(`PASS ${PASS}\n1 passed, 0 failed, 0 skipped (exit 0)\n`);
-      expect(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual(['2000']);
+      // The waiter is a separate process, so once the turn is free it may already have run its own call.
+      expect(f.calls().filter(({ cwd }) => cwd === realpathSync(repo)).map(({ timeoutMs }) => timeoutMs)).toEqual(['2000']);
       if (local) expect(testTimingLines(stderr + out.stderr)[0]).toContain('; maxTestRuns=1 maxWorkers=off testLoad=3.5/4.5');
       await vi.advanceTimersByTimeAsync(100);
       expect(await waiterClosed, secondErr + secondOut).toBe(0);
