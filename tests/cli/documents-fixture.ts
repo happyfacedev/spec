@@ -77,6 +77,7 @@ export async function documentationStage(options: {
   role?: 'tester' | 'implementer' | 'reviewer'; history?: object[]; seedRunning?: boolean; flakyRerun?: boolean; buildHistory?: boolean;
   docsUncovered?: string[];
   settingsChanged?: boolean;
+  settingsTest?: string;
   configureBase?: (cfg: Record<string, unknown>, scratch: string) => void;
 } = {}) {
   const role = options.role ?? 'tester';
@@ -94,7 +95,7 @@ export async function documentationStage(options: {
       });
       if (options.settingsOnly || options.settingsChanged) {
         insertScenario(dir, SET_FEATURE, settingsScenario('enabling succeeds'));
-        append(dir, SET_FILE, `\nit('${SET_TITLE}', () => {\n  const { app } = setup();\n  expect(app.enable('claude').ok).toBe(true);\n});\n`);
+        append(dir, SET_FILE, options.settingsTest ?? `\nit('${SET_TITLE}', () => {\n  const { app } = setup();\n  expect(app.enable('claude').ok).toBe(true);\n});\n`);
       }
       if (!options.settingsOnly && !options.addedOnly) {
         insertScenario(dir, PRV_FEATURE, scenario(4, 'Streams from gemini', 'Hel'));

@@ -14,6 +14,8 @@ export interface TestIdentity {
   readonly path?: string | null;
   /** Resolved outside the project during a proof run, rather than missing or unresolvable. */
   readonly outside?: true;
+  /** Eligible paths when the reported file declares direct partition suite imports. */
+  readonly suitePaths?: readonly string[];
 }
 
 export interface ReportEntry {
