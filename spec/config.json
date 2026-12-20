@@ -97,7 +97,6 @@
     "tests/adapters/claude-code/**",
     "tests/core/lint-cases/**",
     "tests/fixtures/**",
-    "tests/cli/*-suite.ts",
     "tests/cli/partitioned-it.ts",
     "tests/cli/collect-partitioned-tests.ts",
     "tests/cli/config-set-lock-child.ts",
