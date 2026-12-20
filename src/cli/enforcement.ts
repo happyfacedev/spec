@@ -957,9 +957,12 @@ function preCommit(ws: Workspace, checkout: string, now: string, consumeToken: b
   const policy = branch === null || detachedMerge ? null : commitHookPolicy(ws, checkout, branch);
   let enforcement = policy?.workspace ?? ws;
   const root = enforcement.projectRoot;
+  const repair = policy?.unresolvedBaseRef
+    ? '. Open an approved bypass in the primary checkout with `spec bypass "<reason>" --approved-by-person` and commit the repair with the hooks enabled.'
+    : '';
   const unavailable = policy !== null && 'error' in policy ? {
     canRecover: policy.unresolvedBaseRef,
-    refusal: { stdout: '', stderr: `spec refused this base-branch commit: ${policy.error}\n`, code: 1 },
+    refusal: { stdout: '', stderr: `spec refused this base-branch commit: ${policy.error}${repair}\n`, code: 1 },
   } : null;
   if (policy !== null && 'base' in policy && (enforcement.config?.enforce.commits === false || branch !== policy.base)) return ok('');
   const staged = stagePaths(root);
