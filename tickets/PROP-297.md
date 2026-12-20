@@ -2,7 +2,7 @@
 id: PROP-297
 type: proposal
 title: A bypass approval survives a failed opening, and conflicting bypass modes are refused
-status: open
+status: done
 stage: null
 touches: [INS-025, INS-015, CLI-001]
 violates: []
