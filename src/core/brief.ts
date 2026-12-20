@@ -12,6 +12,7 @@ import { CONTRACT_LINKS, type Feature, type Spec, type Ticket, type TicketSet } 
 import { buildQueue, renderQueue } from './queue';
 import { CASE_ITEMS, CHECKLIST_LABELS, type BriefMeasure, type Config, type Lane, ROLES, type Role } from './schemas';
 import { owningFeature, ticketScope } from './scope';
+import { STUB_MARKER } from './stubs';
 import { findUnits } from './find';
 import { renderShown, showUnit } from './show';
 import { eventPath } from './ticket-events';
@@ -1046,7 +1047,7 @@ function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefP
   }
   if (role === 'tester') {
     lines.push(`- Test globs: ${list(testGlobs)}.`);
-    if (type === 'proposal') lines.push(`- Code globs for throwing stubs marked SPEC-STUB only: ${list(codeGlobs)}. Test globs take precedence over code globs.`);
+    if (type === 'proposal') lines.push(`- Code globs for throwing stubs marked ${STUB_MARKER} only: ${list(codeGlobs)}. Test globs take precedence over code globs.`);
   } else {
     lines.push(`- Code globs: ${list(codeGlobs)}. Other project files are eligible subject to the spec, test and protected path restrictions.`);
     if (!testerOwnsTests(type) || isBuildStage(ticket.data, role)) lines.push(`- Test globs: ${list(testGlobs)}.`);
