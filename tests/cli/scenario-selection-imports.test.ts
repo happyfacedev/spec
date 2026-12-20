@@ -104,36 +104,51 @@ export default defineConfig({ test: { include: ['tests/**/*.test.ts', 'other/**/
   await checkStage(f, selected(...(newImporter ? [discovered] : []), imported, required, SCOPE));
 }, TIMEOUT);
 
-it.each([
-  ['non-literal require', "const name = './known';\nrequire(name);\n"],
-  ['non-literal import', "const name = './known';\nawait import(name);\n"],
+const uncertainEdges = [
+  ['non-literal require', "const required = './known';\nrequire(required);\n"],
+  ['non-literal import', "const imported = './known';\nawait import(imported);\n"],
   ['import.meta.glob', "import.meta.glob('./*.ts');\n"],
-  ['new URL', "new URL('./data.txt', import.meta.url);\n"],
-  ['missing target', "import './known';\n"],
-  ['cycle', "import './known';\n"],
-  ['escaping symlink', "import './known';\n"],
-  ['deleted helper', "import './known';\n"],
-  ['renamed helper', "import './known';\n"],
-] as const)('PIP-041/S25 An uncertain helper closure requires the full command (%s)', async (variant, otherSource) => {
+  ['missing target', "import './missing';\n"],
+  ['cycle', "import './cycle';\n"],
+  ['escaping symlink', "import './escaping';\n"],
+] as const;
+
+it.each([
+  ...uncertainEdges.map(([variant, source]) => ({ variant, source, outcome: 'both' } as const)),
+  { variant: 'new URL to data', source: "new URL('./data.txt', import.meta.url);\n", outcome: 'scope' },
+  { variant: 'new URL to the helper', source: "new URL('./helper.ts', import.meta.url);\n", outcome: 'scope' },
+  { variant: 'product code', source: "import '../src/other';\n", outcome: 'scope' },
+  { variant: 'deleted helper', source: 'export {};\n', outcome: 'full' },
+  { variant: 'renamed helper', source: 'export {};\n', outcome: 'full' },
+  { variant: 'unparseable helper', source: 'export {};\n', outcome: 'full' },
+] as const)('PIP-041/S25 An uncertain test is selected; an uncertain helper requires the full command ($variant)', async ({ variant, source, outcome }) => {
   const other = 'tests/other.test.ts';
   const f = scenarioFixture({
     setup(dir) {
       setupFiles(dir, {
         [HELPER]: SIMPLE_HELPER, [SCOPE]: "import './helper';\n", [other]: "import './other';\n",
-        'tests/other.ts': otherSource, 'tests/known.ts': 'export {};\n', 'tests/data.txt': 'Readable data.\n',
+        'tests/other.ts': source, 'tests/known.ts': 'export {};\n', 'tests/data.txt': 'Readable data.\n',
       });
-      if (variant === 'cycle') put(dir, 'tests/cycle.ts', "import './helper';\n");
+      if (variant === 'cycle') put(dir, 'tests/cycle.ts', "import './other';\n");
+      if (variant === 'product code') {
+        put(dir, 'src/other.ts', uncertainEdges.map(([, edge]) => edge).join('')
+          + "new URL('../tests/helper.ts', import.meta.url);\nimport '../tests/helper';\n");
+        put(dir, 'src/cycle.ts', "import './other';\n");
+        put(dir, 'src/known.ts', 'export {};\n');
+      }
     },
     configure(cfg) { cfg.fullSuiteGlobs = []; },
   });
-  if (variant === 'escaping symlink') {
+  if (variant === 'escaping symlink' || variant === 'product code') {
     put(f.scratch, 'outside.ts', 'export {};\n');
-    symlinkSync(join(f.scratch, 'outside.ts'), join(f.fx.repo, 'tests/escaping.ts'));
-    commit(f.fx, 'Track an escaping target outside the helper chain');
+    const target = variant === 'product code' ? 'src/escaping.ts' : 'tests/escaping.ts';
+    symlinkSync(join(f.scratch, 'outside.ts'), join(f.fx.repo, target));
+    commit(f.fx, 'Track the escaping import target');
   }
   const scope = file(SCOPE, f.rows, 1000);
-  f.results('full', [], { files: [scope, testFile(other), otherFile()] });
-  f.results('scenario', [], { files: [scope] });
+  const otherResult = testFile(other);
+  f.results('full', [], { files: [scope, otherResult, otherFile()] });
+  f.results('scenario', [], { files: outcome === 'both' ? [otherResult, scope] : [scope] });
   await seed(f);
   await start(f, 'implementer');
   const dir = f.fx.repo;
@@ -141,13 +156,13 @@ it.each([
     put(dir, SCOPE, 'export {};\n');
     if (variant === 'deleted helper') rmSync(join(dir, HELPER));
     else gitOk(f.fx, 'mv', HELPER, 'tests/renamed-helper.ts');
+  } else if (variant === 'unparseable helper') {
+    put(dir, HELPER, 'export const value = ;\n');
   } else {
     editHelper(dir);
-    if (variant === 'missing target') append(dir, HELPER, "import './missing';\n");
-    if (variant === 'cycle') append(dir, HELPER, "import './cycle';\n");
-    if (variant === 'escaping symlink') append(dir, HELPER, "import './escaping';\n");
   }
-  await checkStage(f, full, unavailable);
+  if (outcome === 'full') await checkStage(f, full, unavailable);
+  else await checkStage(f, outcome === 'both' ? selected(other, SCOPE) : selected(SCOPE));
 }, TIMEOUT);
 
 it.each([{ scopeMs: 50000, over: true }, { scopeMs: 49999, over: false }])(
@@ -168,18 +183,18 @@ it.each([{ scopeMs: 50000, over: true }, { scopeMs: 49999, over: false }])(
 );
 
 it.each(['resolved', 'unresolved', 'over half'] as const)('PIP-041/S27 Proof uses the same helper importers (%s)', async (variant) => {
-  const relay = 'src/helper-link.ts';
-  const baseRelay = 'export const value = 0;\n';
-  const stageRelay = "export { value } from '../tests/helper';\n"
-    + (variant === 'unresolved' ? "const target = '../tests/helper';\nrequire(target);\n" : '');
+  const relay = 'tests/helper-link.ts';
+  const codeLink = 'src/helper-link.ts';
+  const baseLink = 'export const value = 0;\n';
+  const relaySource = "export { value } from './helper';\n";
   const f = await proposal('implementer', { lane: 'build', setup: withScenarioCommand({
     setup(dir) {
       setupFiles(dir, { [HELPER]: SIMPLE_HELPER, [FIRST_IMPORTER]: "import './helper';\n",
-        [SECOND_IMPORTER]: "import '../src/helper-link';\n" });
-      put(dir, relay, baseRelay);
+        [SECOND_IMPORTER]: "import '../src/helper-link';\n", [relay]: relaySource });
+      put(dir, codeLink, baseLink);
     },
     configure(cfg, _scenario, _full, scratch) {
-      const log = `cat ${relay} >> ${quote(join(scratch, 'relay-at-run'))} && `;
+      const log = `cat ${codeLink} >> ${quote(join(scratch, 'relay-at-run'))} && `;
       cfg.scenarioTestCommand = log + String(cfg.scenarioTestCommand);
       cfg.testCommand = log + String(cfg.testCommand);
     },
@@ -195,8 +210,11 @@ it.each(['resolved', 'unresolved', 'over half'] as const)('PIP-041/S27 Proof use
   const titles = names(f.fx.repo, features);
   append(f.fx.repo, FIRST_IMPORTER, "import { it } from 'vitest';\n"
     + titles.map((title) => `it(${JSON.stringify(title)}, () => {});\n`).join(''));
-  put(f.fx.repo, relay, stageRelay);
-  editHelper(f.fx.repo);
+  // The stage resolves the link to the test-side relay. Proof restores the ordinary product module.
+  rmSync(join(f.fx.repo, codeLink));
+  symlinkSync(`../${relay}`, join(f.fx.repo, codeLink));
+  if (variant === 'unresolved') rmSync(join(f.fx.repo, HELPER));
+  else editHelper(f.fx.repo);
   put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
   put(f.scratch, 'relay-at-run', '');
   const green = [file(FIRST_IMPORTER, titles.map(passed)), second];
@@ -216,10 +234,13 @@ it.each(['resolved', 'unresolved', 'over half'] as const)('PIP-041/S27 Proof use
   if (variant !== 'resolved') {
     expect.soft(stage?.base).toBe('');
     expect.soft(proof?.base).toBe('');
+    const reason = variant === 'unresolved' ? unavailable : 'selection above half the file time';
+    expect.soft(out.stderr).toContain(`tests: full run on stage tree: ${reason}`);
+    expect.soft(out.stderr).toContain(`tests: full run on proof tree: ${reason}`);
   }
   expect.soft(stage?.cwd).toBe(realpathSync(f.fx.repo));
   expect.soft(proof?.cwd).not.toBe(stage?.cwd);
-  expect.soft(readFileSync(join(f.scratch, 'relay-at-run'), 'utf8')).toBe(stageRelay + baseRelay);
+  expect.soft(readFileSync(join(f.scratch, 'relay-at-run'), 'utf8')).toBe(relaySource + baseLink);
 }, TIMEOUT);
 
 it.each([
