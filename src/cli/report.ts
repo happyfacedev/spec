@@ -442,7 +442,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     if (fileReport?.binding && !hasStructuralProblem(checked)) {
       fileReport.refusal = fileReport.binding;
       const policyProblems = policyFailure ? stagePolicyProblems(policyFailure, needsPathPolicy, done && wantsRisk, approval) : [];
-      return refuseWith(checked, 'unavailableEvidence', [fileReport.binding.problem, ...policyProblems], true);
+      // PIP-053/R5: a binding failure leaves the work unchecked and leads any base-policy diagnostic.
+      return refuseWith(checked, 'unavailableEvidence', [fileReport.binding.problem, ...policyProblems]);
     }
     if (policyFailure) {
       if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
