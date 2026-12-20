@@ -13,7 +13,7 @@ module turnProtocol {
   // removed under the gate is made again once before falling back; an interrupt stops the command's whole process tree.
   const TURN_REPAIRS: bool
   const REPLACE_OWN_RECORD: bool // PIP-039/R1, PIP-009/R3: a run never counts or waits on a record named after its own pid
-  // PIP-039/R3, S20, S21: a merge admitted ahead of an earlier eligible request marks it passed; the mark ranks that
+  // PIP-039/R3, S20, S21, S22: a merge admitted ahead of an earlier eligible request marks it passed; the mark ranks that
   // request with the merges, so it is passed at most once. `passed` holds the marked request IDs (orders).
   const BOUND_MERGE_PRIORITY: bool
   pure val PIDS = Set(1, 2, 3)
@@ -1272,28 +1272,24 @@ module turns {
     .then(finish(2)).then(release(2)).then(poll(1)).then(admit(1)).then(start(1))
     .then(all { ownActive(st, 1), inv_orderedAdmission, st' = st })
 
-  // PIP-039/S21: a new request of the passed process starts unmarked; a forged mark naming it reorders only.
+  // PIP-039/S21: a request asked again starts unmarked and the merge asks after it, so a counted stale mark would put the
+  // stage first; a forged mark naming the new request reorders only.
   action renewedRequest(forge: bool): bool = setup(1, "none")
     .then(arriveMerge(1)).then(admit(1)).then(start(1)).then(waitBehindHolder(2))
     .then(arriveMerge(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
     .then(finish(1)).then(release(1)).then(poll(3)).then(admit(3)).then(start(3))
-    .then(retire(1)).then(arriveMerge(1)).then(enterGate(1)).then(countSlots(1)).then(unlock(1))
     .then(loseRequest(2)).then(poll(2)).then(repairRequest(2))
     .then(all { not(marked(st, 2)), verified(st, 2), st.passed.size() == 1, st' = st })
+    .then(retire(1)).then(arriveMerge(1)).then(enterGate(1)).then(countSlots(1)).then(unlock(1))
     .then(if (forge) forgePassed(2) else st' = st)
     .then(finish(3)).then(release(3)).then(poll(1))
-    .then(enterGate(2)).then(countSlots(2)).then(unlock(2))
-    .then(all { st.procs.get(2).phase == "waiting", st' = st })
-    .then(admit(1)).then(start(1))
-    .then(all { ownActive(st, 1), inv_orderedAdmission, st' = st })
+    .then(if (forge) enterGate(1).then(countSlots(1)).then(unlock(1)) else enterGate(2).then(countSlots(2)).then(unlock(2)))
+    .then(all { st.procs.get(if (forge) 1 else 2).phase == "waiting", st' = st })
+    .then(if (forge) admit(2).then(start(2)).then(all { ownActive(st, 2), inv_orderedAdmission, inv_startHasRecord, st' = st })
+          else admit(1).then(start(1)).then(all { ownActive(st, 1), inv_orderedAdmission, st' = st }))
   run renewedRequestRanksBehindMergeTest = renewedRequest(false)
   // The forged mark ranks the stage with the merges by its own request time: ahead of a merge that asks after it.
   run forgedMarkOnlyReordersTest = renewedRequest(true)
-    .then(retire(3)).then(arriveMerge(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
-    .then(finish(1)).then(release(1)).then(poll(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
-    .then(all { st.procs.get(3).phase == "waiting", st' = st })
-    .then(poll(2)).then(admit(2)).then(start(2))
-    .then(all { ownActive(st, 2), inv_orderedAdmission, inv_startHasRecord, st' = st })
 
   run deadRequestLosesPlaceTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
