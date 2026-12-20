@@ -2,8 +2,8 @@
 // One pending approval per project: issuing replaces it, and an opening claims it by renaming it
 // away, so two racing requests cannot both use it (INS-025/R2).
 import { createHash, randomBytes } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { replaceFileSync } from './fs';
 
 export const APPROVAL_TTL_MS = 60 * 60 * 1000;
@@ -37,7 +37,12 @@ function scope(common: string, projectRoot: string, specRoot: string): { reposit
 export function issueApproval(common: string, projectRoot: string, specRoot: string, now: string): string {
   const { repository, project, file } = scope(common, projectRoot, specRoot);
   const approval: Approval = { id: `APPROVAL-${randomBytes(16).toString('hex')}`, repository, project, issuedAt: now };
-  mkdirSync(join(file, '..'), { recursive: true });
+  const dir = dirname(file);
+  mkdirSync(dir, { recursive: true });
+  const claimPrefix = `${basename(file)}.`;
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(claimPrefix) && name.endsWith('.claim')) rmSync(join(dir, name), { force: true });
+  }
   replaceFileSync(file, `${JSON.stringify(approval, null, 2)}\n`);
   return approval.id;
 }
@@ -58,45 +63,53 @@ export interface ClaimedApproval {
   readonly id: string;
   /** The opening took effect: the approval is used up. */
   readonly consume: () => void;
-  /** The opening was refused or failed: the approval is pending again unless a newer one replaced it. */
-  readonly release: () => void;
+  /** Restore the claim or defer to a valid pending approval. False means release failed. */
+  readonly release: (now: string) => boolean;
 }
 
 /**
  * Takes the project's live approval for one opening, or returns null when there is none: missing,
  * malformed, issued for another project or repository, not yet valid, or at least one hour old.
- * Only one caller can hold it; a refused claim leaves the approval where it was.
+ * Only one caller can hold it. A failure to release an unverifiable claim is reported separately.
  */
-export function claimApproval(common: string, projectRoot: string, specRoot: string, now: string): ClaimedApproval | null {
+export function claimApproval(common: string, projectRoot: string, specRoot: string, now: string): ClaimedApproval | 'restore-failed' | null {
   const { repository, project, file } = scope(common, projectRoot, specRoot);
+  if (readLiveApproval(file, repository, project, now) === null) return null;
   const claim = `${file}.${randomBytes(8).toString('hex')}.claim`;
   try {
     renameSync(file, claim);
   } catch {
     return null;
   }
-  const release = () => {
+  const discard = () => {
+    try {
+      rmSync(claim, { force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const release = (time: string) => {
     try {
       linkSync(claim, file);
     } catch {
-      // A newer approval was issued meanwhile; it supersedes this one.
+      if (readLiveApproval(file, repository, project, time) === null) return false;
     }
-    rmSync(claim, { force: true });
+    return discard();
   };
-  const approval = readApproval(claim);
-  const issuedAt = approval === null ? NaN : Date.parse(approval.issuedAt);
-  const currentTime = Date.parse(now);
-  if (approval === null || approval.repository !== repository || approval.project !== project
-    || !Number.isFinite(issuedAt) || !Number.isFinite(currentTime) || issuedAt > currentTime || currentTime - issuedAt >= APPROVAL_TTL_MS) {
-    release();
-    return null;
-  }
-  return { id: approval.id, consume: () => { rmSync(claim, { force: true }); }, release };
+  // The pending path could have been replaced between the first read and the rename.
+  const approval = readLiveApproval(claim, repository, project, now);
+  if (approval === null) return release(now) ? null : 'restore-failed';
+  // Once the bypass records this ID, a failed deletion leaves only an unusable claim.
+  return { id: approval.id, consume: discard, release };
 }
 
-function readApproval(file: string): Approval | null {
+function readLiveApproval(file: string, repository: string, project: string, now: string): Approval | null {
   try {
-    return parseApproval(readFileSync(file, 'utf8'));
+    const approval = parseApproval(readFileSync(file, 'utf8'));
+    if (approval === null || approval.repository !== repository || approval.project !== project) return null;
+    const age = Date.parse(now) - Date.parse(approval.issuedAt);
+    return age >= 0 && age < APPROVAL_TTL_MS ? approval : null;
   } catch {
     return null;
   }
