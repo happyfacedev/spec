@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import type { GateResult } from '../../src/core/gate';
 import { gitFixture, report, validSpecWriterChecklist } from '../helpers';
 import { advanceMember, feature, featurePath, scenario } from './member-overlap-fixture';
 import { invoke, replace, ticket, ticketPath, tree, write } from './next-waits-fixture';
@@ -64,5 +65,30 @@ describe('spec ticket advance, scope', () => {
     const memberGate = await invoke(dir, ['gate', id, '--format', 'json']);
     const { blockers } = JSON.parse(memberGate.stdout) as typeof gate;
     expect(blockers.filter((b) => b.kind === 'scope_gap' && b.id === 'SET-004')).toEqual([]);
+  }, 60_000);
+
+  it('TKT-008/S20 A deprecated writer does not block the gate after recording', async () => {
+    const id = 'PROP-939';
+    const secret = 'settings.ApiKey.secret';
+    const scopeFx = gitFixture('spec-advance-deprecated-writer', { setup(dir) {
+      write(dir, ticketPath(id), overlapTicket(id, { touches: [], status: 'in_progress', stage: 'spec-writer' }));
+      replace(dir, 'spec/modules/settings/features/SET-002-manage-api-keys.md', 'writes: [settings.ApiKey]', `writes: [${secret}]`);
+      const deprecated = feature('SET-003', [scenario(1, `it writes ${secret}`)], {
+        module: 'settings', links: [`writes: [${secret}]`],
+      }).replace('status: active', 'status: deprecated');
+      write(dir, featurePath('SET-003', 'settings'), deprecated);
+    } });
+    const dir = tree(scopeFx, id);
+    replace(dir, 'spec/modules/settings/contracts.md', 'The secret value of the key.', 'The secret value used to call the provider.');
+
+    const recorded = await advanceMember(dir, id, secret, 'SET-002/S1');
+    expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
+    const changed = ticket(dir, id)?.changed;
+    expect(changed).toEqual(expect.arrayContaining([secret, 'SET-002']));
+    expect(changed).not.toContain('SET-003');
+
+    const gate = await invoke(dir, ['gate', id, '--format', 'json']);
+    const { blockers } = JSON.parse(gate.stdout) as GateResult;
+    expect(blockers.filter((blocker) => blocker.kind === 'scope_gap')).toEqual([]);
   }, 60_000);
 });
