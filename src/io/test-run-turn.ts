@@ -266,16 +266,12 @@ const turnsInProcess = new Set<HeldTurn>();
  * replaces that record. Another run of this process holding that record, and a record without an acquisition file
  * (a pre-PIP-039 holder, such as a parent run's turn), still count.
  */
-function countsOwnRecord(runDir: string, pid: number, replacing: boolean): boolean {
+function countsOwnRecord(runDir: string, pid: number): boolean {
+  // PIP-039/R1: a record under this run's own pid never holds it up; it counts only while another
+  // run of this same process holds that turn (several runs in one process share a pid).
   const path = recordFile(runDir, pid);
   for (const turn of turnsInProcess) if (turn.path === path) return true;
-  if (replacing) return false;
-  try {
-    return !lstatSync(acquisitionFile(path), { throwIfNoEntry: false });
-  } catch (error) {
-    if (!isFileSystemError(error)) throw error;
-    return false;
-  }
+  return false;
 }
 
 function releaseTurn(turn: HeldTurn): void {
@@ -596,7 +592,7 @@ async function waitWithoutTurn(
     try {
       const observed = holdersInOrder(runDir);
       const bootTime = Date.now() - uptime() * 1000;
-      const countsOwn = countsOwnRecord(runDir, ownerPid, false);
+      const countsOwn = countsOwnRecord(runDir, ownerPid);
       holders = observed.filter(({ pid }) => (pid !== ownerPid || countsOwn) && !recordIsFree(recordFile(runDir, pid), pid, bootTime));
     } catch {
       if (pendingTurnlessNotice !== '') write(pendingTurnlessNotice);
@@ -833,12 +829,11 @@ export async function runTestCommandWithTurn(
   });
 
   // Set once this invocation has taken a turn: a later request replaces the record under its pid instead of counting it.
-  let tookTurn = false;
   const acquire = async (required: boolean): Promise<HeldTurn | null> => {
     if (runDir === null || request === null) return null;
     // A run never counts, waits on or names a record named after its own pid; its new turn replaces that record.
     const othersOf = (holders: Holder[]) => {
-      const countsOwn = countsOwnRecord(runDir, ownerPid, tookTurn);
+      const countsOwn = countsOwnRecord(runDir, ownerPid);
       return holders.filter(({ pid }) => pid !== ownerPid || countsOwn);
     };
     const blockingHolders = (): Holder[] | null => {
@@ -881,7 +876,6 @@ export async function runTestCommandWithTurn(
             }
             request.clear();
             turnsInProcess.add(taken);
-            tookTurn = true;
             return taken;
           });
           if (turn !== null) return turn;
