@@ -425,7 +425,10 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
         expect(load.stdout).toBe('');
       }
       if (retainsCapacity && other) {
-        await notice(load, `${testCommand}: ${turnWait} ''spec test'' in a worktree without a ticket (pid ${other.pid})\n`);
+        const otherNotice = `${testCommand}: ${turnWait} ''spec test'' in a worktree without a ticket (pid ${other.pid})\n`;
+        // A bounded wait that returns, so a missing notice fails on the assertion below instead of throwing.
+        const sawOther = await notice(load, otherNotice).then(() => true, () => false);
+        expect(sawOther, `missing notice: ${otherNotice}\nstderr: ${load.stderr}`).toBe(true);
         expect(load.stderr).not.toContain(`(pid ${load.pid})`);
         const expectIntact = () => {
           expect(f.held(load)).toMatchObject(replacedRecord ? replacement : original);
