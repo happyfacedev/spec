@@ -25,7 +25,8 @@ it('WSP-011/S23 Two merges wait for load without holding the merge lock', async 
   f.state('hold-1');
   f.state('hold-2');
   f.state('hold-3');
-  f.state('action-2.sh', 'git -C "$1" commit --allow-empty -qm "base moved again"\n');
+  f.state('action-2.sh', 'set -e\necho changed > "$1/base-change.md"\n'
+    + 'git -C "$1" add base-change.md\ngit -C "$1" commit -qm "base moved again"\n');
   f.state('result-2', DRAFT);
   f.state('report-3', JSON.stringify({ testResults: [{ assertionResults: [{ title: DRAFT, status: 'passed' }] }] }));
   const clock = loadClock();
