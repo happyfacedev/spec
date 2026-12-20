@@ -481,9 +481,6 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     return done && needsTests(role) && !existsSync(join(ws.specRoot, 'config.json'))
       ? refuseWith(pure, 'tests', [noResults('config.json has no testCommand')], true) : pure;
   }
-  if (done && role === 'spec-writer' && type === 'proposal' && facts.specEdited === undefined && !hasStructuralProblem(pure)) {
-    return refuseWith(pure, 'unavailableEvidence', [SPEC_SCOPE_UNAVAILABLE]);
-  }
   if (handoff && pure.ok && use?.mode === 'advance') {
     const { problems, unavailable } = handoffBlocks(stage, ticket, use, policy);
     if (problems.length === 0 && unavailable.length > 0) return withUnavailableChecks(pure, unavailable);
@@ -600,6 +597,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     keepProof = keep;
   }
   c = withUnavailableChecks(c, checks.unavailable);
+  if (role === 'spec-writer' && type === 'proposal' && facts.specEdited === undefined) {
+    c = withUnavailableChecks(c, [SPEC_SCOPE_UNAVAILABLE]);
+  }
   if (c.ok && role === 'tester' && c.report?.result === 'done') {
     const handoff = followsHandoff(ticket.data.history);
     const { type, lane, history } = ticket.data;
