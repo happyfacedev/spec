@@ -50,8 +50,9 @@ But when the stage adds a test file whose finished selected result names that sc
 And when a finished selected result from the changed files names no test for that scenario, the unfiltered command runs once and its results supply the stage-tree evidence (R5, R6)
 And when the scenario maps to an extant unchanged file but the finished selected report names no test for it, the same full fallback supplies the stage-tree evidence (R5, R6)
 And if that full result also lacks the scenario on a tester's tree, the coverage problem is the one of PIP-006/R1 (R6)
-But if a check command refuses the report and the stage changed no extant test file, the full command is skipped and the refusal says the tests did not run because the check failed (R5, PIP-037/R1)
-And if selection can start but its finished report lacks the scenario, the selected command still runs, the full fallback is skipped, and the refusal says the full tests did not run because the check failed (R5, PIP-037/R1)
+But if a check command refuses the report and the stage changed no extant test file, the full command is skipped and the check problem ends with " (tests did not run because this check failed)" in text and JSON (R5, PIP-037/R1)
+And if selection can start but its finished report lacks the scenario, the selected command still runs, the full fallback is skipped, and the check problem ends with " (full tests did not run because this check failed)" in text and JSON (R5, PIP-037/R1)
+And that refusal keeps no stage-tree test result. When the check command later passes with matching test inputs, each entry point runs selection and, if its report still lacks the scenario, the full fallback (R5, PIP-037/R1, PIP-026/R6)
 
 ### S5: Compare the selected file seconds with half the full total
 Given the deduplicated historical file durations in a usable report total 100 seconds
