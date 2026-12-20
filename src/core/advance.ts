@@ -128,7 +128,7 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
     }
   }
 
-  const next = nextStage(d.type, history, d.questions, d.lane);
+  const next = nextStage(d.type, history, d.questions, d.lane, options.routingBase);
   let status: TicketFrontmatter['status'];
   let nextRole: Role | null = null;
   if (report.result === 'blocked' && !handoff) status = 'blocked';

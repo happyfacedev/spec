@@ -309,7 +309,8 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
     if (err instanceof InvalidSkillPointer) return args.command === 'hook' ? ok('') : reserving ? reservationRefused(err.message) : refuse(err.message, rootCode);
     throw err;
   }
-  if (!root || !existsSync(root)) {
+  const gitHook = args.command === 'hook' && args.positionals[0] === 'git';
+  if (!root || (!gitHook && !existsSync(root))) {
     if (args.command === 'hook') return ok('');
     const message = root ? `spec root ${root} does not exist` : NO_ROOT;
     return reserving ? reservationRefused(message) : refuse(message, rootCode);
@@ -387,7 +388,7 @@ async function runCommand(e: RunEnv, args: Args): Promise<Out> {
     case 'test':
       return cmdTest(ws, args, e.stderr);
     case 'hook': {
-      if (args.positionals[0] === 'git') return cmdGitHook(ws, { ...args, positionals: args.positionals.slice(1) }, (e.now ?? (() => new Date().toISOString()))());
+      if (gitHook) return cmdGitHook(ws, { ...args, positionals: args.positionals.slice(1) }, e.cwd, (e.now ?? (() => new Date().toISOString()))());
       const out = await cmdHook(ws, args, input, e.env, e.now ?? (() => new Date().toISOString()));
       return appendPluginUpgradeHint(out, args, e.env.SPEC_PLUGIN_VERSION);
     }

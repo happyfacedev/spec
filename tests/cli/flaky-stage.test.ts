@@ -1,8 +1,9 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { report, tempDir, validSpecWriterChecklist, writeFixtureReport } from '../helpers';
+import { report, tempDir, trackChild, validSpecWriterChecklist, writeFixtureReport } from '../helpers';
 import { JEST_INTERRUPTED, withRunLimit } from './early-run-fixture';
 import { documentationStage, readCheck, SET_TITLE } from './documents-fixture';
 import {
@@ -244,15 +245,18 @@ it('PIP-032/S6 The stage keeps its turn across both commands', async () => {
     f.sequence('full', { ...result(1, failed(SAVE)), hold: 'first' }, { ...retry, hold: 'retry' });
     for (const hold of ['first', 'retry']) put(f.scratch, hold, '');
     const nested = mode === 'nested';
-    const record = join(turns, String(process.pid));
-    if (nested) put(turns, String(process.pid), JSON.stringify({
-      pid: process.pid, command: 'spec test', ticket: null, location: 'main', startedAt: new Date().toISOString(),
+    // A nested parent is always another process, so its record sits under a separate live helper's pid.
+    const parent = nested ? trackChild(spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { stdio: 'ignore' })) : undefined;
+    const parentPid = parent?.pid ?? process.pid;
+    const record = join(turns, String(parentPid));
+    if (nested) put(turns, String(parentPid), JSON.stringify({
+      pid: parentPid, command: 'spec test', ticket: null, location: 'main', startedAt: new Date().toISOString(),
     }));
     let running: Promise<Awaited<ReturnType<typeof check>>> | undefined;
     let waiting: typeof running;
     let fd: number | undefined;
     try {
-      if (nested) vi.stubEnv('SPEC_TEST_RUN_PARENT', JSON.stringify({ pid: process.pid, repository }));
+      if (nested) vi.stubEnv('SPEC_TEST_RUN_PARENT', JSON.stringify({ pid: parentPid, repository }));
       running = check(f);
       await waitFor(() => f.calls().length === 1, running, 'first stage command starts');
       if (nested) vi.unstubAllEnvs();
@@ -289,6 +293,7 @@ it('PIP-032/S6 The stage keeps its turn across both commands', async () => {
       if (fd !== undefined) closeSync(fd);
       for (const hold of ['first', 'retry', 'waiting-gate']) rmSync(join(f.scratch, hold), { force: true });
       if (nested) rmSync(record, { force: true });
+      parent?.kill();
       await Promise.allSettled([running, waiting]);
     }
   }

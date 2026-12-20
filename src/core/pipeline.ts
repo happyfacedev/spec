@@ -38,8 +38,8 @@ export function routingBase(history: readonly HistoryEntry[]): string | undefine
   return typeof base === 'string' && base !== '' ? base : undefined;
 }
 
-export function usesShortRoutes(history: readonly HistoryEntry[]): boolean {
-  return routingBase(history) !== undefined || history.some((h) => h.reviewRequired !== undefined
+export function usesShortRoutes(history: readonly HistoryEntry[], recorded?: string): boolean {
+  return (recorded !== undefined && routingBase(history) === recorded) || history.some((h) => h.reviewRequired !== undefined
     || h.uncoveredScenarios !== undefined || (h.role === 'spec-writer' && h.result === 'reopened' && !!h.mergeFailures?.length));
 }
 
@@ -111,10 +111,10 @@ export function activeMergeFailures(history: readonly HistoryEntry[], role: 'imp
 }
 
 /** The stages of a ticket's lane, in order. */
-export function pipelineOf(type: TicketType, frontmatter: Lane | undefined, history: readonly HistoryEntry[]): readonly Role[] {
+export function pipelineOf(type: TicketType, frontmatter: Lane | undefined, history: readonly HistoryEntry[], recorded?: string): readonly Role[] {
   const lane = laneOf(type, frontmatter, history);
   return lane === 'full' ? PIPELINES[type]
-    : (history.length === 0 || usesShortRoutes(history) ? LIGHT_PIPELINES : LEGACY_LIGHT_PIPELINES)[lane];
+    : (history.length === 0 || usesShortRoutes(history, recorded) ? LIGHT_PIPELINES : LEGACY_LIGHT_PIPELINES)[lane];
 }
 
 /** In a pipeline with a tester stage, the tests are the tester's: the implementer changes code only. */
@@ -139,8 +139,8 @@ export const isHandoff = (h: HistoryEntry): boolean => h.role === 'implementer' 
 export const DEFAULT_MAX_HANDOFFS = 4;
 
 /** Whether the ticket's pipeline runs a tester and none has finished done: the implementer may not run yet (PIP-001/R12). */
-export const testerPending = (type: TicketType, lane: Lane | undefined, history: readonly HistoryEntry[]): boolean =>
-  pipelineOf(type, lane, history).includes('tester') && !history.some((h) => h.role === 'tester' && h.result === 'done');
+export const testerPending = (type: TicketType, lane: Lane | undefined, history: readonly HistoryEntry[], recorded?: string): boolean =>
+  pipelineOf(type, lane, history, recorded).includes('tester') && !history.some((h) => h.role === 'tester' && h.result === 'done');
 
 /** Why `ticket answer --back implementer` is refused while the tester has not finished (TKT-006/R4), or null when it is not. */
 export const backRefusal = (id: string, type: TicketType, lane: Lane | undefined, history: readonly HistoryEntry[], role: Role): string | null =>
@@ -152,15 +152,15 @@ export const backRefusal = (id: string, type: TicketType, lane: Lane | undefined
  * The next stage. PIP-001/R12 holds the implementer back while a tester is pending, except in a merge reopening and what resumes
  * it (WSP-010/R2), and for a reopened entry as it stands (PIP-001/R4).
  */
-export function nextStage(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[] = [], lane?: Lane): Next {
-  const route = routeOf(type, history, questions, lane);
+export function nextStage(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[] = [], lane?: Lane, recorded?: string): Next {
+  const route = routeOf(type, history, questions, lane, recorded);
   if ('stage' in route && route.stage === 'implementer' && history.at(-1)?.result !== 'reopened' && activeMergeFailures(history) === undefined
-    && testerPending(type, lane, history)) return { stage: 'tester' };
+    && testerPending(type, lane, history, recorded)) return { stage: 'tester' };
   return route;
 }
 
-function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[], lane?: Lane): Next {
-  const pipeline = pipelineOf(type, lane, history);
+function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[], lane?: Lane, recorded?: string): Next {
+  const pipeline = pipelineOf(type, lane, history, recorded);
   const last = history[history.length - 1];
   if (!last) return { stage: pipeline[0] ?? 'implementer' };
   // A build stage that gave up its lane, done or blocked, is followed by the tester (PIP-021/R10).

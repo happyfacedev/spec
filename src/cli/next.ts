@@ -22,7 +22,7 @@ import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/works
 import { type Args, USAGE } from './args';
 import { briefFor } from './brief';
 import { ticketSpecEdits } from './spec-delta';
-import { resolveTicketPolicy, stageBaseBranch, type TicketPolicy } from './ticket-comparison';
+import { resolveTicketPolicy, type TicketPolicy } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
 import { mergeGitState } from './overlap';
 import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
@@ -201,7 +201,7 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   if (prompt === null) return null;
   const data = current?.data;
   const edits = policy && data?.type === 'proposal' && (role === 'tester' || isBuildStage(data, role))
-    ? ticketSpecEdits(ws, policy.base) : undefined;
+    ? ticketSpecEdits({ ...ws, projectRoot: policy.project }, policy.base) : undefined;
   const report = reportForm(prompt, role, ticket, current, edits ? deltaScenarios(edits.delta) : []);
   let roleText = prompt
     .replace(/\x60\x60\x60report\r?\n[\s\S]*?\r?\n\x60\x60\x60/, '')
@@ -230,7 +230,7 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   }
   const cli = projectCli(ws);
   const rooted = `${cli} --root ${shellQuote(worktreeSpecRoot(ws, worktree))}`;
-  const brief = briefFor(ws, role, ticket, null, '', edits, policy);
+  const brief = briefFor(ws, role, ticket, null, '', edits, resolved ?? undefined);
   const task = [
     local === null ? roleText : `${roleText.trimEnd()}\n\n${local}`,
     [
@@ -503,6 +503,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
   const preview = mode === 'preview';
   try {
     const { data } = ticket;
+    const recorded = loadStageStartRecord(ws.projectRoot, id)?.routingBase;
     if (!restart && data.status !== 'done') {
       const path = startLockPath(ws.projectRoot, id);
       const owner = path === null ? null : lockOwner(path);
@@ -510,7 +511,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       if (path !== null && owner !== null && busy !== null) return { entry: busyEntry(id, path, busy, owner.pid), code: 1 };
       if (path !== null && owner !== null) {
         const next = mode === 'hook' && (data.status === 'open' || data.status === 'blocked')
-          ? nextStage(data.type, data.history, data.questions, data.lane)
+          ? nextStage(data.type, data.history, data.questions, data.lane, recorded)
           : undefined;
         const startingRole = next !== undefined && 'stage' in next ? next.stage : undefined;
         return { entry: await runningEntry(ws, id, ticket, busyTicketStart(id, path, owner.pid), startingRole, preview), code: 1 };
@@ -527,7 +528,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
     const spec = preflight?.spec ?? committedGateSpec(ws, id);
     const gated = preflight === null ? gateFor(ws, id, spec, ticket)?.gate : preflight.gate;
     if (!gated?.ready) return { entry: gateWait(id, gated?.blockers ?? []), code: 1 };
-    const next = nextStage(data.type, data.history, data.questions, data.lane);
+    const next = nextStage(data.type, data.history, data.questions, data.lane, recorded);
     if ('blocked' in next) return { entry: waitEntry(id, { kind: 'question' }, [{ text: next.blocked }]), code: 1 };
     if (!restart && 'done' in next) return terminal(ws, ticket);
     const role = restart ? data.stage : 'stage' in next ? next.stage : null;
@@ -541,15 +542,16 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       const checkout = stageCheckout(ws, id);
       if ('error' in checkout) return { failure: checkout.error, code: 1 };
       const target = checkout.project === null ? { ...ws, spec } : await workspaceAt(ws, realPath(checkout.project));
-      const base = stageBaseBranch(ws, ticket);
+      const policy = resolveTicketPolicy(target, ticket);
+      if ('error' in policy) return { failure: policy.error, code: 1 };
       if (checkout.project !== null) {
-        const stopped = manualSync(target, id, base);
+        const stopped = manualSync(target, id, policy.baseBranch);
         if (stopped !== null) {
           return stopped.sync === undefined ? { failure: stopped.error, code: 1 }
             : { entry: { ...syncWait(target, models, id, stopped.sync, stopped.error, false), role }, code: 1 };
         }
       }
-      const overlap = stageOverlap(target, ticket, role);
+      const overlap = stageOverlap(target, ticket, role, policy);
       if (overlap !== null) {
         return overlap.reason === undefined ? { failure: overlap.error, code: 1 }
           : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };

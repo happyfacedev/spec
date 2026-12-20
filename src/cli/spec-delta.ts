@@ -15,7 +15,7 @@ export function ticketDelta(ws: Workspace, base: string): SpecDelta | null {
   return ticketSpecEdits(ws, base)?.delta ?? null;
 }
 
-export function ticketSpecEdits(ws: Workspace, base = ws.config?.baseBranch ?? 'main') {
+export function ticketSpecEdits(ws: Workspace, base: string) {
   if (!isRepo(ws.projectRoot)) return null;
   const fork = mergeBase(ws.projectRoot, base, 'HEAD');
   if (!fork) return null;

@@ -63,7 +63,7 @@ But if the retry instead returns usable passing results in time, the otherwise v
 Given a done ticket with a 2-second effective merge test limit, and its full test command writes a passing report but is still running at the limit
 When the ticket is merged through workspace.Merge
 Then the test command and its descendants are stopped, and stderr holds one "ran <elapsed>s of a 2s limit" line and no "timed out after 2s; retrying once" notice (R2, R3, WSP-011/R2)
-And for "TASK-101" stdout is "TASK-101: not merged, after merging ticket/TASK-101 tests fail (the merge test run ended early: the test command timed out after 2s); ticket/TASK-101 stays unmerged" and the exit code is 1 (R2, WSP-010/R3)
+And for "TASK-101" stdout starts with "TASK-101: not merged, after merging ticket/TASK-101 tests fail (the merge test run ended early: the test command timed out after 2s); ticket/TASK-101 stays unmerged" and the exit code is 1 (R2, WSP-010/R3)
 And there is no second invocation, even with format.Config.flakyRerun false; the base does not move, tickets.Ticket.status stays "done" and tickets.Ticket.history is unchanged (R2, WSP-010/R1, INV-002)
 
 ### S9: Other early ends and gaps do not retry

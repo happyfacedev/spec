@@ -1,5 +1,5 @@
-import { existsSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Finding } from '../../src/core/findings';
 import { cli, config, quote } from './stage-selection-fixture';
@@ -326,12 +326,13 @@ it('WSP-011/S4 A base advance at publication gets one fresh gate', async () => {
   noCandidate(f);
 }, LIMIT);
 
-it('WSP-011/S5 A second base advance refuses the merge', async () => {
+it('WSP-011/S5 A second base advance requiring a fresh gate refuses the merge', async () => {
   const f = project();
   const b = main(f);
   finish(f);
   for (const n of [1, 2]) f.state(`action-${n}.sh`,
-    `git -C "$1" commit --allow-empty -qm 'other commit ${n}'\n`);
+    `set -e\nprintf '%s\\n' ${n} > "$1/base-change.md"\n`
+    + `git -C "$1" add base-change.md\ngit -C "$1" commit -qm 'other commit ${n}'\n`);
   const out = await merge(f);
   expect(out.code, out.stdout + out.stderr).toBe(1);
   expect(out.stdout).toBe('TASK-101: not merged, main moved while testing; run spec merge TASK-101 again\n');
@@ -462,12 +463,14 @@ it('WSP-011/S17 A named failure in the retry reopens the ticket', async () => {
   const t = finish(f);
   const b = main(f);
   const tree = ticketTree(f);
-  f.state('action-1.sh', 'git -C "$1" commit --allow-empty -qm "someone else"\n');
+  f.state('action-1.sh', 'set -e\necho changed > "$1/base-change.md"\n'
+    + 'git -C "$1" add base-change.md\ngit -C "$1" commit -qm "someone else"\n');
   f.state('result-2', DRAFT);
   f.state('result-3', DRAFT);
   const out = await merge(f);
   expect(out.code, out.stdout + out.stderr).toBe(1);
-  expect(out.stdout).toBe('TASK-101: not merged, after merging ticket/TASK-101 tests fail (restores a draft); ticket/TASK-101 stays unmerged; next: implementer\n');
+  expect(out.stdout.startsWith('TASK-101: not merged, after merging ticket/TASK-101 tests fail (restores a draft); ticket/TASK-101 stays unmerged')).toBe(true);
+  expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
   const newer = main(f);
   expect(g(f.repo, 'log', '-1', '--format=%s', 'main')).toBe('someone else');
   const [first, fresh, retry] = f.events();
@@ -483,6 +486,52 @@ it('WSP-011/S17 A named failure in the retry reopens the ticket', async () => {
   expect(live).toMatchObject({ status: 'open', stage: null });
   expect(live.history.at(-1)).toMatchObject({ role: 'implementer', result: 'reopened', mergeFailures: [DRAFT] });
   noCandidate(f);
+}, LIMIT);
+
+it('WSP-010/S14 A test refusal keeps the full run and rerun output', async () => {
+  const f = project();
+  const tip = finish(f);
+  const base = main(f);
+  const common = g(f.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const reason = `after merging ticket/${FIRST} tests fail (${DRAFT}); ticket/${FIRST} stays unmerged`;
+  let firstPath: string | undefined;
+  for (const [format, start] of [['text', 1], ['json', 3]] as const) {
+    const outputs = [start, start + 1].flatMap((run) => {
+      const stdout = `run ${run} stdout begins\n` + 'captured stdout line\n'.repeat(100) + `run ${run} stdout ends\n`;
+      const stderr = `run ${run} stderr begins\n` + 'captured stderr line\n'.repeat(100) + `run ${run} stderr ends\n`;
+      f.state(`result-${run}`, DRAFT);
+      f.state(`action-${run}.sh`, `printf '%s' ${quote(stdout)}\nprintf '%s' ${quote(stderr)} >&2\n`);
+      return [stdout, stderr];
+    });
+    const out = await merge(f, FIRST, ...(format === 'json' ? ['--format', format] : []));
+    expect(out.code, out.stdout + out.stderr).toBe(1);
+    expect(main(f)).toBe(base);
+    expect(f.events()).toHaveLength(start + 1);
+    noCandidate(f);
+
+    let error = out.stdout;
+    if (format === 'json') {
+      const rows = JSON.parse(out.stdout) as { error: string }[];
+      expect(rows).toMatchObject([{ ticket: FIRST, ok: false, next: 'implementer' }]);
+      error = rows[0]?.error ?? '';
+    }
+    const path = /; test output: ([^\n]+?)(?:; next: implementer\n|$)/.exec(error)?.[1];
+    expect.soft(path, error).toBeDefined();
+    if (path !== undefined) {
+      expect(isAbsolute(path)).toBe(true);
+      expect(realpathSync(path)).toBe(join(realpathSync(common), 'spec', `merge-tests-${FIRST}.txt`));
+      expect(error).toBe(format === 'json' ? `${reason}; test output: ${path}`
+        : `${FIRST}: not merged, ${reason}; test output: ${path}; next: implementer\n`);
+      const saved = readFileSync(path, 'utf8');
+      for (const output of outputs) expect(saved).toContain(output);
+      if (format === 'json') {
+        expect(path).toBe(firstPath);
+        expect(saved).not.toContain('run 1 stdout begins');
+        expect(saved).not.toContain('run 2 stderr ends');
+      } else firstPath = path;
+    }
+    if (format === 'text') g(f.repo, 'update-ref', `refs/heads/${branch()}`, tip);
+  }
 }, LIMIT);
 
 it('WSP-011/S18 Local gate edits do not change what lands', async () => {

@@ -5,7 +5,9 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
+import { saveStageStart } from '../../src/io/ticket-state';
 import { LINT_BASE, gitFixture, tempDir } from '../helpers';
+import { commit, config, g, invoke } from './next-waits-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -103,7 +105,7 @@ describe('LNT-018: Report IDs a branch reuses against its base (L035)', () => {
     const fx = scene(sellS2, paintS2);
     const out = await lintJson(fx, '--base', 'main');
     const line = lineOf(fx.repo, ALP, '### S2');
-    expect(out.findings).toEqual([
+    const findings = [
       {
         rule: 'L035',
         severity: 'error',
@@ -113,10 +115,60 @@ describe('LNT-018: Report IDs a branch reuses against its base (L035)', () => {
         message: "ALP-001/S2 is 'Widget painted' here and 'Widget sold' on main, and each side added it after they parted",
         fix: 'IDs are never reused: give this one an ID that main does not have',
       },
-    ]);
+    ];
+    expect(out.findings).toEqual(findings);
     expect(out.code).toBe(1);
-    const ci = await lintJson(fx, '--ci');
-    expect(l035(ci.findings)).toEqual(out.findings);
+
+    g(fx.repo, 'switch', '--detach');
+    const built = await fx.spec('', 'build');
+    expect(built.code, built.stderr).toBe(0);
+    const explicit = await lintJson(fx, '--ci', '--base', 'main');
+    expect(explicit.findings.filter((finding) => finding.severity === 'error')).toEqual(findings);
+
+    const detached = await lintJson(fx, '--ci');
+    expect.soft(detached.code, detached.stderr || detached.stdout).toBe(0);
+    expect.soft(detached.stdout).not.toBe('');
+    expect.soft(detached.findings.filter((finding) => finding.rule === 'L035' || finding.severity === 'error')).toEqual([]);
+    g(fx.repo, 'switch', 'ticket/TASK-001');
+
+    const id = 'TASK-001';
+    const configPath = 'spec/config.json';
+    config(fx.repo, { baseBranch: 'side' });
+    const tip = commit(fx.repo, 'Ticket changes the base and adds its scenario', 'spec/' + ALP, configPath);
+    g(fx.repo, 'branch', 'side', tip);
+    g(fx.repo, 'switch', '-q', 'main');
+    const checkout = tempDir('lint-ci-ticket-');
+    g(fx.repo, 'worktree', 'add', '-q', checkout, 'ticket/' + id);
+    const ci = (...args: string[]) => invoke(checkout, ['lint', '--ci', '--format', 'json', ...args]);
+    const defaultCi = await ci();
+    expect.soft(defaultCi.code, defaultCi.stderr || defaultCi.stdout).toBe(1);
+    expect.soft(l035((JSON.parse(defaultCi.stdout || '{}') as { findings?: Finding[] }).findings ?? [])).toEqual(findings);
+
+    saveStageStart(checkout, id, 'implementer', '2026-10-27T12:00:00Z', null, 0, 'main');
+    g(fx.repo, 'branch', '-m', 'main', 'former-main');
+    const missing = await ci();
+    expect.soft(missing).toMatchObject({ code: 2, stdout: '' });
+    expect.soft(missing.stderr).toContain('base ref main does not exist');
+
+    g(checkout, 'switch', '--detach');
+    const diagnostic = await ci('--base', 'former-main');
+    expect.soft(diagnostic.code, diagnostic.stderr || diagnostic.stdout).toBe(1);
+    expect.soft(l035((JSON.parse(diagnostic.stdout) as { findings: Finding[] }).findings)).toEqual(
+      findings.map((finding) => ({
+        ...finding, message: finding.message.replace('on main,', 'on former-main,'),
+        fix: finding.fix.replace('main does not have', 'former-main does not have'),
+      })),
+    );
+    g(checkout, 'switch', 'ticket/' + id);
+
+    g(fx.repo, 'branch', '-m', 'former-main', 'main');
+    for (const version of [undefined, 1]) {
+      config(fx.repo, { formatVersion: version });
+      commit(fx.repo, 'Change only the committed base format version', configPath);
+      const unreadable = await ci();
+      expect.soft(unreadable, `formatVersion=${version}`).toMatchObject({ code: 2, stdout: '' });
+      expect.soft(unreadable.stderr).toContain('cannot read stage policy from committed config spec/config.json on main');
+    }
   });
 
   it('LNT-018/S2 A rule number both sides added with different text', async () => {

@@ -5,7 +5,7 @@ module: pipeline
 status: active
 decisions: [ADR-083]
 retired: [S2, S4, S9, R4]
-invariants: [INV-002, INV-003, INV-015, INV-016, INV-023, INV-028, INV-031]
+invariants: [INV-002, INV-003, INV-015, INV-016, INV-022, INV-023, INV-028, INV-031]
 writes: [pipeline.StageRecord.routingBase, pipeline.StageStartRecord.routingBase, pipeline.StageStartRecord.routingEvidence]
 ---
 
@@ -124,17 +124,60 @@ When a developer runs `spec ticket start TASK-101 implementer` in the primary ch
 Then the start succeeds on "ticket/TASK-101" after syncing the tip of "main" (PIP-002/S17, PIP-002/R6)
 And pipeline.StageStartRecord.routingBase is "main", naming the tip of "main" used at admission (R1, PIP-045/R2)
 
+### S17: A ticket config edit cannot hide its committed changes
+Given a proposal and another in-flight ticket have "origin/release" recorded as their routing base, with a remote-tracking ref of that name and no local branch of that name
+And the proposal adds a scenario, changes a code path admitted by the release policy, and commits a config that sets format.Config.baseBranch to "side" and excludes that code path from format.Config.codeGlobs
+And "side" contains both ticket tips, and a tag named "origin/release" also points to "side"
+And since the fork the release tip independently added a different scenario with the proposal's new ID, while the other ticket added a different new ID in that feature and edited the same code path, with no shared directly edited or declared spec unit
+When the proposal's default reviewer, spec-review, tester and spec-writer briefs are requested from its checkout through pipeline.Brief
+Then the reviewer diff shows the code change, the spec-review delta and tester's new-in-spec list show the added scenario, and the spec-writer's IDs-in-flight advice shows the other ticket's new ID (R1, R2, PIP-045/R2, PIP-012/R11, PIP-014/R1, PIP-035/R6)
+When `spec lint --ci` checks the proposal branch through lint.Lint with lint.Lint.ci
+Then it reports L035 for the reused scenario ID (R1, LNT-018/R4)
+When a stage check runs an all-stage check command on the proposal
+Then its "SPEC_CHECK_BASE" is the commit at the proposal's merge base with the remote-tracking tip (R1, PIP-006/R13)
+When the other ticket starts a file-changing stage during preparation of an otherwise eligible file-changing start for the proposal
+Then the live overlap recheck holds the proposal for the shared code path (R1, PIP-045/R1, INV-022)
+And if the other ticket also has recorded work on the same scenario, with neither ticket declaring that unit, the hold names the shared spec unit (R1, PIP-031/R1)
+But when the reviewer brief and stage check are requested with the committed config at the release tip lacking format.Config.formatVersion or set to version 1, the default reviewer comparison is unavailable and the stage check starts no project command (R3, PIP-016/R2)
+
+### S18: Worktree creation and commit hooks use the committed project base
+Given the primary checkout is on "main" and its committed config sets format.Config.baseBranch to "refs/heads/main", with commit enforcement on
+And a ticket checkout and the primary checkout's staged config both set format.Config.baseBranch to "side", a usable branch with a different tip
+When a developer runs `spec worktree add` for a new ticket from the ticket checkout
+Then its branch starts at the "main" tip (R1, PIP-045/R2, WSP-001/R1)
+When the developer attempts to commit the staged config on "main" with the commit hooks installed and without ticket or bypass authorization
+Then the hook refuses the governed base commit and the tip of "main" stays where it was (R1, PIP-045/R2, INS-015/R14)
+
+### S19: An approved bypass permits repair of a missing committed base ref
+Given the primary checkout is on "main" with commit enforcement enabled and its committed format.Config.baseBranch names "release", a branch that has since been deleted
+And a config change setting format.Config.baseBranch to "main" is staged with no ticket or bypass authorization
+When a developer attempts the commit with the spec Git hooks installed
+Then pre-commit reports "base ref release does not exist", refuses the commit and leaves HEAD at its original commit (R1, PIP-045/R2, INS-015/R14)
+And the refusal tells the developer to open an approved bypass in the primary checkout with `spec bypass "<reason>" --approved-by-person` and commit the repair with the hooks enabled (INS-015/R14)
+When a person opens a bypass with `spec bypass "Repair the deleted base ref" --approved-by-person` in the primary checkout and retries the same commit
+Then the commit succeeds with the hooks enabled, sets the committed format.Config.baseBranch to "main" and carries the matching bypass trailer and audit record (R1, INS-015/R7, INS-015/R14)
+
+### S20: Setup uses the configured branch before the first committed config
+Given a fresh Git repository on its unborn "master" branch where `spec init` installs the Git hooks and sets format.Config.baseBranch to "master" (INS-001/R3)
+When a developer commits the staged setup files with an approved bypass
+Then the commit succeeds and becomes the first commit on "master" (R1, INS-015/R7)
+When the developer attempts the next governed commit without ticket or bypass authorization
+Then the hook refuses because governed paths are staged without authorization and leaves the tip of "master" at the setup commit (R1, INS-015/R14)
+But if the developer sets format.Config.baseBranch to "main" after init and before the first commit, the setup commit succeeds on "master" without ticket or bypass authorization (R1, INS-016/S8)
+
 ## Rules
 
 - R1: At first stage admission, take format.Config.baseBranch from the project's committed config at the tip of the primary checkout's branch. If a direct `spec ticket start` switched the primary checkout to this ticket's branch (PIP-002/S17, PIP-002/R6), use the tip of the branch it was on before the switch to read both format.Config.baseBranch and the committed base policy. If that previous branch was a ticket branch, give the PIP-005/S22 could-not-run outcome with the R3 problem naming the previous branch and restore that branch under PIP-002/R6. Otherwise, refuse the start if the source is detached, is a ticket branch, or has unreadable or invalid committed config. Also refuse if the configured ref cannot be resolved under PIP-045/R2 or names a ticket branch. Give the applicable R3 or PIP-045/R2 problem and write no routingBase. On successful first admission, write the configured ref spelling once to pipeline.StageStartRecord.routingBase. Across stage recordings, later starts and restarts, preserve that value when updating the record under PIP-025/R2. When recording the first stage, copy the value to pipeline.StageRecord.routingBase. Checks use the stage-start record as authority. After recording the first stage, a missing or different history copy makes policy unavailable. An unreadable or malformed start record also makes policy unavailable. The CLI retains pipeline.StageStartRecord.routingEvidence in the common Git directory independently of the replaceable start record and the ticket's history. Create it empty at first admission, set it to the recorded phase when recording the first stage, and preserve that phase on later starts and restarts. When that evidence exists and the start record lacks routingBase, the policy is unavailable under R3. A legacy ticket whose authoritative value was never written uses the same source and checkout handling as first admission, including after a direct start switched the primary checkout to its ticket branch. Ignore the history copy. If that source or its ref is unusable, its policy is unavailable. Resolve the ref under PIP-045/R2 once per invocation. Use the resulting commit as the base revision, with the pre-switch branch tip as the base revision on the direct-switch path above. Read policy from that base revision and use its merge base with the ticket for changes, scenario deltas, added stubs and proof code. For stage checks, the "configured base branch" in PIP-036/R4 means this recorded routingBase ref, with the primary checkout source for legacy tickets.
-- R2: Read policy from the project's repository-relative config path at that commit. Role path policy follows PIP-005/R9, check commands and protocol selection follow PIP-036/R4, and risk follows PIP-043/R2. The same config supplies generated-file settings, built-in stage lint budgets, test selection (PIP-026 and PIP-041), proof setup (PIP-024), test limits (PIP-009 and PIP-034), reruns (PIP-032) and cache policy (PIP-008/R12). Apply only the machine test settings allowed by PIP-054/R1 and R2. Run the checks on the applicable stage or proof tree. Use the same policy for check-report, finish hooks, advance and eligible hand-offs, including when invoked from the primary checkout. Keep the resolved revision through the invocation even if the ref moves.
+  The same source and ref resolution govern the default reviewer diff, spec-review delta and its re-verify baseline, proposal edits in role briefs, IDs-in-flight advice, routing and sync comparisons, `SPEC_CHECK_BASE` for stage checks, recorded spec scope, and committed path and merged status evidence for overlap, including the live admission recheck. For recorded spec scope use the ref of the ticket whose scope is read. For the other overlap evidence at live admission use the same resolved base commit and path policy as admission. The rule also governs the starting commit of a new ticket branch in `spec worktree add`, the default `spec lint --ci` comparison, and the commit hooks' base-branch comparison and path policy. These consumers use the requested ticket's recorded ref when present. For CI lint and commit hooks, identify the ticket from the checked-out ticket branch. With no ticket, use the same committed primary checkout source as for a first admission. Hooks compare the checked-out local branch to the resolved local ref, so the short and fully qualified spellings of that ref give the same guard. Before project config is first committed, commit hooks use the configured local base branch under INS-016/S8 and guard only that branch, including when it is unborn (S20). The detached merge candidate keeps its base evidence under WSP-011/R2.
+  References to the configured base in these comparisons mean the base selected here, including when a committed config now names a different ref. If the base is unavailable, commit hooks and default CI lint follow INS-015/R14 and LNT-018/R4. IDs-in-flight advice with no usable base is omitted (PIP-035/R6). Other consumers report the applicable reason from R3 or PIP-045/R2 in their refusal or unavailable output. A required comparison cannot pass on evidence from a substitute ref or the ticket checkout's config. An explicit `--base` on a standalone brief or lint command selects a diagnostic comparison under PIP-016/R1 or LNT-018/R5.
+- R2: Read policy from the project's repository-relative config path at that commit. Role path policy follows PIP-005/R9, check commands and protocol selection follow PIP-036/R4, and risk follows PIP-043/R2. The same config supplies generated-file settings, built-in stage lint budgets, test selection (PIP-026 and PIP-041), proof setup (PIP-024), test limits (PIP-009 and PIP-034), reruns (PIP-032) and cache policy (PIP-008/R12). Apply only the machine test settings allowed by PIP-054/R1 and R2. Run the checks on the applicable stage or proof tree. Use the same policy for check-report, finish hooks, advance and eligible hand-offs, including when invoked from the primary checkout. Keep each resolved revision through the invocation even if its ref moves.
 - R3: Establish base policy before linting the checked-tree config. Unavailable base policy gives the PIP-005/S22 could-not-run outcome under PIP-022/R1, including when both configs are invalid. Start no project command and use no cached result. A hand-off cannot proceed without its required checks (PIP-008/R13). Omitted optional keys take defaults only from a valid config. With valid base policy, a missing or invalid checked-tree config gives a counted lint refusal (PIP-022/S4) before any project command.
   Use the following problem text. Substitute the ref spelling from R1 for <base> and the repository-relative config path for <path>.
   For a detached primary checkout use "the primary checkout is detached". For a primary checkout on a ticket branch use "the primary checkout is on ticket branch <branch>". For a missing, unreadable or invalid config on the primary checkout's committed branch use "cannot read committed config <path> on primary checkout branch <branch>". For a configured ref that names a ticket branch use "routing base ref <base> names a ticket branch". For other ref resolution failures use the reason from PIP-045/R2.
   For an unreadable or malformed start record use "cannot read the stage-start record for <ticket>". If the start record has lost the routingBase member use "the stage-start record for <ticket> is missing routingBase (sync the ticket worktree with main to update its pinned CLI)". For a mismatched first history value use "stage-start routingBase <base> disagrees with first history routingBase <history>". For an absent first history value use "first history entry is missing routingBase <base> recorded at stage start".
-  For a missing, unreadable or invalid config at the resolved base revision use "cannot read stage policy from committed config <path> on <base>". If the pin cannot read the config's version or keys, append " (sync the ticket worktree with main to update its pinned CLI)" to the problem naming the unreadable config.
+  A committed config without a format.Config.formatVersion or with a version below 2 is unavailable as a policy or routing source. For a missing, unreadable or invalid config at the resolved base revision use "cannot read stage policy from committed config <path> on <base>". If the config uses a newer version or keys the pin cannot read, append " (sync the ticket worktree with main to update its pinned CLI)" to the problem naming the unreadable config.
   When more than one problem applies to the same check, give the R3 problem first, followed by the applicable problems from PIP-036/S21, PIP-005/S22 and PIP-043/S8 in that order.
 
 ## Out of scope
 
-- Policy for standalone tests, standalone lint, non-Git checks and merge
+- Policy for standalone tests, lint findings other than the default CI base comparison, non-Git checks and merge

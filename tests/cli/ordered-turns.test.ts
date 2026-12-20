@@ -409,13 +409,27 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
         expect(existsSync(record)).toBe(false);
         expect(existsSync(sibling)).toBe(false);
       }
+      // A holder allowed two turns counts the first run's still-valid record and takes the other one, so the first
+      // run waits for it while that record stays in place; the first run never counts its own record.
+      let other: Cli | undefined;
+      if (retainsCapacity) {
+        const otherTree = f.worktree('other-holder');
+        config(otherTree, (cfg) => { cfg.maxTestRuns = 2; });
+        other = f.start('other', ['test'], { cwd: otherTree });
+        await f.started('other', other);
+      }
       clock.set(1000, false);
       if (retainsCapacity || blocker) {
         await waiting(f, load, { command: testCommand, ticket: null, location: 'main' });
-        expect(f.names()).toEqual(blocker ? ['start-holder-1'] : []);
+        expect(f.names()).toEqual(blocker ? ['start-holder-1'] : ['start-other-1']);
         expect(load.stdout).toBe('');
       }
-      if (retainsCapacity) {
+      if (retainsCapacity && other) {
+        const otherNotice = `${testCommand}: ${turnWait} ''spec test'' in a worktree without a ticket (pid ${other.pid})\n`;
+        // A bounded wait that returns, so a missing notice fails on the assertion below instead of throwing.
+        const sawOther = await notice(load, otherNotice).then(() => true, () => false);
+        expect(sawOther, `missing notice: ${otherNotice}\nstderr: ${load.stderr}`).toBe(true);
+        expect(load.stderr).not.toContain(`(pid ${load.pid})`);
         const expectIntact = () => {
           expect(f.held(load)).toMatchObject(replacedRecord ? replacement : original);
           if (change === 'missing-id') expect(existsSync(sibling)).toBe(false);
@@ -424,13 +438,9 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
           else expect(readFileSync(sibling, 'utf8')).toBe(replacedRecord ? siblingText : otherId);
         };
         expectIntact();
+        const otherRecord = readFileSync(f.heldPath(other.pid), 'utf8');
+        const otherSibling = readFileSync(f.acquisitionPath(other.pid), 'utf8');
         if (change.endsWith('-stop')) {
-          const otherTree = f.worktree('other-holder');
-          config(otherTree, (cfg) => { cfg.maxTestRuns = 2; });
-          const other = f.start('other', ['test'], { cwd: otherTree });
-          await f.started('other', other);
-          const otherRecord = readFileSync(f.heldPath(other.pid), 'utf8');
-          const otherSibling = readFileSync(f.acquisitionPath(other.pid), 'utf8');
           load.child.kill('SIGTERM');
           expect((await f.closed(load)).stdout).toBe('');
           expect(f.names()).toEqual(['start-other-1']);
@@ -441,8 +451,9 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
           await passed(other);
           continue;
         }
-        // A leftover sibling alone cannot block the replacement.
-        rmSync(record);
+        // Nobody removes the record: the first run's own new turn replaces it once the other run gives its turn back.
+        f.finish('other');
+        await passed(other);
       } else if (change === 'folder') {
         await notice(load, `spec test: cannot keep a required test turn in ${f.turns}; waiting for access\n`);
         expect(f.names()).toEqual([]);
@@ -461,6 +472,11 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
       if (change === 'mtime') expect(newId).toBe(id);
       else expect(newId).not.toBe(id);
       if (change.startsWith('changed-id')) expect(newId).not.toBe(otherId);
+      if (retainsCapacity) {
+        expect(f.holders()).toEqual([load.pid]);
+        expect(f.held(load).startedAt).not.toBe((replacedRecord ? replacement : original).startedAt);
+        expect(load.stderr).not.toContain(`(pid ${load.pid})`);
+      }
       f.finish('load');
       await passed(load);
     } finally { await f.clean(); }

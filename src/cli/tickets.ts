@@ -29,7 +29,7 @@ import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
-import { clearStageStart, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
+import { clearStageStart, loadStageStartRecord, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
@@ -41,7 +41,7 @@ import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
 import { releaseReservations } from './reservations';
-import { resolveTicketPolicy, stageBaseBranch, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 
@@ -78,20 +78,31 @@ export function cmdGate(ws: Workspace, args: Args): Out {
 
 export function cmdQueue(ws: Workspace, args: Args): Out {
   if (args.positionals.length > 0) return usageError('usage: spec queue', USAGE);
-  const q = buildQueue(ws.spec, buildIndex(ws.spec), ws.tickets, depsOf(ws), memberOnlyFor(ws));
+  const q = buildQueue(ws.spec, buildIndex(ws.spec), ws.tickets, depsOf(ws), memberOnlyFor(ws),
+    (ticket) => loadStageStartRecord(ws.projectRoot, ticket.id)?.routingBase);
   return args.format === 'json' ? json(q) : ok(renderQueue(q));
 }
 
 export function planFor(ws: Workspace, only: readonly string[] | null = null) {
-  const state = mergeGitState(ws);
+  const policy = resolveTicketPolicy(ws, null);
+  const state = mergeGitState(ws, policy);
   const deps = depsOf(ws, state);
   const index = buildIndex(ws.spec);
-  const evidence = branchEditsFor(ws, state);
+  const evidence = branchEditsFor(ws, state, policy);
   let mergeOrder: ReturnType<typeof mergeOrderFor> | undefined;
   return buildPlan(ws.spec, index, ws.tickets, deps, only,
     (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t), {
       baseError: evidence.baseError,
       pathsFor: evidence.pathsFor,
+      routingBase: (ticket) => loadStageStartRecord(ws.projectRoot, ticket.id)?.routingBase,
+      overlapsFor: (ticket, role) => {
+        const resolved = resolveTicketPolicy(ws, ticket);
+        if (resolved.base === policy.base && resolved.baseBranch === policy.baseBranch
+          && ('error' in resolved ? 'error' in policy && resolved.error === policy.error : 'config' in policy && resolved.syncRef === policy.syncRef)) {
+          return liveStageOverlaps(ws, ticket, role, resolved, state, evidence);
+        }
+        return liveStageOverlaps(ws, ticket, role, resolved);
+      },
       mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state, evidence))(t, notes),
       gateIndex: (t, scope) => {
         const added = new Set([...(scope?.added ?? [])].filter((id) => !index.byId.has(id)));
@@ -185,9 +196,9 @@ export function stagePreflight(ws: Workspace, id: string, ticket: Ticket, option
   let deferScope = exists && options.deferScope === true;
   if (exists && !deferScope) {
     const checkedOut = ws.ticketGit.worktrees.has(id) || currentBranch(root) === branch;
-    const base = policy?.baseBranch ?? stageBaseBranch(ws, ticket);
-    const baseTip = policy?.base ?? resolveCommit(root, `refs/heads/${base}`);
-    deferScope = !checkedOut || (baseTip !== null && !holdsBase(root, `refs/heads/${branch}`, base, baseTip));
+    const resolved = policy ?? resolveTicketPolicy(ws, ticket);
+    deferScope = !checkedOut || ('error' in resolved
+      ? false : !holdsBase(root, `refs/heads/${branch}`, resolved.baseBranch, resolved.base));
   }
   return { gate: gateFor(ws, id, spec, ticket, deferScope)?.gate, spec, deferScope };
 }
@@ -249,16 +260,16 @@ export const busyTicketStart = (id: string, path: string, pid: number | null): s
 const ticketLockRefusal = (id: string, path: string, pid: number | null): StartRefusal =>
   ({ ...running(id, busyTicketStart(id, path, pid)), ticketLockBusy: true });
 
-function stageOrder(ticket: Ticket, role: Role): StartRefusal | null {
+function stageOrder(ticket: Ticket, role: Role, recorded?: string): StartRefusal | null {
   const { id, data: d } = ticket;
   if (d.status === 'done') return no(`${id} is done`);
-  const next = nextStage(d.type, d.history, d.questions, d.lane);
+  const next = nextStage(d.type, d.history, d.questions, d.lane, recorded);
   if ('stage' in next && next.stage === 'tester' && uncoveredForDocs(d)?.length && role !== next.stage) {
     return no(`the next stage of ${id} is ${next.stage}, not ${role}`);
   }
   // A role the lane skips can still be next, e.g. after the reviewer's unmarked changes (PIP-021/R1).
   const lane = laneOf(d.type, d.lane, d.history);
-  const pipeline = pipelineOf(d.type, d.lane, d.history);
+  const pipeline = pipelineOf(d.type, d.lane, d.history, recorded);
   if (!pipeline.includes(role) && !(lane !== 'full' && 'stage' in next && next.stage === role)) {
     return no(`${role} is not a stage of a ${d.type}${lane === 'full' ? '' : ` in the ${lane} lane`}: ${pipeline.join(' → ')}`);
   }
@@ -294,14 +305,16 @@ export async function startTicket(ws: Workspace, id: string, role: Role, now: ()
       return running(id, `${id} already has its ${live.data.stage} stage running; it started after this command read the ticket`, live);
     }
     if (options === undefined && live.data.status === 'in_progress' && live.data.stage === role && currentBranch(root) === ticketBranch(id)) {
-      return { ok: true, branch: ticketBranch(id), created: false, base: stageBaseBranch(current, live), synced: false };
+      const policy = resolveTicketPolicy(current, live);
+      return 'error' in policy ? no(policy.error)
+        : { ok: true, branch: ticketBranch(id), created: false, base: policy.baseBranch, synced: false };
     }
     const policy = resolveTicketPolicy(current, live, options === undefined ? 'direct' : 'start');
     if ('error' in policy && policy.provisional === undefined) return no(policy.error, policy.directTicketSwitch ? { unchecked: true } : {});
     // An advance may have recorded a stage after the initial read.
     const { gate, deferScope } = stagePreflight(current, id, live, options, 'error' in policy ? policy.provisional : policy);
     if (!gate?.ready) return gated(id, gate?.blockers ?? []);
-    const refusal = stageOrder(live, role);
+    const refusal = stageOrder(live, role, 'config' in policy ? policy.start?.routingBase : undefined);
     if (refusal) return refusal;
     return await startLocked(current, live, role, now, timeout, deferScope, policy, options);
   } catch (error) {
@@ -329,7 +342,7 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
     const { gate, spec, deferScope } = stagePreflight(current, id, live, options, policy);
     if (!gate?.ready) return gated(id, gate?.blockers ?? [], true);
     const { data } = live;
-    const next = nextStage(data.type, data.history, data.questions, data.lane);
+    const next = nextStage(data.type, data.history, data.questions, data.lane, policy.start?.routingBase);
     if ('blocked' in next) return question(`${id} is blocked: ${next.blocked}`);
     const stopped = manualSync(current, id, policy.baseBranch);
     if (stopped) return stopped;
@@ -345,21 +358,20 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
   }
 }
 
-function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
+function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, policy: TicketPolicy | TicketPolicyFailure, state = mergeGitState(ws, policy), evidence = branchEditsFor(ws, state, policy)) {
   const overlaps = stageOverlaps(
     [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])], (t) => startOf(ws.projectRoot, t),
-    (t) => directFootprint(t, recordedScope(ws, t), () => evidence.pathsFor(t)),
+    (t) => directFootprint(t, recordedScope(ws, t, t.id === ticket.id && 'config' in policy ? policy : undefined), () => evidence.pathsFor(t)),
     dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
     evidence.baseError,
   );
   return overlaps(ticket, role);
 }
 
-export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?: TicketPolicy): StartRefusal | null {
+export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?: TicketPolicy, state?: ReturnType<typeof mergeGitState>): StartRefusal | null {
   if (!changesFiles(role)) return null;
   const { id } = ticket;
-  const overlaps = policy === undefined ? liveStageOverlaps(ws, ticket, role)
-    : liveStageOverlaps(ws, ticket, role, ws.ticketGit, branchEditsFor(ws, ws.ticketGit, policy));
+  const overlaps = liveStageOverlaps(ws, ticket, role, policy ?? resolveTicketPolicy(ws, ticket), state);
   const error = admissionError(overlaps);
   if (error !== undefined) return no(error);
   const hold = admissionOverlap(overlaps);
@@ -374,11 +386,11 @@ export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?:
 
 export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
   const deps = depsOf(ws, state);
-  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps, evidence), state, evidence);
+  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps), state, evidence);
 }
 
 /** Snapshot the checks for an idle predecessor without taking a start lock or changing a checkout. */
-function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies, evidence: ReturnType<typeof branchEditsFor>): Admission {
+function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies): Admission {
   const { id, data } = ticket;
   try {
     const spec = committedGateSpec(ws, id);
@@ -390,14 +402,15 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     // Admission overlaps become live once the gate passes. The plan can still show the
     // waits of the pending stage alongside its gate dependencies when assigning a wave.
     if (!gate.ready) return { waits, ...(blockerText === undefined ? {} : { reason: blockerText }) };
-    const next = nextStage(data.type, data.history, data.questions, data.lane);
+    const policy = resolveTicketPolicy(ws, ticket);
+    const next = nextStage(data.type, data.history, data.questions, data.lane, 'config' in policy ? policy.start?.routingBase : undefined);
     if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
     const branch = ticketBranch(id);
-    const base = stageBaseBranch(ws, ticket);
-    const overlaps = liveStageOverlaps(ws, ticket, next.stage, state, evidence);
+    const overlaps = liveStageOverlaps(ws, ticket, next.stage, policy);
     waits.push(...overlaps.waits.keys());
     const error = admissionError(overlaps);
     if (error !== undefined) return { waits, error };
+    if ('error' in policy) return { waits, error: policy.error };
     const lock = startLockPath(ws.projectRoot, id);
     if (lock === null) throw new Error('start lock path is unavailable');
     const owner = lockOwner(lock);
@@ -405,25 +418,25 @@ function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typ
     const checkout = state.worktrees.get(id) ?? rebasingWorktree(ws.projectRoot, branch);
     if (checkout !== undefined) {
       const target = { ...ws, projectRoot: join(checkout, state.prefix), specRoot: join(checkout, state.prefix, specFolder(ws)), spec };
-      const stopped = manualSync(target, id, base);
+      const stopped = manualSync(target, id, policy.baseBranch);
       if (stopped?.sync !== undefined) return { waits, reason: stopped.error };
       if (stopped !== null) throw new Error(stopped.error);
       const dirty = stageChanges(target.projectRoot, ws.ticketsRel, id, true, { GIT_OPTIONAL_LOCKS: '0' });
       if (dirty.length > 0) return { waits, reason: `uncommitted changes in ${dirty.join(', ')}` };
     }
     if (waits.length > 0) return { waits };
-    const reason = prospectiveSyncWait(ws, id, branch, base, state.prefix, checkout);
+    const reason = prospectiveSyncWait(ws, id, branch, policy, state.prefix, checkout);
     return reason === null ? { waits } : { waits, reason };
   } catch {
     return { waits: [], error: `${id}: stage admission could not be determined` };
   }
 }
 
-function prospectiveSyncWait(ws: Workspace, id: string, branch: string, base: string, prefix: string, checkout: string | undefined): string | null {
+function prospectiveSyncWait(ws: Workspace, id: string, branch: string, policy: TicketPolicy, prefix: string, checkout: string | undefined): string | null {
   const root = ws.projectRoot;
+  const { baseBranch: base, base: baseTip } = policy;
   const tip = resolveCommit(root, `refs/heads/${branch}`);
-  const baseTip = resolveCommit(root, base);
-  if (tip === null || baseTip === null) throw new Error('branch tips are unavailable');
+  if (tip === null) throw new Error('branch tips are unavailable');
   const ancestry = git(root, ['merge-base', '--is-ancestor', baseTip, tip]);
   if (ancestry.code === 0) return null;
   if (ancestry.code !== 1) throw new Error(ancestry.stderr);
@@ -558,7 +571,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
         ? no(`cannot read ${id} after checking out ${branch}`)
         : gated(id, gate.blockers, restart));
       if (live !== undefined && !restart) {
-        const order = stageOrder(live, role);
+        const order = stageOrder(live, role, 'config' in policy ? policy.start?.routingBase : undefined);
         if (order !== null) return refuseAfterSync(order);
       }
     }
@@ -637,7 +650,8 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
   let marked = false;
   try {
     // Re-read the live tickets under the repository lock, not the snapshot used during preparation.
-    const tickets = await ws.store.list();
+    const ticketGit = ticketGitState(root, ws.ticketsInRepo ? ws.ticketsRel : null, policy);
+    const tickets = await ws.store.list(ticketGit);
     if (currentBranch(root) !== branch) return no(`${branch} is no longer checked out in this tree; try again`);
     const live = tickets.tickets.find((t) => t.id === id);
     if (!live) return no(`cannot read ${id} before marking its stage running`);
@@ -645,8 +659,7 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
     if (!holdsBase(root, branch, base, baseTip) || git(root, ['merge-base', '--is-ancestor', policy.syncRef, branch]).code !== 0) {
       return no(`${base} moved before admission; run it again`, { restoreCheckout: true });
     }
-    const ticketGit = ticketGitState(root, null, ws.config?.baseBranch ?? 'main');
-    const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role, policy);
+    const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role, policy, ticketGit);
     if (refusal) return refusal;
     const review = role === 'reviewer' || role === 'spec-review';
     const ticketTip = review ? resolveCommit(root, `refs/heads/${branch}`) : null;

@@ -3,17 +3,14 @@ import type { Ticket } from '../core/model';
 import { ticketScope } from '../core/scope';
 import { allocationKinds, allocationLabel, allocationScope, isReservableId, nextAdditionId, occupiedIds, type AllocationScope } from '../core/spec-additions';
 import { relativeInside } from '../io/fs';
-import { resolveBaseRef, resolveCommit } from '../io/git';
+import { resolveCommit } from '../io/git';
 import type { Workspace } from '../io/workspace';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 import { addIssuedIds, readReservations } from './reservations';
 
-export function idsInFlight(ws: Workspace, ticket: Ticket): string[] {
+export function idsInFlight(ws: Workspace, ticket: Ticket, base: string): string[] {
   const root = ws.projectRoot;
   const folder = specFolder(ws);
-  const resolved = resolveBaseRef(root, ws.config?.baseBranch ?? 'main');
-  if ('error' in resolved) return [];
-  const base = resolved.tip;
   const head = committedSpec(root, folder, `refs/heads/ticket/${ticket.id}`) ?? committedSpec(root, folder, 'HEAD');
   const landed = committedSpec(root, folder, base);
   if (!landed || !head) return [];

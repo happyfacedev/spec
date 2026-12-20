@@ -121,6 +121,7 @@ it('PIP-054/S5 Invalid machine policy gives no test results', async () => {
     expect.soft(advanced.stderr).toContain('the check could not run');
     expect.soft(advanced.stderr).toContain('config.local.json');
     expect.soft(advanced.stderr).toContain('maxTestRun');
+    expect.soft(advanced.stderr).not.toContain('report refused (attempt');
     expect.soft(advanced.stderr).not.toContain('tests: reused');
     expect.soft(stage.calls().length).toBe(calls);
     expect.soft(stage.fx.ticket(TASK)).toEqual(ticket);

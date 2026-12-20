@@ -182,15 +182,15 @@ it('PIP-016/S17 A project in a repository subfolder', async () => {
 it('PIP-016/S18 The base revision supplies generated globs and reviewer budgets', async () => {
   const bundle = 'src/gen/bundle.js';
   const ordinary = 'src/handwritten.ts';
-  const repo = makeRepo('review-base-settings');
+  const repo = makeRepo('review-base-settings', (dir) => { config(dir, { baseBranch: 'release' }); });
   const base = rev(repo, 'main');
   onTicket(repo);
-  config(repo, { ...reviewerBudgets(1, 1), baseBranch: 'release', generated: { globs: [ordinary] } });
+  config(repo, { ...reviewerBudgets(1, 1), baseBranch: 'main', generated: { globs: [ordinary] } });
   put(repo, bundle, 'generated on ticket\n');
   put(repo, ordinary, 'handwritten on ticket\n');
   const tip = commit(repo, 'ticket tries to replace review settings');
   gitText(repo, 'checkout', '-qb', 'release', 'main');
-  config(repo, { ...reviewerBudgets(22_500, 20_000), codeGlobs: [], testGlobs: [], generated: { globs: ['src/gen/**'] } });
+  config(repo, { ...reviewerBudgets(22_500, 20_000), generated: { globs: ['src/gen/**'] } });
   put(repo, 'src/base-only.ts', 'not part of the ticket\n');
   commit(repo, 'selected base supplies different review settings');
   gitText(repo, 'checkout', '-q', 'ticket/TASK-101');
@@ -207,21 +207,31 @@ it('PIP-016/S18 The base revision supplies generated globs and reviewer budgets'
 it("PIP-016/S19 Invalid base settings use the defaults, not the ticket's replacements", async () => {
   const ordinary = 'src/app.ts';
   const built = '.spec/bin/spec.cjs';
-  const repo = makeRepo('review-invalid-base', (dir) => {
-    config(dir, { ...reviewerBudgets(0, -1), generated: { globs: ['../outside/**'] } });
-  });
-  const base = rev(repo, 'main');
-  onTicket(repo);
-  config(repo, { ...reviewerBudgets(1, 1), generated: { globs: [ordinary] } });
-  put(repo, ordinary, 'ordinary work\n');
-  put(repo, built, 'built work\n');
-  const tip = commit(repo, 'ticket supplies valid but untrusted settings', built);
+  const repo = makeRepo('review-invalid-base', (dir) => { config(dir, { baseBranch: 'release' }); });
+  gitText(repo, 'switch', '-qc', 'release');
+  config(repo, { ...reviewerBudgets(0, -1), generated: { globs: ['../outside/**'] } });
+  const base = commit(repo, 'release has invalid reviewer settings');
+  gitText(repo, 'switch', '-q', 'main');
+  const ticket = tempDir('review-invalid-base-ticket-');
+  gitText(repo, 'worktree', 'add', '-qb', 'ticket/TASK-101', ticket, 'release');
+  config(ticket, { ...reviewerBudgets(1, 1), generated: { globs: [ordinary] } });
+  put(ticket, ordinary, 'ordinary work\n');
+  put(ticket, built, 'built work\n');
+  const tip = commit(ticket, 'ticket supplies valid but untrusted settings', built);
 
-  const brief = await reviewer(repo);
+  const unavailable = diffGroup(await reviewer(ticket));
+  expect.soft(unavailable).toMatch(/unavailable/i);
+  expect.soft(unavailable).toContain('cannot read stage policy from committed config spec/config.json on release');
+  expect.soft(unavailable).not.toContain('no changes');
+  expect.soft(patches(unavailable)).toBe('');
+
+  const explicit = await cli(ticket, ['brief', 'reviewer', 'TASK-101', '--base', 'release']);
+  expect(explicit.code, explicit.stderr).toBe(0);
+  const brief = explicit.stdout;
   const diff = diffGroup(brief);
-  expectListing(diff, GENERATED, repo, base, tip, [[built, '+1 / -0']]);
+  expectListing(diff, GENERATED, ticket, base, tip, [[built, '+1 / -0']]);
   expect(diff).not.toContain(OVER_BUDGET);
-  expect(patches(diff).trimEnd()).toBe(gitPatch(repo, base, tip, ordinary).trimEnd());
+  expect(patches(diff).trimEnd()).toBe(gitPatch(ticket, base, tip, ordinary).trimEnd());
   expect(brief).not.toContain('> Warning');
 });
 

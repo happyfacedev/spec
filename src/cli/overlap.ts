@@ -11,14 +11,14 @@ import type { Config } from '../core/schemas';
 import type { UnitIndex } from '../core/units';
 import { PATTERNS, classifyId, idsInText } from '../core/ids';
 import { toPosix } from '../io/fs';
-import { commonDir, git, gitContext, resolveBaseRef, resolveCommit } from '../io/git';
+import { commonDir, git, gitContext, resolveCommit } from '../io/git';
 import { occupiedIds } from '../core/spec-additions';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 import { ticketAt, ticketGitState } from '../io/ticket-git';
 import { loadStageStart } from '../io/ticket-state';
 import type { Workspace } from '../io/workspace';
 import { isGenerated } from './generated';
-import { configAt, type TicketPolicy } from './ticket-comparison';
+import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const timestamp = z.iso.datetime({ offset: true, local: true });
 const millis = (value: string | null): number =>
@@ -39,10 +39,8 @@ export function startOf(root: string, ticket: Ticket): number | null {
 }
 
 /** External file stores do not load live ticket copies from Git, but merge order still uses its branches. */
-export function mergeGitState(ws: Workspace) {
-  return ws.ticketGit.repoTop === null
-    ? ticketGitState(ws.projectRoot, null, ws.config?.baseBranch ?? 'main')
-    : ws.ticketGit;
+export function mergeGitState(ws: Workspace, resolved = resolveTicketPolicy(ws, null)) {
+  return ticketGitState(ws.projectRoot, null, 'error' in resolved ? null : resolved);
 }
 
 interface ParsedScope {
@@ -56,20 +54,18 @@ interface ScopeCache {
 }
 
 const scopeCache = new AsyncLocalStorage<ScopeCache>();
-const configuredBase = (ws: Workspace) => resolveBaseRef(ws.projectRoot, ws.config?.baseBranch ?? 'main');
 
 export function withRecordedScopeCache<T>(command: () => T): T {
   return scopeCache.run({ specs: new Map(), scopes: new Map() }, command);
 }
 
 /** The recorded proposal edit scope, derived only from its committed branch diff. */
-export function recordedScope(ws: Workspace, ticket: Ticket): RecordedScope | null {
+export function recordedScope(ws: Workspace, ticket: Ticket, pinned?: TicketPolicy): RecordedScope | null {
   if (ticket.data.type !== 'proposal' || !ticket.data.history.some((h) => h.role === 'spec-writer')) return null;
-  // Resolve mutable refs again for the admission recheck, and compare the exact commits resolved.
-  const base = configuredBase(ws);
+  const base = pinned ?? resolveTicketPolicy(ws, ticket, 'comparison');
   if ('error' in base) return null;
   const tip = resolveCommit(ws.projectRoot, `refs/heads/ticket/${ticket.id}`);
-  return tip === null ? null : committedScope(ws, base.tip, tip);
+  return tip === null ? null : committedScope({ ...ws, projectRoot: base.project }, base.base, tip);
 }
 
 function committedScope(ws: Workspace, base: string, tip: string, ancestors?: readonly string[]): RecordedScope | null {
@@ -108,7 +104,7 @@ export function citedIntroductions(ws: Workspace, state: ReturnType<typeof merge
   const root = ws.projectRoot;
   const folder = specFolder(ws);
   let location: string | undefined;
-  let base: ReturnType<typeof configuredBase> | undefined;
+  let base: ReturnType<typeof resolveTicketPolicy> | undefined;
   let baseSpec: ParsedScope | null | undefined;
   const evidence = new Map<string, { tip: string; index: UnitIndex } | null>();
   const stages = new Map<string, ReadonlySet<string>>();
@@ -119,9 +115,9 @@ export function citedIntroductions(ws: Workspace, state: ReturnType<typeof merge
     if (others.length === 0) return introductions;
     const cited = new Set([...ticket.data.touches, ...idsInText(ticket.body).filter((id) => !PATTERNS.ticket.test(id))]);
     if (cited.size === 0) return introductions;
-    base ??= configuredBase(ws);
+    base ??= resolveTicketPolicy(ws, null);
     if ('error' in base) return introductions;
-    const baseTip = base.tip;
+    const baseTip = base.base;
     const key = location ??= specLocation(ws, folder);
     if (baseSpec === undefined) baseSpec = scopeSpec(root, folder, baseTip, key);
     if (baseSpec === null) return introductions;
@@ -194,36 +190,34 @@ function readRecordedScope(project: string, root: string, tip: string, location:
   return { units, added: new Set(delta.added.filter((id) => !taken.has(id))), memberOnlyContracts: memberOnly };
 }
 
-function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, pinned?: Config) {
-  const config = pinned === undefined ? configAt(ws, base).config : pinned;
+function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, config: Config) {
   const baseSpec = scopeSpec(ws.projectRoot, folder, base, specLocation(ws, folder));
   const spec = baseSpec?.spec ?? ws.spec;
   const baseWorkspace = { ...ws, spec, config };
   const projectPath = (path: string) => toPosix(relative(ws.projectRoot, resolve(ws.projectRoot, path)));
-  const configuredTickets = config?.tickets.adapter === 'files' ? projectPath(config.tickets.dir) : null;
+  const configuredTickets = config.tickets.adapter === 'files' ? projectPath(config.tickets.dir) : null;
   const localTickets = ws.config?.tickets.adapter === 'files' ? projectPath(ws.config.tickets.dir) : null;
   const explicitTickets = ws.ticketsInRepo && ws.ticketsRel !== localTickets ? ws.ticketsRel : null;
   return (path: string) => {
     if (!path.startsWith(prefix)) return false;
     const local = path.slice(prefix.length);
     const isTicket = (dir: string) => dir === '' || local === dir || local.startsWith(dir + '/');
-    return folder !== '.' && !isSpecPath(local, folder, config?.specGlobs)
+    return folder !== '.' && !isSpecPath(local, folder, config.specGlobs)
       && !(configuredTickets !== null && isTicket(configuredTickets)) && !(explicitTickets !== null && isTicket(explicitTickets))
-      && !isGenerated(baseWorkspace, local) && (matchesAny(local, config?.codeGlobs ?? []) || matchesAny(local, config?.testGlobs ?? []));
+      && !isGenerated(baseWorkspace, local) && (matchesAny(local, config.codeGlobs) || matchesAny(local, config.testGlobs));
   };
 }
 
 /** Committed branch edits classified using the base revision's path configuration. */
-export function branchEditsFor(ws: Workspace, state = mergeGitState(ws), policy?: TicketPolicy) {
-  const resolved = policy === undefined ? configuredBase(ws) : { tip: policy.base };
-  const base = 'error' in resolved ? null : resolved.tip;
+export function branchEditsFor(ws: Workspace, state: ReturnType<typeof mergeGitState>, resolved: TicketPolicy | TicketPolicyFailure = resolveTicketPolicy(ws, null)) {
   const folder = specFolder(ws);
   const noGit = state.repoTop === null && gitContext(ws.projectRoot) === 'none';
   let eligible: ReturnType<typeof basePathPolicy> | undefined;
   type Evidence = BranchEdits | 'absent' | { error: string } | null;
   const edits = new Map<string, Evidence>();
   const readEdits = (ticket: Ticket): Evidence => {
-    if (base === null) return null;
+    if ('error' in resolved) return null;
+    const { base, config } = resolved;
     const ref = `refs/heads/ticket/${ticket.id}`;
     const tip = resolveCommit(ws.projectRoot, ref);
     if (tip === null) {
@@ -237,7 +231,7 @@ export function branchEditsFor(ws: Workspace, state = mergeGitState(ws), policy?
     if (top === null) return null;
     const ancestors = commonAncestors(ws.projectRoot, base, tip);
     const specPrefix = state.prefix + (folder === '.' ? '' : folder + '/');
-    const isEligible = eligible ??= basePathPolicy(ws, base, folder, state.prefix, policy?.config);
+    const isEligible = eligible ??= basePathPolicy(ws, base, folder, state.prefix, config);
     const versions = ancestors.map((ancestor) => {
       const diff = git(top, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--no-commit-id', ancestor, tip]);
       if (diff.code !== 0) return null;

@@ -19,7 +19,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-105');
     expect(out.stdout.startsWith('TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1')).toBe(true);
-    expect(out.stdout.endsWith('); ticket/TASK-105 stays unmerged; next: implementer\n')).toBe(true);
+    expect(out.stdout).toContain('); ticket/TASK-105 stays unmerged');
+    expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
     expect(head(fx)).toBe(before);
     expect(clean(fx)).toBe('');
     expect(out.code).toBe(1);
@@ -29,7 +30,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const fx = project({ tests: 'exit1', tickets: [['TASK-105', 'Break the export']] });
     finish(fx, 'TASK-105');
     const out = await fx.spec('', 'merge', 'TASK-105');
-    expect(out.stdout).toBe('TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged\n');
+    expect(out.stdout.startsWith('TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged')).toBe(true);
     expect(out.code).toBe(1);
   }, 120_000);
 
@@ -195,7 +196,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     finish(fx, 'TASK-204', () => { write(fx, 'fail.mark', 'x\n'); });
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-204');
-    expect(out.stdout).toBe('TASK-204: not merged, after merging ticket/TASK-204 tests fail (CNV-003/S1 Copy a message); ticket/TASK-204 stays unmerged; next: implementer\n');
+    expect(out.stdout.startsWith('TASK-204: not merged, after merging ticket/TASK-204 tests fail (CNV-003/S1 Copy a message); ticket/TASK-204 stays unmerged')).toBe(true);
+    expect(out.stdout.endsWith('; next: implementer\n')).toBe(true);
     expect(head(fx)).toBe(before);
     expect(fx.git('reflog', 'show', '--format=%gs', 'main').stdout).not.toContain('Merge ticket/');
     expect(read(fx, 'src/state.ts')).toContain('// edited while the tests ran');

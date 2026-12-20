@@ -48,14 +48,14 @@ Given ticket "TASK-105" is done, and "ticket/TASK-105" breaks scenario "CNV-003/
 And "main" is at commit "a1b2c3d"
 When "spec merge TASK-105" runs through workspace.Merge
 Then merging "TASK-105" fails with workspace.MergedTestsFail
-And stdout starts with "TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1" and ends with "); ticket/TASK-105 stays unmerged; next: implementer" (WSP-010/R3)
+And stdout starts with "TASK-105: not merged, after merging ticket/TASK-105 tests fail (CNV-003/S1", includes "); ticket/TASK-105 stays unmerged", and ends with "; next: implementer" (WSP-010/R3)
 And "main" is still at "a1b2c3d" and "git status --porcelain" prints nothing (INV-002, R1)
 And the exit code is 1
 
 ### S3: The test detail when no test is named
 Given format.Config.testCommand, run on the merged result, finishes with exit 1 and reports no failed test, file or suite
 When "spec merge TASK-105" runs through workspace.Merge
-Then merging "TASK-105" fails with workspace.MergedTestsFail, and stdout is "TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged" (INV-002)
+Then merging "TASK-105" fails with workspace.MergedTestsFail, and stdout starts with "TASK-105: not merged, after merging ticket/TASK-105 tests fail (exit 1); ticket/TASK-105 stays unmerged" (INV-002)
 
 ### S4: Lint errors on the merged result
 Given ticket "TASK-106" is done, and the merged spec has a lint error
@@ -128,7 +128,7 @@ But if the rerun cannot match the failure to a passing result, the merge refuses
 Given "TASK-111" is done and the test command fails "CNV-003/S1 Copy a message" on the merged result and on the rerun
 When "spec merge TASK-111" runs through workspace.Merge and another worktree starts "spec test" through pipeline.RunTests during the first run with only one turn available
 Then that test command waits until the merge's rerun releases the same turn (R5, PIP-009/R3)
-And stdout for merge is "TASK-111: not merged, after merging ticket/TASK-111 tests fail (CNV-003/S1 Copy a message); ticket/TASK-111 stays unmerged; next: implementer" (R5, WSP-010/R3)
+And stdout for merge starts with "TASK-111: not merged, after merging ticket/TASK-111 tests fail (CNV-003/S1 Copy a message); ticket/TASK-111 stays unmerged" and ends with "; next: implementer" (R5, WSP-010/R3)
 
 ### S18: afterMerge runs after a merge and its changes are committed
 Given format.Config.afterMerge is "npm run build && cp dist/spec.cjs tools/spec.cjs", and it changes "tools/spec.cjs", a path named by format.Config.generated
@@ -182,7 +182,7 @@ And "main" holds "Merge ticket/TASK-201: …" and nothing from "ticket/TASK-202"
 ### S26: A refused merge leaves a base branch that moved on
 Given "TASK-203" is done, the full command fails on its merged result without a named test, file or suite failure, and while it runs something outside spec commits "someone else" on "main"
 When "spec merge TASK-203" runs through workspace.Merge
-Then it fails with workspace.MergedTestsFail, and stdout ends "; ticket/TASK-203 stays unmerged" (R1)
+Then it fails with workspace.MergedTestsFail, and stdout includes "; ticket/TASK-203 stays unmerged" (R1)
 And the newest commit on "main" is still "someone else", whose history contains nothing from "ticket/TASK-203" (INV-002)
 
 ### S27: A refused merge keeps what was changed in the checkout meanwhile
@@ -193,7 +193,7 @@ Then it fails with workspace.MergedTestsFail, "main" never moves, and the edit t
 ### S28: A refused merge preserves an edit to a path the candidate changes
 Given "TASK-205" is done and changed "src/conversation/export.ts", the full command fails on its merged result without a named test, file or suite failure, and while it runs someone edits "src/conversation/export.ts" in "/work/app"
 When "spec merge TASK-205" runs through workspace.Merge
-Then it fails with workspace.MergedTestsFail, and stdout ends "; ticket/TASK-205 stays unmerged" (R1)
+Then it fails with workspace.MergedTestsFail, and stdout includes "; ticket/TASK-205 stays unmerged" (R1)
 And "main" never moves, and the edit to "src/conversation/export.ts" is still there, uncommitted (INV-002, R1)
 
 ### S29: A merge waits for an add of the same ticket before it removes the worktree
