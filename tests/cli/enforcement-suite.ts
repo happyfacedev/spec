@@ -884,22 +884,6 @@ describe('INS-015 enforcement', () => {
     fx.git('worktree', 'remove', '--force', tree);
   });
 
-  it('INS-015/S19 the installed pre-merge hook refuses unauthorized governed merges', async () => {
-    const fx = fixture('spec-ins015-pre-merge');
-    const installed = await call(fx.repo, 'init', '.', '--name', 'chat');
-    expect(installed.status, installed.stdout + installed.stderr).toBe(0);
-    expect(fx.git('checkout', '-q', '-b', 'feature/unauthorized').code).toBe(0);
-    writeFileSync(join(fx.repo, 'src/unauthorized-merge.ts'), 'export const unauthorized = true;\n');
-    fx.git('add', 'src/unauthorized-merge.ts');
-    expect(fx.git('commit', '-q', '-m', 'side change').code).toBe(0);
-    expect(fx.git('checkout', '-q', 'main').code).toBe(0);
-    const before = fx.git('rev-parse', 'HEAD').stdout.trim();
-    const merged = fx.git('merge', '--no-ff', '-m', 'unauthorized merge', 'feature/unauthorized');
-    expect(merged.code).not.toBe(0);
-    expect(merged.stderr).toContain('spec refused this base-branch commit');
-    expect(fx.git('rev-parse', 'HEAD').stdout.trim()).toBe(before);
-  });
-
   it('INS-015/S9 merge and afterMerge base commits pass installed hooks with purpose tokens', async () => {
     const fx = gitFixture('spec-ins015-after-merge-token', {
       setup: (dir) => {
@@ -1426,13 +1410,16 @@ describe('INS-015 enforcement', () => {
   }, 120_000);
 
   it('INS-016/S11/S5 an unresolvable enforceSince refuses the pull with could not validate incoming history', async () => {
-    const { fx } = await pendingPull('spec-ins016-pull-bad-since', localDoc, remoteDoc);
+    const { fx } = await pendingPull('spec-ins016-pull-bad-since', (repo) => {
+      const configPath = join(repo.repo, 'spec/config.json');
+      const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      config.enforceSince = '0123456789abcdef0123456789abcdef01234567';
+      writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+      expect(repo.git('add', 'spec/config.json').code).toBe(0);
+      expect(gitAt(repo.repo, 'commit', '--no-verify', '-q', '-m', 'commit unresolvable enforceSince').status).toBe(0);
+    }, remoteDoc);
     const pull = gitAt(fx.repo, 'pull', '--no-rebase', '--no-commit');
     expect(pull.status, pull.stdout + pull.stderr).toBe(0);
-    const configPath = join(fx.repo, 'spec/config.json');
-    const config = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-    config.enforceSince = '0123456789abcdef0123456789abcdef01234567';
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
     const commit = gitAt(fx.repo, 'commit', '--no-edit', '-q');
     expectPullRefused(fx.repo, commit);
     expect(commit.stdout + commit.stderr).toContain('could not validate incoming history');

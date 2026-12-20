@@ -30,16 +30,18 @@ const WRITER = [
 ].join('\n');
 
 /** chat-mini whose PROP-201 has a done spec-writer stage, on a ticket branch that changed the spec. */
-function fresh(opts: { checklist?: boolean; budgets?: Record<string, number>; more?: string } = {}): Fx {
+function fresh(opts: { checklist?: boolean; budgets?: Record<string, number>; specGlobs?: string[]; more?: string } = {}): Fx {
   const fx = gitFixture('spec-brief-spec-review', {
     setup: (dir) => {
       const ticket = join(dir, 'tickets/PROP-201.md');
       const entry = opts.checklist === false ? WRITER.split('\n    checklist:')[0] ?? '' : WRITER;
       writeFileSync(ticket, readFileSync(ticket, 'utf8').replace(/^history: \[\]$/m, `history:\n${entry}`));
-      if (opts.budgets) {
+      if (opts.budgets || opts.specGlobs) {
         const path = join(dir, 'spec/config.json');
         const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-        writeFileSync(path, `${JSON.stringify({ ...config, budgets: opts.budgets }, null, 2)}\n`);
+        if (opts.budgets) config.budgets = opts.budgets;
+        if (opts.specGlobs) config.specGlobs = opts.specGlobs;
+        writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
       }
     },
   });
@@ -59,10 +61,7 @@ const groupsOf = (text: string) => text.split('\n').filter((l) => l.startsWith('
 
 describe('PIP-012 the spec review gets the spec delta and the checklist', () => {
   it('PIP-012/S22 Additional spec paths are part of the committed spec-review delta', async () => {
-    const fx = fresh();
-    const path = join(fx.repo, 'spec/config.json');
-    const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    writeFileSync(path, JSON.stringify({ ...config, specGlobs: ['models/**/*.invariants.ts'] }));
+    const fx = fresh({ specGlobs: ['models/**/*.invariants.ts'] });
     mkdirSync(join(fx.repo, 'models'));
     writeFileSync(join(fx.repo, 'models/order.invariants.ts'), 'intent marker\n');
     writeFileSync(join(fx.repo, 'models/order.explore.ts'), 'harness marker\n');

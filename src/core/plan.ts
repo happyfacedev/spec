@@ -284,6 +284,8 @@ interface PlanEvidence {
   readonly pathsFor: (ticket: Ticket) => PathEvidence;
   readonly mergeOrder: (ticket: Ticket, includeNotes: boolean) => MergeOrder;
   readonly gateIndex: (ticket: Ticket, scope: RecordedScope | null) => UnitIndex;
+  readonly routingBase?: (ticket: Ticket) => string | undefined;
+  readonly overlapsFor?: (ticket: Ticket, role: Role) => StageOverlaps;
 }
 
 /** R11: a group re-verifies at most this many scenarios. */
@@ -429,6 +431,10 @@ export function buildPlan(
 
   const running = mergeTickets.filter((t) => t.data.status === 'in_progress');
   const overlaps = stageOverlaps(mergeTickets, startOf, print, deps, evidence?.baseError);
+  const nextFor = (ticket: Ticket) => {
+    const { type, history, questions, lane } = ticket.data;
+    return nextStage(type, history, questions, lane, evidence?.routingBase?.(ticket));
+  };
   const liveOverlaps = new Map<string, StageOverlaps>();
   const candidates: Ticket[] = [];
   const stageOf = new Map<string, Role | null>();
@@ -437,11 +443,11 @@ export function buildPlan(
     if (!t || t.data.status === 'done' || t.data.status === 'absorbed' || t.data.status === 'in_progress') continue;
     const gate = gateFor(t);
     const human = gate.blockers.find((b) => b.kind !== 'dependency');
-    const next = nextStage(t.data.type, t.data.history, t.data.questions, t.data.lane);
+    const next = nextFor(t);
     if (human) blocked.push({ id, reason: `${human.kind} ${human.id}: ${human.text}` });
     else if ('blocked' in next) blocked.push({ id, reason: next.blocked });
     else if ('stage' in next) {
-      const live = overlaps(t, next.stage);
+      const live = evidence?.overlapsFor?.(t, next.stage) ?? overlaps(t, next.stage);
       if (live.error !== undefined && (gate.ready || evidence?.baseError !== undefined)) blocked.push({ id, reason: live.error });
       else {
         liveOverlaps.set(id, live);
@@ -458,7 +464,7 @@ export function buildPlan(
   const heldIds = new Set(held.map((t) => t.id));
   const idleOutsidePlan = new Set(held.filter((t) => !requested.has(t.id)
     && !gateFor(t).blockers.some((b) => b.kind !== 'dependency')
-    && !('blocked' in nextStage(t.data.type, t.data.history, t.data.questions, t.data.lane))).map((t) => t.id));
+    && !('blocked' in nextFor(t))).map((t) => t.id));
 
   // Order: running first, then dependencies before their dependents, then tickets in
   // flight, then as asked.

@@ -912,7 +912,7 @@ function stageCheckCommands(
 ): ReturnType<typeof runCheckCommands> {
   const root = ws.projectRoot;
   if (policy === null) return runCheckCommands(root, ws.config?.checkCommands ?? [], role, ws.config?.testGlobs ?? []);
-  const { base: baseTip, baseBranch, config, project } = policy;
+  const { base: baseTip, config, project } = policy;
   const configPath = toPosix(relative(root, join(ws.specRoot, 'config.json')));
   const commands = config.checkCommands ?? [];
   const base = commands.some((check) => typeof check !== 'string') ? fork ?? mergeBase(root, baseTip, 'HEAD') : null;
@@ -932,7 +932,7 @@ function stageCheckCommands(
   const reuse = use?.mode === 'advance' || role === 'reviewer' || role === 'spec-review';
   const ticketsDir = cacheTicketsDir(ws, config);
   return runCheckCommands(root, commands, role, config.testGlobs, base,
-    { specRoot: ws.specRoot, ticket: ticket.id, baseBranch, config: policy.digest, reuse,
+    { specRoot: ws.specRoot, ticket: ticket.id, baseCommit: baseTip, config: policy.digest, reuse,
       ...(ticketsDir === undefined ? {} : { ticketsDir }) },
     { paths, configPath, expected: report?.expectedModelFailures ?? [], citesInScope, testerOwnsDiagnostic },
     project);
@@ -1354,15 +1354,15 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   }
   clearReport(ws.projectRoot, ticket.id);
   const widen = c.ok && c.report?.result === 'done' ? checkedWiden ?? c.widensLane ?? await laneWidens(ws, ticket, role, use) : false;
-  const routingBase = ticket.data.history.length === 0
-    ? (use.policy === undefined ? firstRoutingBase(ws, ticket, role) : use.policy.start?.routingBase) : undefined;
+  const routingBase = ticket.data.history.length === 0 && use.policy === undefined
+    ? firstRoutingBase(ws, ticket, role) : stageStart?.routingBase;
   const plan = c.ok && c.report ? planAdvance(ticket, c.report, at, [...specChanged, ...scopeAdded], measured, stash, {
     handoff, notHanded, widen, routingBase, passed: c.passed, flakyTests: c.flakyTests,
     reviewRequired: c.reviewRequired, uncoveredScenarios: c.uncoveredScenarios,
   }) : planInvalid(ticket, role, c.problems, at, measured, stash, routingBase);
   const updated = await ws.store.update(ticket.id, plan.patch, plan.commitMessage || `${ticket.id} ${role}: invalid report`);
   if (!updated.ok) return fail(updated.error);
-  if (routingBase !== undefined) rememberRecordedRouting(ws.projectRoot, ticket.id);
+  if (routingBase !== undefined && ticket.data.history.length === 0) rememberRecordedRouting(ws.projectRoot, ticket.id);
   const result = { ticket: ticket.id, next: plan.next, status: plan.status, problems: c.problems, ...(stash === null ? {} : { stash }), ...(intake?.attempt === null || intake?.attempt === undefined ? {} : { attempt: intake.attempt }) };
   const stashLine = stash === null ? '' : `stash: ${stash}\n`;
   if (!c.ok) {

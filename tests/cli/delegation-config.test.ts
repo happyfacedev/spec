@@ -406,16 +406,12 @@ describe('delegation config', () => {
   });
 
   it('LNT-003/S22 Older formats stay exempt from the missing-delegation warning', async () => {
-    const fx = gitFixture('spec-lint-ci-old-format-no-delegation', {
-      fixture: LINT_BASE,
-      setup: (dir) => {
-        const path = join(dir, 'spec/config.json');
-        const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-        config.formatVersion = 1;
-        writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
-      },
-    });
+    const fx = gitFixture('spec-lint-ci-old-format-no-delegation', { fixture: LINT_BASE });
     fixtures.push(fx);
+    const path = join(fx.repo, 'spec/config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    config.formatVersion = 1;
+    writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
     expect((await fx.spec('', 'build')).code).toBe(0);
     const out = await fx.spec('', 'lint', '--ci', '--format', 'json');
     const findings = (JSON.parse(out.stdout) as { findings: { rule: string }[] }).findings;
@@ -423,16 +419,12 @@ describe('delegation config', () => {
   });
 
   it('LNT-003/S23 An unspecified format stays exempt from the missing-delegation warning', async () => {
-    const fx = gitFixture('spec-lint-ci-unspecified-format-no-delegation', {
-      fixture: LINT_BASE,
-      setup: (dir) => {
-        const path = join(dir, 'spec/config.json');
-        const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-        delete config.formatVersion;
-        writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
-      },
-    });
+    const fx = gitFixture('spec-lint-ci-unspecified-format-no-delegation', { fixture: LINT_BASE });
     fixtures.push(fx);
+    const path = join(fx.repo, 'spec/config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    delete config.formatVersion;
+    writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
     expect((await fx.spec('', 'build')).code).toBe(0);
     const out = await fx.spec('', 'lint', '--ci', '--format', 'json');
     const findings = (JSON.parse(out.stdout) as { findings: { rule: string }[] }).findings;

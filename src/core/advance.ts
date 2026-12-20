@@ -111,7 +111,7 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   blockers.forEach((b, i) => questions.push(blockerQuestion(n++, i === blockers.length - 1 ? noted(b.text) : b.text, b.cites, report.role, b.external === true ? 'external' : 'blocker')));
   const changed = report.result === 'done' ? [...new Set([...d.changed, ...report.changed, ...specChanged])].sort(compareIds) : [...d.changed];
 
-  const next = nextStage(d.type, history, d.questions, d.lane);
+  const next = nextStage(d.type, history, d.questions, d.lane, options.routingBase);
   let status: TicketFrontmatter['status'];
   let nextRole: Role | null = null;
   if (report.result === 'blocked' && !handoff) status = 'blocked';

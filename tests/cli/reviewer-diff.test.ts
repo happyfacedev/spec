@@ -25,14 +25,13 @@ it('PIP-016/S4 Nothing changed', async () => {
   expect(patches(diff)).toBe('');
 
   config(repo, { codeGlobs: [], testGlobs: [] });
-  const unscoped = 'src/unscoped.ts';
-  put(repo, unscoped, 'not part of the ordinary review scope\n');
-  const emptyScopeTip = commit(repo, 'empty the checkout globs and add source');
-  const emptyScope = diffGroup(await reviewer(repo));
-  expect(emptyScope.split('\n')[0]).toBe('`git diff main...HEAD` on no code or test paths');
-  expectListing(emptyScope, GENERATED, repo, base, emptyScopeTip, [[built, '+1 / -0']]);
-  expect(emptyScope).not.toContain(unscoped);
-  expect(patches(emptyScope)).toBe('');
+  const source = 'src/unscoped.ts';
+  put(repo, source, 'covered by the committed base globs\n');
+  const changedScopeTip = commit(repo, 'empty the checkout globs and add source');
+  const baseScopeDiff = diffGroup(await reviewer(repo));
+  expect(baseScopeDiff.split('\n')[0]).toBe('`git diff main...HEAD` on src/**, tests/**');
+  expectListing(baseScopeDiff, GENERATED, repo, base, changedScopeTip, [[built, '+1 / -0']]);
+  expectPatches(baseScopeDiff, gitPatch(repo, base, changedScopeTip, source));
 });
 
 it('PIP-016/S7 Generated files are listed even outside the code and test globs', async () => {
