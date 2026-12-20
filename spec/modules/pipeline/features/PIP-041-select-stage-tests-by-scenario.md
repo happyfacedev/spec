@@ -204,3 +204,4 @@ And no product source path under "src/" matches, including generated product sou
 ## Out of scope
 - Test report formats (PIP-010), test name matching (PIP-011) and the merge gate (WSP-010)
 - A selected tester run checks pre-existing orphan tests under PIP-006/R4 only in the files it runs.
+- Finding additional scenario files from changed product code is specified in PIP-059.
