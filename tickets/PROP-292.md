@@ -2,7 +2,7 @@
 id: PROP-292
 type: proposal
 title: A failed check command refuses the stage before a full test run
-status: open
+status: done
 stage: null
 touches: [PIP-037, PIP-041]
 violates: []
