@@ -77,7 +77,7 @@ it('PIP-012/S2 The groups each role gets', async () => {
   const f = fixture([clerk, implemented, changes, reopened(['saved draft missing'])]);
   const brief = await f.spec('', 'brief', 'implementer', PROP);
   const ordered = groups(brief.stdout);
-  expect(ordered.slice(0, 3)).toEqual(['Ticket', MERGE, 'Review findings']);
+  expect(ordered.slice(0, 4)).toEqual(['Ticket', MERGE, 'Review findings', 'Path guidance']);
   expect(ordered.at(-1)).toBe('Expand');
   expect(group(brief.stdout, 'Expand').trim()).toBe('Run `spec show <ID>` for anything listed by title only.');
 }, TIMEOUT);
