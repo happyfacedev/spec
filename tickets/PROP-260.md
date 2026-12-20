@@ -2,7 +2,8 @@
 id: PROP-260
 type: proposal
 title: A task may take the tests lane, and ticket new accepts a lane
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [PIP-021, TKT-001]
 violates: []
