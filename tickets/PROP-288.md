@@ -2,7 +2,7 @@
 id: PROP-288
 type: proposal
 title: WSP-010/R8 names the saved merge test output file
-status: open
+status: done
 stage: null
 touches: [WSP-010]
 violates: []
