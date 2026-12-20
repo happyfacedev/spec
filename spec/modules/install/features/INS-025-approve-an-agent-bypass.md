@@ -50,30 +50,28 @@ When the upgraded CLI checks any still-open bypass and verifies the project's hi
 Then an active bypass whose "who" has a null "agent" remains usable within its one-hour, one-commit window, but an active bypass whose "who" names an agent and has no "approvalId" is treated as no bypass (R6)
 And historical records still verify under INS-015/R7, including records without an approval ID, and a fresh agent request needs new approval even on a project with no previous bypass state (R6)
 
-### S7: A failed bypass write leaves approval available
+### S7: A failed bypass write restores the claim when release succeeds
 Given the default policy applies, a live approval is pending in the primary checkout and no bypass is active
-When an agent runs `spec bypass "<reason>"` and an I/O error prevents writing the bypass state without preventing approval restoration
-Then the command exits 1 with empty stdout and stderr "could not write bypass state" followed by a newline, leaves no active bypass or new audit record, and makes the same approval pending again (R2)
+When an agent runs `spec bypass "<reason>"` with the bypass state directory read-only and the approval directory writable
+Then the command exits 1 with empty stdout and stderr "could not write bypass state" followed by a newline, leaves no active bypass or new audit record, and restores the approval to its original path with the same ID and `issuedAt`, removing its claim file (R2)
 And a direct opening from the person's terminal under the same write failure gives the same refusal and leaves the approval pending (R2, R5)
 When the agent retries after the write fault clears and before the approval expires
 Then the bypass opens and consumes that approval (R2, INV-033)
-When instead the state write fails and release also cannot restore the approval, including when an unreadable, malformed or wrong-project file occupies the approval path
-Then the command gives the same exit 1 and diagnostic, with empty stdout, no active bypass and no new audit record, and keeps the original approval in its claim file (R2)
 
-### S8: The next opening or status recovers an interrupted claim
-Given an agent opening holds a live claim in the primary checkout, with no pending approval or bypass state
+### S8: A killed opening leaves a claim that grants no bypass
+Given the default policy applies and an agent opening in the primary checkout has taken the approval, with the claim file present and no pending approval or bypass state
 When someone runs `spec bypass --status` while that opening is still in progress
 Then it leaves the in-progress claim in place and the approval path empty (R2)
-Given that opening is killed before writing a bypass state or releasing its claim, leaving the claim file in place, and there is also an older eligible retained claim for the same key
-When someone runs `spec bypass --status` for that project within the newest claim's original one-hour window
-Then it reports no active bypass as in INS-024/S1, the pending approval file contains the newest claim's original ID and `issuedAt`, and both claim files are gone (R2, INV-033)
-When instead the next command is an agent opening for that project within the same window and the default policy applies
-Then it opens a bypass whose `approvalId` is the newest claim's ID, with no pending approval or claim file left for that key (R2, INV-033)
+Given that opening is killed with the claim file still present and the approval and bypass state paths still empty
+When another agent requests an opening for that project within the original approval's one-hour window
+Then the request is refused as in S3, leaving the claim file in place and the approval path empty (R2, R3, INV-033)
+When someone then runs `spec bypass --status`
+Then it reports no active bypass as in INS-024/S1 and leaves the claim file in place and the approval path empty (R2, INV-033)
 
 ### S9: A newer approval supersedes a claim being released
-Given an agent has claimed a live approval and its opening fails before a bypass takes effect
-When the person issues a newer approval for the same project while release of the older claim is in progress and before it is restored
-Then the readable, valid approval for that project stays at the approval path and the older claim file is deleted (R1, R2)
+Given an agent opening takes a live approval and fails to write bypass state in a read-only directory, with its claim file still present
+When a newer, readable and valid person-issued approval for the same project is at the approval path when the opening tries to restore its claim
+Then the newer approval stays pending and the older claim file is deleted, and the opening exits 1 with empty stdout and only "could not write bypass state" followed by a newline on stderr (R1, R2)
 And the next successful agent opening uses the newer approval, and after that bypass is cancelled while both approvals would still be live, another opening is refused as in S3 (R2, R3, INV-033)
 
 ### S10: Conflicting bypass modes are usage errors
@@ -86,34 +84,35 @@ Then each invocation reports cli.UsageError with first stderr line "use either -
 And every usage error above exits 2 with empty stdout, and stderr has a blank line after the diagnostic followed by usage text starting with `usage: spec <command> [options]` (R7)
 And the pending approval, any retained claims, recorded bypass state and audit log are unchanged (R7)
 
-### S11: Recovery discards an expired or wrong-project claim
-Given the default policy applies in the primary checkout, with no pending approval or active bypass
-When an agent requests an opening with a retained claim whose own `issuedAt` was exactly one hour ago
-Then the claim file is deleted and the request is refused as in S3 (R2, R3, INV-033)
-When an agent requests an opening with a live claim issued for another project in the same repository but left under this project's key
-Then the misplaced claim file is deleted, the request is refused as in S3, and files under the other project's key are untouched (R1, R2, R3, INV-033)
+### S11: A failed write and failed restore report both failures
+Given the default policy applies, a live approval is pending in the primary checkout, no bypass is active and the bypass state directory is read-only
+When an agent takes the claim, and before release the approval directory becomes read-only or a file that is unreadable, malformed or for a different project appears at the approval path
+Then the command exits 1 with empty stdout and prints "could not write bypass state" and "could not restore the bypass approval; ask the person to run spec bypass --approve again" on separate stderr lines in that order (R2)
+And the original claim file stays in place, any file at the approval path is unchanged, and no active bypass or new audit record exists (R2)
+When the restore fault is cleared, the approval path is empty and an agent requests another opening within the original approval's one-hour window
+Then the request is refused as in S3 and the claim file stays in place (R2, R3, INV-033)
 
-### S12: Recovery discards an already spent claim
-Given the default policy applies in the primary checkout and a bypass state was written for an approval but deleting its claim file failed, with no pending approval and time still left on the approval
-When someone runs `spec bypass --status` while that bypass is active
-Then it reports the active bypass as in INS-024/S1, deletes the claim whose ID matches the state's `approvalId`, and leaves the approval path empty (R2, INV-033)
-When instead only an audit record carries the claim ID as its `approvalId` and an agent requests another opening
-Then the claim file is deleted and the request is refused as in S3 (R2, R3, INV-033)
-When instead the bypass is cancelled before any status or recovery check, with no audit record and the cleanup fault cleared
-Then the remaining claim file is deleted and a later agent opening within the approval's original window is refused as in S3 (R2, R3, INV-033)
+### S12: Cancellation or expiry cannot revive a spent claim
+Given the default policy applies in the primary checkout and an opening wrote bypass state with its `approvalId` but the claim file remains, with no pending approval or audit record
+When someone runs `spec bypass --cancel` before the approval expires, or `spec bypass --status` at or after the bypass expires, with the approval directory read-only and the bypass state directory writable
+Then the bypass state is removed, the claim file stays in place and the approval path remains empty (R2, INS-024/S1, INS-024/S3, INV-033)
+When the approval directory is writable again and an agent requests another opening
+Then the request is refused as in S3 and the claim file stays in place (R2, R3, INV-033)
 
-### S13: A new approval supersedes an already retained claim
-Given the default policy applies and a failed opening left a live retained claim and no pending approval in the primary checkout
-When a person issues a new approval for that project
-Then the new approval becomes pending and the old retained claim is discarded (R1, R2)
-When an agent consumes the new approval and the bypass is cancelled before the old approval would have expired
+### S13: New approval clears every leftover claim for its project key
+Given the default policy applies and the primary checkout has no pending approval, with two leftover claim files for its key, one still within its original one-hour window and one expired, and a claim file under another project key in the same repository
+When the person runs `spec bypass --approve` and deletion of a same-key claim file fails while the approval path is writable
+Then the approval path remains empty and the other key's claim file is unchanged (R1, R2)
+When the person runs `spec bypass --approve` for the first project after the deletion fault clears
+Then the command succeeds, both same-key claim files are gone before the new approval is written, and the other key's claim file is unchanged (R1, R2)
+When an agent consumes the new approval and the bypass is cancelled before the younger leftover claim would have expired
 Then another agent opening is refused as in S3 (R2, R3, INV-033)
 
 ## Rules
 - R1: `spec bypass --approve` issues a single pending approval for the resolved project and its primary checkout, replacing any previous pending approval for that project. The approval is recorded as one file per project, `spec/bypass-approvals/<key>.json` in the repository's common Git directory, where `<key>` identifies the repository, project root and spec root. A project elsewhere in the same repository cannot use it, and neither a ticket worktree nor a temporary landing checkout can issue or redeem it (INS-015/R9). An approval is valid from issuance up to one hour afterwards.
-- R2: Verify a live approval at agent opening. While an opening holds a claim, no other request can recover or use it. Store the claim as `spec/bypass-approvals/<key>.json.<random>.claim` in the common Git directory. On release, restore the pending approval. If there is already a readable, valid approval file for the same project key at the approval path, the claim is superseded and deleted. Any other restoration failure is an I/O failure and leaves a retained claim. A claim left by an interrupted opening is also retained once the opening has ended. Issuing a new approval discards earlier retained claims for the same key.
-  When no approval file exists at that path, the next agent opening or `spec bypass --status` for the same project restores the newest eligible retained claim by `issuedAt`. An eligible claim belongs to that project key, has a valid `issuedAt` from less than one hour ago as in R1, and its ID does not appear as the `approvalId` in any bypass state or audit record. Restore it with its original `issuedAt` and delete every other retained claim for the key. If none qualifies, delete all retained claims for the key and leave no pending approval.
-  Delete the consumed claim only after the bypass state is written with its `approvalId`. If deletion fails, recovery discards the spent claim by that ID. Before clearing bypass state, discard any matching leftover claim if no audit record keeps the ID. Using, cancelling or expiring an opened bypass never restores its approval. The active-bypass refusal in S5 requires an active bypass, and an I/O error writing bypass state is reported as in S7 whether or not release restores the approval.
+- R2: Verify a live approval at the approval path for an agent opening and store its exclusive claim as `spec/bypass-approvals/<key>.json.<random>.claim` in the common Git directory. Only the opening that took the claim can restore it, when releasing it after a refusal or failure. Restore the original approval at the approval path and remove the claim. If a readable, valid approval for the same key is already at that path, leave it pending and discard the claim. Any other restoration failure leaves the claim file in place and the opening exits 1 with the original failure followed by "could not restore the bypass approval; ask the person to run spec bypass --approve again" on a separate stderr line.
+  An I/O error writing bypass state exits 1 and reports "could not write bypass state", with the restore diagnostic added if release fails as above. The active-bypass refusal in S5 requires an active bypass. Delete a consumed claim only after bypass state is written with its `approvalId`.
+  A claim left by an interrupted opening, failed restore or failed deletion grants no authority. No command restores or redeems a leftover claim. Without an approval file at the approval path, an agent is refused as in S3. Status, cancellation, use and expiry leave leftover claims in place. Before writing a new approval, `spec bypass --approve` deletes every leftover claim file for that project key. If it cannot delete them all, it issues no new approval.
 - R3: An agent request without live, verifiable approval is refused as in S3. On `spec bypass "<reason>"`, the legacy `--approved-by-person` flag is accepted as a no-op and confers no authority.
 - R4: Agent signals are `ASTRO_HOOK` or `ASTRO_RUN_ID` set (harness "Astro"), `CLAUDECODE=1` or `CLAUDE_CODE_ENTRYPOINT` set (harness "Claude Code"), and, with none of those, standard input or standard error not being a terminal (harness "non-interactive"). A request with any agent signal is an agent request. The CLI issues approval only for a request with no agent signals, and refuses any other approval request as in S4. Apply the same origin check before deciding that a bypass opening can use the direct person path.
 - R5: A direct opening from the person's terminal follows INS-015/R2, INS-015/R7 and INS-015/R8 without requiring or consuming approval, under either bypass policy.
