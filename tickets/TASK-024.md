@@ -2,7 +2,7 @@
 id: TASK-024
 type: task
 title: CI reports in about 15 minutes and never skips the model suite
-status: open
+status: done
 stage: null
 touches: [PIP-036]
 violates: []
