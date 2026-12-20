@@ -597,7 +597,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     keepProof = keep;
   }
   c = withUnavailableChecks(c, checks.unavailable);
-  if (done && role === 'spec-writer' && type === 'proposal' && facts.specEdited === undefined) {
+  if (role === 'spec-writer' && type === 'proposal' && facts.specEdited === undefined) {
     c = withUnavailableChecks(c, [SPEC_SCOPE_UNAVAILABLE]);
   }
   if (c.ok && role === 'tester' && c.report?.result === 'done') {
