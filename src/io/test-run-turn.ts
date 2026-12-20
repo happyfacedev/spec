@@ -104,6 +104,8 @@ export interface TestRunTurnOptions {
   /** Full-report retention samples the committed tree on both sides of the original invocation. */
   readonly beforeOriginal?: () => void;
   readonly afterOriginal?: (run: TestRun) => void;
+  /** Full captured stdout and stderr for each invocation, before the next one starts. */
+  readonly onOutput?: (output: Pick<ShellResult, 'stdout' | 'stderr'>) => void;
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
@@ -991,6 +993,7 @@ export async function runTestCommandWithTurn(
         const outcome = !options.asyncRunner && selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
+        options.onOutput?.(outcome);
         const endLoad = sampleTestLoad();
         const run = {
           ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),

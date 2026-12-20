@@ -357,7 +357,7 @@ Merge refusal: `after merging ticket/<ID> the spec has lint errors; ticket/<ID> 
 
 ### workspace.MergedTestsFail
 Kind: error · Status: active
-Merge refusal: `after merging ticket/<ID> tests fail (<detail>); ticket/<ID> stays unmerged`, where the detail is the first three failed test, file or suite entries from WSP-010/R2 joined by "; ", else the test command's error, else `exit <code>`. If the first run ended early, the detail is `the merge test run ended early: <reason>` (WSP-010/R3); exit 1. Only unresolved failures refuse under WSP-010/R1 to R3; a matched passing rerun clears that test's failure when format.Config.flakyRerun is enabled. With the opt-out, the diagnostic-only rerun never clears a first-run failure and appends ` (flaky: failed, then passed on the rerun)` to a named failure shown passing, or to the exit detail when no failure was named and the diagnostic passed (WSP-010/R3). The candidate is discarded without moving the base branch. When the ticket reopens under WSP-010, text appends `; next: <role>`, JSON sets workspace.MergeResult.next, and the complete failure list goes in the ticket record and in the reopened role's brief, subject only to its brief budget.
+Merge refusal: `after merging ticket/<ID> tests fail (<detail>); ticket/<ID> stays unmerged`, where the detail is the first three failed test, file or suite entries from WSP-010/R2 joined by "; ", else the test command's error, else `exit <code>`. If the first run ended early, the detail is `the merge test run ended early: <reason>` (WSP-010/R3); exit 1. Only unresolved failures refuse under WSP-010/R1 to R3; a matched passing rerun clears that test's failure when format.Config.flakyRerun is enabled. With the opt-out, the diagnostic-only rerun never clears a first-run failure and appends ` (flaky: failed, then passed on the rerun)` to a named failure shown passing, or to the exit detail when no failure was named and the diagnostic passed (WSP-010/R3). The candidate is discarded without moving the base branch. If test output was saved, the refusal names its path under WSP-010/R8. When the ticket reopens under WSP-010, text appends `; next: <role>`, JSON sets workspace.MergeResult.next, and the complete failure list goes in the ticket record and in the reopened role's brief, subject only to its brief budget.
 
 ### workspace.MergedCheckFails
 Kind: error · Status: active
@@ -373,7 +373,7 @@ Merge refusal, exit code 1. For a Git refusal other than a moved base or blockin
 
 ### workspace.MergeBaseMoved
 Kind: error · Status: active
-Merge refusal: the base tip no longer matches the candidate's first parent at publication, after one retry. The reason is `<base> moved while testing; run spec merge <ID> again`. Neither candidate lands.
+Merge refusal: the base moves again at publication after the one retry with a full gate, and the move requires another full gate under WSP-011/R3 and R9. The reason is `<base> moved while testing; run spec merge <ID> again`. Neither candidate lands.
 
 ### workspace.AfterMergeFails
 Kind: error · Status: active
