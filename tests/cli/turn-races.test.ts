@@ -128,7 +128,7 @@ it('PIP-009/S18 A turn whose holder is gone is taken over (a gate left before th
  * process number, as an earlier process with that number would leave it, is written then. The run takes the free
  * turn without waiting and replaces that record and its acquisition file with its own.
  */
-async function ownPidRecordReplaced(f: TurnFixture, name: string): Promise<void> {
+async function ownPidRecordReplaced(f: TurnFixture, name: string, withAcquisition = true): Promise<void> {
   const cli = f.start(name, ['test'], { env: pausing(f, ['gate']) });
   const point = await reached(f, cli, name, ['gate'], () => hasStarted(f, name) || waits(cli));
   expect(point).toBe('gate');
@@ -136,9 +136,15 @@ async function ownPidRecordReplaced(f: TurnFixture, name: string): Promise<void>
   const leftId = randomUUID();
   mkdirSync(f.turns, { recursive: true });
   writeFileSync(f.heldPath(cli.pid), JSON.stringify(left));
-  writeFileSync(f.acquisitionPath(cli.pid), leftId);
+  if (withAcquisition) writeFileSync(f.acquisitionPath(cli.pid), leftId);
   resumeAt(f, cli, name, point, 'gate');
-  await observed(() => hasStarted(f, name) || waits(cli) ? true : undefined, `${name} neither started nor waited`, cli);
+  if (withAcquisition) await observed(() => hasStarted(f, name) || waits(cli) ? true : undefined, `${name} neither started nor waited`, cli);
+  else {
+    // A bounded look that returns, so a run that waits on its own record fails the checks below, not by a thrown wait error.
+    const end = Date.now() + 20_000;
+    while (Date.now() < end && !hasStarted(f, name) && !waits(cli)) await new Promise((resolve) => { setTimeout(resolve, 100); });
+    expect(hasStarted(f, name)).toBe(true);
+  }
   expect(cli.stderr).not.toContain('waiting for a test');
   expect(cli.stderr).not.toContain(`(pid ${cli.pid})`);
   await f.started(name, cli);
@@ -148,7 +154,7 @@ async function ownPidRecordReplaced(f: TurnFixture, name: string): Promise<void>
   expect(record.startedAt).not.toBe(left.startedAt);
   const id = f.acquisition(cli);
   expect(id).not.toBe('');
-  expect(id).not.toBe(leftId);
+  if (withAcquisition) expect(id).not.toBe(leftId);
   f.finish(name);
   await passed(cli);
   expect(existsSync(f.heldPath(cli.pid))).toBe(false);
@@ -159,6 +165,13 @@ it('PIP-009/S18 A turn whose holder is gone is taken over (a valid record left u
   const f = turnFixture();
   try {
     await ownPidRecordReplaced(f, 'run');
+  } finally { await f.clean(); }
+}, limit);
+
+it('PIP-009/S18 A turn whose holder is gone is taken over (a record under the run\'s own process number with no acquisition file)', async () => {
+  const f = turnFixture();
+  try {
+    await ownPidRecordReplaced(f, 'run', false);
   } finally { await f.clean(); }
 }, limit);
 
