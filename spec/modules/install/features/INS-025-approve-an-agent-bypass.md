@@ -13,7 +13,7 @@ A person can authorize one agent request to open a bypass for the project. The a
 ### S1: A person issues one approval from the primary checkout
 Given a person uses their own interactive terminal with no agent signals (R4) in the project's primary checkout
 When they run `spec bypass --approve`
-Then the command exits 0 and prints "bypass approval available for one use within one hour", and the approval is recorded under the repository's common Git directory without opening a bypass or appending to the audit log (R1, INV-033)
+Then the command exits 0 and prints "bypass approval available for one use within one hour", and the approval is recorded as `spec/bypass-approvals/<key>.json` in the repository's common Git directory without opening a bypass or appending to the audit log (R1, INV-033)
 And a second approval for the same project supersedes the first when a symlink, case alias on a case-insensitive filesystem, or relative or absolute `--root` selects that same checkout (R1)
 
 ### S2: One approval opens at most one bypass
