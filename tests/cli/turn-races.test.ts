@@ -185,8 +185,9 @@ it('PIP-039/S17 A run never waits on a record that names its own process', async
     const original = f.held(load);
     const originalId = f.acquisition(load);
     const check = f.start('stage', stage.args, { cwd: stage.cwd });
-    const counted = `spec check-report: ${turnWait} ''spec test'' in the main checkout (pid ${load.pid})\n`;
-    await notice(check, counted, waitMs);
+    const counted = `spec check-report: ${turnWait} "spec test" in the main checkout (pid ${load.pid})\n`;
+    await notice(check, `in the main checkout (pid ${load.pid})\n`, waitMs);
+    expect(check.stderr).toContain(counted);
 
     const written = randomUUID();
     expect(written).not.toBe(originalId);
@@ -266,7 +267,8 @@ it('PIP-009/S24 Interrupting the holder stops its test command and frees the tur
       'the holder test command did not start its descendant', holder);
     expect(descendant).toBeGreaterThan(0);
     const merge = f.start('merge', ['merge', 'TASK-103'], { env });
-    await notice(merge, `spec merge: ${turnWait} ''spec test'' on TASK-101 (pid ${holder.pid})`, waitMs);
+    await notice(merge, `on TASK-101 (pid ${holder.pid})\n`, waitMs);
+    expect(merge.stderr).toContain(`spec merge: ${turnWait} "spec test" on TASK-101 (pid ${holder.pid})\n`);
     holder.child.kill('SIGTERM');
     await f.started('merge', merge);
     expect(existsSync(join(f.scratch, 'descendant-alive-at-merge-start'))).toBe(false);
@@ -286,7 +288,8 @@ it('PIP-009/S25 Where a turn is kept, and how a person frees one (folder removed
     const holder = f.start('holder', ['test']);
     await f.started('holder', holder);
     const waiter = f.start('waiter', ['test'], { env: pausing(f, ['publish']) });
-    await notice(waiter, `spec test: ${turnWait} ''spec test'' in the main checkout (pid ${holder.pid})`, waitMs);
+    await notice(waiter, `in the main checkout (pid ${holder.pid})\n`, waitMs);
+    expect(waiter.stderr).toContain(`spec test: ${turnWait} "spec test" in the main checkout (pid ${holder.pid})\n`);
     f.finish('holder');
     await passed(holder);
     const point = await reached(f, waiter, 'waiter', ['publish'], () => hasStarted(f, 'waiter'));

@@ -53,7 +53,8 @@ it('PIP-009/S19 Stopping a run that waits', async () => {
     expect(f.holders()).toEqual([active.pid]);
 
     const next = f.start('gaps', ['gaps']);
-    await notice(next, `${gapsCommand}: ${turnWait} ''spec test'' in the main checkout (pid ${active.pid})`);
+    await notice(next, `in the main checkout (pid ${active.pid})\n`);
+    expect(next.stderr).toContain(`${gapsCommand}: ${turnWait} "spec test" in the main checkout (pid ${active.pid})\n`);
     expect(f.names()).toEqual(['start-holder-1']);
     f.finish('holder');
     await passed(active);
@@ -346,8 +347,10 @@ it('PIP-039/S6 A request can use capacity its predecessor cannot use', async () 
     f.finish('holder');
     await passed(active);
     resume(later);
-    const afterRelease = `${gapsCommand}: ${turnWait} ''spec test'' in the main checkout (pid ${other.pid})\n`;
-    await notice(later, afterRelease);
+    const afterRelease = await observed(() => later.stderr.split('\n').slice(0, -1).find((line) =>
+      line.startsWith(`${gapsCommand}: ${turnWait}`) && line.endsWith(`(pid ${other.pid})`) && !line.includes(`(pid ${active.pid})`)),
+    'later waiter did not report the only remaining holder', later);
+    expect(afterRelease).toBe(`${gapsCommand}: ${turnWait} "spec test" in the main checkout (pid ${other.pid})`);
     expect(f.holders()).toEqual([other.pid]);
     resume(earlier);
     await f.started('earlier', earlier);
@@ -425,10 +428,9 @@ it('PIP-039/S7 An unverifiable turn cannot authorize a start', async () => {
         expect(load.stdout).toBe('');
       }
       if (retainsCapacity && other) {
-        const otherNotice = `${testCommand}: ${turnWait} ''spec test'' in a worktree without a ticket (pid ${other.pid})\n`;
-        // A bounded wait that returns, so a missing notice fails on the assertion below instead of throwing.
-        const sawOther = await notice(load, otherNotice).then(() => true, () => false);
-        expect(sawOther, `missing notice: ${otherNotice}\nstderr: ${load.stderr}`).toBe(true);
+        const holderLocation = `in a worktree without a ticket (pid ${other.pid})\n`;
+        await notice(load, holderLocation);
+        expect(load.stderr).toContain(`${testCommand}: ${turnWait} "spec test" ${holderLocation}`);
         expect(load.stderr).not.toContain(`(pid ${load.pid})`);
         const expectIntact = () => {
           expect(f.held(load)).toMatchObject(replacedRecord ? replacement : original);
@@ -629,8 +631,9 @@ it('PIP-039/S12 A pinned CLI waits for a current holder', async () => {
 
     const older = f.start('pinned-waiter', ['test'], { cwd, pinned });
     const prefix = `${testCommand}: ${turnWait}`;
-    const line = `${prefix} ''spec test'' in the main checkout (pid ${current.pid})`;
-    const waits = () => older.stderr.split('\n').filter((text) => text.startsWith(prefix));
+    const line = `${prefix} spec test in the main checkout (pid ${current.pid})`;
+    // The pinned CLI has its own notice formatting. Check the named holder.
+    const waits = () => older.stderr.split('\n').filter((text) => text.startsWith(prefix)).map((text) => text.replace(/['"]/g, ''));
     await notice(older, prefix);
     expect(waits()[0]).toBe(line);
     expect(f.names()).toEqual(['start-holder-1']);

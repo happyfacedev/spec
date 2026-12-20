@@ -65,9 +65,11 @@ it('WSP-012/S5 Landing shares the merge lock and the test turn', async () => {
     await f.started('landing', landing);
     expect(f.holders()).toEqual([landing.pid]);
     expect(f.held(landing)).toMatchObject({ command: 'spec merge', location: 'main' });
-    await notice(earlier, `''spec merge'' in the main checkout (pid ${landing.pid})`);
+    const holderLocation = `in the main checkout (pid ${landing.pid})\n`;
+    await notice(earlier, holderLocation);
+    expect(earlier.stderr).toContain(`spec test: ${turnWait} "spec merge" ${holderLocation}`);
     const old = f.start('old', ['test'], { cwd: tree, pinned: f.installPinnedCli() });
-    await notice(old, `''spec merge'' in the main checkout (pid ${landing.pid})`);
+    await notice(old, holderLocation);
     expect(f.names()).toEqual(['start-holder-1', 'start-landing-1']);
 
     f.finish('landing');
@@ -102,7 +104,8 @@ it('PIP-009/S15 The turn is shared by the main checkout and every worktree', asy
     const holder = f.start('holder', ['test'], { cwd: tree });
     await f.started('holder', holder);
     const landing = f.start('landing', landArgs);
-    await expectNotice(landing, `spec merge: ${turnWait} ''spec test'' on ${ticket} (pid ${holder.pid})`);
+    await notice(landing, `on ${ticket} (pid ${holder.pid})\n`);
+    expect(landing.stderr).toContain(`spec merge: ${turnWait} "spec test" on ${ticket} (pid ${holder.pid})\n`);
     expect(f.names()).toEqual(['start-holder-1']);
     f.finish('holder');
     await passed(holder);

@@ -342,8 +342,8 @@ describe('PIP-009: test-command turns', () => {
     try {
       await waitForStarted(fx, 1, holder, 'the check-report test command did not start');
       const holderPid = startedPids(fx)[0] ?? '';
-      await waitForOutput(waiter, 'waiting for a test run to finish', 'merge did not announce its wait');
-      const expected = `spec merge: waiting for a test run to finish: ''spec check-report'' on TASK-101 (pid ${holder.child.pid})`;
+      await waitForOutput(waiter, `(pid ${holder.child.pid})\n`, 'merge did not announce its wait');
+      const expected = `spec merge: waiting for a test run to finish: "spec check-report" on TASK-101 (pid ${holder.child.pid})`;
       expect(waiter.stderr).toContain(expected);
       expect(active(fx.repo)).toBe(1);
       let waiterFinished = false;
@@ -406,8 +406,9 @@ describe('PIP-009: test-command turns', () => {
     await waitForStarted(fx, 1, holder, 'main-checkout test command did not start');
     const holderPid = startedPids(fx)[0] ?? '';
     const waiter = startSpec(fx, ticketTree, 'test');
-    await waitForOutput(waiter, 'waiting for a test run to finish', 'worktree test did not wait');
-    expect(waiter.stderr).toContain(`''spec test'' in the main checkout (pid ${holder.child.pid})`);
+    await waitForOutput(waiter, `(pid ${holder.child.pid})\n`, 'worktree test did not wait');
+    expect(waitingLines(waiter.stderr)[0]).toBe(
+      `spec test: waiting for a test run to finish: "spec test" in the main checkout (pid ${holder.child.pid})`);
     expect(startedPids(fx)).toHaveLength(1);
     releaseRun(fx, holderPid);
     await waitForStarted(fx, 2, waiter, 'worktree test did not start after release');
@@ -420,8 +421,9 @@ describe('PIP-009: test-command turns', () => {
     await waitForStarted(fx, 1, reverseHolder, 'ticket-worktree test command did not start');
     const reverseHolderPid = startedPids(fx)[0] ?? '';
     const reverseWaiter = startSpec(fx, fx.repo, 'test');
-    await waitForOutput(reverseWaiter, 'waiting for a test run to finish', 'main-checkout test did not wait');
-    expect(reverseWaiter.stderr).toContain(`''spec test'' on TASK-101 (pid ${reverseHolder.child.pid})`);
+    await waitForOutput(reverseWaiter, `(pid ${reverseHolder.child.pid})\n`, 'main-checkout test did not wait');
+    expect(waitingLines(reverseWaiter.stderr)[0]).toBe(
+      `spec test: waiting for a test run to finish: "spec test" on TASK-101 (pid ${reverseHolder.child.pid})`);
     expect(startedPids(fx)).toHaveLength(1);
     releaseRun(fx, reverseHolderPid);
     await waitForStarted(fx, 2, reverseWaiter, 'main-checkout test did not start after release');
@@ -650,9 +652,9 @@ describe('PIP-009: test-command turns', () => {
       await waitForStarted(fx, 2, two, 'the merge takes the second free turn');
       expect(waitingLines(two.stderr)).toEqual([]);
       three = startSpecWithEnv(fx, testTree, host.env, 'test');
-      await waitForOutput(three, 'waiting for a test run to finish', 'third run did not wait for the two occupied turns');
+      await waitForOutput(three, `(pid ${two.child.pid})\n`, 'third run did not wait for the two occupied turns');
       expect(waitingLines(three.stderr)[0]).toBe(
-        `spec test: waiting for a test run to finish: ''spec check-report'' on TASK-101 (pid ${one.child.pid}), ''spec merge'' in the main checkout (pid ${two.child.pid})`);
+        `spec test: waiting for a test run to finish: "spec check-report" on TASK-101 (pid ${one.child.pid}), "spec merge" in the main checkout (pid ${two.child.pid})`);
       expect(startedPids(fx)).toHaveLength(2);
       expect(active(fx.repo)).toBe(2);
       releaseRun(fx, startedPids(fx)[0] ?? '');
@@ -952,7 +954,9 @@ describe('PIP-009: test-command turns', () => {
         S24_HOLDER_SHELL: holderShell,
         S24_HOLDER_RECORD: record,
       }, 'merge', 'TASK-103');
-      await waitForOutput(waiter, `spec merge: waiting for a test run to finish: ''spec test'' on TASK-101 (pid ${holder.child.pid})\n`, 'merge did not wait for holder', timeLeft());
+      await waitForOutput(waiter, `on TASK-101 (pid ${holder.child.pid})\n`, 'merge did not wait for holder', timeLeft());
+      expect(waitingLines(waiter.stderr)[0]).toBe(
+        `spec merge: waiting for a test run to finish: "spec test" on TASK-101 (pid ${holder.child.pid})`);
       expect(startedPids(fx)).toHaveLength(1);
       expect(pidAlive(childPid)).toBe(true);
       expect(existsSync(record)).toBe(true);
@@ -999,9 +1003,10 @@ describe('PIP-009: test-command turns', () => {
 
       const waitingRun = startSpecWithEnv(fx, ticketTree, { [POLL_INTERVAL_ENV]: '10' }, 'test');
       waiter = waitingRun;
-      const notice = `spec test: waiting for a test run to finish: ''spec check-report'' on TASK-103 (pid ${holder.child.pid})\n`;
+      const notice = `spec test: waiting for a test run to finish: "spec check-report" on TASK-103 (pid ${holder.child.pid})\n`;
       const hint = `spec test: each turn is a file in ${turnDirectory(fx.repo)}; remove one whose process is not a spec run to free its turn\n`;
-      await waitForOutput(waitingRun, notice + hint, 'worktree did not print the waiting notice followed by the turn-file hint', timeLeft());
+      await waitForOutput(waitingRun, hint, 'worktree did not print the turn-file hint', timeLeft());
+      expect(waitingRun.stderr).toContain(notice + hint);
       rmSync(record);
       await waitForStarted(fx, 2, waitingRun, 'waiter did not take the removed turn at its next look', timeLeft());
       expect(startedPids(fx)).toHaveLength(2);
@@ -1077,8 +1082,9 @@ describe('PIP-009: test-command turns', () => {
       const holderPid = startedPids(fx)[0] ?? '';
       const waitingRun = startSpecWithEnv(fx, fx.repo, { [POLL_INTERVAL_ENV]: '10' }, 'test');
       waiter = waitingRun;
-      const notice = `spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${holder.child.pid})\n`;
-      await waitForOutput(waitingRun, notice, 'waiter did not wait before the turn folder was removed', timeLeft());
+      await waitForOutput(waitingRun, `in the main checkout (pid ${holder.child.pid})\n`, 'waiter did not wait before the turn folder was removed', timeLeft());
+      expect(waitingLines(waitingRun.stderr)[0]).toBe(
+        `spec test: waiting for a test run to finish: "spec test" in the main checkout (pid ${holder.child.pid})`);
       // Remove the folder in one step: a recursive rm deletes entries before the folder, and the waiter,
       // polling every 10 ms, can take its turn in the emptied folder and then lose its record to the same rm.
       const removed = `${turnDirectory(fx.repo)}.removed`;
@@ -1113,8 +1119,9 @@ describe('PIP-009: test-command turns', () => {
     const holderTestPid = startedPids(fx)[0] ?? '';
 
     const rooted = startSpec(fx, scratchTree, 'test');
-    await waitForOutput(rooted, 'waiting for a test run to finish', '--root worktree did not share the main lock');
-    expect(rooted.stderr).toContain(`''spec merge'' in the main checkout (pid ${holder.child.pid})`);
+    await waitForOutput(rooted, `(pid ${holder.child.pid})\n`, '--root worktree did not share the main lock');
+    expect(waitingLines(rooted.stderr)[0]).toBe(
+      `spec test: waiting for a test run to finish: "spec merge" in the main checkout (pid ${holder.child.pid})`);
     expect(startedPids(fx)).toHaveLength(1);
     releaseRun(fx, holderTestPid);
     await waitForStarted(fx, 2, rooted, 'rooted worktree did not start after release');
@@ -1127,8 +1134,9 @@ describe('PIP-009: test-command turns', () => {
     await waitForStarted(fx, 1, worktreeHolder, 'unticketed worktree test command did not start');
     const worktreeTestPid = startedPids(fx)[0] ?? '';
     const linkedWaiter = startSpec(fx, symlink, 'test');
-    await waitForOutput(linkedWaiter, 'waiting for a test run to finish', 'symlinked worktree did not share the lock');
-    expect(linkedWaiter.stderr).toContain(`''spec test'' in a worktree without a ticket (pid ${worktreeHolder.child.pid})`);
+    await waitForOutput(linkedWaiter, `(pid ${worktreeHolder.child.pid})\n`, 'symlinked worktree did not share the lock');
+    expect(waitingLines(linkedWaiter.stderr)[0]).toBe(
+      `spec test: waiting for a test run to finish: "spec test" in a worktree without a ticket (pid ${worktreeHolder.child.pid})`);
     expect(startedPids(fx)).toHaveLength(1);
     releaseRun(fx, worktreeTestPid);
     await waitForStarted(fx, 2, linkedWaiter, 'symlinked worktree did not start after release');
@@ -1170,11 +1178,12 @@ describe('PIP-009: test-command turns', () => {
       await waitForStarted(otherFx, 1, secondRepositoryHolder, 'second-repository holder did not start', timeLeft());
       writeFileSync(join(fx.repo, 'allow-other'), 'go');
       const foreignStderr = join(otherFx.repo, 'nested-stderr');
-      const notice = `spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${secondRepositoryHolder.child.pid})\n`;
       await waitForRunCondition(holder, () => {
         expect(startedPids(otherFx), 'nested run started before the second-repository holder released its turn').toHaveLength(1);
-        return existsSync(foreignStderr) && readFileSync(foreignStderr, 'utf8').includes(notice);
+        return existsSync(foreignStderr) && readFileSync(foreignStderr, 'utf8').includes(`(pid ${secondRepositoryHolder.child.pid})\n`);
       }, 'second-repository nested run did not announce its wait for its own turn', timeLeft());
+      expect(waitingLines(readFileSync(foreignStderr, 'utf8'))[0]).toBe(
+        `spec test: waiting for a test run to finish: "spec test" in the main checkout (pid ${secondRepositoryHolder.child.pid})`);
       expect(startedPids(otherFx)).toHaveLength(1);
       expect(turnRecordPids(otherFx.repo)).toEqual([String(secondRepositoryHolder.child.pid)]);
       releaseRun(otherFx, startedPids(otherFx)[0] ?? '');
@@ -1232,11 +1241,12 @@ describe('PIP-009: test-command turns', () => {
         }
         const launched = startSpecWithEnv(markerFx, markerFx.repo, { ...quickWaitEnv, SPEC_TEST_RUN_PARENT: marker }, 'test');
         waiter = launched;
-        const notice = `spec test: waiting for a test run to finish: ''spec test'' in the main checkout (pid ${localHolder.child.pid})\n`;
         await waitForRunCondition(launched, () => {
           expect(startedPids(markerFx), `${testCase.name} marker let the run skip its turn`).toHaveLength(1);
-          return launched.stderr.includes(notice);
+          return launched.stderr.includes(`(pid ${localHolder.child.pid})\n`);
         }, `${testCase.name} parent marker was not rejected`, timeLeft());
+        expect(waitingLines(launched.stderr)[0]).toBe(
+          `spec test: waiting for a test run to finish: "spec test" in the main checkout (pid ${localHolder.child.pid})`);
         expect(startedPids(markerFx)).toHaveLength(1);
         if (foreignHolder) expect(startedPids(otherFx)).toHaveLength(1);
         releaseRun(markerFx, startedPids(markerFx)[0] ?? '');
@@ -1351,7 +1361,7 @@ describe('PIP-009: test-command turns', () => {
       expect(lines.filter((line) => line.startsWith(noTurnPrefix))).toHaveLength(1);
       expect(waiter.stderr).not.toContain('internal error');
       expect(waiter.stderr).not.toContain(' at ');
-      expect(lines[1]).toContain(`spec test: waiting for a test run to finish: ''spec check-report'' on PROP-112 (pid ${dummyPid})`);
+      expect(lines[1]).toContain(`spec test: waiting for a test run to finish: "spec check-report" on PROP-112 (pid ${dummyPid})`);
       expect(existsSync(join(fx.repo, 'ran'))).toBe(false);
 
       const dummyDone = new Promise<void>((resolve) => { dummy.once('close', () => { resolve(); }); });
