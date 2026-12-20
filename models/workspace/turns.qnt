@@ -15,25 +15,26 @@ module turnProtocol {
   // removed under the gate is made again once before falling back; an interrupt stops the command's whole process tree.
   const TURN_REPAIRS: bool
   const REPLACE_OWN_RECORD: bool // PIP-039/R1, PIP-009/R3: a run never counts or waits on a record named after its own pid
-  // PIP-039/R3, S20, S21, S22: a merge admitted ahead of an earlier eligible request marks it passed; the mark ranks that
-  // request with the merges, so it is passed at most once. `passed` holds the marked request IDs (orders).
+  // PIP-039/R1, R3, S20–S25: a merge must publish each required mark before keeping its turn. Marks rank the named
+  // requests with merges. `passed` records only admissions that actually passed those request IDs.
   const BOUND_MERGE_PRIORITY: bool
   pure val PIDS = Set(1, 2, 3)
   pure val EMPTY: Record = { incarnation: 0, form: "absent", duringRemoval: false }
-  pure val NO_REQUEST: Request = { incarnation: 0, order: 0, merge: false, limit: 0 }
+  pure val NO_REQUEST: Request = { incarnation: 0, order: 0, requestedAt: 0, merge: false, limit: 0 }
   pure val IDLE: Proc = { incarnation: 0, phase: "idle", parent: 0, turn: 0, waited: false, degraded: false, removesGate: false,
     orphan: false, registered: NO_REQUEST, ordered: false, merge: false, invocation: "first", acquisition: 0, replacing: false,
-    freshTurn: false, rejectedTurns: 0, judged: -1, restored: false }
+    freshTurn: false, rejectedTurns: 0, judged: -1, restored: false, passing: Set() }
 
   type Record = { incarnation: int, form: str, duringRemoval: bool }
-  type Request = { incarnation: int, order: int, merge: bool, limit: int }
+  // order is the unique request ID. Multiple requests can share a timestamp.
+  type Request = { incarnation: int, order: int, requestedAt: int, merge: bool, limit: int }
   // turn is the pid whose record the run uses, or zero for an untracked run.
   // orphan: the test command started a process in a session of its own (it leaves the command's process group).
   // judged: the owner of the gate this run judged stale, or -1. The code compares the gate's file identity; two gates with the
   // same owner then look alike, which only adds interleavings. restored: the folder was made again in this gate attempt.
   type Proc = { incarnation: int, phase: str, parent: int, turn: int, waited: bool, degraded: bool, removesGate: bool,
     orphan: bool, registered: Request, ordered: bool, merge: bool, invocation: str, acquisition: int, replacing: bool,
-    freshTurn: bool, rejectedTurns: int, judged: int, restored: bool }
+    freshTurn: bool, rejectedTurns: int, judged: int, restored: bool, passing: Set[(int, int)] }
   type State = {
     limit: int, // effective limit for the shared profile, before any per-caller override
     machineLimit: int,
@@ -51,6 +52,8 @@ module turnProtocol {
     acquisitions: int -> int,
     requests: int -> Request,
     lastRequest: int,
+    lastRequestedAt: int,
+    marks: int -> int,
     passed: Set[int],
     procs: int -> Proc,
     rmRemovedWaiters: Set[int],
@@ -105,28 +108,41 @@ module turnProtocol {
       holdersFor(s, p) < s.requests.get(p).limit
   // PIP-039/R3: a mark counts only while it names the request's current ID.
   pure def marked(s: State, p: int): bool =
-    BOUND_MERGE_PRIORITY and s.requests.get(p).order != 0 and s.passed.contains(s.requests.get(p).order)
+    BOUND_MERGE_PRIORITY and s.requests.get(p).order != 0 and s.marks.get(p) == s.requests.get(p).order
   pure def mergeRank(s: State, p: int): bool = s.requests.get(p).merge or marked(s, p)
-  pure def ahead(s: State, p: int, q: int): bool = {
+  pure def earlierRequest(s: State, p: int, q: int): bool = {
     val a = s.requests.get(p)
     val b = s.requests.get(q)
-    if (mergeRank(s, p) != mergeRank(s, q)) mergeRank(s, p) else a.order < b.order or (a.order == b.order and p < q)
+    a.requestedAt < b.requestedAt or (a.requestedAt == b.requestedAt and p < q)
   }
+  pure def ahead(s: State, p: int, q: int): bool =
+    if (mergeRank(s, p) != mergeRank(s, q)) mergeRank(s, p) else earlierRequest(s, p, q)
   // PIP-039/R3: the earlier eligible requests of other commands that a merge admitted now passes. Every variant records
   // them, so inv_mergePassesOnce can see a second pass; only BOUND_MERGE_PRIORITY lets the mark change the order.
-  pure def passedBy(s: State, p: int): Set[int] = {
+  pure def passedBy(s: State, p: int): Set[(int, int)] = {
     val x = s.procs.get(p)
     if (x.ordered and x.merge)
-      PIDS.filter(q => q != p and eligible(s, q) and not(s.requests.get(q).merge) and
-        s.requests.get(q).order < x.registered.order)
+      PIDS.filter(q => q != p and eligible(s, q) and not(s.requests.get(q).merge) and earlierRequest(s, q, p))
+        .map(q => (q, s.requests.get(q).order))
     else Set()
   }
-  pure def markPassed(s: State, p: int, base: State): State = {
-    val passing = passedBy(s, p)
-    val twice = passing.exists(q => s.passed.contains(s.requests.get(q).order))
-    val noted = if (twice) say(base, "request-passed-twice") else base
-    noted.with("passed", noted.passed.union(passing.map(q => s.requests.get(q).order)))
+  pure def publishMarks(s: State, passing: Set[(int, int)]): State =
+    s.with("marks", passing.fold(s.marks, (marks, entry) => marks.set(entry._1, entry._2)))
+  pure def recordPasses(s: State, passing: Set[(int, int)]): State = {
+    val ids = passing.map(entry => entry._2)
+    val noted = if (ids.exists(id => s.passed.contains(id))) say(s, "request-passed-twice") else s
+    noted.with("passed", noted.passed.union(ids))
   }
+  // The reader has conclusive inspection results and only removes entries for dead process instances.
+  pure def reapDeadRequests(s: State): State =
+    PIDS.filter(p => {
+      val x = s.procs.get(p)
+      val r = s.requests.get(p)
+      r.order != 0 and (not(alive(x)) or r.incarnation != x.incarnation)
+    }).fold(s, (state, p) => {
+      val marks = if (state.marks.get(p) == state.requests.get(p).order) state.marks.set(p, 0) else state.marks
+      state.with("marks", marks).with("requests", state.requests.set(p, NO_REQUEST))
+    })
   // PIP-039/S14: a plausible predecessor requires inspection, whether or not its registration is genuine.
   pure def inspectionNeeded(s: State, p: int): bool =
     PIDS.exists(q => q != p and s.requests.get(q).order != 0 and
@@ -137,15 +153,20 @@ module turnProtocol {
       (eligible(s, p) and (s.processInspectionAvailable or not(inspectionNeeded(s, p))) and
         not(PIDS.exists(q => q != p and eligible(s, q) and ahead(s, q, p)))))
   }
-  pure def queue(s: State, p: int): State = {
+  pure def queueAt(s: State, p: int, sameTime: bool): State = {
     val x = s.procs.get(p)
-    val r = { incarnation: x.incarnation, order: s.lastRequest + 1, merge: x.merge, limit: configuredLimit(s, p) }
+    val time = if (sameTime) s.lastRequestedAt else s.lastRequestedAt + 1
+    val r = { incarnation: x.incarnation, order: s.lastRequest + 1, requestedAt: time,
+      merge: x.merge, limit: configuredLimit(s, p) }
     if (x.ordered)
-      proc(s.with("lastRequest", r.order).with("requests", s.requests.set(p, r)), p, x.with("registered", r))
+      proc(s.with("lastRequest", r.order).with("lastRequestedAt", time).with("requests", s.requests.set(p, r))
+        .with("marks", s.marks.set(p, 0)), p, x.with("registered", r))
     else s
   }
+  pure def queue(s: State, p: int): State = queueAt(s, p, false)
   pure def dequeue(s: State, p: int): State =
-    proc(s.with("requests", s.requests.set(p, NO_REQUEST)), p, s.procs.get(p).with("registered", NO_REQUEST))
+    proc(s.with("requests", s.requests.set(p, NO_REQUEST)).with("marks", s.marks.set(p, 0)), p,
+      s.procs.get(p).with("registered", NO_REQUEST))
   pure def takeRecord(s: State, p: int, phase: str): State = {
     val x = s.procs.get(p)
     val taken = record(s.with("freed", s.freed.exclude(Set(p))), p,
@@ -192,7 +213,7 @@ module turnProtocol {
       candidates: PIDS.mapBy(_ => "none"), displaced: PIDS.mapBy(_ => -1), temps: Set(),
       records: PIDS.mapBy(p => if (p == 1) r else EMPTY),
       acquisitions: PIDS.mapBy(_ => 0),
-      requests: PIDS.mapBy(_ => NO_REQUEST), lastRequest: 0, passed: Set(),
+      requests: PIDS.mapBy(_ => NO_REQUEST), lastRequest: 0, lastRequestedAt: 0, marks: PIDS.mapBy(_ => 0), passed: Set(),
       procs: PIDS.mapBy(p => if (p == 1) x else IDLE)
     }
   }
@@ -215,7 +236,8 @@ module turnProtocol {
     val x = { ...IDLE, incarnation: 1, phase: "admitted", turn: 1, ordered: ORDER_REQUESTS,
       acquisition: if (ORDER_REQUESTS) 1 else 0, freshTurn: BOUNDED_REPLACEMENT }
     val ready = record(s.with("removing", true), 1, { ...EMPTY, incarnation: 1, form: "valid" })
-    proc(acquisition(ready, 1, x.acquisition).with("lastRequest", x.acquisition), 1, x)
+    proc(acquisition(ready, 1, x.acquisition).with("lastRequest", x.acquisition)
+      .with("lastRequestedAt", x.acquisition), 1, x)
   }
 
   pure def racePrefix(s: State, setup: int): State =
@@ -362,13 +384,15 @@ module turnProtocol {
     }
   }
 
-  action ignoreParent(p: int): bool = {
+  action ignoreParentAt(p: int, sameTime: bool): bool = {
     val x = st.procs.get(p)
     all {
       x.phase == "check-parent", not(live(st, x.parent)),
-      st' = queue(proc(st, p, x.with("parent", 0).with("phase", "ready")), p)
+      not(sameTime) or (BOUND_MERGE_PRIORITY and x.ordered and st.lastRequestedAt != 0),
+      st' = queueAt(proc(st, p, x.with("parent", 0).with("phase", "ready")), p, sameTime)
     }
   }
+  action ignoreParent(p: int): bool = ignoreParentAt(p, false)
   action loseRequest(p: int): bool = all {
     verified(st, p), st.procs.get(p).phase == "waiting",
     st' = st.with("requests", st.requests.set(p, NO_REQUEST))
@@ -385,7 +409,7 @@ module turnProtocol {
   // PIP-039/S21, INV-016: any local process can write a mark naming a waiting request's current ID.
   action forgePassed(p: int): bool = all {
     st.requests.get(p).order != 0,
-    st' = st.with("passed", st.passed.union(Set(st.requests.get(p).order)))
+    st' = publishMarks(st, Set((p, st.requests.get(p).order)))
   }
 
   action take(p: int): bool = {
@@ -754,19 +778,19 @@ module turnProtocol {
     all {
       x.phase == "critical", st.dir == "normal",
       PIDS.forall(q => not(present(st, q)) or live(st, q)),
-      val admitted = canTake(st, p)
-      val predecessor = PIDS.exists(q => q != p and eligible(st, q) and ahead(st, q, p))
-      val result = proc(st, p, x.with("phase", if (admitted) "slot" else "full"))
-      val checked0 = if (x.ordered and admitted and (predecessor or not(eligible(st, p))))
+      val read = if (BOUND_MERGE_PRIORITY and x.ordered and st.processInspectionAvailable) reapDeadRequests(st) else st
+      val admitted = canTake(read, p)
+      val predecessor = PIDS.exists(q => q != p and eligible(read, q) and ahead(read, q, p))
+      val passing = if (admitted) passedBy(read, p) else Set()
+      val result = proc(read, p, x.with("phase", if (admitted) "slot" else "full").with("passing", passing))
+      val checked0 = if (x.ordered and admitted and (predecessor or not(eligible(read, p))))
         say(result, "admitted-out-of-order") else result
-      // PIP-039/R3: the merge marks what it passes as part of its admission, under the gate.
-      val checked = if (admitted) markPassed(st, p, checked0) else checked0
+      val checked = if (BOUND_MERGE_PRIORITY) checked0 else recordPasses(checked0, passing)
       st' = if (x.ordered and not(st.processInspectionAvailable) and inspectionNeeded(st, p) and
         holdersFor(st, p) < configuredLimit(st, p))
         say(checked, if (admitted) "admitted-without-inspection" else "waited-for-process-inspection")
       else if (x.ordered and not(admitted) and eligible(st, p) and liveCount(st) == 0 and
-        PIDS.exists(q => q != p and eligible(st, q) and st.requests.get(q).merge and not(x.merge) and
-          st.requests.get(q).order > x.registered.order))
+        PIDS.exists(q => q != p and eligible(st, q) and st.requests.get(q).merge and not(x.merge) and earlierRequest(st, p, q)))
         say(checked, "earlier-stage-yielded") else checked
     }
   }
@@ -782,17 +806,18 @@ module turnProtocol {
     all {
       x.phase == "temp", st.temps.contains(p), st.dir == "normal",
       val phase = if (x.ordered) "record-published" else "published"
-      val published0 = publishTurn(st.with("temps", st.temps.exclude(Set(p))), p, phase)
-      // PIP-039/S20: a passed request takes the turn while a merge that asked after it still waits.
-      val published = if (not(x.merge) and marked(st, p) and
-        PIDS.exists(q => q != p and verified(st, q) and st.requests.get(q).merge and
-          st.requests.get(q).order > x.registered.order))
-        say(published0, "passed-run-before-later-merge") else published0
-      st' = if (x.merge and st.seen.contains("earlier-stage-yielded") and
-        PIDS.exists(q => q != p and verified(st, q) and not(st.requests.get(q).merge) and
-          st.requests.get(q).order < x.registered.order))
-        say(published, "later-merge-took-turn") else published
+      val base = st.with("temps", st.temps.exclude(Set(p)))
+      st' = publishTurn(if (TURN_REPAIRS) base else noteTurnAdmission(base, p), p, phase)
     }
+  }
+  pure def noteTurnAdmission(s: State, p: int): State = {
+    val x = s.procs.get(p)
+    val admitted = if (not(x.merge) and marked(s, p) and
+      PIDS.exists(q => q != p and verified(s, q) and s.requests.get(q).merge and earlierRequest(s, p, q)))
+      say(s, "passed-run-before-later-merge") else s
+    if (x.merge and s.seen.contains("earlier-stage-yielded") and
+      PIDS.exists(q => q != p and verified(s, q) and not(s.requests.get(q).merge) and earlierRequest(s, q, p)))
+      say(admitted, "later-merge-took-turn") else admitted
   }
   action publishAcquisition(p: int): bool = {
     val x = st.procs.get(p)
@@ -810,13 +835,26 @@ module turnProtocol {
     all {
       TURN_REPAIRS, x.phase == "published",
       st' = if (st.gateOwner == p) {
-        val kept = dequeue(st, p)
+        val marked = if (BOUND_MERGE_PRIORITY) recordPasses(publishMarks(st, x.passing), x.passing) else st
+        val kept = dequeue(noteTurnAdmission(marked, p), p)
         proc(kept, p, kept.procs.get(p).with("phase", "checked").with("replacing", false)
-          .with("freshTurn", BOUNDED_REPLACEMENT and x.ordered))
+          .with("freshTurn", BOUNDED_REPLACEMENT and x.ordered).with("passing", Set()))
       } else {
         val given = if (ours(st, p)) acquisition(record(st, p, EMPTY), p, 0) else st
-        proc(given, p, x.with("phase", "waiting").with("waited", true).with("turn", 0).with("restored", false))
+        proc(given, p, x.with("phase", "waiting").with("waited", true).with("turn", 0).with("restored", false)
+          .with("passing", Set()))
       }
+    }
+  }
+  // PIP-039/S23: an unsuccessful mark publication defers admission even after an earlier mark was published.
+  action failPassedMark(p: int, failedPid: int): bool = {
+    val x = st.procs.get(p)
+    all {
+      BOUND_MERGE_PRIORITY, x.phase == "published", st.gateOwner == p,
+      x.passing.exists(entry => entry._1 == failedPid),
+      val published = publishMarks(st, x.passing.filter(entry => earlierRequest(st, entry._1, failedPid)))
+      val released = if (ours(st, p)) acquisition(record(published, p, EMPTY), p, 0) else published
+      st' = proc(released, p, x.with("phase", "full").with("turn", 0).with("passing", Set()))
     }
   }
   action unlockOwner(p: int): bool = {
@@ -899,8 +937,9 @@ module turnProtocol {
     any {
       request(p, 0), requestMerge(p), requestLegacy(p), all { ownActive(st, q), request(p, q) },
       restoreFolder(p), reapAcquisition(p, q), reap(p, q), waitForTurn(p), poll(p), loseRequest(p), repairRequest(p), forgeMerge(p),
-      forgePassed(p), nest(p), ignoreParent(p), take(p), withoutTurn(p), waitForAccess(p),
+      forgePassed(p), nest(p), ignoreParent(p), ignoreParentAt(p, true), take(p), withoutTurn(p), waitForAccess(p),
       all { EXPLICIT_GATE, concrete(p) },
+      failPassedMark(p, q),
       prepareStart(p), prepareRerun(p), prepareRetry(p), spawnChecked(p), finish(p), releaseRecord(p), releaseAcquisition(p), stopWaiter(p),
       endBackoff(p, backoffMs(st.procs.get(p).rejectedTurns)),
       processInspection(false), processInspection(true),
@@ -1292,6 +1331,44 @@ module turns {
   run renewedRequestRanksBehindMergeTest = renewedRequest(false)
   // The forged mark ranks the stage with the merges by its own request time: ahead of a merge that asks after it.
   run forgedMarkOnlyReordersTest = renewedRequest(true)
+
+  // PIP-039/S23: the first mark survives a failed second publication, but the merge has not passed either stage.
+  run secondMarkFailureDefersMergeTest = setup(1, "none")
+    .then(arrive(1)).then(arrive(2)).then(arriveMerge(3))
+    .then(enterGate(3)).then(countSlots(3)).then(writeTemporaryRecord(3)).then(publishRecord(3)).then(publishAcquisition(3))
+    .then(failPassedMark(3, 2)).then(unlock(3))
+    .then(all {
+      marked(st, 1), not(marked(st, 2)), st.passed.size() == 0,
+      not(present(st, 3)), st.acquisitions.get(3) == 0, st.procs.get(3).phase == "waiting",
+      verified(st, 3), st.requests.get(3).order == 3, st.requests.get(3).requestedAt == 3, st' = st
+    })
+    .then(poll(3)).then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(all { st.procs.get(3).phase == "waiting", st' = st })
+    .then(admit(1)).then(start(1)).then(finish(1)).then(release(1))
+    .then(poll(3)).then(admit(3)).then(start(3))
+    .then(all { marked(st, 2), ownActive(st, 3), inv_mergePassesOnce, st' = st })
+
+  action tiedStageRequests = setup(1, "none")
+    .then(arrive(3)).then(request(1, 0)).then(ignoreParentAt(1, true))
+
+  // PIP-039/S24: the lower PID arrived second, in the same clock tick.
+  run tiedStagesUseLowerPidTest = tiedStageRequests
+    .then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(admit(1)).then(start(1))
+    .then(all { ownActive(st, 1), st.procs.get(3).phase == "waiting", st' = st })
+
+  run mergeMarksOnlyLowerPidAtSameTimeTest = tiedStageRequests
+    .then(requestMerge(2)).then(ignoreParentAt(2, true)).then(admit(2)).then(start(2))
+    .then(all { ownActive(st, 2), marked(st, 1), not(marked(st, 3)), inv_mergePassesOnce, st' = st })
+
+  // PIP-039/S25: a timed-out inspection leaves the matching pair for a later conclusive check.
+  run deadMarkedWaiterReapedAfterInspectionTest = setup(1, "none")
+    .then(arrive(1)).then(arriveMerge(2)).then(admit(2)).then(start(2)).then(crash(1))
+    .then(arriveMerge(3)).then(finish(2)).then(release(2)).then(processInspection(false))
+    .then(enterGate(3)).then(countSlots(3)).then(unlock(3))
+    .then(all { marked(st, 1), st.requests.get(1).order != 0, st.procs.get(3).phase == "waiting", st' = st })
+    .then(processInspection(true)).then(poll(3)).then(admit(3)).then(start(3))
+    .then(all { st.requests.get(1) == NO_REQUEST, st.marks.get(1) == 0, ownActive(st, 3), st' = st })
 
   run deadRequestLosesPlaceTest = setup(1, "none")
     .then(arrive(1)).then(admit(1)).then(start(1))
