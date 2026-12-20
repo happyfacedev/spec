@@ -56,14 +56,14 @@ And the second gives the only problem "the test \"SET-001/S4 Enable gemini\" fai
 And when no test of "SET-001/S4" passes there, its only one skipped, the only problem is "no test of SET-001/S4 passes on the code before the build, but the spec-writer listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass" (R3)
 
 ### S7: The whole tree is checked first, as the tester's and the implementer's
-Given the "PROP-215" of S1, whose proof run would pass
+Given the "PROP-215" of S1, whose stage-tree check uses the unfiltered format.Config.testCommand and whose proof run would pass
 When the implementer's done report is checked through pipeline.CheckReport after each change below
 Then each gives its one problem, and no proof run is made (R1, R2, INV-004):
 | change | problem |
 | on the whole tree the test command exits 1 with "SET-001/S4 Enable gemini" failing | "tests fail (exit 1): SET-001/S4 Enable gemini" |
 | no test is named for "SET-001/S4" | "no test covers SET-001/S4; name it \"SET-001/S4 <scenario title>\"" |
 | a passing test is named "PRV-001/S9 Removed long ago", which the spec does not have | "test \"PRV-001/S9 Removed long ago\" names PRV-001/S9, which is not in the spec; delete or rename it" |
-| format.Config.checkCommands is ["npm run lint"], which exits 1 with "src/app.ts:3 unused" | "npm run lint fails (exit 1): src/app.ts:3 unused" |
+| format.Config.checkCommands is ["npm run lint"], which exits 1 with "src/app.ts:3 unused" | "npm run lint fails (exit 1): src/app.ts:3 unused (tests did not run because this check failed)" |
 | "src/providers.ts" holds a "SPEC-STUB" line the branch added | "SPEC-STUB is still in src/providers.ts; replace every stub with the real code" |
 | the report names no mutation for "SET-001/S4" | "the report names no wrong implementation for SET-001/S4; add { scenario: SET-001/S4, wrong: \"<a plausible wrong implementation its test fails against>\" } under mutations" |
 

@@ -39,7 +39,7 @@ result: done          # done | blocked
 summary: "<one line, at most 120 characters>"
 changed: []           # scenario IDs your code makes true
 assumed: []           # { question: <ID>#Q<n>, value: <default> } or { new: "<question>", value: <default> }
-blockers: []          # blocked only: { text: "<what is unknown>", cites: [<IDs>], tests: true }  # tests: true only when the code is done and only a test is wrong
+blockers: []          # blocked only: { text: "<what is unknown>", cites: [<IDs>], tests: true }  # tests: true only when a tester stage exists, the code is done and the remaining fixes belong to the tester
 verdict: null         # reviewer and spec-review only: approve | changes
 findings: []          # reviewer and spec-review only: { cites: [<IDs>], text: "<finding>" }
 ```

@@ -203,6 +203,10 @@ it('PIP-017/S28 Shipped prompts describe the checks each role performs', async (
         // The installed prompts are in the spec overlay even when proof restores the base code.
         const path = `spec/roles/${role}.md`;
         write(dir, path, read(REPO, path));
+        if (role === 'tester' || role === 'implementer') {
+          const local = `spec/roles/${role}.local.md`;
+          write(dir, local, read(REPO, local));
+        }
       },
       edit: (dir) => {
         const contracts = 'spec/modules/providers/contracts.md';
@@ -213,8 +217,19 @@ it('PIP-017/S28 Shipped prompts describe the checks each role performs', async (
         commit(dir, 'Specify the fallback-route command and contract', contracts, fallbackFeature);
       },
     });
-    const prompt = (await prepare(stage)).split('\n## Working folder\n')[0] ?? '';
+    const task = await prepare(stage);
+    const prompt = task.split('\n## Working folder\n')[0] ?? '';
     expect(prompt, role).toContain('When a ticket commit is separately authorized, its message must carry exactly one `Spec-Ticket: <ticket ID>` trailer and no other trailers, including `Co-Authored-By`.');
+    if (role === 'tester' || role === 'implementer') {
+      const localInstruction = role === 'tester'
+        ? 'run only the scenario tests you write or change'
+        : "run only the ticket's scenario tests";
+      expect.soft(prompt, `${role} local test instructions`).toContain(`${localInstruction} with \`.spec/bin/spec test <scenario ID>\`.`);
+      expect.soft(task, `${role} worktree test command`).toMatch(/only through the CLI's `test` \(`\.spec\/bin\/spec --root [^`\n]+ test`\)/);
+      for (const phrase of ['npx vitest', 'npm test', 'the stage check runs it once when your stage is recorded']) {
+        expect.soft(task, `${role} task contains ${JSON.stringify(phrase)}`).not.toContain(phrase);
+      }
+    }
     prompts.set(role, prompt);
   }
   const writer = prompts.get('spec-writer');

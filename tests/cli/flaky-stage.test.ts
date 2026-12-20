@@ -127,13 +127,11 @@ it('PIP-032/S3 A second failure still refuses', async () => {
   expect(f.fx.ticket(TASK)?.history).toEqual(before);
 
   for (const independent of ['suite', 'check command', 'lint'] as const) {
+    // A refusing check command skips a full run (PIP-037/R1), so its case uses a selected run and rerun.
     const retryStage = independent === 'check command' ? await stage({
-      select: false,
-      configure(cfg, _selected, full) {
-        cfg.testCommand = full.replace(" '{filter}'", '');
-        cfg.checkCommands = ['printf "types broke"; exit 1'];
-      },
+      configure(cfg) { cfg.checkCommands = ['printf "types broke"; exit 1']; },
     }) : f;
+    const mode = independent === 'check command' ? 'selected' : 'full';
     const count = retryStage.calls().length;
     const f1 = file(SAVE_FILE, [failed(SAVE)]);
     const f2 = file(SAVE_FILE, [passed(SAVE)]);
@@ -143,10 +141,16 @@ it('PIP-032/S3 A second failure still refuses', async () => {
       put(f.fx.repo, path, source.replace('\n---\n', '\nrequires: [BET-001]\n---\n'));
     }
     const suite = independent === 'suite' ? [file(OTHER_FILE, [], 'failed', 'cannot initialize fixture')] : [];
-    retryStage.sequence('full', raw(1, jest(f1, ...suite)), raw(0, jest(f2, ...suite)));
+    retryStage.sequence(mode, raw(1, jest(f1, ...suite)), raw(0, jest(f2, ...suite)));
     const problem = { suite: 'cannot initialize fixture', 'check command': 'types broke', lint: 'unknown field requires in feature' }[independent];
-    rejects(await check(retryStage), problem, [SAVE]);
+    const out = await check(retryStage);
+    rejects(out, problem, [SAVE]);
     invocationCount(retryStage, count, 2);
+    expect(retryStage.calls().slice(count).map((call) => call.mode)).toEqual([mode, mode]);
+    if (independent === 'check command') {
+      // No full run was due, so the refusing check carries no skipped-run notice (PIP-037/R1).
+      expect(checkJson(out).problems).toEqual(['printf "types broke"; exit 1 fails (exit 1): types broke']);
+    }
   }
 }, TIMEOUT);
 

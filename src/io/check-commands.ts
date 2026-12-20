@@ -148,9 +148,11 @@ function testerDiagnostics(root: string, stdout: string, stderr: string, testerO
 export function runCheckCommands(
   projectRoot: string, commands: NonNullable<Config['checkCommands']>, role: Role, testGlobs: readonly string[], base: string | null = null,
   cache?: StageCheckCache, selection?: PathChecks, testRoot = projectRoot,
-): { problems: string[]; unavailable: string[]; passed: boolean } {
+): { problems: string[]; unavailable: string[]; passed: boolean; failed: string[] } {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   const problems: string[] = [];
+  /** PIP-037/R1: problems of commands that ran and failed, which skip a stage's full runs. */
+  const failed: string[] = [];
   const unavailable: string[] = [];
   const verified = new Set<string>();
   let duplicate = false;
@@ -202,7 +204,9 @@ export function runCheckCommands(
     const lines = `${r.stdout}\n${r.stderr}`.split('\n').map((l) => l.trim()).filter((l) => l !== '');
     if (r.error !== undefined) lines.unshift(r.error.message);
     if (scope !== 'legacy' || role === 'implementer') {
-      problems.push(`${cmd} fails (exit ${r.status ?? '?'}): ${lines.slice(0, FIRST_LINES).join('; ')}`);
+      const failure = `${cmd} fails (exit ${r.status ?? '?'}): ${lines.slice(0, FIRST_LINES).join('; ')}`;
+      problems.push(failure);
+      failed.push(failure);
       continue;
     }
     const roots = projectRoots(projectRoot);
@@ -219,10 +223,12 @@ export function runCheckCommands(
     }
     if (files.length === 0) continue;
     const about = lines.filter((l) => files.some((f) => l.includes(f)));
-    problems.push(`${cmd} fails on ${files.join(', ')}: ${about.slice(0, FIRST_LINES).join('; ')}; fix it before the implementer starts`);
+    const failure = `${cmd} fails on ${files.join(', ')}: ${about.slice(0, FIRST_LINES).join('; ')}; fix it before the implementer starts`;
+    problems.push(failure);
+    failed.push(failure);
   }
   const expected = new Set(selection?.expected);
   if (duplicate || (!protocolRefused && (expected.size !== (selection?.expected.length ?? 0)
     || expected.size !== verified.size || [...expected].some((id) => !verified.has(id))))) problems.push(REPORT_MISMATCH);
-  return { problems, unavailable, passed };
+  return { problems, unavailable, passed, failed };
 }

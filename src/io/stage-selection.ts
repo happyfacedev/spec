@@ -1,17 +1,18 @@
 import { join, relative } from 'node:path';
+import { z } from 'zod';
 import { deltaScenarios, removedScenarios, specDelta } from '../core/delta';
 import { matchesAny } from '../core/glob';
-import { classifyId } from '../core/ids';
+import { classifyId, PATTERNS, refsMatch } from '../core/ids';
 import { computeImpact } from '../core/impact';
-import type { Ticket } from '../core/model';
+import { CODE_LINKS, type Spec, type Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { activeMergeFailures } from '../core/pipeline';
 import { inScopeScenarios } from '../core/report';
 import type { Config } from '../core/schemas';
 import { failedFileDiagnostic, scenarioOfTest, singleLineDiagnostic, type FullRunReason } from '../core/test-report';
-import { buildIndex } from '../core/units';
+import { buildIndex, type UnitIndex } from '../core/units';
 import { realPath, toPosix } from './fs';
-import { filesAt, git, gitProcessEnvironment, resolveCommit } from './git';
+import { catFiles, filesAt, git, gitProcessEnvironment, resolveCommit } from './git';
 import { latestFullReport } from './full-test-reports';
 import { runnerPaths } from './test-command';
 import { runContext, type RunContext, type StageRunContext } from './test-run-store';
@@ -43,6 +44,10 @@ interface SelectionBase {
 }
 
 const unavailable = 'unavailable evidence';
+const codeMapPath = 'traceability/code-map.json';
+const CodeMap = z.object({ formatVersion: z.literal(1), contracts: z.record(z.string(), z.unknown()) });
+const CodeMapEntry = z.object({ symbol: z.string().trim().min(1), file: z.string().min(1) });
+const codeMapDecoder = new TextDecoder('utf-8', { fatal: true });
 
 export function selectionBase(
   root: string, specRoot: string, baseBranch: string, ticket: string, tip: string,
@@ -141,6 +146,8 @@ function scenarioFiles(
   const scope = inScopeScenarios(ws.spec, ticket);
   const ids = new Set([...scope, ...deltaScenarios(delta), ...removedScenarios(delta),
     ...delta.reworded.filter((id) => classifyId(id) === 'scenario'), ...impact.mustChange.flatMap((entry) => entry.scenarios)]);
+  const changedCode = new Set(changedPaths.filter((path) => matchesAny(path, config.codeGlobs)));
+  for (const id of codeLinkedScenarios(ws.spec, index, root, [revision.base, tree], changedCode)) ids.add(id);
   const extant = runnerPaths(root, true);
   const currentFile = (name: string) => extant(name).path;
   const changed = new Set<string>();
@@ -198,6 +205,38 @@ function scenarioFiles(
   const seconds = [...files].reduce((sum, path) => sum + (report.times.get(path) ?? 0), 0);
   if (seconds > report.total / 2) return 'selection above half the file time';
   return { files: [...files].sort(), changed: [...changed].sort(), scope: [...scope].sort(), mapped: [...mapped].sort() };
+}
+
+function readCodeMap(blob: Uint8Array | null): Record<string, unknown> {
+  if (blob === null) return {};
+  try {
+    const map = CodeMap.safeParse(JSON.parse(codeMapDecoder.decode(blob)));
+    return map.success ? map.data.contracts : {};
+  } catch {
+    return {};
+  }
+}
+
+/** PIP-059: either tree can link the changed source files to current scenarios. */
+function codeLinkedScenarios(
+  spec: Spec, index: UnitIndex, root: string, trees: readonly string[], changedCode: ReadonlySet<string>,
+): string[] {
+  if (changedCode.size === 0) return [];
+  const contracts = new Set<string>();
+  for (const blob of catFiles(root, trees.map((tree) => `${tree}:./${codeMapPath}`))) {
+    for (const [id, value] of Object.entries(readCodeMap(blob))) {
+      if (!PATTERNS.contract.test(id)) continue;
+      const entry = CodeMapEntry.safeParse(value);
+      if (entry.success && changedCode.has(entry.data.file)) contracts.add(id);
+    }
+  }
+  if (contracts.size === 0) return [];
+  const mapped = [...contracts];
+  return spec.features
+    .filter((feature) => feature.status !== 'removed' && CODE_LINKS.some((kind) =>
+      feature.links[kind].some(({ id }) => mapped.some((contract) => refsMatch(id, contract)))))
+    .flatMap((feature) => feature.scenarios.filter((scenario) => !index.byId.get(scenario.id)?.supersededBy)
+      .map((scenario) => scenario.id));
 }
 
 function splitPaths(bytes: Buffer): Buffer[] {
