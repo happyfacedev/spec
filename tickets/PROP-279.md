@@ -2,7 +2,7 @@
 id: PROP-279
 type: proposal
 title: Use the recorded or committed base for ticket checks and comparisons
-status: open
+status: done
 stage: null
 touches: [PIP-045, PIP-046, PIP-043, PIP-012, PIP-016, pipeline.Brief.base, WSP-001/R1, WSP-001/S4, LNT-001, LNT-018, lint.Lint.ci]
 violates: []
