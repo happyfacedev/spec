@@ -107,5 +107,9 @@
   { "change": "16fb65b789c5febc37604b4b77228e2f11349a0c42e1eb1553fed4a070d99d8f", "decision": "ADR-080" },
   { "change": "51b91a9899adb469831241edc012f1544a3e897bc97554391c504e7fa36f112e", "decision": "ADR-082" },
   { "change": "4baf1d6df4ae68764a7cbc6c62d3a8947484d0c29705f2307aaff631171ec2f4", "decision": "ADR-083" },
-  { "change": "4ffa4b73fc2d124160b251cd60ee3c1310b0d5eb89241e5b8dff1f4b1873f860", "decision": "ADR-083" }
+  { "change": "4ffa4b73fc2d124160b251cd60ee3c1310b0d5eb89241e5b8dff1f4b1873f860", "decision": "ADR-083" },
+  { "change": "39db55540064fd1054a3d648302f627715a1b4337053c35a1a0fd714bbadea7c", "decision": "ADR-086" },
+  { "change": "3d393d3a7efd90cda8a048665f1fb82b0991b97d45456cfb5daffb8d9e5c7d05", "decision": "ADR-087" },
+  { "change": "c662f97c4c1544fd94635bd8475ae69ee30ad945528a67a8a819d433527c2cb1", "decision": "ADR-087" },
+  { "change": "e60f45a32fafafc517a74e45e42eb69267adebc8b9e59f5cc7cdd939a09e9419", "decision": "ADR-087" }
 ]

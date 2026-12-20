@@ -8,6 +8,7 @@ import { parseConfig } from '../../src/core/parse/tickets';
 import { buildForTests, LINT_BASE, REPO, gitFixture, tempDir } from '../helpers';
 import { configCli, ticketCheckout } from './config-set-helpers';
 import { testGitEnv } from '../git-environment';
+import { g } from './next-waits-fixture';
 import { config } from './stage-selection-fixture';
 
 const BIN = join(REPO, 'dist/spec');
@@ -364,6 +365,19 @@ describe('INS-001: a fresh install', () => {
     });
     expect(cfg).not.toHaveProperty('dispatchCommand');
     expect(file(repo, '.gitattributes')).toBe('*.events.jsonl merge=union\n');
+
+    for (const history of ['unborn', 'with commits']) {
+      const cwd = emptyRepo();
+      const target = join(cwd, 'repo');
+      mkdirSync(target);
+      g(target, 'init', '-q', '-b', 'master');
+      if (history === 'with commits') {
+        g(target, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'Initial commit');
+      }
+      const out = await run({ argv: ['init', 'repo', '--name', 'shop'], env: {}, cwd, scriptPath: BIN });
+      expect(out.code, out.stderr).toBe(0);
+      expect.soft(JSON.parse(file(target, 'spec/config.json')), history).toMatchObject({ baseBranch: 'master' });
+    }
   }, 120_000);
 
   it('INS-001/S19 The core files carry the project\'s name', async () => {

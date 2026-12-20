@@ -4,7 +4,7 @@ import { lockOwner, tryLock, type Lock } from '../io/lock';
 
 const MINUTE = 60_000;
 const DEFAULT_WAIT = 30 * MINUTE;
-const phases = ['preparing', 'lint', 'check', 'tests', 'publishing', 'cleanup', 'afterMerge'] as const;
+const phases = ['preparing', 'generated-files check', 'lint', 'check', 'tests', 'publishing', 'cleanup', 'afterMerge'] as const;
 type Phase = typeof phases[number];
 
 interface Progress {
@@ -93,7 +93,7 @@ export function mergeProgress(lock: Extract<Lock, { ok: true }>, ticket: string,
       } catch {
         // Progress is informational, not a gate.
       }
-      if (phase === 'lint' || phase === 'check' || phase === 'tests') write(`[${seconds(elapsed)}s] ${ticket}: ${phaseLabel(record)}\n`);
+      if (phase === 'generated-files check' || phase === 'lint' || phase === 'check' || phase === 'tests') write(`[${seconds(elapsed)}s] ${ticket}: ${phaseLabel(record)}\n`);
     },
   };
 }

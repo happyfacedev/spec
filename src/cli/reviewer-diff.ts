@@ -1,10 +1,10 @@
 import type { ReviewDiff, ReviewOmission } from '../core/brief';
 import { globToRegExp } from '../core/glob';
 import { PATTERNS, compareStrings } from '../core/ids';
-import { ConfigSchema } from '../core/schemas';
 import { realPath, relativeInside } from '../io/fs';
 import { type GitResult, git, gitContext } from '../io/git';
 import type { Workspace } from '../io/workspace';
+import { configAt, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 export const REVIEW_DIFF_FLAGS = ['--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
 const DEFAULT_DIFF_BUDGET = 22_500;
@@ -17,34 +17,6 @@ interface Counts {
 
 function firstError(result: GitResult): string {
   return (result.stderr || '').trim().split('\n')[0] ?? '';
-}
-
-/** Read the review settings independently: an invalid setting must not discard other valid ones. */
-function baseSettings(root: string, specRoot: string, base: string) {
-  const spec = relativeInside(specRoot, root);
-  const config = spec === null ? null : git(root, ['cat-file', 'blob', `${base}:${spec ? spec + '/' : ''}config.json`]);
-  let data: unknown;
-  if (config?.code === 0) {
-    try {
-      data = JSON.parse(config.stdout);
-    } catch {
-      // Invalid JSON supplies no review settings.
-    }
-  }
-  const fields = typeof data === 'object' && data !== null ? data as Record<string, unknown> : {};
-  const generated = ConfigSchema.shape.generated.safeParse(fields['generated']);
-  const legacy = ConfigSchema.shape.generatedGlobs.safeParse(fields['generatedGlobs']);
-  const budgets = fields['budgets'];
-  const budgetFields = typeof budgets === 'object' && budgets !== null ? budgets as Record<string, unknown> : {};
-  const budget = (key: string) => {
-    const value = budgetFields[key];
-    return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
-  };
-  return {
-    generated: ['.spec/bin/**', ...(generated.data?.globs ?? []), ...(legacy.data ?? [])],
-    briefBudget: budget('brief.reviewer'),
-    diffBudget: budget('brief.reviewer.diff') ?? DEFAULT_DIFF_BUDGET,
-  };
 }
 
 function readNumstat(text: string, counts: Map<string, Counts | null>): void {
@@ -80,23 +52,30 @@ export function reviewReplay(root: string, from: string, tip: string): string {
   return `git -C ${quote(root)} --literal-pathspecs diff ${REVIEW_DIFF_FLAGS.join(' ')} ${from} ${tip}`;
 }
 
-export function reviewDiff(ws: Workspace, base: string, pinnedBase?: string): ReviewDiff {
-  const paths = [...(ws.config?.codeGlobs ?? []), ...(ws.config?.testGlobs ?? [])];
+export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy | TicketPolicyFailure): ReviewDiff {
+  const explicit = typeof baseSelection === 'string';
+  const policy = !explicit && 'config' in baseSelection ? baseSelection : null;
+  const base = explicit ? baseSelection : baseSelection.baseBranch ?? 'base';
+  const scope = explicit ? ws.config : policy?.config;
+  const paths = [...(scope?.codeGlobs ?? []), ...(scope?.testGlobs ?? [])];
   const top = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
   const unavailable = (error: string, budget?: number): ReviewDiff => ({ base, paths, text: null, error, budget });
   if (top.code !== 0) return unavailable(gitContext(ws.projectRoot) === 'none' ? 'not a git repository' : firstError(top));
+  if (!explicit && 'error' in baseSelection) return unavailable(baseSelection.error);
   const root = realPath(top.stdout.slice(0, -1));
-  const project = relativeInside(ws.projectRoot, root);
+  const projectRoot = policy?.project ?? ws.projectRoot;
+  const project = relativeInside(projectRoot, root);
   if (project === null || base.includes('\0')) return unavailable('');
 
   const revision = (ref: string) => git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]);
-  const resolvedBase = pinnedBase === undefined ? revision(base) : null;
-  const baseTip = pinnedBase ?? resolvedBase?.stdout.trim() ?? '';
-  if (!PATTERNS.objectId.test(baseTip) || (resolvedBase !== null && resolvedBase.code !== 0)) {
-    return unavailable(resolvedBase === null ? '' : firstError(resolvedBase));
-  }
+  const resolvedBase = policy === null ? revision(base) : null;
+  const baseTip = policy?.base ?? resolvedBase?.stdout.trim() ?? '';
+  if (resolvedBase !== null && (resolvedBase.code !== 0 || !PATTERNS.objectId.test(baseTip))) return unavailable(firstError(resolvedBase));
 
-  const { briefBudget: budget, diffBudget, generated } = baseSettings(root, ws.specRoot, baseTip);
+  const config = policy?.config ?? configAt(ws, baseTip).config;
+  const budget = config?.budgets['brief.reviewer'];
+  const diffBudget = config?.budgets['brief.reviewer.diff'] ?? DEFAULT_DIFF_BUDGET;
+  const generated = ['.spec/bin/**', ...(config?.generated?.globs ?? []), ...(config?.generatedGlobs ?? [])];
   const resolvedHead = revision('HEAD');
   const tip = resolvedHead.code === 0 ? resolvedHead.stdout.trim() : '';
   if (!PATTERNS.objectId.test(tip)) return unavailable(firstError(resolvedHead), budget);
@@ -123,12 +102,11 @@ export function reviewDiff(ws: Workspace, base: string, pinnedBase?: string): Re
     if (patterns.some((pattern) => pattern.test(path.slice(prefix.length)))) generatedPaths.push(path);
   }
 
-  // Keep the checkout's existing Git glob semantics for ordinary review scope. All subsequent
-  // reads use the literal paths, not those globs.
+  // Use Git glob semantics for ordinary review scope, then read the selected literal paths.
   const generatedSet = new Set(generatedPaths);
   let ordinary: string[] = [];
   if (paths.length > 0 && generatedPaths.length < all.size) {
-    const scoped = git(ws.projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
+    const scoped = git(projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
     if (scoped.code !== 0) return unavailable(firstError(scoped), budget);
     ordinary = scoped.stdout.split('\0').filter((path) => all.has(path) && !generatedSet.has(path));
   }

@@ -104,6 +104,8 @@ export interface TestRunTurnOptions {
   /** Full-report retention samples the committed tree on both sides of the original invocation. */
   readonly beforeOriginal?: () => void;
   readonly afterOriginal?: (run: TestRun) => void;
+  /** Full captured stdout and stderr for each invocation, before the next one starts. */
+  readonly onOutput?: (output: Pick<ShellResult, 'stdout' | 'stderr'>) => void;
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
@@ -252,7 +254,28 @@ function ownsTurn(turn: HeldTurn): boolean {
   }
 }
 
+/**
+ * Turns taken by runs in this process and not yet given back. Runs of one process share its pid, so a record named
+ * after that pid can be another of its runs' turn rather than a run's own record.
+ */
+const turnsInProcess = new Set<HeldTurn>();
+
+/**
+ * Whether a run counts the held record named after its own pid as a holder. It never does once it has held a turn in
+ * this invocation, or when the record has an acquisition ID that no other run of this process holds: its new turn
+ * replaces that record. Another run of this process holding that record, and a record without an acquisition file
+ * (a pre-PIP-039 holder, such as a parent run's turn), still count.
+ */
+function countsOwnRecord(runDir: string, pid: number): boolean {
+  // PIP-039/R1: a record under this run's own pid never holds it up; it counts only while another
+  // run of this same process holds that turn (several runs in one process share a pid).
+  const path = recordFile(runDir, pid);
+  for (const turn of turnsInProcess) if (turn.path === path) return true;
+  return false;
+}
+
 function releaseTurn(turn: HeldTurn): void {
+  turnsInProcess.delete(turn);
   try {
     if (!ownsTurn(turn)) return;
     rmSync(turn.path, { force: true });
@@ -550,6 +573,7 @@ async function waitForTreeExit(tree: ReturnType<typeof stopTimedOutTree>): Promi
 
 async function waitWithoutTurn(
   runDir: string,
+  ownerPid: number,
   command: TestRunCommand,
   maxTestRuns: number,
   noticeIntervalMs: number,
@@ -568,7 +592,8 @@ async function waitWithoutTurn(
     try {
       const observed = holdersInOrder(runDir);
       const bootTime = Date.now() - uptime() * 1000;
-      holders = observed.filter(({ pid }) => !recordIsFree(recordFile(runDir, pid), pid, bootTime));
+      const countsOwn = countsOwnRecord(runDir, ownerPid);
+      holders = observed.filter(({ pid }) => (pid !== ownerPid || countsOwn) && !recordIsFree(recordFile(runDir, pid), pid, bootTime));
     } catch {
       if (pendingTurnlessNotice !== '') write(pendingTurnlessNotice);
       return;
@@ -803,15 +828,20 @@ export async function runTestCommandWithTurn(
     };
   });
 
+  // Set once this invocation has taken a turn: a later request replaces the record under its pid instead of counting it.
   const acquire = async (required: boolean): Promise<HeldTurn | null> => {
     if (runDir === null || request === null) return null;
-    const hasCapacity = (holders: Holder[]) => holders.length < limit && !holders.some(({ pid }) => pid === ownerPid);
+    // A run never counts, waits on or names a record named after its own pid; its new turn replaces that record.
+    const othersOf = (holders: Holder[]) => {
+      const countsOwn = countsOwnRecord(runDir, ownerPid);
+      return holders.filter(({ pid }) => pid !== ownerPid || countsOwn);
+    };
     const blockingHolders = (): Holder[] | null => {
       try {
         if (!request.isPublished()) return null;
         accessSync(runDir, constants.W_OK | constants.X_OK);
-        const holders = liveHoldersInOrder(runDir);
-        return hasCapacity(holders) ? null : holders;
+        const holders = othersOf(liveHoldersInOrder(runDir));
+        return holders.length < limit ? null : holders;
       } catch (error) {
         if (!isFileSystemError(error)) throw error;
         // Confirm directory loss or inaccessibility under the gate before deciding how to wait.
@@ -828,10 +858,11 @@ export async function runTestCommandWithTurn(
         if (observed === null) {
           const turn = await underGate(runDir, wasInterrupted, pause, pollIntervalMs, (holdsGate) => {
             reapStale(runDir);
-            holders = liveHoldersInOrder(runDir);
+            const live = liveHoldersInOrder(runDir);
+            holders = othersOf(live);
             try {
               request.publish();
-              if (!hasCapacity(holders) || !request.isNext(holders.length)) return null;
+              if (holders.length >= limit || !request.isNext(live.map(({ pid }) => pid))) return null;
             } catch (error) {
               if (!isFileSystemError(error)) throw error;
               waitingForAccess = `cannot keep a test turn request in ${request.directory}; waiting for access`;
@@ -844,6 +875,7 @@ export async function runTestCommandWithTurn(
               return null;
             }
             request.clear();
+            turnsInProcess.add(taken);
             return taken;
           });
           if (turn !== null) return turn;
@@ -853,7 +885,7 @@ export async function runTestCommandWithTurn(
         if (!required) {
           request.clear();
           const notice = `${options.command}: no turn can be kept in ${runDir}: ${errorMessage(error)}; running without one\n`;
-          await waitWithoutTurn(runDir, options.command, limit, noticeIntervalMs, pollIntervalMs, pause, wasInterrupted, write, notice);
+          await waitWithoutTurn(runDir, ownerPid, options.command, limit, noticeIntervalMs, pollIntervalMs, pause, wasInterrupted, write, notice);
           return null;
         }
         try {
@@ -988,6 +1020,7 @@ export async function runTestCommandWithTurn(
         const outcome = !options.asyncRunner && selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
           ? runShellSync(projectRoot, command, env, testTimeoutMs)
           : await runShell(projectRoot, command, env, testTimeoutMs, (stop) => { stopChild = stop; }, wasInterrupted, true);
+        options.onOutput?.(outcome);
         const endLoad = sampleTestLoad();
         const run = {
           ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),

@@ -9,7 +9,7 @@ import { FORMAT_VERSION, type Config, type Role } from '../core/schemas';
 import { owningFeature } from '../core/scope';
 import { statusOf } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
-import { catFiles, checkedOutLocalBranch, currentBranch, git, isRepo, mergeBase, projectRelative, resolveBaseRef, resolveCommit } from '../io/git';
+import { catFileBatch, checkedOutLocalBranch, currentBranch, git, isRepo, mergeBase, projectRelative, resolveBaseRef, resolveCommit } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
 import type { TicketGitState } from '../io/ticket-git';
 import { loadSetupPaths, loadStageStartRecord, readStageRouting } from '../io/ticket-state';
@@ -26,9 +26,16 @@ export function firstRoutingBase(ws: Workspace, ticket: Ticket, role: Role): str
 }
 
 /** Read the shared configuration and its content identity from an immutable Git revision. */
-export function configAt(ws: Workspace, commit: string) {
-  const [blob] = catFiles(ws.specRoot, [`${commit}:./config.json`]);
-  if (!blob) return { config: null, newer: false } as const;
+export function configAt(ws: Workspace, commit: string, root = ws.specRoot) {
+  const path = toPosix(relative(root, join(ws.specRoot, 'config.json')));
+  const { code, objects } = catFileBatch(root, [`${commit}:./${path}`]);
+  const [object] = objects;
+  if (code !== 0 || object?.type !== 'blob') {
+    // A missing blob can also mean the tree still names a config whose object cannot be read.
+    const entry = code === 0 && object === null ? git(root, ['ls-tree', '--name-only', '-z', commit, '--', path]) : null;
+    return { config: null, newer: false, missing: entry?.code === 0 && entry.stdout === '' } as const;
+  }
+  const blob = object.contents;
   const { config, findings } = parseConfig('config.json', Buffer.from(blob).toString('utf8'));
   const newer = (config?.formatVersion ?? FORMAT_VERSION) > FORMAT_VERSION
     || findings.some((f) => f.message.includes('Unrecognized key'));
@@ -52,28 +59,27 @@ export function projectBaseBranch(ws: Workspace): string {
   return name !== undefined && !name.startsWith('ticket/') ? name : 'main';
 }
 
-export function stageBaseBranch(ws: Workspace, ticket: Ticket): string {
-  return loadStageStartRecord(ws.projectRoot, ticket.id)?.routingBase ?? projectBaseBranch(ws);
-}
-
 /** Resolve the admission ref, or derive it from the committed primary checkout for a legacy ticket. */
-export function resolveTicketPolicy(
-  ws: Workspace, ticket: Ticket, mode: 'check' | 'direct' | 'start' = 'check', snapshot?: TicketGitState['baseResolution'],
-): TicketPolicy | TicketPolicyFailure {
-  const root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot;
-  const routing = readStageRouting(root, ticket.id);
+export function resolveTicketPolicy(ws: Workspace, ticket?: Ticket | string | null, mode: 'check' | 'comparison' | 'direct' | 'start' = 'check',
+  root = isRepo(ws.specRoot) ? ws.specRoot : ws.projectRoot, snapshot?: TicketGitState['baseResolution']): TicketPolicy | TicketPolicyFailure {
+  const branch = ticket === undefined ? checkedOutLocalBranch(root) : null;
+  const checkedOut = branch?.startsWith('ticket/') ? branch.slice('ticket/'.length) : undefined;
+  const id = typeof ticket === 'string' ? ticket : ticket?.id ?? checkedOut;
+  const history = typeof ticket === 'object' ? ticket?.data.history : ws.tickets.tickets.find((t) => t.id === id)?.data.history;
+  const routing = id === undefined ? { start: null, recordedStage: false } : readStageRouting(root, id);
   const start = 'error' in routing ? null : routing.start;
   const recorded = start?.routingBase;
+  let sourceConfig: Config | undefined;
   const fail = (error: string, baseBranch: string | null = null, base: string | null = null, restoreBranch?: string): TicketPolicyFailure =>
-    ({ error, baseBranch, base, recorded: recorded !== undefined, ...(restoreBranch === undefined ? {} : { restoreBranch }) });
+    ({ error, baseBranch, base, recorded: recorded !== undefined, sourceConfig, ...(restoreBranch === undefined ? {} : { restoreBranch }) });
   if ('error' in routing) return fail(routing.error);
-  const copy = routingBase(ticket.data.history);
-  if (recorded !== undefined && (routing.recordedStage || ticket.data.history.length > 0) && copy !== recorded) {
+  const copy = routingBase(history ?? []);
+  if (recorded !== undefined && (routing.recordedStage || (history?.length ?? 0) > 0) && copy !== recorded) {
     return fail(copy === undefined ? `first history entry is missing routingBase ${recorded} recorded at stage start`
       : `stage-start routingBase ${recorded} disagrees with first history routingBase ${copy}`);
   }
-  const prefix = git(ws.specRoot, ['rev-parse', '--show-prefix']).stdout.replace(/\n$/, '');
-  const path = toPosix(join(prefix, 'config.json'));
+  const prefix = git(root, ['rev-parse', '--show-prefix']).stdout.replace(/\n$/, '');
+  const path = toPosix(join(prefix, relative(root, join(ws.specRoot, 'config.json'))));
   const syncPin = ' (sync the ticket worktree with main to update its pinned CLI)';
   const isTicketRef = (ref: string) => /^(?:refs\/heads\/|refs\/remotes\/[^/]+\/)?ticket\//.test(ref);
   const pinned = snapshot?.result && 'tip' in snapshot.result ? snapshot.result : null;
@@ -85,18 +91,18 @@ export function resolveTicketPolicy(
       ? ws.ticketGit.primaryWorktree : primaryCheckout(root);
     const checkedOut = checkedOutLocalBranch(primary);
     const inPrimary = realPath(primary) === realPath(checkout);
-    const direct = mode === 'direct' && inPrimary && checkedOut !== `ticket/${ticket.id}`;
-    const switched = mode !== 'start' && inPrimary && checkedOut === `ticket/${ticket.id}`;
+    const direct = id !== undefined && mode === 'direct' && inPrimary && checkedOut !== `ticket/${id}`;
+    const switched = id !== undefined && mode !== 'start' && inPrimary && checkedOut === `ticket/${id}`;
     const previous = switched ? git(primary, ['rev-parse', '--symbolic-full-name', '@{-1}']).stdout.trim() : '';
     const branch = previous.startsWith('refs/heads/') ? previous.slice('refs/heads/'.length) : checkedOut;
-    if (branch === null) return fail('the primary checkout is detached');
+    if (branch === null) return { ...fail('the primary checkout is detached'), detachedSource: true };
     if (branch.startsWith('ticket/')) {
       const refusal = fail(`the primary checkout is on ticket branch ${branch}`, null, null,
         switched && previous.startsWith('refs/heads/') ? branch : undefined);
       if (!direct) return refusal;
       // The direct-start sync can be undone under PIP-002/R6. Its source cannot admit the stage.
       const tip = resolveCommit(root, `refs/heads/${branch}`);
-      const syncBase = tip === null ? undefined : configAt(ws, tip).config?.baseBranch;
+      const syncBase = tip === null ? undefined : configAt(ws, tip, root).config?.baseBranch;
       if (syncBase === undefined || isTicketRef(syncBase)) return { ...refusal, directTicketSwitch: true };
       const ref = resolveBaseRef(root, syncBase);
       return 'error' in ref || isTicketRef(ref.ref) ? { ...refusal, directTicketSwitch: true }
@@ -104,20 +110,27 @@ export function resolveTicketPolicy(
     }
     const ref = `refs/heads/${branch}`;
     const tip = pinned?.ref === ref ? pinned.tip : resolveCommit(root, ref);
-    const policy = tip === null ? null : configAt(ws, tip);
+    const policy = tip === null ? null : configAt(ws, tip, root);
     if (tip === null || !policy?.config) {
-      return fail(`cannot read committed config ${path} on primary checkout branch ${branch}${policy?.newer ? syncPin : ''}`);
+      const missing = tip === null ? resolveCommit(root, 'HEAD') === null : policy !== null && 'missing' in policy && policy.missing;
+      return {
+        ...fail(`cannot read committed config ${path} on primary checkout branch ${branch}${policy?.newer ? syncPin : ''}`),
+        ...(missing ? { missingSource: { tip } } : {}),
+      };
     }
-    source = { ref, tip, policy, direct: direct || switched };
-    baseBranch = policy.config.baseBranch;
+    // A standalone comparison can follow a manual checkout through its preceding branch's
+    // config. Only the direct stage path uses that branch's tip as the comparison itself.
+    source = { ref, tip, policy, direct: direct || (switched && (mode === 'check' || start !== null)) };
+    sourceConfig = policy.config;
+    baseBranch = sourceConfig.baseBranch;
   }
-  if (isTicketRef(baseBranch)) return fail(`routing base ref ${baseBranch} names a ticket branch`);
+  if (isTicketRef(baseBranch)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
   const ref = snapshot?.name === baseBranch ? snapshot.result
     : resolveBaseRef(root, baseBranch, undefined, (name) => name === source?.ref ? source.tip : resolveCommit(root, name));
-  if ('error' in ref) return fail(ref.error, baseBranch);
-  if (isTicketRef(ref.ref)) return fail(`routing base ref ${baseBranch} names a ticket branch`);
+  if ('error' in ref) return { ...fail(ref.error, baseBranch), unresolvedBaseRef: true };
+  if (isTicketRef(ref.ref)) return fail(`routing base ref ${baseBranch} names a ticket branch`, baseBranch);
   const base = source?.direct ? source.tip : ref.tip;
-  const policy = base === source?.tip ? source.policy : configAt(ws, base);
+  const policy = base === source?.tip ? source.policy : configAt(ws, base, root);
   if (!policy.config) return fail(`cannot read stage policy from committed config ${path} on ${baseBranch}${policy.newer ? syncPin : ''}`, baseBranch, base);
   const { config, digest } = policy;
   const project = resolveProjectRoot(ws.specRoot, config.projectRoot);
@@ -182,6 +195,10 @@ export interface TicketPolicyFailure {
   readonly base: string | null;
   readonly error: string;
   readonly recorded: boolean;
+  readonly missingSource?: { readonly tip: string | null };
+  readonly detachedSource?: true;
+  readonly unresolvedBaseRef?: true;
+  readonly sourceConfig?: Config | undefined;
   readonly restoreBranch?: string;
   readonly directTicketSwitch?: true;
   readonly provisional?: Pick<TicketPolicy, 'baseBranch' | 'base' | 'syncRef'>;

@@ -1,7 +1,7 @@
 // `spec queue`: tickets grouped as ready, blocked and in progress. The gate decides ready.
 import { type Dependencies, type MemberOnlyFor, gateTicket } from './gate';
 import { PATTERNS, compareIds } from './ids';
-import type { Spec, TicketSet } from './model';
+import type { Spec, Ticket, TicketSet } from './model';
 import { nextStage } from './pipeline';
 import type { Role } from './schemas';
 import type { UnitIndex } from './units';
@@ -29,7 +29,7 @@ export interface Queue {
   done: number;
 }
 
-export function buildQueue(spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies | null = null, memberOnly?: MemberOnlyFor): Queue {
+export function buildQueue(spec: Spec, index: UnitIndex, set: TicketSet, deps: Dependencies | null = null, memberOnly?: MemberOnlyFor, routingBase?: (ticket: Ticket) => string | undefined): Queue {
   const q: Queue = { spec: spec.version, ready: [], waiting: [], blocked: [], inProgress: [], done: 0 };
   for (const t of set.tickets) {
     const d = t.data;
@@ -44,7 +44,7 @@ export function buildQueue(spec: Spec, index: UnitIndex, set: TicketSet, deps: D
       continue;
     }
     const gate = gateTicket(spec, index, t.id, t, set.findings.filter((f) => f.file === t.file), deps, memberOnly);
-    const next = nextStage(d.type, d.history, d.questions, d.lane);
+    const next = nextStage(d.type, d.history, d.questions, d.lane, routingBase?.(t));
     const first = gate.blockers[0];
     if (first && gate.blockers.every((b) => b.kind === 'dependency')) q.waiting.push({ ...base, stage: null, reason: gate.blockers.map((b) => b.text).join('; ') });
     else if (first) q.blocked.push({ ...base, stage: null, reason: `${first.kind} ${first.id}: ${first.text}` });

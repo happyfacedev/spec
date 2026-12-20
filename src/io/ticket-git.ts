@@ -113,7 +113,7 @@ export const NO_TICKET_GIT: TicketGitState = { live: new Map(), worktrees: new M
  * Reads each ticket from its live copy. A done or absorbed ticket on the base branch takes precedence
  * only when the base tip establishes that state; other tickets retain their ticket-branch source.
  */
-export function ticketGitState(projectRoot: string, ticketsRel: string | null, base: string, readErrors?: Map<string, string>): TicketGitState {
+export function ticketGitState(projectRoot: string, ticketsRel: string | null, base: string | { base: string; syncRef: string } | null, readErrors?: Map<string, string>): TicketGitState {
   const listedRefs = git(projectRoot, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/ticket/']);
   if (listedRefs.code !== 0) return NO_TICKET_GIT;
   const ticketRefs = lines(listedRefs.stdout)
@@ -126,8 +126,10 @@ export function ticketGitState(projectRoot: string, ticketsRel: string | null, b
   const branchTips = new Map(ticketRefs.map(({ branch, tip }) => [branch, tip]));
   const branchNames = ticketRefs.map((ref) => ref.branch);
   const branchIds = new Set(ticketRefs.map(({ branch }) => idOfBranch(branch)).filter((id): id is string => id !== null));
-  const resolved = resolveBaseRef(projectRoot, base);
-  const baseRef = 'error' in resolved ? null : resolved;
+  const resolved = typeof base === 'string' ? resolveBaseRef(projectRoot, base) : null;
+  const baseRef = typeof base === 'object' && base !== null
+    ? { ref: base.syncRef, tip: base.base, branch: base.syncRef.startsWith('refs/heads/') ? base.syncRef.slice('refs/heads/'.length) : null }
+    : resolved === null || 'error' in resolved ? null : resolved;
   const baseTip = baseRef?.tip ?? null;
   const baseBranch = baseRef?.branch ?? null;
   const prefix = git(projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1);
@@ -240,7 +242,7 @@ export function ticketGitState(projectRoot: string, ticketsRel: string | null, b
   const lintBaseTip = baseTreeIsHere ? null : baseTip;
   return {
     live, worktrees, branches: branchIds, mergedIntoBase: ids(mergedBase), lintBaseTip, current, archives, repoTop, prefix, primaryWorktree,
-    baseResolution: { name: base, result: resolved },
+    ...(typeof base === 'string' && resolved !== null ? { baseResolution: { name: base, result: resolved } } : {}),
   };
 }
 
