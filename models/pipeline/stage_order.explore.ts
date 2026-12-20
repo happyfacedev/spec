@@ -230,14 +230,19 @@ function finish(state: State, input: Extract<Input, { kind: 'report' }>): { afte
   let plan: AdvancePlan;
   if (!report) plan = planInvalid(ticket, role, check.problems, at, measured);
   else {
-    const candidate = handoffCandidate(ticket, report);
+    const candidate = handoffCandidate(ticket, report, input.maxHandoffs);
     const notHanded = candidate ? handoffProblems(ctx) : [];
     const testerDone = role === 'tester' && report.result === 'done';
     const followed = testerDone && followsHandoff(data.history);
     const testsLane = testerDone && lane(state) === 'tests';
     const passed = (followed || testsLane) && treePasses(ctx.tests, ctx.stubsLeft, ctx.checkProblems ?? []);
-    plan = planAdvance(ticket, report, at, input.record?.specChanged ?? [], measured, input.record?.stash ?? null, {
+    // The CLI excludes retired units from the tree delta and checks retained touches against the live index.
+    const retired = new Set(input.record?.retired);
+    const specChanged = (input.record?.specChanged ?? []).filter((id) => !retired.has(id));
+    const byId = retired.size === 0 ? ctx.index.byId : new Map([...ctx.index.byId].filter(([id]) => !retired.has(id)));
+    plan = planAdvance(ticket, report, at, specChanged, measured, input.record?.stash ?? null, {
       handoff: candidate && notHanded.length === 0, notHanded,
+      specIndex: { ...ctx.index, byId },
       ...(input.record?.flakyTests ? { flakyTests: input.record.flakyTests } : {}),
       ...(followed ? { passed } : {}), ...(testsLane ? { widen: !passed } : {}),
     });
@@ -351,6 +356,13 @@ const system: Omit<System<State, Input, Output>, 'step'> = {
   leafKey: (state) => leafKey(state),
 };
 
+const handoffRound = ['implementer blocked tests', 'tester done'];
+const defaultHandoffProbe = {
+  initial: initial('bug'),
+  actions: ['tester done', ...handoffRound, ...handoffRound, 'implementer blocked tests with default limit',
+    'tester done', ...handoffRound, 'implementer blocked tests'],
+};
+
 export function stageOrder(failFast?: (name: string, shape: string) => boolean) {
   const root = mkdtempSync(join(tmpdir(), 'spec-proof-source-'));
   const readers = new Map<ProofSourceFixture, ProofTests>();
@@ -365,7 +377,7 @@ export function stageOrder(failFast?: (name: string, shape: string) => boolean) 
   try {
     return explore({ ...system, step: (state, input) => step(state, input, readProofSource) }, {
       depth: 5, randomDepth: 32, seeds: Array.from({ length: 96 }, (_, i) => 0x5902 + i * 0x9e3779b9),
-      probes: [...probes, ...moreProbes], failFast,
+      probes: [...probes, ...moreProbes, defaultHandoffProbe], failFast,
     });
   } finally {
     rmSync(root, { recursive: true, force: true });

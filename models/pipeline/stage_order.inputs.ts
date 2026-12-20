@@ -5,7 +5,7 @@ import type { Ticket } from '../../src/core/model';
 import type { StageContext } from '../../src/core/report';
 import type { TestRun } from '../../src/core/test-report';
 import { buildIndex } from '../../src/core/units';
-import { isBuildStage } from '../../src/core/pipeline';
+import { isBuildStage, isHandoff } from '../../src/core/pipeline';
 import type { Action } from '../explore';
 import type { Check, Intake, Invalid, Message } from './stage_order.faults';
 
@@ -184,9 +184,13 @@ export function* reports(state: State, role: Role): Iterable<Action<Input>> {
       }
     }
     if (role === 'implementer') {
-      yield action('blocked tests', { result: 'blocked', blockers: [testBlocker] });
-      if (data.history.some((entry) => entry.role === 'implementer' && entry.blockers?.length)) {
-        yield action('blocked tests', { result: 'blocked', blockers: [testBlocker] }, 'green', 2);
+      const testsOnly: Partial<Report> = { result: 'blocked', blockers: [testBlocker] };
+      if (data.history.filter(isHandoff).length === 2) {
+        // The existing probe uses the ordinary label for the two-hand-off policy at its boundary.
+        yield action('blocked tests', testsOnly, 'green', 2);
+        yield action('blocked tests with default limit', testsOnly);
+      } else {
+        yield action('blocked tests', testsOnly);
       }
       yield action('blocked tests full', { result: 'blocked', blockers: [testBlocker], lane: 'full' });
       yield action('blocked tests stub', { result: 'blocked', blockers: [testBlocker] }, 'stub');
