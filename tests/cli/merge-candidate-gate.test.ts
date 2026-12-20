@@ -519,7 +519,7 @@ it('WSP-010/S14 A test refusal keeps the full run and rerun output', async () =>
     expect.soft(path, error).toBeDefined();
     if (path !== undefined) {
       expect(isAbsolute(path)).toBe(true);
-      expect(realpathSync(path).startsWith(realpathSync(common) + '/')).toBe(true);
+      expect(realpathSync(path)).toBe(join(realpathSync(common), 'spec', `merge-tests-${FIRST}.txt`));
       expect(error).toBe(format === 'json' ? `${reason}; test output: ${path}`
         : `${FIRST}: not merged, ${reason}; test output: ${path}; next: implementer\n`);
       const saved = readFileSync(path, 'utf8');
