@@ -6,7 +6,7 @@ A proposal changes behaviour, a bug names the scenario the code breaks, a task c
 
 ### tickets.Lane
 Kind: type · Status: active
-The stages a ticket runs. "full" runs every stage of its type. The light lanes are for proposals only: "docs" brings scenario text in line with behaviour the code and its tests already have, so it skips the tester and the implementer; "tests" fixes tests alone and leaves the spec as it is, so it skips the spec review and the implementer; "build" has the implementer write the tests and the code in one stage, held to test first by the CLI's check (PIP-024), so it skips the tester. The reviewer runs in every lane. Type: "full" | "docs" | "tests" | "build"
+The route a ticket follows. "full" follows the stage order for its ticket type (PIP-001). Light lanes are for proposals only. "docs" documents existing behaviour with a spec-writer and spec review. It adds a tester when approval finds uncovered scenarios and finishes without an implementer or final reviewer while it stays in the lane (PIP-044/R1–R5). "tests" fixes tests alone and skips spec review and implementation. "build" uses a single implementer stage in place of separate tester and implementer stages. The implementer writes tests and code, and the CLI checks test first (PIP-024). Final review follows the risk and in-flight routing rules of PIP-043/R1–R5. Type: "full" | "docs" | "tests" | "build"
 
 ### tickets.TicketStatus
 Kind: type · Status: active

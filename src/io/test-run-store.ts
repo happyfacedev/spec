@@ -1,7 +1,7 @@
 // PIP-008/R12: the test run a check made, kept in the repository's common git directory (never
 // committed) with the time and the context it ran in, so `ticket advance` need not run the same
 // tests on the same tree again. Anything unreadable or different means no reuse.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, statSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -105,7 +105,12 @@ export function snapshotTree(cwd: string, ticketsDir?: string): TreeSnapshot | n
     const { spawnSync } = process.getBuiltinModule('node:child_process');
     const env = gitProcessEnvironment(root, { GIT_INDEX_FILE: temp });
     const run = (args: string[]) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    if (existsSync(realIndex)) copyFileSync(realIndex, temp);
+    if (existsSync(realIndex)) {
+      copyFileSync(realIndex, temp);
+      // Keep the live index's times so Git's racy-clean check compares stat data as it does for the live index.
+      const stat = statSync(realIndex);
+      utimesSync(temp, Math.floor(stat.atimeMs / 1000), Math.floor(stat.mtimeMs / 1000)); // whole seconds: never later than the source (racy-clean safe)
+    }
     else if (run(['read-tree', 'HEAD']).status !== 0) return null;
     if (run(['add', '-A']).status !== 0) return null;
     const checked = run(['write-tree']);

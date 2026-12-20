@@ -33,7 +33,25 @@ jobs:
       - name: Full model suite (backstop for D6)
         # Stages and merges now run only the protocol models (PIP-036). CI runs every model check on each push to main and
         # each pull request: completeness (surface, code map, exports), the scenarios gate, the intent guard and Quint.
-        run: npm run --silent models
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          before=${BEFORE_SHA:-$PR_BASE_SHA}
+          base=
+          if [[ -n "$before" && ! "$before" =~ ^0+$ ]]; then
+            # A force push can leave the old tip outside the fetched history.
+            if ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$before" || true
+            fi
+            # When the old tip is an ancestor, the merge base is the old tip itself.
+            base=$(git merge-base "$before" HEAD 2>/dev/null) || base=
+          fi
+          if [[ -z "$base" ]]; then
+            base=$(git rev-parse --verify HEAD^)
+          fi
+          npm run --silent models -- --guard "$base" --all
       - run: npm run build
       - run: ./dist/spec --version
       - name: Fixture spec lints clean

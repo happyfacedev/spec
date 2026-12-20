@@ -4,7 +4,7 @@ title: Finish a spec-only proposal in the docs lane
 module: pipeline
 status: active
 decisions: [ADR-081]
-invariants: [INV-031]
+invariants: [INV-013, INV-031]
 ---
 ## Intent
 Use the existing "docs" lane to clarify or complete the spec for behaviour that the code already provides. The spec-writer and spec review always run. A tester fills missing scenario coverage, and a proposal that stays in the lane finishes without an implementer or final reviewer.
@@ -62,7 +62,7 @@ And the next role is "spec-writer" and its pipeline.Brief includes the failure u
 ### S7: Older docs proposals keep their route
 Given an open docs proposal was queued for its first reviewer before rollout
 When tickets.Plan or `spec next` chooses the next role
-Then the next role is "reviewer", and an already done docs proposal stays eligible for merge (PIP-043/R3)
+Then the next role remains "reviewer" under the in-flight routing exception, and an already done docs proposal stays eligible for merge (PIP-043/R3, INV-013)
 
 ### S8: Existing contract and invariant edits need passing tests for every citation
 Given a docs proposal edits the type of the existing member "prv.Provider.name" or changes the existing invariant "INV-101", and "PRV-002/S2" and "PRV-002/S3" cite the edited unit
