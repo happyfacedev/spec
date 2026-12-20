@@ -1,0 +1,13 @@
+---
+id: PROP-289
+type: proposal
+title: Only a person can approve an agent's bypass
+status: open
+stage: null
+touches: [INS-015]
+violates: []
+depends_on: []
+changed: []
+questions: []
+---
+From I127 (PROP-267 review), approved by the person on 2026-12-20. INS-015/R8 lets an agent open a bypass with `--approved-by-person`, but that is a flag any agent can pass, so under the default policy the person's approval is self-asserted (trust gap on the main path; `enforce.bypass: person` already refuses every agent request but is opt-in). Make the approval something an agent cannot supply on its own: for example, in an agent context the bypass asks the person to confirm on an interactive terminal (TTY) not attached to the agent, or requires a one-use token the person creates outside the agent's reach (e.g. `spec bypass --approve` run by the person, writing an approval under the Git dir that the agent's request consumes). Keep: terminal requests without agent signals behave as today; `enforce.bypass: person` still refuses every agent request; the audit record still holds harness, approval and Git user; spec-init's person-approved bypass (R8) keeps working through the new approval. The spec-writer chooses the mechanism and states how an agent's failure to get approval is reported (what to tell the person to run).

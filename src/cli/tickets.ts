@@ -29,7 +29,7 @@ import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
-import { clearStageStart, loadStageStartRecord, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
+import { clearStageStart, ensureStageRoutingMarker, loadStageStartRecord, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
@@ -306,8 +306,14 @@ export async function startTicket(ws: Workspace, id: string, role: Role, now: ()
     }
     if (options === undefined && live.data.status === 'in_progress' && live.data.stage === role && currentBranch(root) === ticketBranch(id)) {
       const policy = resolveTicketPolicy(current, live);
-      return 'error' in policy ? no(policy.error)
-        : { ok: true, branch: ticketBranch(id), created: false, base: policy.baseBranch, synced: false };
+      if ('error' in policy) return no(policy.error);
+      const entries = live.data.history.length;
+      if (policy.start === null && entries === 0) {
+        saveStageStart(root, id, role, now(), undefined, entries, policy.baseBranch);
+      } else if (policy.start?.routingBase !== undefined) {
+        ensureStageRoutingMarker(root, id, entries);
+      }
+      return { ok: true, branch: ticketBranch(id), created: false, base: policy.baseBranch, synced: false };
     }
     const policy = resolveTicketPolicy(current, live, options === undefined ? 'direct' : 'start');
     if ('error' in policy && policy.provisional === undefined) return no(policy.error, policy.directTicketSwitch ? { unchecked: true } : {});
@@ -674,7 +680,8 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
     if (!updated.ok) return no(updated.error);
     marked = true;
     const previousStart = policy.start;
-    const newRouting = previousStart?.routingBase === undefined && entries === 0 && live.data.status !== 'in_progress';
+    // The running mark may have been published before a failed first start-record write.
+    const newRouting = previousStart?.routingBase === undefined && entries === 0 && (live.data.status !== 'in_progress' || previousStart === null);
     const route = newRouting ? base : previousStart?.routingBase;
     saveStageStart(root, id, role, now(), task?.entry.model, entries, route, task?.brief, ticketTip ?? undefined);
     return { ...updated, previous: { status: live.data.status, stage: live.data.stage }, previousStart, newRouting };
