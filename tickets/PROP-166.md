@@ -2,7 +2,7 @@
 id: PROP-166
 type: proposal
 title: Recording a spec stage sets the ticket's changed list from the branch diff, so units the branch no longer edits drop out
-status: open
+status: done
 stage: null
 touches: [PIP-008, PIP-023, FMT-002]
 violates: []
