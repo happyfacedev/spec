@@ -153,13 +153,17 @@ Given the primary checkout is on "main" with commit enforcement enabled and its 
 And a config change setting format.Config.baseBranch to "main" is staged with no ticket or bypass authorization
 When a developer attempts the commit with the spec Git hooks installed
 Then pre-commit reports "base ref release does not exist", refuses the commit and leaves HEAD at its original commit (R1, PIP-045/R2, INS-015/R14)
-When a person opens a bypass with `spec bypass "Repair the deleted base ref"` in the primary checkout and retries the same commit
+And the refusal tells the developer to open an approved bypass in the primary checkout with `spec bypass "<reason>" --approved-by-person` and commit the repair with the hooks enabled (INS-015/R14)
+When a person opens a bypass with `spec bypass "Repair the deleted base ref" --approved-by-person` in the primary checkout and retries the same commit
 Then the commit succeeds with the hooks enabled, sets the committed format.Config.baseBranch to "main" and carries the matching bypass trailer and audit record (R1, INS-015/R7, INS-015/R14)
 
-### S20: A fresh non-base branch can make its setup commit
-Given a fresh Git repository on its unborn "master" branch where `spec init` installs the Git hooks and sets format.Config.baseBranch to "main"
-When a developer stages and commits the setup files without ticket or bypass authorization
-Then the commit succeeds and becomes the first commit on "master" (R1, INS-016/S8)
+### S20: Setup uses the configured branch before the first committed config
+Given a fresh Git repository on its unborn "master" branch where `spec init` installs the Git hooks and sets format.Config.baseBranch to "master" (INS-001/R3)
+When a developer commits the staged setup files with an approved bypass
+Then the commit succeeds and becomes the first commit on "master" (R1, INS-015/R7)
+When the developer attempts the next governed commit without ticket or bypass authorization
+Then the hook refuses because governed paths are staged without authorization and leaves the tip of "master" at the setup commit (R1, INS-015/R14)
+But if the developer sets format.Config.baseBranch to "main" after init and before the first commit, the setup commit succeeds on "master" without ticket or bypass authorization (R1, INS-016/S8)
 
 ## Rules
 
