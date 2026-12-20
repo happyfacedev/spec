@@ -562,7 +562,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
   const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
-  const refused = checkProblems.length > 0;
+  // Only a command that ran and failed skips full runs; a report mismatch or an unselectable protocol check does not.
+  const refused = checks.failed.length > 0;
   const tried = needsTests(role)
     ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkDiagnostics, selection, refused }, policy ?? undefined) : null;
   if (tried && 'selectionProblem' in tried) {
@@ -574,7 +575,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   if (fullSkipped) {
     if (use) dropTestRun(ws.projectRoot, ticket.id);
     const notice = runs === null ? ' (tests did not run because this check failed)' : ' (full tests did not run because this check failed)';
-    checkProblems = checkProblems.map((problem, i) => i === 0 ? problem + notice : problem);
+    const at = checkProblems.indexOf(checks.failed[0] ?? '');
+    checkProblems = checkProblems.map((problem, i) => i === at ? problem + notice : problem);
   }
   if (runs) {
     // The test runner can leave changes. Apply the same pure rules to the tree it leaves.
