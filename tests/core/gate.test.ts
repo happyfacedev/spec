@@ -102,6 +102,11 @@ describe('gate conditions, one at a time', () => {
     const deprecated = fixtureWith({ [ui]: fixtureFile(ui).replace('status: active', 'status: deprecated') });
     const t = syntheticTicket('id: TASK-902\ntype: task\ntitle: x\nstatus: open\ntouches: [UI-001]');
     expect(gate(t, deprecated.spec, deprecated.index).blockers).toEqual([]);
+
+    const writerPath = 'modules/settings/features/SET-002-manage-api-keys.md';
+    const writer = fixtureWith({ [writerPath]: fixtureFile(writerPath).replace('status: active', 'status: deprecated') });
+    const workOnWriter = syntheticTicket('id: TASK-902\ntype: task\ntitle: x\nstatus: open\ntouches: [SET-002]');
+    expect(gate(workOnWriter, writer.spec, writer.index).ready).toBe(true);
   });
 
   it('TKT-008/S7 A unit in a removed module', () => {
@@ -134,9 +139,13 @@ describe('gate conditions, one at a time', () => {
 
   it('TKT-008/S14 A removed feature leaves no gap', () => {
     const path = 'modules/settings/features/SET-002-manage-api-keys.md';
-    const removed = fixtureWith({ [path]: fixtureFile(path).replace('status: active', 'status: removed') });
+    const writer = fixtureFile(path);
+    const removed = fixtureWith({ [path]: writer.replace('status: active', 'status: removed') });
     const t = syntheticTicket('id: PROP-903\ntype: proposal\ntitle: x\nstatus: open\ntouches: [settings.ApiKey]');
     expect(gate(t, removed.spec, removed.index).blockers.some((b) => b.kind === 'scope_gap')).toBe(false);
+
+    const draft = fixtureWith({ [path]: writer.replace('status: active', 'status: active\ndraft: true\nsources: [README.md]') });
+    expect(gate(t, draft.spec, draft.index).blockers.filter((b) => b.kind === 'scope_gap')).toEqual([]);
   });
 
   it('a ticket file that does not parse is refused on its schema errors', () => {
