@@ -4,7 +4,7 @@
 // for its `generated` files (WSP-009).
 import { gitEnvironment } from '../io/git-environment';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, statSync, utimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { isSpecPath, matchesAny, matchesGlob } from '../core/glob';
@@ -105,6 +105,19 @@ function runGeneratedCommand(command: string, root: string, index?: string): str
   return lines.slice(-3).join(' | ') || r.error?.message || `exit ${String(r.status)}`;
 }
 
+function copyGeneratedIndex(source: string, index: string): void {
+  if (!lstatSync(source, { throwIfNoEntry: false })) return;
+  copyFileSync(source, index);
+  const stat = statSync(source);
+  utimesSync(index, Math.floor(stat.atimeMs / 1000), Math.floor(stat.mtimeMs / 1000)); // whole seconds: never later than the source (racy-clean safe)
+}
+
+function compareGeneratedTrees(top: string, before: string, after: string, command: string): { changed: string[] } | { error: string } {
+  const diff = git(top, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', before, after]);
+  if (diff.code !== 0) return { error: `could not compare generated files after running ${command}: ${diff.stderr.trim()}` };
+  return { changed: diff.stdout.split('\0').filter(Boolean) };
+}
+
 /** PIP-005/R8: verify the generator without adding its changes to the report's stage. */
 export function stageGeneratedProblem(ws: Workspace, ctx: StageContext): string | null {
   const command = ws.config?.generated?.command;
@@ -144,14 +157,13 @@ function verifyStageGenerated(ws: Workspace, ctx: StageContext, command: string,
   const index = join(temp, 'index');
   const env = { GIT_INDEX_FILE: index };
   try {
-    const source = realIndex.stdout.replace(/\n$/, '');
-    if (lstatSync(source, { throwIfNoEntry: false })) copyFileSync(source, index);
+    copyGeneratedIndex(realIndex.stdout.replace(/\n$/, ''), index);
     const failure = runGeneratedCommand(command, ws.projectRoot, index);
     const after = treeKey(ws.projectRoot);
     if (after === null) return `could not compare generated files after running ${command}`;
-    const diff = git(top, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', before, after]);
-    if (diff.code !== 0) return `could not compare generated files after running ${command}: ${diff.stderr.trim()}`;
-    const changed = diff.stdout.split('\0').filter(Boolean);
+    const diff = compareGeneratedTrees(top, before, after, command);
+    if ('error' in diff) return diff.error;
+    const { changed } = diff;
     const generated = changed.filter(output);
     if (generated.length > 0) {
       const read = git(top, ['read-tree', after], env);
@@ -169,6 +181,81 @@ function verifyStageGenerated(ws: Workspace, ctx: StageContext, command: string,
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+/** WSP-012/R5: compare the isolated rebuild with the committed candidate, using base settings. */
+export async function landingGeneratedProblem(
+  root: string, commit: string, command: string, globs: readonly string[],
+  run: (command: string, root: string, env: NodeJS.ProcessEnv) => Promise<string | null>,
+): Promise<string | null> {
+  const top = git(root, ['rev-parse', '--show-toplevel']);
+  const shown = git(root, ['rev-parse', '--show-prefix']);
+  const realIndex = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  if (top.code !== 0 || shown.code !== 0 || realIndex.code !== 0) return `could not check generated files; run ${command}`;
+  const repo = top.stdout.replace(/\n$/, '');
+  const prefix = shown.stdout.replace(/\n$/, '');
+  const temp = mkdtempSync(join(tmpdir(), 'spec-generated-index-'));
+  try {
+    const index = join(temp, 'index');
+    copyGeneratedIndex(realIndex.stdout.replace(/\n$/, ''), index);
+    const failure = await run(command, root, { ...gitEnvironment('target'), GIT_INDEX_FILE: index });
+    if (failure !== null) return `generated command failed: ${failure}; run ${command}`;
+    try {
+      const after = rebuiltGeneratedTree(root, repo, prefix, commit, globs, join(temp, 'comparison'));
+      const diff = compareGeneratedTrees(repo, `${commit}^{tree}`, after, command);
+      if ('error' in diff) return diff.error;
+      const changed = diff.changed.filter((path) => path.startsWith(prefix) && matchesAny(path.slice(prefix.length), globs));
+      return changed.length === 0 ? null : `generated files are stale: ${changed.join(', ')}; run ${command}`;
+    } catch (error) {
+      return `could not compare generated files after running ${command}: ${String(error)}`;
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** Snapshot rebuilt files into a Git tree without clean filters, stat caches or ignore rules. */
+function rebuiltGeneratedTree(
+  root: string, repo: string, prefix: string, commit: string, globs: readonly string[], index: string,
+): string {
+  const env = { GIT_INDEX_FILE: index };
+  const output = (result: ReturnType<typeof git>): string => {
+    if (result.code !== 0) throw new Error(result.stderr.trim() || `git exit ${result.code}`);
+    return result.stdout;
+  };
+  output(git(repo, ['read-tree', commit], env));
+  const zero = '0'.repeat(commit.length);
+  const removed = output(git(root, ['ls-files', '-z', '--cached'], env)).split('\0')
+    .filter((path) => path !== '' && matchesAny(path, globs)).map((path) => `0 ${zero}\t${prefix}${path}\0`);
+  // Visit only directories that can contain a match. A globstar can cross directory boundaries.
+  const folders = globs.flatMap((glob) => {
+    const star = glob.indexOf('**');
+    const parts = (star === -1 ? glob : glob.slice(0, star + 2)).split('/');
+    const ancestors = parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'));
+    return star === -1 ? ancestors : [...ancestors, parts.join('/')];
+  });
+  const added: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      if (entry.name === '.git') continue;
+      const path = dir === '' ? entry.name : `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (matchesAny(path, folders)) walk(path);
+        continue;
+      }
+      if (!matchesAny(path, globs)) continue;
+      const file = join(root, path);
+      const symlink = entry.isSymbolicLink();
+      if (!symlink && !entry.isFile()) throw new Error(`unsupported generated file type at ${path}`);
+      const mode = symlink ? '120000' : (lstatSync(file).mode & 0o100) !== 0 ? '100755' : '100644';
+      const bytes = symlink ? readlinkSync(file, { encoding: 'buffer' }) : readFileSync(file);
+      const blob = output(gitWithInput(repo, ['hash-object', '-w', '--no-filters', '--stdin'], bytes)).trim();
+      added.push(`${mode} ${blob}\t${prefix}${path}\0`);
+    }
+  };
+  walk('');
+  if (removed.length + added.length > 0) output(gitWithInput(repo, ['update-index', '-z', '--index-info'], [...removed, ...added].join(''), env));
+  return output(git(repo, ['write-tree'], env)).trim();
 }
 
 /** Every glob that names the project's own generated files: `generated.globs` and an old `generatedGlobs` (WSP-009/R5). */

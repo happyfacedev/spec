@@ -143,7 +143,7 @@ export function git(cwd: string, args: readonly string[], env?: Readonly<Record<
 }
 
  /** Run a batched Git command that reads its requests from stdin. */
-export function gitWithInput(cwd: string, args: readonly string[], input: string, env?: Readonly<Record<string, string | undefined>>): GitResult {
+export function gitWithInput(cwd: string, args: readonly string[], input: string | Buffer, env?: Readonly<Record<string, string | undefined>>): GitResult {
   const { spawnSync } = process.getBuiltinModule('node:child_process');
   const r = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER, env: gitProcessEnvironment(cwd, env) });
   return { code: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };

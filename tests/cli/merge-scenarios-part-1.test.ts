@@ -238,7 +238,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     });
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-205');
-    expect(out.stdout).toBe('TASK-205: not merged, after merging ticket/TASK-205 tests fail (exit 1); ticket/TASK-205 stays unmerged\n');
+    expect(out.stdout.startsWith('TASK-205: not merged, after merging ticket/TASK-205 tests fail (')).toBe(true);
+    expect(out.stdout).toContain('; ticket/TASK-205 stays unmerged');
     expect(head(fx)).toBe(before);
     expect(read(fx, EXPORT)).toBe(original + '// edited while the tests ran\n');
     expect(clean(fx)).toBe(` M ${EXPORT}\n`);

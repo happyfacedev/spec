@@ -3,17 +3,33 @@ import { join } from 'node:path';
 import { expect } from 'vitest';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { APP, FIRST, SECOND, branch, g, gitAt, project, read, type Project } from './merge-candidate-fixture';
-import { cli, entry, put, withHistory } from './stage-selection-fixture';
+import { cli, entry, put, quote, withHistory } from './stage-selection-fixture';
 
 export const auditPath = '.spec/bypasses.jsonl';
 export const baseline = 'landing-baseline';
 export const secondPath = 'src/second.ts';
+export const bundle = 'bundle/result.txt';
+export const bundleContents = 'fresh bundle\n';
+export const passedGenerated = /generat[^\n]*\b(?:ok|pass(?:ed)?|success|succeeded)\b|\b(?:ok|pass(?:ed)?|success|succeeded)\b[^\n]*generat/i;
 export const ticketPath = (id: string) => `tickets/${id}.md`;
 export const head = (f: Project) => g(f.repo, 'rev-parse', 'HEAD');
 export const branchTip = (f: Project, id: string) => g(f.repo, 'rev-parse', branch(id));
 export const parents = (f: Project, commit: string) => g(f.repo, 'show', '-s', '--format=%P', commit).split(' ');
 export const trailers = (f: Project, commit: string) =>
   g(f.repo, 'show', '-s', '--format=%(trailers:only)', commit).split('\n').filter(Boolean);
+
+export function bundleBuild(scratch: string, dir = 'bundle') {
+  const trace = join(scratch, `built-${dir}`);
+  const command = [
+    `git rev-parse HEAD >> ${quote(trace)}`,
+    `pwd -P >> ${quote(trace)}`,
+    `mkdir -p ${dir}`,
+    `rm -f ${dir}/result.txt ${dir}/obsolete.txt`,
+    `printf %s ${quote(bundleContents)} > ${dir}/result.txt`,
+    `chmod 644 ${dir}/result.txt`,
+  ].join(' && ');
+  return { generated: { command, globs: [`${dir}/**`] }, trace };
+}
 
 export function landingProject(options: Parameters<typeof project>[0] = {}, base = 'main') {
   const f = project({

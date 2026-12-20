@@ -14,11 +14,12 @@ const it = partitionedIt(2);
 import { run } from '../../src/cli/run';
 import { withRunLimit } from './early-run-fixture';
 import { parseTicket } from '../../src/core/parse/tickets';
-import { loadReport, loadTranscriptPath, saveReport } from '../../src/io/report-store';
+import { loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../../src/io/report-store';
 import { startLockPath } from '../../src/io/lock';
 import { saveStageStart } from '../../src/io/ticket-state';
 import { observeAdvance } from './advance-lock-observer';
-import { config, waitFor } from './stage-selection-fixture';
+import { config, quote, waitFor } from './stage-selection-fixture';
+import { writeLocalConfig } from './config-set-helpers';
 import { editBase } from './short-route-fixture';
 import { TURN_PROBLEM, TURN_REJECTION, withRejectedLaunches } from './turn-rejection-fixture';
 import { FIXTURE_NOW, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations, tempDir, writeFixtureReport } from '../helpers';
@@ -499,6 +500,64 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     ]);
     expect(out.stderr).not.toContain('the check could not run');
     expect(out.code).toBe(1);
+  }, 120_000);
+
+  it('PIP-022/S10 A bad local config preserves an independent report refusal', async () => {
+    const id = 'PROP-205';
+    const forbidden = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
+    const diagnostic = /L001[^\n]*config\.local\.json[^\n]*maxWorkers/;
+    const expectBothProblems = (problems: string[]) => {
+      expect.soft(problems).toContain(forbidden);
+      expect.soft(problems.some((problem) => diagnostic.test(problem))).toBe(true);
+    };
+    const message = report(`role: implementer\nticket: ${id}\nresult: done\nsummary: Added the copy action`);
+    for (const input of ['report file', 'stdin'] as const) {
+      const e = make('pip022-s10', (dir) => {
+        const file = join(dir, `tickets/${id}.md`);
+        writeFileSync(file, readFileSync(file, 'utf8').replace(/^status: .*$/m, 'status: in_progress').replace(/^stage: .*$/m, 'stage: implementer'));
+        config(dir, (cfg) => { cfg.checkCommands = [`touch ${quote(join(dir, '.git/project-check-ran'))}`]; });
+      });
+      const { repo } = e.fx;
+      writeFileSync(join(repo, 'src/conversation/copy.ts'), 'export const copy = 1;\n');
+      const testPath = join(repo, 'tests/PRV-001.test.ts');
+      const originalTest = readFileSync(testPath, 'utf8');
+      appendFileSync(testPath, '\n// touched\n');
+      saveStageStart(repo, id, 'implementer', FIXTURE_NOW);
+      writeLocalConfig(repo, { maxWorkers: 0 });
+
+      const reportFile = '.git/report.md';
+      writeFixtureReport(join(repo, reportFile), message);
+      const source = input === 'report file' ? ['--report-file', reportFile] : [];
+      const stdin = input === 'stdin' ? message : '';
+      const checked = await e.fx.spec(stdin, 'check-report', 'implementer', id, ...source, '--format', 'json');
+      expect.soft(checked.code, checked.stdout + checked.stderr).toBe(1);
+      const checkResult = JSON.parse(checked.stdout) as { ok: boolean; problems: string[] };
+      expect.soft(checkResult.ok).toBe(false);
+      expectBothProblems(checkResult.problems);
+      expect.soft(loadReportRefusals(repo, id, 'implementer')).toBe(0);
+
+      const advance = () => e.fx.spec(stdin, 'ticket', 'advance', id, ...source, '--format', 'json');
+      const refused = await advance();
+      expect.soft(refused.code, refused.stdout + refused.stderr).toBe(1);
+      const refusal = JSON.parse(refused.stdout) as { problems: string[] };
+      expect.soft(refusal).toMatchObject({ attempt: 1, status: 'in_progress' });
+      expectBothProblems(refusal.problems);
+      const attempts = loadReportRefusals(repo, id, 'implementer');
+      expect.soft(attempts).toBe(1);
+
+      writeFileSync(testPath, originalTest);
+      const before = snapshot(e.fx, id);
+      const unavailable = await advance();
+      expect.soft(unavailable.code, unavailable.stdout + unavailable.stderr).toBe(3);
+      const unavailableResult = JSON.parse(unavailable.stdout) as { problems: string[] };
+      expect.soft(unavailableResult).toMatchObject({ next: null, status: 'in_progress' });
+      expect.soft(unavailableResult.problems).toHaveLength(1);
+      expect.soft(unavailableResult.problems[0]).toMatch(diagnostic);
+      expect.soft(loadReportRefusals(repo, id, 'implementer')).toBe(attempts);
+      expect.soft(snapshot(e.fx, id)).toEqual(before);
+      expect.soft(e.runs()).toBe(0);
+      expect.soft(existsSync(join(repo, '.git/project-check-ran'))).toBe(false);
+    }
   }, 120_000);
 
   it('PIP-022/S4 A done reviewer report is recorded although the test command would time out', async () => {
