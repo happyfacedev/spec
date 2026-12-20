@@ -2,7 +2,7 @@
 id: PROP-150
 type: proposal
 title: The test-run waiting notice names the holder's command in plain double quotes
-status: open
+status: done
 stage: null
 touches: [PIP-009]
 violates: []
