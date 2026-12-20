@@ -89,15 +89,17 @@ function merge(fx: HistoryFixture, branch: string, message: string) {
 
 const short = (sha: string) => sha.slice(0, 12);
 
-function completeTicket(fx: HistoryFixture, sideMessage: string, mergeMessage = `Complete TASK-103\n\n${ticketTrailer}`) {
+function completeTicket(fx: HistoryFixture, sideMessage: string, id = 'TASK-103') {
   const firstParent = fx.git('branch', '--show-current');
-  fx.git('checkout', '-qb', 'ticket/TASK-103');
+  const branch = `ticket/${id}`;
+  const trailer = `Spec-Ticket: ${id}`;
+  fx.git('checkout', '-qb', branch);
   const side = commitFile(fx, sidePath, 'export const side = true;\n', sideMessage);
-  writeTicket(fx.repo, 'TASK-103', 'done');
-  fx.git('add', 'tickets/TASK-103.md');
-  fx.git('commit', '-qm', `Finish TASK-103\n\n${ticketTrailer}`);
+  writeTicket(fx.repo, id, 'done');
+  fx.git('add', `tickets/${id}.md`);
+  fx.git('commit', '-qm', `Finish ${id}\n\n${trailer}`);
   fx.git('checkout', '-q', firstParent);
-  fx.git('merge', '--no-ff', '-qm', mergeMessage, 'ticket/TASK-103');
+  fx.git('merge', '--no-ff', '-qm', `Complete ${id}\n\n${trailer}`, branch);
   return side;
 }
 
@@ -335,7 +337,13 @@ it('INS-016/S1 Ticket completion is carried by its branch', async () => {
   writeFileSync(join(fx.repo, 'tickets/TASK-103.md'), 'Merge edit.\n', { flag: 'a' });
   fx.git('add', 'tickets/TASK-103.md');
   fx.git('commit', '--amend', '--no-edit', '-q');
-  offenderLine(await fx.spec('', 'verify-history'), fx.git('rev-parse', 'HEAD'), 'Complete TASK-103');
+  const out = await fx.spec('', 'verify-history');
+  const prefix = `- ${short(fx.git('rev-parse', 'HEAD'))} Complete TASK-103: `;
+  const rows = out.stdout.split('\n').filter((line) => line.startsWith(prefix));
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect(rows, out.stdout).toEqual(expect.arrayContaining([
+    expect.stringMatching(/Spec-Ticket: TASK-103.*Spec-Ticket TASK-103 does not match the second parent's ticket file/),
+  ]));
 }, 120_000);
 
 it('INS-016/S2 A trailerless pull merge validates incoming governed history', async () => {
@@ -518,6 +526,16 @@ it('INS-026/S5 Only the renumber commit can carry mapping trailers (ordinary sid
   const { side } = completeValidation(fx, `${subject}\n\n${ticketTrailer}\n${mappingLine}\n`);
   const out = await fx.spec('', 'verify-history', '--base', 'main', '--since', fx.baseline);
   expectTrailerRefusal(offenderLine(out, side, subject), mappingLine, 'unknown trailer');
+}, 120_000);
+
+it('INS-026/S5 Only the renumber commit can carry mapping trailers (invalid base branch name)', async () => {
+  const id = 'PROP-296';
+  const fx = historyFixture('spec-ins026-invalid-renumber-base', id);
+  const subject = `${id}: renumber IDs colliding with main~1`;
+  const mapping = 'Renumbered: ALP-001/S2 -> ALP-001/S5';
+  const side = completeTicket(fx, `${subject}\n\nSpec-Ticket: ${id}\n${mapping}`, id);
+  const out = await fx.spec('', 'verify-history', '--base', 'main', '--since', fx.baseline);
+  expectTrailerRefusal(offenderLine(out, side, subject), mapping, 'unknown trailer');
 }, 120_000);
 
 it.each(['clean incoming history', 'unauthorized incoming edit', 'mapping on the pull'] as const)(
