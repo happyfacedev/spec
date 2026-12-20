@@ -2,7 +2,7 @@
 id: PROP-299
 type: proposal
 title: A documents claim on an it.each test is judged by the outer each call, so a changed test reads as unchanged
-status: open
+status: done
 stage: null
 touches: [PIP-024]
 violates: []
