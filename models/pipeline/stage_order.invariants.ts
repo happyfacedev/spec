@@ -16,6 +16,8 @@ const nextIs = (state: State, role: Role) => {
 };
 const finalReview = (h: HistoryEntry | undefined) => h?.role === 'reviewer' && h.result === 'done' && h.verdict === 'approve';
 const handoff = (h: HistoryEntry | undefined) => h?.role === 'implementer' && h.result === 'blocked' && !!h.blockers?.length;
+// The input supplies committed base policy independently of the stage's report and tree.
+export const handoffLimit = (input: Input & { readonly maxHandoffs?: number }): number => input.maxHandoffs ?? 4;
 const records = (edge: Step) => edge.after.data.history.length === edge.before.data.history.length + 1;
 const accepted = (edge: Step) => edge.output.kind === 'admitted';
 const review = (edge: Step, role: 'reviewer' | 'spec-review', verdict: 'approve' | 'changes') => {
@@ -180,13 +182,12 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
   }, stuckAfterAnswer),
   check('test hand-offs are bounded and route on tree result', 'PIP-008/R13, R14; PIP-001/R8', (edge) => {
     const { before, after, action } = edge;
-    if (after.data.history.filter(handoff).length > 2) return false;
     if (action.input.kind !== 'report' || !accepted(edge)) return true;
     const { report: r, evidence } = action.input;
     const h = last(after);
     if (r.role === 'implementer' && r.result === 'blocked') {
       const canHand = before.data.type !== 'task' && lane(before) !== 'build' && roles(before.data.type, lane(before)).includes('tester')
-        && r.blockers.length > 0 && r.blockers.every((b) => b.tests) && before.data.history.filter(handoff).length < 2;
+        && r.blockers.length > 0 && r.blockers.every((b) => b.tests) && before.data.history.filter(handoff).length < handoffLimit(action.input);
       if (canHand && evidence !== 'stub') {
         return equal(h?.blockers, r.blockers) && after.data.status === 'open' && nextIs(after, 'tester') && equal(after.data.questions, before.data.questions);
       }
@@ -351,6 +352,13 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [
   seen('third hand-off needs a person', 'PIP-008/R13', (edge) =>
     edge.action.label === 'implementer blocked tests' && accepted(edge) && edge.before.data.history.filter(handoff).length === 2
     && !handoff(last(edge.after)) && edge.after.data.status === 'blocked' && !ready(edge.after)),
+  seen('default fourth hand-off reaches the tester', 'PIP-001/R8, PIP-008/R13, S28', (edge) =>
+    !('maxHandoffs' in edge.action.input) && accepted(edge) && handoff(last(edge.after))
+    && edge.after.data.history.filter(handoff).length === 4 && nextIs(edge.after, 'tester')),
+  seen('default fifth hand-off needs a person', 'PIP-008/R13, S28', (edge) =>
+    !('maxHandoffs' in edge.action.input) && edge.action.label === 'implementer blocked tests' && accepted(edge)
+    && edge.before.data.history.filter(handoff).length === 4 && !handoff(last(edge.after))
+    && edge.after.data.status === 'blocked' && !ready(edge.after)),
   ...([true, false] as const).map((passed) => seen('hand-off tester passed=' + String(passed), 'PIP-001/R8, PIP-008/R14',
     (edge) => accepted(edge) && last(edge.after)?.passed === passed && nextIs(edge.after, passed ? 'reviewer' : 'implementer'))),
   ...(['docs', 'tests', 'build'] as const).map((selected) => seen(selected + ' lane order', 'PIP-001/R9, PIP-021/R1',

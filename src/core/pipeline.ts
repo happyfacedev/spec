@@ -135,8 +135,8 @@ const answeredRoundQuestions = (questions: readonly Question[], who: 'reviewer' 
 /** An implementer record that handed its work to the tester: blocked, with its blockers kept (PIP-008/R13). */
 export const isHandoff = (h: HistoryEntry): boolean => h.role === 'implementer' && h.result === 'blocked' && (h.blockers?.length ?? 0) > 0;
 
-/** How many hand-offs a ticket may take before a test blocker needs a person (PIP-008/R13). */
-export const MAX_HANDOFFS = 2;
+/** The hand-off limit when the base config omits it (PIP-008/R13). */
+export const DEFAULT_MAX_HANDOFFS = 4;
 
 /** Whether the ticket's pipeline runs a tester and none has finished done: the implementer may not run yet (PIP-001/R12). */
 export const testerPending = (type: TicketType, lane: Lane | undefined, history: readonly HistoryEntry[], recorded?: string): boolean =>

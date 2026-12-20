@@ -35,7 +35,7 @@ Given the project's tester prompt is this version's and the tester's brief inclu
 When `spec next` prepares the tester's task
 Then the prompt tells the tester that if the cited tests agree with the spec and the code is wrong, to leave those tests failing, put the affected scenario IDs in the report's `changed` list and name them in its `summary`, use `result: done`, and never bend a test to the code
 And it says a blocked report would stop the ticket for a person, while recording a valid done report with failing tests sets `passed: false` and sends the ticket to the implementer without using another hand-off or a report-refusal attempt (PIP-008/R2, PIP-008/R14, PIP-001/R8, PIP-018/R3)
-And it says the implementer can hand off at most twice; a third tests-only block asks a person (PIP-008/R13)
+And it says the implementer can hand off up to the configured limit (default four), after which a tests-only block asks a person (PIP-008/R13, PIP-008/R15)
 And it tells the tester not to use `spec ticket answer <ticket> <question> <answer> --back implementer` for the regression: the hand-off is not a finished implementer stage, and going back is refused without a finished one (TKT-006/R4)
 
 ### S6: Write only the spec delta the ticket needs

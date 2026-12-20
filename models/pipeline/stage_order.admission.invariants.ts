@@ -9,10 +9,11 @@ import { compareIds } from '../../src/core/ids';
 import type { HistoryEntry, Lane, Role, TicketType } from '../../src/core/schemas';
 import type { Invariant, Probe, Witness } from '../explore';
 import { lane, last, next, ready, type Output } from './stage_order.explore';
+import { handoffLimit } from './stage_order.invariants';
 import {
   codePath, docPath, longText, protectedPath, specPath, testPath, ticketPath, type Check,
 } from './stage_order.faults';
-import { absent, at, documented, feature, initial, invariant, rule, scenarios, undocumented, type Input, type State } from './stage_order.inputs';
+import { absent, at, documented, feature, initial, invariant, rule, scenarios, undocumented, type Input, type Recording, type State } from './stage_order.inputs';
 
 type Delta = readonly string[] | null;
 interface Facts {
@@ -658,8 +659,19 @@ const matches = (issue: string, want: Want, text: string) => typeof want === 'st
   : issue.startsWith(want.starts) && (want.has === undefined || issue.includes(want.has)) && (want.pattern === undefined || want.pattern.test(issue))
     && (want.yaml !== true || issue === want.starts + parserLine(text));
 
-// ---------------------------------------------------------------- PIP-008 what a recorded stage adds
-/** The questions a blocked, not handed off, report adds (PIP-008/R2, R9, PIP-021/R11), and the changed units a done one adds (R3). */
+// ---------------------------------------------------------------- PIP-008 what a stage records
+function recordedChanged(before: State, report: Extract<Input, { kind: 'report' }>['report'],
+  record: Recording & { readonly retired?: readonly string[] }): readonly string[] {
+  const prior = record.prior ?? before.data.changed;
+  if (report.result !== 'done') return prior;
+  if (report.role !== 'spec-writer') return [...new Set([...prior, ...report.changed])].sort(compareIds);
+  // The model's spec evidence contains the diff and the required provider IDs.
+  const retained = prior.filter((id) => before.data.touches.includes(id));
+  const retired = new Set(record.retired);
+  return [...new Set([...(record.specChanged ?? []), ...retained])].filter((id) => !retired.has(id)).sort(compareIds);
+}
+
+/** What advance records as changed or as questions (PIP-008/R2, R3, R7, R9, PIP-021/R11). */
 function recordProblems(edge: { before: State; after: State; action: { input: Input }; output: Output }): string[] {
   const { before, after, action, output } = edge;
   const { input } = action;
@@ -669,15 +681,14 @@ function recordProblems(edge: { before: State; after: State; action: { input: In
   const entry = last(after);
   if (entry === undefined) return ['nothing recorded'];
   const out: string[] = [];
-  const unioned = report.result === 'done'
-    ? [...new Set([...(record.prior ?? before.data.changed), ...report.changed, ...(record.specChanged ?? [])])].sort(compareIds)
-    : [...(record.prior ?? before.data.changed)];
-  if (!equal(after.data.changed, unioned)) out.push('changed units are not accumulated');
+  if (!equal(after.data.changed, recordedChanged(before, report, record))) out.push('changed units disagree with the stage scope');
   if (!equal(entry.flakyTests, report.result === 'done' && record.flakyTests?.length ? record.flakyTests : undefined)) out.push('flaky tests are not kept');
   if (entry.model !== record.model) out.push('the model is not kept');
   const handedOff = entry.blockers !== undefined;
   // A refused hand-off adds the problems that stopped it to the last question (PIP-008/R13); here, the stub the evidence leaves.
-  const candidate = report.role === 'implementer' && order(before.data.type, lane(before)).includes('tester') && before.data.history.filter(isHandOff).length < 2 && report.blockers.length > 0 && report.blockers.every((b) => b.tests === true);
+  const candidate = report.role === 'implementer' && order(before.data.type, lane(before)).includes('tester')
+    && before.data.history.filter(isHandOff).length < handoffLimit(input)
+    && report.blockers.length > 0 && report.blockers.every((b) => b.tests === true);
   if (report.result !== 'blocked' || handedOff) return out;
   if (candidate && input.evidence !== 'stub') return out;
   const refusal = candidate ? ' Not handed to the tester: SPEC-STUB is still in src/fixture.ts; replace every stub with the real code' : '';
@@ -705,7 +716,7 @@ function handoffJudged({ before, action, output }: { before: State; action: { in
   const report = input.report;
   const history = before.data.history;
   const candidate = report.role === 'implementer' && report.result === 'blocked' && order(before.data.type, lane(before)).includes('tester')
-    && report.blockers.length > 0 && report.blockers.every((b) => b.tests === true) && history.filter(isHandOff).length < 2;
+    && report.blockers.length > 0 && report.blockers.every((b) => b.tests === true) && history.filter(isHandOff).length < handoffLimit(input);
   // Check problems are already classified under PIP-057/R1. They include protocol and
   // intent failures and diagnostics in protected files. Only qualifying, fully attributed
   // failures in editable tester files are omitted. The path and stub checks still apply.
@@ -950,7 +961,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
   { name: 'a done spec-writer reports its checklist, removals and changed rules', rule: 'PIP-007/R1–R8, S1–S17', violations: groupViolations(writerGroup) },
   { name: 'a done stage has the test results it is owed', rule: 'PIP-006/R1, R4, R5, PIP-022/R1, PIP-023/R1', violations: groupViolations(testsGroup) },
   {
-    name: 'a recorded stage accumulates changed units and turns blockers into questions', rule: 'PIP-008/R2, R3, R9, R11, PIP-021/R11, PIP-032/R5, PIP-025',
+    name: 'a recorded stage sets changed scope and turns blockers into questions', rule: 'PIP-008/R2, R3, R7, R9, R11, S8, PIP-021/R11, PIP-032/R5, PIP-025',
     violations: recordProblems,
   },
   {
@@ -1047,6 +1058,10 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
 export const witnesses: readonly Witness<State, Input, Output>[] = [{
   name: 'a message with two report blocks is refused', rule: 'PIP-003/S4',
   reached: ({ action, output }) => action.input.kind === 'message' && action.input.case === 'two' && output.kind === 'messaged' && !output.ok,
+}, {
+  name: 'a done writer drops an unedited ID even when its report claims it', rule: 'PIP-008/R3, S8',
+  reached: ({ action: { input }, after, output }) => input.kind === 'report' && input.case === 'record.changed'
+    && input.report.role === 'spec-writer' && output.kind === 'admitted' && equal(after.data.changed, [rule, documented]),
 }, {
   name: 'a colon in a one-line summary is recovered', rule: 'PIP-003/R7, S19',
   reached: ({ action, output }) => action.input.kind === 'message' && action.input.case === 'colon-summary' && output.kind === 'messaged' && output.ok,

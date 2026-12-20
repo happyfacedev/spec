@@ -281,6 +281,7 @@ describe('CLI-008 detect and config set', () => {
       dispatchCommand: 'true',
       maxParallel: 2,
       maxTestRuns: 2,
+      maxHandoffs: 5,
       testTimeout: 1200,
       mergeTestTimeout: 1800,
       testLoad: { max1m: 3.5, max5m: 4.5, maxWaitSeconds: 30 },

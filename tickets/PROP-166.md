@@ -2,19 +2,33 @@
 id: PROP-166
 type: proposal
 title: Recording a spec stage sets the ticket's changed list from the branch diff, so units the branch no longer edits drop out
-status: open
+status: done
 stage: null
 touches: [PIP-008, PIP-023, FMT-002]
 violates: []
 depends_on: []
-changed: []
-questions: []
+changed: [ADR-088, FMT-002/R20, FMT-002/S33, INS-001, PIP-008, PIP-008/R3, PIP-008/R7, PIP-008/R13, PIP-008/R15, PIP-008/S8, PIP-008/S19, PIP-008/S28, PIP-008/S30, PIP-023/S3, PIP-029/S5, PIP-035, PIP-036/S23, TKT-005, format.Config, format.Config.maxHandoffs, tickets.Ticket, tickets.Ticket.changed]
+questions:
+  - id: Q1
+    kind: blocker
+    text: PIP-008/S8 requires advance to record a done writer report listing an existing but unedited providers.ProviderConfig in pipeline.Report.changed. PIP-038/R1 and R3 and PIP-037/R1 require advance to refuse that same report as structural. The current CLI refuses it before recording. Resolve whether the admission check applies to this report.
+    default: null
+    cites: [PIP-008/S8, PIP-008/R3, PIP-038/R1, PIP-038/R3, PIP-037/R1, pipeline.Report.changed]
+    answer: "Owner: the admission check applies. PIP-008/S8 now says the report's changed list names only units the branch edits (PIP-038/R1); a report claiming an unedited unit is still refused before recording. Fixed in 619a820b on the ticket branch."
+    raised_by: tester
+  - id: Q2
+    kind: blocker
+    text: PIP-008/S8 exempts restored PRV-001/S3 from coverage, while retained PRV-001/S4 keeps PRV-001 in tickets.Ticket.changed scope and PIP-006/R1 requires every scenario in that feature to have a test. Resolve how coverage treats a live scenario dropped from changed when its feature remains in scope.
+    default: null
+    cites: [PIP-008/S8, PIP-006/R1, tickets.Ticket.changed]
+    answer: "Owner: a scenario dropped from changed owes no mutation and no new test; coverage of a feature still in scope follows PIP-006/R1 as before (PRV-001/S3's existing test counts). S8 updated in 619a820b."
+    raised_by: tester
 ---
 Seen on PROP-118 (2026-12-05). A spec-writer narrowed its branch to ADR edits only (reverting edits to about 25 features), but the recorded changed list only ever grows, so it kept every feature and the tester owed coverage for 1,143 scenarios until a person edited the ticket file by hand. PROP-147 covers a retired scenario leaving the list; this is the general case. The owner is away; decisions are written here.
 
-What I want: recording a spec-writer stage recomputes tickets.Ticket.changed from the branch's spec diff against the merge base: units the branch adds, edits or removes, plus the providers PIP-008/R7 adds. A unit the branch no longer differs on drops out. The advance output names units that dropped out. Code-stage recording keeps today's rule.
+Recording a done spec-writer stage replaces tickets.Ticket.changed with the units the stage tree adds, edits or removes against the ticket branch's merge base under PIP-046/R1, plus the providers PIP-008/R7 still requires. Advance names dropped IDs. Other done stages still accumulate reported changes and blocked stages leave the list alone.
 
-Must still hold: a unit a later stage needs (an explicit touches entry) is never removed by this; the recomputed list is what the tester's coverage and overlap use.
+Preserve live entries explicitly declared in touches and keep the declaration itself. Tester coverage and mutations follow the remaining live scope under the existing rules. Direct overlap still uses committed edits and declared work under PIP-031/R1 and TKT-011/R9. The refreshed list supplies its fallback scope when the diff is unreadable.
 
 From PROP-147: A retired scenario leaves the ticket's changed list, and PIP-023/S3 names every case with no selected run
 
@@ -30,6 +44,6 @@ Field report from astro (notes 44, 32), 2026-12-01, and seen on this repository 
 
 An implementer may hand a ticket back to the tester at most twice (PIP-008/R13); a third is stashed with a question for a person. Three astro tickets hit that limit on one-line fixture edits, turning trivial test fixes into person work.
 
-What I want: `spec/config.json` may set `maxHandoffs` (an integer 1 to 10, default 4). PIP-008/R13's "two implementer records with blockers" becomes "maxHandoffs". The implementer's brief and the hand-off output say how many hand-offs remain ("hand-off 2 of 4"). The role prompts that state the limit (implementer and tester, PIP-008/R15) say "the configured limit (default four)" instead of "two". Lint reports a value out of range; `spec config set maxHandoffs` accepts it.
+Projects can set `maxHandoffs` in `spec/config.json` to an integer from 1 to 10, with default 4. The implementer's brief and successful text advance output show progress as "hand-off 2 of 4". The limit comes from committed base policy under PIP-046. The role prompts for implementer and tester describe the configured limit (default four). Lint reports invalid values and `spec config set maxHandoffs` accepts valid values.
 
-Must still hold: a hand-off whose changes touch a test or spec file, fail a check command or leave a SPEC-STUB is still refused; the limit still exists, and reaching it still blocks the ticket on a person with the work kept.
+Keep the existing refusals for test or spec edits, check failures and SPEC-STUB, including the tester-owned diagnostic exception under PIP-057/R1. After the limit the next tests-only blocker asks a person and keeps the work. Use the existing stage checks and overlap policy. The config key adds no test run or protocol gate.

@@ -5,12 +5,12 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { type Measured, planAdvance, planInvalid } from '../core/advance';
 import { finishReport, MAX_BOUNCES } from '../core/finish-report';
 import { isRecordedCost, isRecordedModel, type StageUsage, readUsage } from '../core/transcript';
-import { deltaScenarios, deltaUnits, retiredScenarios } from '../core/delta';
-import { PATTERNS, classifyId } from '../core/ids';
+import { deltaScenarios, retiredScenarios } from '../core/delta';
+import { PATTERNS, classifyId, sortIds } from '../core/ids';
 import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
-import { activeMergeFailures, implementerRan, isBuildStage, laneOf, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
+import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestRun, coversScenario, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
@@ -43,7 +43,7 @@ import { type Args, USAGE } from './args';
 import { writeGenerated } from './commands';
 import { type Out, json, ok, usageError } from './output';
 import { takenNumberProblems } from './lint-base';
-import { ticketDelta, ticketSpecEdits } from './spec-delta';
+import { recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
 import { specFolder } from './committed-spec';
 import { docsApproval, docsTestPattern, NO_BASE_COVERAGE } from './docs-coverage';
@@ -51,6 +51,7 @@ import { reportBinding, type ReportBindingRefusal } from './report-binding';
 import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
+const SPEC_SCOPE_UNAVAILABLE = 'could not read the spec diff against the ticket branch merge base';
 
 /** Whole seconds between two ISO timestamps; 0 when either is missing or unreadable. */
 function secondsBetween(from: string | null, to: string): number {
@@ -424,17 +425,18 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     delete use.testPolicy;
   }
   const { type, lane, history } = ticket.data;
-  const handoff = !done && handoffCandidate(ticket, parsed);
-  const resolved = (done || handoff) && (gitContext(ws.specRoot) !== 'none' || gitContext(ws.projectRoot) !== 'none')
+  const wantsHandoff = !done && handoffCandidate(ticket, parsed, null);
+  const resolved = (done || wantsHandoff) && (gitContext(ws.specRoot) !== 'none' || gitContext(ws.projectRoot) !== 'none')
     ? resolveTicketPolicy(ws, ticket) : null;
   const policy = resolved && 'config' in resolved ? resolved : null;
+  const handoff = wantsHandoff && handoffCandidate(ticket, parsed, policy?.config.maxHandoffs ?? DEFAULT_MAX_HANDOFFS);
   if (use && policy) use.policy = policy;
   const shortRoute = usesShortRoutes(history) || policy?.start?.routingBase !== undefined || (resolved !== null && 'error' in resolved && resolved.recorded);
   const docs = shortRoute && laneOf(type, lane, history) === 'docs' && parsed.lane !== 'full';
   const uncovered = docs && role === 'tester' ? uncoveredForDocs(ticket.data) : undefined;
   const approval = docs && role === 'spec-review' && parsed.verdict === 'approve';
   const wantsRisk = shortRoute && (role === 'implementer' || (role === 'tester' && followsHandoff(history)));
-  const needsPathPolicy = handoff || (done && (role === 'spec-writer' || needsTests(role)));
+  const needsPathPolicy = wantsHandoff || (done && (role === 'spec-writer' || needsTests(role)));
   const policyFailure = resolved && 'error' in resolved ? resolved : null;
   const fileReport = use?.fileReport;
   if (fileReport?.binding || policyFailure) {
@@ -595,6 +597,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     keepProof = keep;
   }
   c = withUnavailableChecks(c, checks.unavailable);
+  if (role === 'spec-writer' && type === 'proposal' && facts.specEdited === undefined) {
+    c = withUnavailableChecks(c, [SPEC_SCOPE_UNAVAILABLE]);
+  }
   if (c.ok && role === 'tester' && c.report?.result === 'done') {
     const handoff = followsHandoff(ticket.data.history);
     const { type, lane, history } = ticket.data;
@@ -844,7 +849,8 @@ function stageContext(
   // A proposal's tester answers for the scenarios its branch added or changed: they must start red.
   // The spec-writer answers for what its branch removed: retired, or kept as a tombstone.
   // The implementer answers for them too: each needs a test in its run (PIP-023/R1).
-  const edits = done && base !== undefined && (role === 'tester' || role === 'spec-writer' || role === 'implementer') && ticket.data.type === 'proposal'
+  const needsDelta = role === 'tester' || role === 'implementer' || (role === 'spec-writer' && ws.unreadable.length === 0);
+  const edits = done && base !== undefined && needsDelta && ticket.data.type === 'proposal'
     ? ticketSpecEdits(ws, base) : null;
   const delta = edits?.delta ?? null;
   const repo = isRepo(ws.projectRoot);
@@ -1306,17 +1312,21 @@ async function advanceStage(
 async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role, c: ReportCheck, intake: ReturnType<typeof finishReport> | null, hasReportInput: boolean, now: () => string, use: TestRunUse, checkedWiden?: boolean): Promise<Out> {
   // The finish hook keeps the role's transcript with its report; --transcript wins.
   const transcript = args.transcript ?? (hasReportInput ? null : loadTranscriptPath(ws.projectRoot, ticket.id));
-  // The spec-writer's changes are read from the tree, not only from its report: later stages scope
-  // their briefs by the ticket's changed units, so a unit the report forgot must still count.
-  const specEdits = c.ok && c.report?.result === 'done' && role === 'spec-writer' && use.policy
-    ? ticketSpecEdits({ ...ws, projectRoot: use.policy.project }, use.policy.base) : null;
-  const specChanged = specEdits ? deltaUnits(specEdits.delta) : [];
-  // Every feature the gate's scope rule requires for what the stage changed joins `changed`.
-  let scopeAdded: string[] = [];
+  let specIndex: StageContext['index'] | undefined;
+  let specChanged: string[] = [];
+  let providers: string[] = [];
   if (c.ok && c.report?.result === 'done' && role === 'spec-writer') {
-    const changed = [...ticket.data.changed, ...c.report.changed, ...specChanged];
-    const scope = ticketScope({ touches: ticket.data.touches, violates: ticket.data.violates, changed }, specEdits?.memberOnly);
-    scopeAdded = scopeGaps(ws.spec, scope).map((g) => g.id);
+    const stage = reloadWorkspaceSpec(ws);
+    const edits = use.policy && stage.unreadable.length === 0
+      ? ticketSpecEdits({ ...stage, projectRoot: use.policy.project }, use.policy.base) : null;
+    if (!edits) return checkCouldNotRun(ticket, role, [SPEC_SCOPE_UNAVAILABLE], args.format);
+    specIndex = edits.after;
+    specChanged = recordedSpecUnits(edits);
+    const scope = ticketScope({ touches: ticket.data.touches, violates: [], changed: specChanged });
+    const active = new Set(stage.spec.features.filter((feature) => feature.status === 'active').map(({ id }) => id));
+    // R7 tests whether the provider ID itself is named, even when a numbered unit implies its feature.
+    providers = scopeGaps(stage.spec, { ...scope, features: scope.units })
+      .map(({ id }) => id).filter((id) => active.has(id));
   }
   const at = now();
   // Keep the pending file: a stats reader that already saw the running stage can still read its count.
@@ -1356,8 +1366,8 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   const widen = c.ok && c.report?.result === 'done' ? checkedWiden ?? c.widensLane ?? await laneWidens(ws, ticket, role, use) : false;
   const routingBase = ticket.data.history.length === 0 && use.policy === undefined
     ? firstRoutingBase(ws, ticket, role) : stageStart?.routingBase;
-  const plan = c.ok && c.report ? planAdvance(ticket, c.report, at, [...specChanged, ...scopeAdded], measured, stash, {
-    handoff, notHanded, widen, routingBase, passed: c.passed, flakyTests: c.flakyTests,
+  const plan = c.ok && c.report ? planAdvance(ticket, c.report, at, [...specChanged, ...providers], measured, stash, {
+    handoff, notHanded, widen, routingBase, specIndex, passed: c.passed, flakyTests: c.flakyTests,
     reviewRequired: c.reviewRequired, uncoveredScenarios: c.uncoveredScenarios,
   }) : planInvalid(ticket, role, c.problems, at, measured, stash, routingBase);
   const updated = await ws.store.update(ticket.id, plan.patch, plan.commitMessage || `${ticket.id} ${role}: invalid report`);
@@ -1385,7 +1395,13 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   if (commit.code !== 0) return fail(`git commit failed: ${commit.stderr.trim() || commit.stdout.trim()}`);
   if (stageStart !== null) forgetStageStartMeasures(ws.projectRoot, ticket.id, stageStart);
   if (args.format === 'json') return json(result);
+  const prior = new Set(ticket.data.changed);
+  const scopeAdded = sortIds(providers.filter((id) => !prior.has(id)));
+  const updatedScope = new Set(plan.patch.changed);
+  const scopeRemoved = specIndex === undefined ? [] : sortIds([...prior].filter((id) => !updatedScope.has(id)));
   const scopeLine = scopeAdded.length > 0 ? `scope: added ${scopeAdded.join(', ')} to changed\n` : '';
+  const removedLine = scopeRemoved.length > 0 ? `scope: removed ${scopeRemoved.join(', ')} from changed\n` : '';
+  const handoffLine = handoff ? `hand-off ${ticket.data.history.filter(isHandoff).length + 1} of ${use.policy?.config.maxHandoffs ?? DEFAULT_MAX_HANDOFFS}\n` : '';
   const handedLine = notHanded.length === 0 ? '' : `not handed to the tester: ${notHanded.join('; ')}\n`;
-  return ok(`${plan.commitMessage}\n${plan.next ? `next: ${plan.next}` : `status: ${plan.status}`}\n${scopeLine}${handedLine}${stashLine}`);
+  return ok(`${plan.commitMessage}\n${plan.next ? `next: ${plan.next}` : `status: ${plan.status}`}\n${handoffLine}${scopeLine}${removedLine}${handedLine}${stashLine}`);
 }

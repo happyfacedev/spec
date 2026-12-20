@@ -8,7 +8,7 @@ import { expandRole } from '../../src/core/roles';
 import { inScopeScenarios } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
 import { REPO, gitFixture, loadFixture, report, ticketOf, tempDir } from '../helpers';
-import { checkJson, config, gitOk, put, quote } from './stage-selection-fixture';
+import { checkJson, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -37,6 +37,9 @@ const OTHER_BLOCKER = { text: 'Which name does the new provider take?', cites: [
 const line = (role: string, result: string, extra = '', verdict = role === 'spec-review' ? 'approve' : 'null') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: ${verdict}, assumed: []${extra} }`;
 const handoffLine = line('implementer', 'blocked', `, blockers: [{ text: "The test expects 200", cites: [PRV-001/S3], tests: true }]`);
 const BEFORE = [line('spec-writer', 'done'), line('spec-review', 'done'), line('tester', 'done')];
+const afterHandoffs = (count: number) => [
+  ...BEFORE, ...Array.from({ length: count }, () => [handoffLine, line('tester', 'done', ', passed: false')]).flat(),
+];
 const blockedReport = (blockers: object[], summary = SUMMARY) => report(`role: implementer\nticket: PROP-201\nresult: blocked\nsummary: ${summary}\nblockers: ${JSON.stringify(blockers)}`);
 const testerReport = report('role: tester\nticket: PROP-201\nresult: done\nsummary: Fixed the PRV-001/S3 test\nchanged: [PRV-001/S3]');
 
@@ -46,6 +49,7 @@ interface Setup {
   checkCommands?: Config['checkCommands'];
   generated?: { globs: string[]; command: string };
   setup?: (dir: string) => void;
+  branchLimit?: number;
 }
 type Staged = Fx & { reportFile: string; marker: string };
 /** PROP-201 with `history` seeded, its `role` stage started, and a test run that passes. */
@@ -67,6 +71,12 @@ async function atStage(prefix: string, role: string, o: Setup = {}): Promise<Sta
     },
   });
   made.push(fx);
+  if (o.branchLimit !== undefined) {
+    gitOk(fx, 'switch', '-qc', 'ticket/PROP-201');
+    config(fx.repo, (cfg) => { cfg.maxHandoffs = o.branchLimit; });
+    commit(fx, 'PROP-201 spec-writer: Raise the hand-off limit');
+    gitOk(fx, 'switch', '-q', 'main');
+  }
   const started = await fx.spec('', 'ticket', 'start', 'PROP-201', role);
   expect(started.code, started.stderr).toBe(0);
   return Object.assign(fx, { reportFile, marker });
@@ -96,13 +106,25 @@ const tscError = (path: string, line = 1) => `${path}(${line},7): error TS2322: 
 const print = (output: string) => `printf '%s\\n' ${quote(output)}`;
 
 describe('PIP-008/S28 An implementer blocked only on tests hands its work to the tester', () => {
-  it('PIP-008/S28 the work is committed, no question is raised and the tester is next', async () => {
-    const fx = await atImplementer('handoff-s28');
+  const blocker = { text: 'The test for PRV-001/S4 expects status 200; the scenario says 201', cites: ['PRV-001/S4'], tests: true };
+  const atS28 = (prefix: string, count: number, baseLimit?: number, branchLimit?: number) => atImplementer(prefix, {
+    history: afterHandoffs(count),
+    ...(branchLimit === undefined ? {} : { branchLimit }),
+    setup(dir) {
+      const feature = join(dir, 'spec/modules/providers/features/PRV-001-stream-a-reply.md');
+      writeFileSync(feature, readFileSync(feature, 'utf8').replace('## Rules',
+        '### S4: Streams from gemini\nGiven gemini is active\nWhen the provider receives a message\nThen the response has status 201\n\n## Rules'));
+      config(dir, (cfg) => { cfg.maxHandoffs = baseLimit; });
+    },
+  });
+
+  it('PIP-008/S28 An implementer blocked only on tests hands its work to the tester', async () => {
+    const fx = await atS28('handoff-s28', 1);
     const questions = fx.ticket('PROP-201')?.questions;
     work(fx);
-    const out = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
+    const out = await fx.spec(blockedReport([blocker]), 'ticket', 'advance', 'PROP-201');
     expect(out.code, out.stderr).toBe(0);
-    expect(out.stdout.split('\n').slice(0, 2)).toEqual([`PROP-201 implementer: ${SUMMARY}`, 'next: tester']);
+    expect.soft(out.stdout.trimEnd().split('\n')).toEqual([`PROP-201 implementer: ${SUMMARY}`, 'next: tester', 'hand-off 2 of 4']);
     expect(out.stdout).not.toContain('stash:');
     // The stage's commit holds the code and the ticket file; nothing is left, nothing is stashed.
     expect(committed(fx)).toEqual(['src/app.ts', 'src/extra.ts', 'tickets/PROP-201.md']);
@@ -115,7 +137,7 @@ describe('PIP-008/S28 An implementer blocked only on tests hands its work to the
     expect(t?.questions).toEqual(questions);
     expect(t).toMatchObject({ status: 'open', stage: null });
     expect(last(fx)).toMatchObject({ role: 'implementer', result: 'blocked' });
-    expect(last(fx)?.blockers).toEqual([TEST_BLOCKER]);
+    expect(last(fx)?.blockers).toEqual([blocker]);
     // The test command did not run: the tests are known to be wrong.
     expect(existsSync(fx.marker)).toBe(false);
     // The record's blockers are a key of the stage record, not one a newer spec added (lint would warn of it).
@@ -124,11 +146,12 @@ describe('PIP-008/S28 An implementer blocked only on tests hands its work to the
   }, 120_000);
 
   it('PIP-008/S28 with --format json the Advanced has next tester, status open and no stash', async () => {
-    const fx = await atImplementer('handoff-s28-json');
+    const fx = await atS28('handoff-s28-json', 1);
     work(fx);
-    const out = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201', '--format', 'json');
+    const out = await fx.spec(blockedReport([blocker]), 'ticket', 'advance', 'PROP-201', '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
     expect(JSON.parse(out.stdout)).toEqual({ ticket: 'PROP-201', next: 'tester', status: 'open', problems: [] });
+    expect(fx.git('stash', 'list').stdout).toBe('');
   }, 120_000);
 
   it('PIP-008/S28 a bug hands off the same way', async () => {
@@ -149,9 +172,9 @@ describe('PIP-008/S28 An implementer blocked only on tests hands its work to the
   }, 120_000);
 
   it('PIP-008/S28 a second blocker with no tests mark is recorded as a block: both files stashed, a question each', async () => {
-    const fx = await atImplementer('handoff-s28-mixed');
+    const fx = await atS28('handoff-s28-mixed', 1);
     work(fx);
-    const out = await fx.spec(blockedReport([TEST_BLOCKER, OTHER_BLOCKER]), 'ticket', 'advance', 'PROP-201');
+    const out = await fx.spec(blockedReport([blocker, OTHER_BLOCKER]), 'ticket', 'advance', 'PROP-201');
     expect(out.code, out.stderr).toBe(0);
     expect(out.stdout.split('\n').slice(0, 3)).toEqual([`PROP-201 implementer: ${SUMMARY}`, 'status: blocked', 'stash: PROP-201 implementer: blocked']);
     expect(stashHolds(fx)).toEqual([['src/app.ts'], ['src/extra.ts']]);
@@ -165,23 +188,40 @@ describe('PIP-008/S28 An implementer blocked only on tests hands its work to the
     expect(last(fx)).not.toHaveProperty('blockers');
   }, 120_000);
 
-  it('PIP-008/S28 a third hand-off is recorded as a block, once the history holds two', async () => {
-    const earlier = [...BEFORE, handoffLine, line('tester', 'done', ', passed: false'), handoffLine, line('tester', 'done', ', passed: false')];
-    const fx = await atImplementer('handoff-s28-third', { history: earlier });
-    work(fx);
-    const out = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
-    expect(out.code, out.stderr).toBe(0);
-    expect(out.stdout.split('\n').slice(0, 3)).toEqual([`PROP-201 implementer: ${SUMMARY}`, 'status: blocked', 'stash: PROP-201 implementer: blocked']);
-    expect(stashHolds(fx)).toEqual([['src/app.ts'], ['src/extra.ts']]);
-    const t = fx.ticket('PROP-201');
-    expect(t?.status).toBe('blocked');
-    expect(t?.questions.at(-1)).toMatchObject({ kind: 'blocker', raised_by: 'implementer' });
-    expect(last(fx)).not.toHaveProperty('blockers');
-    // One earlier hand-off is not yet two: that report still hands off.
-    const once = await atImplementer('handoff-s28-second', { history: [...BEFORE, handoffLine, line('tester', 'done', ', passed: false')] });
-    work(once);
-    const second = await once.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201', '--format', 'json');
-    expect(JSON.parse(second.stdout)).toMatchObject({ next: 'tester', status: 'open' });
+  it.each([
+    { policy: 'omitted base limit', base: undefined, branch: undefined, limit: 4 },
+    { policy: 'base limit of two with a branch limit of ten', base: 2, branch: 10, limit: 2 },
+  ])('PIP-008/S28 enforces the $policy', async ({ policy, base, branch, limit }) => {
+    const allowed = await atS28('handoff-s28-at-limit', limit - 1, base, branch);
+    work(allowed);
+    const accepted = await allowed.spec(blockedReport([blocker]), 'ticket', 'advance', 'PROP-201');
+    expect(accepted.code, accepted.stderr).toBe(0);
+    expect.soft(accepted.stdout.trimEnd().split('\n'), policy).toEqual([
+      `PROP-201 implementer: ${SUMMARY}`, 'next: tester', `hand-off ${limit} of ${limit}`,
+    ]);
+    expect.soft(allowed.ticket('PROP-201')?.status).toBe('open');
+    expect.soft(allowed.git('stash', 'list').stdout).toBe('');
+
+    const exhausted = await atS28('handoff-s28-over-limit', limit, base, branch);
+    work(exhausted);
+    const blocked = await exhausted.spec(blockedReport([blocker]), 'ticket', 'advance', 'PROP-201');
+    expect(blocked.code, blocked.stderr).toBe(0);
+    expect(blocked.stdout.trimEnd().split('\n')).toEqual([
+      `PROP-201 implementer: ${SUMMARY}`, 'status: blocked', 'stash: PROP-201 implementer: blocked',
+    ]);
+    expect(stashHolds(exhausted)).toEqual([['src/app.ts'], ['src/extra.ts']]);
+    expect(committed(exhausted)).toEqual(['tickets/PROP-201.md']);
+    expect(clean(exhausted)).toBe('');
+    expect(exhausted.ticket('PROP-201')).toMatchObject({
+      status: 'blocked',
+      questions: [{
+        kind: 'blocker',
+        raised_by: 'implementer',
+        text: `${blocker.text}. Its changes are kept in git stash "PROP-201 implementer: blocked"; the next implementer stage gets them back.`,
+        cites: blocker.cites,
+      }],
+    });
+    expect(last(exhausted)).not.toHaveProperty('blockers');
   }, 180_000);
 
   it('PIP-008/S28 an unmarked blocker alone still stashes, as before', async () => {
@@ -544,7 +584,7 @@ describe('Hand-off role prompts', () => {
   type Entry = { role: string; worktree: string; task: string };
 
   /** A chat-mini copy whose implementer and tester prompts are this version's templates, with PROP-201 at `history`. */
-  async function task(prefix: string, history: string[]): Promise<Entry> {
+  async function task(prefix: string, history: string[], role: 'implementer' | 'tester'): Promise<Entry> {
     const fx = gitFixture(prefix, {
       setup: (dir) => {
         const shared = readFileSync(join(REPO, 'roles/_shared.md'), 'utf8');
@@ -558,6 +598,11 @@ describe('Hand-off role prompts', () => {
       },
     });
     made.push(fx);
+    if (role === 'implementer') {
+      const brief = await fx.spec('', 'brief', 'implementer', 'PROP-201');
+      expect(brief.code, brief.stderr).toBe(0);
+      expect.soft(brief.stdout.includes('hand-off 2 of 4'), 'direct implementer brief shows the next hand-off').toBe(true);
+    }
     const out = await fx.spec('', 'next', 'PROP-201', '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
     const entry = JSON.parse(out.stdout) as Entry;
@@ -568,7 +613,7 @@ describe('Hand-off role prompts', () => {
   const form = (entry: Entry) => (/```report\n([\s\S]*?)\n```/.exec(entry.task)?.[1] ?? '').split('\n');
 
   it("PIP-008/S30 The implementer's and tester's prompts say how to hand off a test fix", async () => {
-    const implementer = await task('handoff-s30-implementer', BEFORE);
+    const implementer = await task('handoff-s30-implementer', afterHandoffs(1), 'implementer');
     expect(implementer.role).toBe('implementer');
     expect(implementer.task).toContain('You are the implementer.');
     const instructions = prose(implementer).split('\n');
@@ -582,8 +627,10 @@ describe('Hand-off role prompts', () => {
     expect(refusal).toMatch(/fail[^.\n]*\bchecks?\b/i);
     expect(refusal).toMatch(/leave[^.]*SPEC-STUB/);
     expect(form(implementer).find((line) => line.startsWith('blockers:'))).toContain('tests: true');
+    expect.soft(prose(implementer).includes('the configured limit (default four)'), 'implementer prompt describes the limit').toBe(true);
+    expect.soft(implementer.task.includes('hand-off 2 of 4'), 'delegated implementer brief shows the next hand-off').toBe(true);
 
-    const tester = await task('handoff-s30-tester', [...BEFORE, handoffLine]);
+    const tester = await task('handoff-s30-tester', [...BEFORE, handoffLine], 'tester');
     expect(tester.role).toBe('tester');
     expect(tester.task).toContain('You are the tester.');
     const text = prose(tester);
@@ -591,6 +638,7 @@ describe('Hand-off role prompts', () => {
     expect(text).toMatch(/(?:code|work)[^.\n]*committed[^.\n]*branch/i);
     expect(text).toMatch(/fix only[^.\n]*\b(?:cit\w*|nam\w*)\b[^.\n]*\b(?:disagree\w*|contradict\w*)\b[^.\n]*\bspec\b/i);
     expect(text).toMatch(/\brun\w*\b[^.\n]*against (?:that|the committed|the implementer's) code/i);
+    expect.soft(text.includes('the configured limit (default four)'), 'tester prompt describes the limit').toBe(true);
 
     expect(refusal).toMatch(/(?:under|defined (?:in|by)) [^.\n]*\b(?:R13|PIP-057\/R1)\b|(?:except|unless|outside|other than)[^.\n]*(?:tester.owned|(?:the )?tester (?:owns|(?:can|may) (?:edit|fix))|owned by the tester)/i);
   }, 120_000);
