@@ -127,7 +127,7 @@ And a missing, different, invalid or reused ticket trailer makes an ordinary com
 ### S19: A non-spec merge into base is guarded before merge commit
 Given `spec init` or `spec upgrade` installs Git hooks
 When a merge into the branch named by the committed format.Config.baseBranch stages governed paths without an authorized token or an active bypass
-Then `pre-merge-commit` refuses it using the same rules as `pre-commit` (R14)
+Then `pre-merge-commit` refuses it using the same rules as `pre-commit`, including, when the committed base ref cannot be resolved, telling the person to run `spec bypass "<reason>"` from their own terminal in the primary checkout (R14, PIP-046/S19)
 
 ### S20: The edit guard reads Claude Code and Astro tool paths
 Given a before-edit hook receives a Claude Code or Astro tool payload
