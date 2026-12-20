@@ -151,7 +151,7 @@ function cacheTicketsDir(ws: Workspace, config: Config): string | undefined {
   return spec === '..' || spec.startsWith(`..${sep}`) || isAbsolute(spec) ? dir : undefined;
 }
 
-function stageRunContext(ws: Workspace, ticket: Ticket, role: Role, policy: TicketPolicy): StageRunContext | { error: string } | null {
+function stageRunContext(ws: Workspace, ticket: Ticket, role: Role, policy: TicketPolicy): ReturnType<typeof selectionContext> {
   const { config, baseBranch, base, digest } = policy;
   const context = {
     specRoot: resolve(ws.specRoot), ticket: ticket.id, role, testCommand: config.testCommand, flakyRerun: config.flakyRerun ?? true, configRevision: digest,
@@ -166,9 +166,9 @@ function stageRunContext(ws: Workspace, ticket: Ticket, role: Role, policy: Tick
 }
 
 /** Recheck selection on the live tree using the same committed policy. */
-function selectionStillMatches(ws: Workspace, ticket: Ticket, role: Role, before: StageRunContext, policy: TicketPolicy): boolean {
+async function selectionStillMatches(ws: Workspace, ticket: Ticket, role: Role, before: StageRunContext, policy: TicketPolicy): Promise<boolean> {
   try {
-    const after = stageRunContext(reloadWorkspaceSpec(ws), ticket, role, policy);
+    const after = await stageRunContext(reloadWorkspaceSpec(ws), ticket, role, policy);
     if (after === null || 'error' in after || before.checkedTree !== after.checkedTree) return false;
     return sameRunContext(before, after);
   } catch {
@@ -202,7 +202,7 @@ async function testsFor(
   const at = use?.at ?? '';
   const config = ws.config;
   if (!config) return { run: failedToRun('config.json has no testCommand'), context: null, at };
-  const context = checks === undefined && policy ? stageRunContext(ws, ticket, role, policy) : checks?.selection ?? null;
+  const context = checks === undefined && policy ? await stageRunContext(ws, ticket, role, policy) : checks?.selection ?? null;
   if (context && 'error' in context) return { selectionProblem: context.error };
   if (kept && context && reusable(kept, context) && (!skipFull || (context.selection?.mode === 'selected' && kept.full === undefined))) {
     if (use) sayReuse(use, kept, false, context.selection?.mode === 'selected' ? kept.full : kept.run);
@@ -228,10 +228,10 @@ async function testsFor(
       ...(scenario ? { captureIdentity: 'selection' as const } : {}),
       ...(reason === undefined ? {} : { fullRun: { tree: 'stage tree' as const, reason } }),
       ...stageTurnOptions(use),
-      beforeTimeoutRetry: () => {
+      beforeTimeoutRetry: async () => {
         timeoutRetried = true;
         if (context) timeoutRetryInputsChanged ||= policy && (context.selection || context.retainFull)
-          ? !selectionStillMatches(ws, ticket, role, context, policy)
+          ? !(await selectionStillMatches(ws, ticket, role, context, policy))
           : context.checkedTree !== treeKey(root);
       },
       beforeStart: () => {
@@ -524,7 +524,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     return checkDocsTester(stage, ticket, compared, uncovered, pure, testPolicy, use);
   }
   // PIP-026/S7: validate selection inputs before either kind of command.
-  const selection = needsTests(role) && policy ? stageRunContext(stage, ticket, role, policy) : undefined;
+  const selection = needsTests(role) && policy ? await stageRunContext(stage, ticket, role, policy) : undefined;
   if (selection && 'error' in selection) {
     if (use) dropTestRun(ws.projectRoot, ticket.id);
     return checkReportEvidence(pure, { ...facts, selectionProblem: selection.error });
@@ -634,7 +634,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const proofInputsChanged = changedBeforeProof || documentationChanged();
   const inputsChanged = runs?.context && (policy && (runs.context.selection || runs.context.retainFull)
-    ? runs.timeoutRetryInputsChanged || !selectionStillMatches(stage, ticket, role, runs.context, policy)
+    ? runs.timeoutRetryInputsChanged || !(await selectionStillMatches(stage, ticket, role, runs.context, policy))
     : runs.timeoutRetried && runs.run.error === null && (runs.timeoutRetryInputsChanged || runs.context.checkedTree !== treeKey(stage.projectRoot)));
   runs?.publishFullReport?.();
   if (proofInputsChanged) {
@@ -816,7 +816,7 @@ async function laneWidens(ws: Workspace, ticket: Ticket, role: Role, use: TestRu
     use.notices = probe.notices;
     if ('selectionProblem' in result || 'skipped' in result) return true;
     const inputsChanged = result.timeoutRetryInputsChanged || (result.context && (result.context.selection || result.context.retainFull)
-      && !selectionStillMatches(stage, ticket, role, result.context, policy));
+      && !(await selectionStillMatches(stage, ticket, role, result.context, policy)));
     result.publishFullReport?.();
     if (inputsChanged) return true;
     const tests = result.full ?? result.run;

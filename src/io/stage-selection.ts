@@ -79,9 +79,9 @@ function gitPaths(cwd: string, args: string[]): Buffer | null {
 const diffPaths = (cwd: string, from: string, to: string) =>
   gitPaths(cwd, ['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-commit-id', from, to]);
 
-export function selectionContext(
+export async function selectionContext(
   ws: Workspace, ticket: Ticket, config: Config, baseBranch: string, baseTip: string, context: Omit<RunContext, 'tree' | 'excludedTickets'>, ticketsDir?: string,
-): StageRunContext | { error: string } | null {
+): Promise<StageRunContext | { error: string } | null> {
   const root = ws.projectRoot;
   const revision = selectionBase(root, ws.specRoot, baseBranch, ticket.id, baseTip);
   const legacy = context.role === 'spec-writer' ? undefined : config.stageTestCommand;
@@ -121,7 +121,7 @@ export function selectionContext(
   const retained = ticketTip === null ? null : latestFullReport(root, ticketTip);
   if (!retained?.report) return full(retained?.foundEligible ? unavailable : 'no retained report');
   if (changedPaths.length !== all.length || !changedPaths.every((path) => path !== null)) return full(unavailable);
-  const scenario = scenarioFiles(ws, ticket, revision, config, snapshot.checkedTree, changedPaths, retained.report);
+  const scenario = await scenarioFiles(ws, ticket, revision, config, snapshot.checkedTree, changedPaths, retained.report);
   if (typeof scenario === 'string') return full(scenario);
   return {
     ...snapshot,
@@ -130,11 +130,11 @@ export function selectionContext(
   };
 }
 
-function scenarioFiles(
+async function scenarioFiles(
   ws: Workspace, ticket: Ticket, revision: SelectionBase,
   config: Config, tree: string, changedPaths: readonly string[],
   report: NonNullable<ReturnType<typeof latestFullReport>['report']>,
-): NonNullable<StageSelection['scenario']> | FullRunReason {
+): Promise<NonNullable<StageSelection['scenario']> | FullRunReason> {
   const root = ws.projectRoot;
   const historic = diffPaths(revision.cwd, report.commit, tree);
   const before = filesAt(revision.cwd, revision.base, revision.spec);
@@ -150,16 +150,23 @@ function scenarioFiles(
   for (const id of codeLinkedScenarios(ws.spec, index, root, [revision.base, tree], changedCode)) ids.add(id);
   const extant = runnerPaths(root, true);
   const currentFile = (name: string) => extant(name).path;
-  const changed = new Set<string>();
   const prefix = Buffer.from(revision.prefix);
   const historicalPaths = projectPaths(historic, prefix);
   if (!historicalPaths) return unavailable;
-  for (const name of [...changedPaths, ...historicalPaths]) {
-    if (!matchesAny(name, config.testGlobs)) continue;
-    const file = currentFile(name);
-    if (file) changed.add(file);
+  const testChanges = [...new Set([...changedPaths, ...historicalPaths])].filter((path) => matchesAny(path, config.testGlobs));
+  let changed = new Set<string>();
+  const files = new Set<string>();
+  if (testChanges.length > 0) {
+    const listed = gitPaths(revision.cwd, ['--literal-pathspecs', 'ls-tree', '-r', '--name-only', '-z', tree, '--', revision.prefix || '.']);
+    const project = listed && projectPaths(listed, prefix);
+    if (!project) return unavailable;
+    const { changedTestSelection } = await import('./test-imports');
+    const tests = changedTestSelection(root, testChanges, new Set(project), new Set(report.times.keys()), config.testCommand);
+    if (!tests) return unavailable;
+    changed = tests.changedTests;
+    for (const file of changed) files.add(file);
+    for (const file of tests.importers) files.add(file);
   }
-  const files = new Set(changed);
   const mapped = new Set<string>();
   const recovery = new Set(activeMergeFailures(ticket.data.history));
   const recovered = new Set<string>();

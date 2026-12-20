@@ -109,7 +109,7 @@ export interface TestRunTurnOptions {
   /** Prepare the same tree for the failure rerun, while the first command's turn is still held. */
   readonly beforeRetry?: () => boolean;
   /** Inspect the checked inputs after timeout cleanup and before the retry can change them. */
-  readonly beforeTimeoutRetry?: () => void;
+  readonly beforeTimeoutRetry?: () => void | Promise<void>;
   readonly selection?: StageCommandArguments;
   /** A run outside the repository (a proof run) takes its turn in the repository of this folder. */
   readonly repositoryRoot?: string;
@@ -1038,7 +1038,7 @@ export async function runTestCommandWithTurn(
     const execute = async (retry?: TestRetry) => {
       const first = await invoke(retry);
       if (!retryTimeout || !first.outcome?.timedOut || !first.outcome.timeoutCleanupVerified || wasInterrupted()) return first;
-      options.beforeTimeoutRetry?.();
+      await options.beforeTimeoutRetry?.();
       write(`${testTimeoutReason(testTimeoutMs)}; retrying once\n`);
       return invoke(retry);
     };

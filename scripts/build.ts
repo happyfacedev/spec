@@ -2,7 +2,8 @@
 // The bundle is .cjs so it runs the same under any package.json "type" in the repo it is copied
 // into; an extensionless file would follow the nearest package.json. See DECISIONS.md (X2).
 import { chmod, mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
 import { COMMANDS, expandCommand } from '../src/core/commands';
 import { build } from 'esbuild';
 import { z } from 'zod';
@@ -25,6 +26,12 @@ if (outPath) {
   if ((await readFile(MANIFEST_PATH, 'utf8')) !== generatedManifest) throw new Error('src/generated/role-manifest.ts is stale; run npx tsx scripts/gen-role-manifest.ts');
 } else await writeFile(MANIFEST_PATH, generatedManifest);
 
+// Projects can copy the CLI by itself. Keep the bundled TypeScript parser's notices with it.
+const typeScriptDir = dirname(createRequire(import.meta.url).resolve('typescript/package.json'));
+const typeScriptNotices = await Promise.all(['LICENSE.txt', 'ThirdPartyNoticeText.txt'].map((file) =>
+  readFile(join(typeScriptDir, file), 'utf8')));
+const banner = ['TypeScript. Copyright (c) Microsoft Corporation. All rights reserved.', ...typeScriptNotices]
+  .join('\n\n').replaceAll('\r\n', '\n').replace(/[ \t]+$/gm, '').replace(/^./gm, '// $&');
 await build({
   entryPoints: ['src/cli/main.ts'],
   outfile: 'dist/spec.cjs',
@@ -33,6 +40,7 @@ await build({
   target: 'node20',
   format: 'cjs',
   minify: true,
+  banner: { js: banner },
   define: { __SPEC_VERSION__: JSON.stringify(pkg.version) },
   legalComments: 'none',
   logLevel: 'warning',

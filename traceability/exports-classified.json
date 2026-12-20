@@ -2921,6 +2921,10 @@
       "class": "internal-helper",
       "reason": "reached from mergeAttempt (workspace.NoTestCommand, workspace.TicketNotFound)"
     },
+    "src/io/test-imports.ts#changedTestSelection": {
+      "class": "internal-helper",
+      "reason": "classifies changed tests and resolves helper importers for stage selection (PIP-041/R3)"
+    },
     "src/io/test-process-tree.ts#groupAbsent": {
       "class": "internal-helper",
       "reason": "reached from runTestCommandWithTurn (pipeline.TestRunSettings)"
