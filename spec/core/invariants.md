@@ -167,3 +167,8 @@ Status: active
 Applies to: pipeline.AdvanceTicket, pipeline.StageStartRecord.ticketTip
 The caller supplies the report file and can change its modification time, including by copying old content into a new file. The CLI compares the file's modification time with the shared stage start and, for review stages, Git's live ticket ref with the revision saved at that start. Report text and committed ticket history cannot substitute for either comparison (PIP-053). The time check concerns the file's metadata. A process with write access to shared Git state can alter that state (INV-017).
 
+### INV-033: Only a person can issue approval for an agent bypass
+Status: active
+Applies to: install.ProjectCli
+The CLI verifies the source of a person request independently of inputs the agent controls. Agent signals can rule out a person request. Their absence, interactivity, Git user, arguments and caller-supplied data cannot establish one. Only the person's verified terminal can issue approval. At opening, the CLI checks the approval's origin, scope, age and unused status against evidence the agent cannot set or reset. Writing, copying or restoring bytes under the common Git directory cannot create or replenish approval (INS-025).
+

@@ -1,0 +1,62 @@
+---
+id: INS-025
+title: Approve an agent's bypass from a person's terminal
+module: install
+status: active
+decisions: [ADR-068]
+invariants: [INV-033]
+---
+## Intent
+A person can authorize one agent request to open a bypass for the project. The approval is issued separately from the agent's request, and the bypass it opens follows INS-015.
+
+## Behaviour
+### S1: A person issues one approval from the primary checkout
+Given a person uses their own interactive terminal, with no agent signals and outside the agent session, in the project's primary checkout
+When they run `spec bypass --approve`
+Then the command exits 0 and prints "bypass approval available for one use within one hour", and the approval is recorded under the repository's common Git directory without opening a bypass or appending to the audit log (R1, INV-033)
+And a second approval for the same project supersedes the first when a symlink, case alias on a case-insensitive filesystem, or relative or absolute `--root` selects that same checkout (R1)
+
+### S2: One approval opens at most one bypass
+Given the project's default policy applies, there is one live approval in the primary checkout and no bypass is active
+When one agent request to open a bypass is in progress and a second agent requests a bypass in the same project
+Then exactly one request opens a bypass, which consumes that approval, and the other exits 1 without opening another (R2, INV-033)
+And after the bypass is used, cancelled or expires, another agent request is refused with the message in S3 even if the old approval's contents are restored in the common Git directory (R2, R3, INV-033)
+
+### S3: Missing, expired or unverifiable approval gives the person the command to run
+Given the default policy applies and no bypass is active in the primary checkout
+When an agent runs `spec bypass "<reason>"` with no approval, an approval at least one hour old, a malformed or forged approval, or an approval copied from another project, including one in the same repository
+Then it exits 1 with empty stdout and stderr "ask the person to run `.spec/bin/spec bypass --approve` from their own terminal in the primary checkout" followed by a newline, without opening a bypass or appending to the audit log (R3, INV-033)
+And supplying `--approved-by-person` to any of those requests gives the same refusal (R3)
+
+### S4: An agent cannot issue approval
+Given an agent can invoke the CLI and select its project and checkout in the primary repository
+When the agent runs `spec bypass --approve`
+Then the command exits 1 with empty stdout and stderr "spec bypass --approve requires a person-controlled terminal outside the agent session" followed by a newline, and leaves approval and bypass state as they were (R4, INV-033)
+And the same refusal holds when the request lacks agent signals but cannot be verified as coming from the person's terminal, even if it is interactive (R4, INV-033)
+And when the same unverified request instead runs `spec bypass "<reason>"` with no active bypass or pending approval under the default policy, it is refused with the message in S3 (R4, INV-033)
+But when the person runs `spec bypass --approve` in a ticket worktree or temporary landing checkout, it exits 1 without issuing approval and directs them to the primary checkout (R1)
+
+### S5: A person still opens a bypass directly
+Given a person uses their own terminal with no agent signals in the primary checkout, under either bypass policy, and no bypass is active
+When they run `spec bypass "<reason>"`
+Then the bypass opens directly whether or not approval is pending, and any pending approval stays available (R5)
+And when an agent requests a bypass while the person's bypass is still active, the refused request leaves any pending approval available (R2)
+When the person commits a governed change
+Then the audit record has the Git user, a null agent, true in "approvedByPerson" and no "approvalId" (R5, INS-015/S6)
+
+### S6: Upgrade keeps historical audit evidence
+Given a project upgrades from a pinned CLI that treated an agent's flag as approval
+When the upgraded CLI checks any still-open bypass and verifies the project's history
+Then a bypass opened by a person remains usable within its one-hour, one-commit window, but an unused agent bypass backed only by the old flag is inactive (R6)
+And historical records still verify under INS-015/R7, including records without an approval ID, and a fresh agent request needs new approval even on a project with no previous bypass state (R6)
+
+## Rules
+- R1: `spec bypass --approve` issues a single pending approval for the resolved project and its primary checkout, replacing any previous pending approval for that project. The approval is recorded under the repository's common Git directory. A project elsewhere in the same repository cannot use it, and neither a ticket worktree nor a temporary landing checkout can issue or redeem it (INS-015/R9). An approval is valid from issuance up to one hour afterwards.
+- R2: The CLI verifies a live approval at opening, and opening an agent bypass and consuming its approval take effect together. Concurrent requests cannot both use it. A refused or failed opening leaves a live approval unconsumed. Using, cancelling or expiring an opened bypass never restores its approval.
+- R3: An agent request without live, verifiable approval is refused as in S3. On `spec bypass "<reason>"`, the legacy `--approved-by-person` flag is accepted as a no-op and confers no authority.
+- R4: The CLI issues approval only when it verifies the request comes from a person-controlled terminal outside the agent session with no agent signals. Refuse an agent-context, non-interactive or otherwise unverified approval request as in S4. Apply the same origin check before deciding that a bypass opening can use the direct person path.
+- R5: A direct opening from the person's terminal follows INS-015/R2, INS-015/R7 and INS-015/R8 without requiring or consuming approval, under either bypass policy.
+- R6: Upgrading grants no approval. Active person-opened bypasses keep their remaining window, and history still checks committed records under INS-015/R7. An uncommitted agent bypass authorized only by a legacy flag no longer authorizes any action under the upgraded CLI.
+
+## Out of scope
+- One-commit bypass lifecycle and history verification (INS-015/R2, INS-015/R7).

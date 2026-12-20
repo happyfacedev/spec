@@ -153,8 +153,8 @@ Given the primary checkout is on "main" with commit enforcement enabled and its 
 And a config change setting format.Config.baseBranch to "main" is staged with no ticket or bypass authorization
 When a developer attempts the commit with the spec Git hooks installed
 Then pre-commit reports "base ref release does not exist", refuses the commit and leaves HEAD at its original commit (R1, PIP-045/R2, INS-015/R14)
-And the refusal tells the developer to open an approved bypass in the primary checkout with `spec bypass "<reason>" --approved-by-person` and commit the repair with the hooks enabled (INS-015/R14)
-When a person opens a bypass with `spec bypass "Repair the deleted base ref" --approved-by-person` in the primary checkout and retries the same commit
+And the refusal tells the person to run `spec bypass "<reason>"` from their own terminal in the primary checkout and commit the repair with the hooks enabled (INS-015/R14)
+When the person runs `spec bypass "Repair the deleted base ref"` from their own terminal in that checkout and retries the same commit
 Then the commit succeeds with the hooks enabled, sets the committed format.Config.baseBranch to "main" and carries the matching bypass trailer and audit record (R1, INS-015/R7, INS-015/R14)
 
 ### S20: Setup uses the configured branch before the first committed config
