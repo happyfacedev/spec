@@ -7,7 +7,7 @@ import { report, validTesterMutations } from '../helpers';
 import { buildStage, safeJson } from './build-lane-fixture';
 import {
   CONTRACTS, COVERED, DOCS, FALLBACK, FULL, INVARIANTS, PROVIDERS, approval, begin, branch, change,
-  changeFallback, editBase, inspect, record, routeFixture, selectResults, stageRecord, withCoverage, writer, type RouteFixture,
+  changeFallback, editBase, inspect, record, routeFixture, selectResults, stageRecord, ticket, withCoverage, writer, type RouteFixture,
 } from './short-route-fixture';
 import { append, commit, config, entry, failed, gitOk, passed, put, TIMEOUT } from './stage-selection-fixture';
 
@@ -361,7 +361,7 @@ it.each(['test', 'spec', 'generated', 'ticket'])('PIP-043/S10 Base-classified %s
   assertDecision(f, id, await record(f, id, 'implementer'), false);
 }, TIMEOUT);
 
-it('PIP-043/S9 Legacy histories keep their next stages', async () => {
+it('PIP-043/S9 Work in flight keeps its route at rollout', async () => {
   const legacy = [
     [FULL, { history: [writer(), approval(), entry('tester'), entry('implementer')] }, 'reviewer'],
     [TESTS, { lane: 'tests', history: [writer('tests'), entry('tester')] }, 'reviewer'],
@@ -375,13 +375,30 @@ it('PIP-043/S9 Legacy histories keep their next stages', async () => {
     const next = await f.fx.spec('', 'next', id, '--format', 'json');
     expect.soft(safeJson(next.stdout), id + ': ' + next.stderr).toMatchObject({ role });
   }
+  for (const [id, lane, recorded] of [
+    [DOCS, 'docs', [approval()]],
+    [TESTS, 'tests', [entry('tester')]],
+  ] as const) {
+    const f = routeFixture(id, { lane, history: [{ ...writer(lane), routingBase: 'main' }, ...recorded] });
+    const next = await f.fx.spec('', 'next', id, '--format', 'json');
+    expect.soft(next.code, next.stderr || next.stdout).toBe(0);
+    expect.soft(safeJson(next.stdout), id).toMatchObject({ ticket: id, action: 'delegate', role: 'reviewer' });
+  }
   const running = routeFixture(FULL, { stage: 'implementer', history: [writer(), approval(), entry('tester')] });
   branch(running, FULL);
   append(running.fx.repo, 'src/app.ts', '// Existing low-risk implementation\n');
   expect.soft(safeJson((await record(running, FULL, 'implementer')).stdout)).toMatchObject({ next: 'reviewer' });
-}, TIMEOUT);
 
-it('PIP-043/S9 A previously filed build ticket uses the new route when first started', async () => {
+  const finished = routeFixture(DOCS, { lane: 'docs' });
+  branch(finished, DOCS);
+  put(finished.fx.repo, `tickets/${DOCS}.md`, ticket(DOCS, { status: 'done', lane: 'docs', history: [
+    writer('docs'), approval(), entry('reviewer', { verdict: 'approve' }),
+  ] }));
+  commit(finished.fx, 'Record the completed legacy review');
+  const next = await finished.fx.spec('', 'next', DOCS, '--format', 'json');
+  expect.soft(next.code, next.stderr || next.stdout).toBe(0);
+  expect.soft(safeJson(next.stdout)).toMatchObject({ ticket: DOCS, action: 'merge' });
+
   const build = await buildStage('review-risk-rollout', { rewordOnly: true, touches: ['PRV-001'] });
   const completed = await build.advance(build.implementer({ mutations: null }));
   expect.soft(completed.json, completed.stderr).toMatchObject({ next: null, status: 'done' });

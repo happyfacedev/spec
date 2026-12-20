@@ -7,7 +7,7 @@ import { snapshotTree } from './test-run-store';
 export interface StageCheckCache {
   readonly specRoot: string;
   readonly ticket: string;
-  readonly baseBranch: string;
+  readonly baseCommit: string;
   readonly config: string;
   readonly reuse: boolean;
   readonly ticketsDir?: string;
@@ -27,7 +27,7 @@ export function withKeptCheck<Result extends { status: number | null; error?: Er
   const file = join(dir, 'spec', 'check-runs', hash(JSON.stringify([spec, cache.ticket, slot])) + '.json');
   const context = () => {
     try {
-      if (scope !== 'legacy' && (base === null || mergeBase(root, cache.baseBranch, 'HEAD') !== base)) return null;
+      if (scope !== 'legacy' && (base === null || mergeBase(root, cache.baseCommit, 'HEAD') !== base)) return null;
       const snapshot = snapshotTree(root, cache.ticketsDir);
       if (snapshot === null) return null;
       const local = join(spec, 'config.local.json');

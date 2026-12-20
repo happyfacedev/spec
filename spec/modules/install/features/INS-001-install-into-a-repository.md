@@ -56,9 +56,11 @@ And `spec/.gitignore` is the one line "_generated/"
 ### S18: The config starts with the project's name and a vitest setup
 Given an empty folder "repo"
 When the user runs `spec init repo --name shop` through install.Init
-Then `spec/config.json` holds format.Config.formatVersion 3, format.Config.name "shop", format.Config.tickets `{ "adapter": "files", "dir": "tickets" }`, format.Config.baseBranch "main", format.Config.codeGlobs ["src/**"], format.Config.testGlobs ["tests/**"], format.Config.protectedGlobs [] and format.Config.budgets {}
+Then `spec/config.json` holds format.Config.formatVersion 3, format.Config.name "shop", format.Config.tickets `{ "adapter": "files", "dir": "tickets" }`, format.Config.codeGlobs ["src/**"], format.Config.testGlobs ["tests/**"], format.Config.protectedGlobs [] and format.Config.budgets {}
+And format.Config.baseBranch is "main" (R3)
 And its format.Config.testCommand is `npx vitest run -t "{filter}" --reporter=json --outputFile="{report}"`
 And `spec/config.json` has no `dispatchCommand`
+But when the user runs the same command with a Git repository on "master" as the install target, either unborn or with commits, the new config holds format.Config.baseBranch "master" (R3)
 
 ### S19: The core files carry the project's name
 Given an empty folder "repo"
@@ -137,6 +139,7 @@ Then it advises putting every check CI runs on the base branch in format.Config.
 ## Rules
 - R1: Git commands run for the named install target discover their repository from that checkout. Remove inherited `GIT_DIR`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_CEILING_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_CONFIG`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_VALUE_<n>`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_GRAFT_FILE`, `GIT_IMPLICIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_NAMESPACE`, `GIT_NO_REPLACE_OBJECTS`, `GIT_OBJECT_DIRECTORY`, `GIT_PREFIX`, `GIT_QUARANTINE_PATH`, `GIT_REPLACE_REF_BASE`, `GIT_SHALLOW_FILE` and `GIT_WORK_TREE`. For the two numbered families, match the entire name with one or more decimal digits in place of `<n>`. Other inherited Git variables pass through. The same filtering applies when spec runs Git for another target checkout. In a Git hook, commands for the invoking checkout retain the hook's Git context, including its index, as INS-015/R4 says.
 - R2: The text next steps for `spec init <repo> --name <project>` and the configuration guide both tell maintainers to put every check CI runs on the base branch in format.Config.checkCommands. The merge gate runs those commands before moving the base (WSP-011/R2).
+- R3: When `spec init` creates the project config, write the install target's checked-out branch name to format.Config.baseBranch, including the name of an unborn branch. Use "main" for an empty folder outside Git or an unborn HEAD with no branch name (S18).
 
 ## Out of scope
 - Choosing a custom test command when the detected runner has no supported report format

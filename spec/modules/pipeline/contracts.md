@@ -511,7 +511,7 @@ A role, or with no ID an ID to show; empty for the home brief. Type: string
 A ticket or unit ID. Type: string?
 
 #### pipeline.Brief.base
-The reviewer's diff base; the config's `baseBranch` when left out, else "main". Type: string?
+The reviewer's explicitly selected diagnostic diff base. When left out, use PIP-046/R1 (PIP-016/R1). Type: string?
 
 #### pipeline.Brief.query
 The whole argument text a skill was loaded with. Given a role name as its first word, it is that role's brief; otherwise it is searched, except that a lone unit, module, ticket or glossary term is shown as it is (PIP-015/R4). Type: string?

@@ -11,11 +11,12 @@ import { ROLES } from '../core/schemas';
 import { toPosix } from '../io/fs';
 import { ASSETS } from '../generated/assets';
 import { loadWorkspace } from '../io/workspace';
-import { currentBranch, git, isRepo } from '../io/git';
+import { checkedOutLocalBranch, currentBranch, git, isRepo } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
 import { type CommitContext, commitRolePrompts, installGitHooks, writeProjectMarker } from './enforcement';
 import { type Args, USAGE } from './args';
 import { writeGenerated } from './commands';
+import { setJsonPath } from './config-set';
 import { type Out, json, ok, usageError } from './output';
 import { afterMergeUpgradeNote } from './config-warnings';
 import { migrateLegacyInstall, migrateLegacyOverseerPrompt } from './legacy-install';
@@ -780,6 +781,7 @@ export async function cmdInit(args: Args, cwd: string, scriptPath: string | unde
     if (stack.worktreeSetup) config.worktreeSetup = stack.worktreeSetup;
     configText = JSON.stringify(config, null, 2) + '\n';
   }
+  if (freshSpec) configText = setJsonPath(configText, ['baseBranch'], checkedOutLocalBranch(repo) ?? 'main');
   put(repo, `${specDir}/config.json`, configText, plan);
   if (registerTicketAttributes(repo)) plan.written.push('.gitattributes');
   else plan.skipped.push('.gitattributes');
