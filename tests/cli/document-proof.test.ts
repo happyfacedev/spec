@@ -101,7 +101,8 @@ it('PIP-033/S3 An unchanged passing base test cannot document a changed scenario
 }, TIMEOUT);
 
 it('PIP-024/S15 An unchanged passing test cannot prove a build-stage claim about a changed scenario', async () => {
-  const stage = await documentationStage({ role: 'implementer', settingsOnly: true, writer: [SET] });
+  const options = { role: 'implementer' as const, settingsOnly: true, writer: [SET], seedRunning: true };
+  const stage = await documentationStage(options);
   const out = await stage.check();
   const refused = readCheck(out);
   expect.soft(out.code).toBe(1);
@@ -109,6 +110,26 @@ it('PIP-024/S15 An unchanged passing test cannot prove a build-stage claim about
   expect.soft(refused.problems).toEqual([expect.stringContaining(SET)]);
   expect.soft(refused.problems[0] ?? '').toMatch(proofNeedsChangedTest);
   expect(stage.calls().map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+
+  const originalAssertion = 'expect(6).toBeGreaterThan(0)';
+  const changedAssertion = 'expect(6).toBe(6)';
+  const declaration = `\nit.each(['claude', 'gemini'])('${SET_TITLE} for %s', () => { ${originalAssertion}; });\n`;
+  const curried = await documentationStage({ ...options, settingsTest: declaration });
+  const file = join(curried.fx.repo, SET_FILE);
+  const source = readFileSync(file, 'utf8');
+  expect(source).toContain(declaration);
+  writeFileSync(file, source.replace(originalAssertion, changedAssertion));
+  const rows = curried.inventory.map((row) => row.title === SET_TITLE ? passed(`${SET_TITLE} for claude`) : row);
+  curried.results('stage', rows);
+  curried.results('proof', rows);
+
+  const accepted = await curried.check();
+  const check = readCheck(accepted);
+  expect.soft(accepted.code, check.problems.join('\n')).toBe(0);
+  expect.soft(check).toMatchObject({ ok: true, problems: [] });
+  const calls = curried.calls();
+  expect.soft(calls.map(({ tree }) => tree)).toEqual(['stage', 'proof']);
+  expect.soft(calls[1]?.settings).toContain(declaration.replace(originalAssertion, changedAssertion));
 }, TIMEOUT);
 
 it('PIP-048/S1 One ineligible claim stops both test runs', async () => {
