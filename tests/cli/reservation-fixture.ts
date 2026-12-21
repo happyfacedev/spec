@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect } from 'vitest';
 import { REPO, report, tempDir, trackChild } from '../helpers';
@@ -20,7 +20,7 @@ export function reservationProject(name: string, setup?: (dir: string) => void) 
     for (const id of [THIRD, FOURTH]) write(dir, ticketPath(id), overlapTicket(id, { touches: ['ALP-001'] }));
     setup?.(dir);
   });
-  const location = tempDir(name + '-trees-');
+  const location = realpathSync(tempDir(name + '-trees-'));
   function checkout(id: string) {
     const dir = tree(fx, id, join(location, id));
     write(dir, `notes/${id}.txt`, 'Work in progress.\n');
