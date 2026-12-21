@@ -2,7 +2,7 @@
 id: PROP-309
 type: proposal
 title: A spec-writer's edit to a module page is not recorded in changed
-status: open
+status: done
 stage: null
 touches: [PIP-008]
 violates: []
