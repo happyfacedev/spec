@@ -198,11 +198,20 @@ describe('spec ticket advance, spec-writer', () => {
       .replace('status: active\n', 'status: active\nretired: [R2, S5]\n'));
     writeFileSync(settingsPath, readFileSync(settingsPath, 'utf8').replace('## Rules',
       '### S4: Enable gemini\nGiven gemini has a key\nWhen the user enables gemini\nThen gemini is enabled\n\n## Rules'));
+    // PIP-008/R3: an edit to the module's own page (summary, Owns, Non-goals) adds no unit to changed.
+    const modulePath = join(f.repo, 'spec/modules/settings/_module.md');
+    writeFileSync(modulePath, readFileSync(modulePath, 'utf8')
+      .replace('Owns the workspace settings that users change by hand', 'Owns the workspace settings that users change by hand, gemini included')
+      .replace('- Adding and deleting API keys\n', '- Adding and deleting API keys\n- Enabling gemini\n')
+      .replace('- Fallback behaviour\n', '- Fallback behaviour\n- Choosing a default provider\n'));
+    expect(readFileSync(modulePath, 'utf8')).toContain('- Choosing a default provider');
 
     const out = await f.spec(report('role: spec-writer\nticket: PROP-201\nresult: done\nsummary: Narrowed gemini scope\nchanged: [SET-001/S4]\n'
       + validSpecWriterChecklist('PRV-001/S4', 'PRV-001/S1')), 'ticket', 'advance', id);
     expect(out.code, out.stderr).toBe(0);
+    expect(out.stderr).not.toContain('is not a valid unit ID');
     expect.soft(f.ticket(id)?.changed).toEqual(['PRV-001/S4', 'SET-001/S3', 'SET-001/S4']);
+    expect.soft(f.ticket(id)?.changed).not.toContain('settings');
     expect.soft(f.ticket(id)?.touches).toEqual(['SET-001/S3']);
     expect.soft(out.stdout).toContain('scope: removed PRV-001/R2, PRV-001/S3, PRV-001/S5 from changed');
 
