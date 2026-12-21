@@ -2,7 +2,7 @@
 id: TASK-029
 type: task
 title: PIP-052/S2's relative-path case fails on macOS temp folders
-status: open
+status: done
 stage: null
 touches: [PIP-052]
 violates: []
