@@ -29,7 +29,7 @@ export interface RecordedScope {
 }
 
 /** Shared units whose declaration alone establishes direct proposal work. */
-const SHARED = new Set(['contract', 'field', 'invariant', 'decision', 'screen']);
+const SHARED = new Set(['contract', 'field', 'invariant', 'decision']);
 
 const featureIds = (units: Iterable<string>): string[] =>
   [...units].map(owningFeature).filter((id) => id !== null);
@@ -44,7 +44,7 @@ const noPaths: ReadonlySet<string> = new Set();
 export function directFootprint(ticket: Ticket, recorded?: RecordedScope | null, paths: Footprint['paths'] = () => noPaths): Footprint {
   const { type, history, touches, violates, changed } = ticket.data;
   const proposal = type === 'proposal';
-  const recordedStage = proposal && history.some((h) => h.role === 'spec-writer');
+  const recordedStage = proposal && history.some((h) => h.role === 'spec-writer' && h.result === 'done');
   const scope = recordedStage ? recorded : null;
   const declared = [...touches, ...violates];
   const edits = new Set(scope?.units);
@@ -55,19 +55,13 @@ export function directFootprint(ticket: Ticket, recorded?: RecordedScope | null,
       const feature = owningFeature(id);
       if (feature !== null) edits.add(feature);
       if (isContractRef(id)) edits.add(parseContractRef(id).entity);
+      if (classifyId(id) === 'screen') edits.add(id);
     }
   }
 
   const units = new Set(edits);
-  const editedContracts = new Set([...edits].filter(isContractRef).map((id) => parseContractRef(id).entity));
-  for (const id of declared) {
-    if (proposal && isContractRef(id)) {
-      const entity = parseContractRef(id).entity;
-      if (!editedContracts.has(entity)) units.add(entity);
-    } else {
-      units.add(id);
-    }
-  }
+  // A readable recorded diff is the whole scope; declared work counts only without one (PIP-031/R1).
+  if (!scope) for (const id of declared) units.add(proposal && isContractRef(id) ? parseContractRef(id).entity : id);
   return { ticket, features: new Set(featureIds(units)), units, edits, added: scope?.added, paths };
 }
 
@@ -111,6 +105,7 @@ function specConflict(a: Footprint, b: Footprint): string | null {
     for (const right of b.units) {
       if (!same(left, right) || (left === right && independent(a, b, left))) continue;
       const edited = a.edits.has(left) || b.edits.has(right);
+      if (classifyId(left) === 'screen' && !(a.edits.has(left) && b.edits.has(right))) continue;
       if (!edited && !SHARED.has(classifyId(left) ?? '')) continue;
       const unit = classifyId(right) === 'field' ? right : left;
       // When both branches edit the contract itself, their member edits do not narrow the conflict.

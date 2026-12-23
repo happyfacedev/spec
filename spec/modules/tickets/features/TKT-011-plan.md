@@ -104,14 +104,14 @@ Then the ids in tickets.PlanResult.now are "BUG-301", "PROP-205", "TASK-103" (R5
 
 ### S10: A running ticket holds its place
 Given "PROP-201" is running tester and its recorded spec diff edits "PRV-002" and "CNV-001" as whole features, and all started tickets have usable first-start evidence
-And "BUG-301" violates "PRV-002/S3", "PROP-205" declares work on "CNV-001", both have tester next, and there are no other direct overlaps or dependencies among the three tickets
+And "BUG-301" violates "PRV-002/S3" and has tester next, "PROP-205" declares work on "CNV-001" and has no recorded stage, and there are no other direct overlaps or dependencies among the three tickets
 When the developer runs `spec plan BUG-301 PROP-205` through tickets.Plan
 Then tickets.PlanResult.running holds "PROP-201" with tickets.PlanEntry.stage "tester" and wave 1 (R1)
 And tickets.PlanResult.now is empty
 And tickets.PlanResult.later holds "BUG-301" and "PROP-205", each in wave 2 with "PROP-201" as its sole after entry and the reasons "both change PRV-002" and "both change CNV-001", respectively (R2, R5)
 
 ### S11: First fit
-Given "BUG-301" is running tester and "PROP-201" and "PROP-205" have tester next with their branches already merged into the base, so neither is in flight. All started tickets have usable first-start evidence
+Given "BUG-301" is running tester and "PROP-201" and "PROP-205" have spec-writer next with no recorded stage, so neither is in flight. "BUG-301" has usable first-start evidence
 And "PROP-201" declares three units in touches that the others also declare there: "INV-001" with "BUG-301", "providers.ProviderId" with "PROP-205", and "INV-002" with "TASK-103", which has implementer next. There are no other direct overlaps or dependencies among the four tickets
 When the developer runs `spec plan PROP-201 PROP-205 TASK-103` through tickets.Plan
 Then the ids in tickets.PlanResult.now are "PROP-205", "TASK-103", both in wave 1 (R5)
@@ -211,14 +211,14 @@ And two tickets whose `spec impact` re-verify lists are empty, each working on i
 
 ### S27: A ticket held in flight keeps its place ahead of tickets with no recorded stage
 Given "PROP-201" is open with tester next and its branch "ticket/PROP-201" holds recorded stages not merged into the base branch
-And "BUG-301" is running tester and declares "INV-001" in touches, "TASK-102" has no recorded stage and declares "INV-002" in touches, and "PROP-201" declares both invariants in touches
+And "BUG-301" is running tester and declares "INV-001" in touches, "TASK-102" has no recorded stage and declares "INV-002" in touches, and the recorded spec diff of "PROP-201" edits both invariants
 And all started tickets have usable first-start evidence, and there are no other direct overlaps or dependencies among the three tickets
 When the developer runs `spec plan PROP-201 TASK-102` through tickets.Plan
 Then "BUG-301" is in tickets.PlanResult.running in wave 1 (R1)
 And "PROP-201" is in tickets.PlanResult.later with wave 2 and one tickets.PlanEntry.after item, id "BUG-301" (R5, R8)
 And "TASK-102" is in tickets.PlanResult.later with wave 3 and one tickets.PlanEntry.after item, id "PROP-201" (R5, R8)
 And tickets.PlanResult.now is empty, and no tickets.PlanEntry.after of "PROP-201" names "TASK-102" (R8)
-But when "ticket/PROP-201" is merged into the base branch, "PROP-201" is no longer in flight: "TASK-102" is in tickets.PlanResult.now with wave 1, and "PROP-201" is in tickets.PlanResult.later with wave 2 after "BUG-301" and "TASK-102" (R5)
+But when "ticket/PROP-201" is merged into the base branch, "PROP-201" is no longer in flight and its diff against the base is empty: "PROP-201" and "TASK-102" are both in tickets.PlanResult.now with wave 1 and no after entries (R5, PIP-031/R1)
 
 ### S28: Running tickets, dependencies and other tickets in flight keep their order
 Given "PROP-201" and "PROP-202" both touch "SET-001", both have tester next, and each branch holds recorded stages unmerged into the configured base, which exists, but Git cannot determine either merge base or establish their numbered changes in "SET-001"
@@ -235,7 +235,7 @@ Then the text plan lists "PROP-902" under Later in wave 2, after "PROP-901" with
 
 ## Rules
 - R1: Running tickets are always in the plan in wave 1 with their running stage. Of the rest, show the tickets asked for, or all tickets if no IDs were named. Omit absorbed tickets. Include a done ticket only when its merge has an unresolved dependency, a merge-order hold, or an order decision that could not be made (PIP-027/R1, PIP-027/R3). List a held merge under Later with no stage, at least wave 2 when it has a numbered wave, and an after reason "merge after <ID>: both change <unit-or-path>" for every qualifying overlap predecessor (R8, R9). List live dependencies under R6 and refusals to decide the order under Needs a person (R8).
-- R2: A proposal conflicts with another ticket when their spec edits intersect, when its whole-feature edit meets work on that feature or one of its units, or when their own work directly matches the same contract, member, invariant, decision or screen (PIP-031/R1, PIP-031/R2, PIP-031/R3). Name the overlapping unit with "both change <ID>" when at least one branch edits it, or "both name <ID>" when both only declare it. Two tickets also conflict when their committed edits share an eligible code or test path under PIP-027/R2, with reason "both change <path>"; if both a unit and a path match, use the unit. Required committed path evidence follows PIP-045/R1. Treat inferred reach, including any contract use in the other ticket's scenarios or rules, as no overlap, with or without a recorded spec stage. For reach alone, show no after entry or informational note in text or JSON. Any textual conflict still follows WSP-006/S7.
+- R2: A proposal conflicts with another ticket when their spec edits intersect, when its whole-feature edit meets work on that feature or one of its units, or when their own work directly matches the same contract, member, invariant or decision (PIP-031/R1, PIP-031/R2, PIP-031/R3). A screen conflicts only when both branches edited it; naming one, on either side or both, is no overlap. Name the overlapping unit with "both change <ID>" when at least one branch edits it, or "both name <ID>" when both only declare it. Two tickets also conflict when their committed edits share an eligible code or test path under PIP-027/R2, with reason "both change <path>"; if both a unit and a path match, use the unit. Required committed path evidence follows PIP-045/R1. Treat inferred reach, including any contract use in the other ticket's scenarios or rules, as no overlap, with or without a recorded spec stage. For reach alone, show no after entry or informational note in text or JSON. Any textual conflict still follows WSP-006/S7.
 - R3: Two proposals that edit or retire the same scenario or rule wait, naming the ID. An unrecorded proposal does not reserve scenario or rule numbers just by naming a feature. When PIP-031/R1 calls for fallback from an unreadable recorded diff, use the whole feature; when both recorded diffs fall back to the same whole feature, the reason is "both change <feature>". When scenario, rule, contract member, invariant, feature or decision IDs are proved to be independent additions on both branches (PIP-035/R1), the shared ID alone does not reserve the ID before merge. Whole-feature edits and other direct overlaps still count, as do explicit dependencies (R2, R6, PIP-031/R3).
 - R4: Bugs and tasks change no spec and may share features with each other. Explicit dependencies and shared eligible code or test paths still count (R2, R6).
 - R5: Each ticket takes the earliest wave in which no overlap holds it back (R8), in priority order: running tickets, then dependencies before their dependents, then tickets in flight (R8), then the order asked (by ID without arguments). A ticket excludes a conflicting one only from its own wave, except that a ticket with no recorded stage never precedes a conflicting ticket in flight (R8). It lists, as after, every ticket it conflicts with in an earlier wave. When placing a spec-review or reviewer next stage, ignore overlap waits and omit their after entries (PIP-027); dependencies (R6) and the ticket's own gate still apply.

@@ -2,12 +2,12 @@
 id: PROP-322
 type: proposal
 title: Naming a screen, or a unit the spec stage left alone, holds nobody back
-status: open
+status: done
 stage: null
 touches: [TKT-011/R2, PIP-031/R1]
 violates: []
 depends_on: []
-changed: []
+changed: [CLI-009/S2, PIP-027/S1, PIP-027/S2, PIP-027/S3, PIP-027/S7, PIP-027/S8, PIP-027/S12, PIP-027/S14, PIP-027/S15, PIP-027/S17, PIP-027/S19, PIP-031/R1, PIP-031/S24, PIP-031/S25, TKT-011/R2, TKT-011/S10, TKT-011/S11, TKT-011/S17, TKT-011/S27]
 questions: []
 ---
 Alex approved this on 2026-12-23, from a review of how Clustr's queue serializes. One ticket in review (PROP-068) held back 11 others with "both name UI-001", and its branch never edited UI-001.

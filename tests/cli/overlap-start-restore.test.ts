@@ -26,7 +26,8 @@ const answered = (dir: string, id: string, role: string) => {
 it('PIP-027/S12 Losing admission after a sync preserves work', async () => {
   for (const variant of ['clean', 'next', 'unrelated', 'synced-file-edited', 'switched']) {
     const r = overlapRepo('admission-undo-' + variant, {
-      first: { history: history(PROP, 'spec-writer', 'spec-review'), changed: [CONTRACT] },
+      secondEdits: true,
+      first:{ history: history(PROP, 'spec-writer', 'spec-review'), changed: [CONTRACT] },
       second: { history: [...history(SECOND, 'spec-writer', 'spec-review'),
         ...history(SECOND, 'tester').map((record) => ({ ...record, at: '2026-10-28T13:00:00.000Z', result: 'blocked' as const }))] },
     });
