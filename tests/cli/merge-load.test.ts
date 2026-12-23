@@ -206,8 +206,7 @@ async function checkPreflightRefusalsUnderLoad() {
   finish(f, FIRST, () => {
     f.write(APP, 'earlier edit\n');
     setTicket(f.root, FIRST, (ticket) => withHistory(
-      ticket.replace('status: done', 'status: in_progress').replace('stage: null', 'stage: reviewer'),
-      [entry('tester', { at: '2026-10-27T09:00:00.000Z' }), entry('implementer')],
+      ticket, [entry('tester', { at: '2026-10-27T09:00:00.000Z' }), entry('implementer')],
     ));
   });
   finish(f, SECOND, () => {
