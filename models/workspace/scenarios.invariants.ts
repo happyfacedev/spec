@@ -32,6 +32,7 @@ interface PathDecision {
   readonly pathComparisonRequired: boolean;
   readonly pathEvidence: 'readable' | 'no-branch' | 'no-eligible-edits' | 'unavailable' | 'unsupported-git';
   readonly unitOverlapHolds: boolean;
+  /** False when a trial merge clears the shared path (PIP-027/R4). */
   readonly sharesEligiblePath?: boolean;
   readonly checkedPresentTicketRef?: boolean;
   readonly outcome: 'refused-naming-base' | 'refused-for-tag' | 'refused-for-ambiguity' | 'refused-for-git-version' | 'unit-wait'

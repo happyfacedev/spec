@@ -7,7 +7,7 @@ stage: null
 touches: [PIP-027/R2, TKT-011/R2]
 violates: []
 depends_on: [PROP-322, PROP-311]
-changed: []
+changed: [ADR-045, ADR-081, PIP-027/R2, PIP-027/R4, PIP-027/S21, PIP-027/S29, PIP-027/S30, PIP-031/S14, PIP-031/S16, PIP-031/S25, PIP-045/S1, PIP-045/S4, PIP-045/S7, TKT-011, TKT-011/R2, TKT-011/R4, TKT-011/S4]
 questions: []
 ---
 Alex approved this on 2026-12-23. Today any shared code or test path holds a stage or a merge, whatever the lines. Replaying Clustr's 77 merged tickets, about 70% of nearby pairs changed the same file, and only about half of the back-to-back pairs that did (25 of 52) clashed when merged. So the rule is wrong about half the time.
