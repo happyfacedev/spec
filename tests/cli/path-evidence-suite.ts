@@ -118,7 +118,8 @@ function sharedTasks({ active = false, third = false }: { active?: boolean; thir
     ...(third ? { [OTHER]: { touches: ['ORD-001'] } } : {}),
   }, app);
   const older = r.checkout(SIBLING, { ...(active ? running : {}), history: taskHistory('PROP-201') }, edit);
-  const younger = r.checkout(SAME, { history: taskHistory(SAME) }, edit);
+  // The same line differently, so the two branches clash in a trial merge (PIP-027/R4).
+  const younger = r.checkout(SAME, { history: taskHistory(SAME) }, { [APP]: 'export const updated = 2;\n' });
   const other = third ? r.checkout(OTHER, {
     ...running, history: taskHistory(OTHER).map((record, i) => ({ ...record, at: `2026-10-28T0${7 + i}:00:00.000Z` })),
   }, edit) : null;
@@ -235,6 +236,8 @@ async function offersStage(make: () => AdmissionFixture, role: Role) {
 it('PIP-045/S1 Unreadable committed paths hold a file-changing start', async () => {
   for (const kind of ['contender paths', 'candidate paths', 'ancestor', 'ref', 'both contenders']) {
     const r = sharedTasks({ active: true, third: kind === 'both contenders' });
+    // The Given: the two committed edits of src/app.ts clash.
+    expect(trialMerge(r.fx.repo, head(r.older), head(r.younger))).toBe(1);
     let faults: Fault[] = [{ kind: 'paths', tip: head(r.older) }];
     let failed = SIBLING;
     if (kind === 'candidate paths') {
@@ -372,6 +375,9 @@ it('PIP-045/S3 A decisive unit overlap gives a wait even with unreadable paths',
   }
 }, TIMEOUT);
 
+/** The exit code of a trial merge: 0 is clean, 1 is a conflict (PIP-027/R4). */
+const trialMerge = (repo: string, ours: string, theirs: string) => git(repo, ['merge-tree', '--write-tree', ours, theirs]).code;
+
 const appLines = (first: number, last: number) =>
   `export const first = ${first};\n\nexport const middle = 0;\n\nexport const last = ${last};\n`;
 const pathWait = { ticket: SIBLING, reason: pathReason };
@@ -382,16 +388,30 @@ function basePathRepo(baseBranch: string) {
     write(dir, APP, appLines(0, 0));
   });
   const older = r.checkout(SIBLING, { ...running, history: taskHistory('PROP-201') }, { [APP]: appLines(1, 0) });
-  const dir = r.checkout(SAME, { history: taskHistory(SAME) }, { [APP]: appLines(0, 2) });
+  const dir = r.checkout(SAME, { history: taskHistory(SAME) }, { [APP]: appLines(2, 0) });
   return { ...r, older, dir, id: SAME };
+}
+
+/** Take the running ticket's line back out, so the candidate can sync with a base that holds that ticket. */
+function restoreApp(repo: string) {
+  write(repo, APP, appLines(0, 0));
+  commit(repo, 'Restore the shared line', APP);
 }
 
 function remotePathRepo(baseBranch: string, options: { tag?: boolean; local?: boolean; landedRemotely?: boolean; absent?: boolean } = {}) {
   const r = basePathRepo(baseBranch);
   const repo = r.fx.repo;
   const fork = head(repo);
-  if (!options.landedRemotely) g(repo, 'merge', '--ff-only', 'refs/heads/ticket/' + SIBLING);
-  const remoteTip = options.landedRemotely ? head(r.older) : fork;
+  let remoteTip = fork;
+  if (options.landedRemotely) {
+    g(repo, 'switch', '-qc', 'landed', 'refs/heads/ticket/' + SIBLING);
+    restoreApp(repo);
+    remoteTip = head(repo);
+    g(repo, 'switch', '-q', 'main');
+  } else {
+    g(repo, 'merge', '--ff-only', 'refs/heads/ticket/' + SIBLING);
+    restoreApp(repo);
+  }
   if (!options.absent) g(repo, 'update-ref', REMOTE_BASE, remoteTip);
   g(repo, 'update-ref', 'refs/spec/base', fork);
   if (options.tag) g(repo, 'tag', 'origin/main', 'refs/heads/main');
@@ -437,6 +457,9 @@ it('PIP-045/S4 The configured ref determines the base for overlap (shared-path w
     [REMOTE_BASE, { tag: true, local: true }],
   ] as const) {
     const r = remotePathRepo(base, options);
+    // The Given: the two branches clash, and the candidate can sync with local main cleanly.
+    expect(trialMerge(r.fx.repo, head(r.older), head(r.dir))).toBe(1);
+    expect(trialMerge(r.fx.repo, 'refs/heads/main', head(r.dir))).toBe(0);
     await refusal(r, r.dir, SAME, pathReason, pathWait);
     if (base === 'origin/main' && 'tag' in options) {
       const reviewer = await invoke(r.older, ['brief', 'reviewer', SIBLING]);

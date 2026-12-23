@@ -6,7 +6,7 @@ import { parseTicket } from '../../src/core/parse/tickets';
 import { buildPlan } from '../../src/core/plan';
 import { fixtureStartOf } from '../core/plan-start-evidence';
 import { loadFixture } from '../helpers';
-import { commit, fixture, ticketPath, tree, write } from './next-waits-fixture';
+import { commit, fixture, replace, ticketPath, tree, write } from './next-waits-fixture';
 import { history, overlapTicket, plan as cliPlan } from './overlap-fixture';
 
 const fx = loadFixture();
@@ -91,7 +91,7 @@ it('PIP-031/S24 A unit the recorded diff left alone holds nobody back', async ()
   expect(result.later.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }))).toEqual([waiting('both name INV-001')]);
 }, 60_000);
 
-it('PIP-031/S25 A screen holds a ticket back only when both branches edited it', () => {
+it('PIP-031/S25 A screen holds a ticket back only when both branches edited it', async () => {
   const screen = 'UI-001';
   const [first, second, task] = ['PROP-947', 'PROP-948', 'TASK-947'] as const;
   const tickets = (recorded: boolean) => [
@@ -104,11 +104,33 @@ it('PIP-031/S25 A screen holds a ticket back only when both branches edited it',
   expect.soft(planned(tickets(false), {}), 'before any of them starts').toEqual(allFree('spec-writer'));
   expect.soft(planned(tickets(true), { [first]: [screen], [second]: ['INV-002'] }), 'only PROP-947 edits the screen').toEqual(allFree('tester'));
 
-  for (const [label, units] of [['both diffs edit the screen', [screen]], ['the diff of PROP-948 is unreadable', null]] as const) {
-    expect.soft(planned(tickets(true), { [first]: [screen], [second]: units }), label).toEqual({
-      now: [free(first, 'tester'), free(task, 'implementer')],
-      later: [behind(second, 'tester', first, 'both change ' + screen)],
-      blocked: [],
-    });
-  }
-});
+  const held = () => ({
+    now: [free(first, 'tester'), free(task, 'implementer')],
+    later: [behind(second, 'tester', first, 'both change ' + screen)],
+    blocked: [],
+  });
+  expect.soft(planned(tickets(true), { [first]: [screen], [second]: null }), 'the diff of PROP-948 is unreadable').toEqual(held());
+
+  // Both diffs edit the screen: its trial merge decides, so these are real branches.
+  const repo = fixture('recorded-scope-screen', [], (dir) => {
+    for (const id of [first, second, task]) write(dir, ticketPath(id), overlapTicket(id, { touches: [screen] }));
+  });
+  const file = 'spec/ui/UI-001-fallback-notice.md';
+  const [, younger] = [[first, 'directly above', 'just above'], [second, 'Switched to', 'Moved to']].map(([id = '', from = '', to = '']) => {
+    const dir = tree(repo, id);
+    replace(dir, file, from, to);
+    write(dir, ticketPath(id), overlapTicket(id, { touches: [screen], history: approved(id) }));
+    commit(dir, id + ': edit the screen', ticketPath(id), file);
+    return dir;
+  });
+  const listed = async () => {
+    const { out, result } = await cliPlan(repo.repo, first, second, task);
+    expect(out.code, out.stderr).toBe(0);
+    const rows = (entries: typeof result.now) => entries.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }));
+    return { now: rows(result.now), later: rows(result.later), blocked: result.blocked };
+  };
+  expect.soft(await listed(), 'separate parts of the screen').toEqual(allFree('tester'));
+  replace(younger ?? '', file, 'directly above', 'below');
+  commit(younger ?? '', second + ': change the same line', file);
+  expect.soft(await listed(), 'the same line of the screen').toEqual(held());
+}, 60_000);

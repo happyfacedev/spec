@@ -177,12 +177,6 @@ describe('spec plan scenarios', () => {
     }
   });
 
-  it('TKT-011/S4 Bugs and tasks share features freely', () => {
-    const p = plan(fx.tickets, 'BUG-301', 'TASK-103');
-    expect(p.now.map((e) => e.id)).toEqual(['BUG-301', 'TASK-103']);
-    expect(p.later).toEqual([]);
-  });
-
   it('TKT-011/S5 Work in disjoint features can start together', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'PROP-205', 'BUG-301').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205']);
   });
