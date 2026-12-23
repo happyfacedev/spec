@@ -12,7 +12,7 @@ module concurrency {
   // ---------------- variants (the benchmark of models/FINDINGS.md): every constant is the blind model's value in `blind` ----------------
   const INFLIGHT_DONE: bool    // TKT-011/R8 read widely: a done, unmerged ticket is "in flight" and holds a conflicting start in the plan
   const MERGE_EXEMPT: bool     // BUG-005 fix: a done younger ticket may merge ahead of an older open ticket whose next stage it holds
-  const LIVE_ORDER: bool       // PIP-027/R1: actual edits and current admission decide merge order
+  const LIVE_ORDER: bool       // PIP-027/R1: actual edits between done tickets decide merge order
   const HOOK: bool             // a start request (Claude Code hook) that waits for the busy per-ticket lock instead of refusing
   const PRE_RELOAD: bool       // PROP-136 round 15 finding 2: after that wait, answer "running" without reading the ticket again
   const SWITCH_BACK: str       // refused direct start: "none" (the rules say nothing) | "always" (BUG-009, before 9c3ab4b5) | "guarded" (after it)
@@ -66,7 +66,7 @@ module concurrency {
     edits: Set[Set[int]],  // which pairs share a committed unit or eligible file (PIP-027/R2)
     deps: Set[(int, int)], // directed, explicit waits on unmerged dependencies
     unitCitations: Set[(int, int)], // dependent and unique introducer for a cited unit, once its spec stage records (TKT-008/R7)
-    released: Set[(int, int)], // older, younger pairs permitted out of order at merge preflight
+    released: Set[(int, int)], // older, younger pairs permitted out of order at merge preflight: the older was not done, or was done and waiting
     baseTip: int, baseTestRevision: int, // test revision represents changes outside the tested base's eligible ticket directory
     mainBr: int,   // branch checked out in the main tree: 0 base, t ticket, 9 other
     clock: int, mclock: int,
@@ -175,21 +175,19 @@ module concurrency {
                         and not(MERGE_EXEMPT and s.tk.get(u).status == "open" and writes(s, u)))
   pure def shareEdits(s: S, u: int, t: int): bool =
     s.tk.get(u).rec > 0 and s.tk.get(t).rec > 0 and s.edits.contains(Set(u, t))
-  // Eligible idle stages must be admissible without starting. A done predecessor must be able to merge.
+  // PIP-027/R1: only an older done ticket whose dependencies have landed can hold a merge.
+  // Every done ticket here has start evidence, so the refusals of PIP-027/R3 are outside this model.
   pure def potentialHolders(s: S, t: int): Set[int] =
     TICKETS.filter(u => older(s, u, t) and shareEdits(s, u, t) and not(s.tk.get(u).merged) and
-      (running(s, u) or
-        (s.tk.get(u).status == "open" and admitted(s, u)) or
-        (s.tk.get(u).status == "done" and dependencyHolders(s, u).size() == 0)))
-  // Only older tickets are candidates; in this three-ticket model there are at most two levels below t.
-  pure def afterOlderDone(s: S, candidates: Set[int]): Set[int] =
-    candidates.filter(u => s.tk.get(u).status != "done" or potentialHolders(s, u).size() == 0)
+      s.tk.get(u).status == "done" and dependencyHolders(s, u).size() == 0)
+  // A holder must itself be free of merge order. With three tickets, the holder of a holder is the oldest, so nothing holds it.
   pure def mergeHolders(s: S, t: int): Set[int] =
     if (not(LIVE_ORDER)) legacyMergeHolders(s, t)
-    else potentialHolders(s, t).filter(u => s.tk.get(u).status != "done" or afterOlderDone(s, potentialHolders(s, u)).size() == 0)
-  pure def mergeEvidenceMissing(s: S, t: int): bool =
-    LIVE_ORDER and TICKETS.exists(u => (conflicts(s, t, u) and unavailable(s, u)) or
-      (older(s, u, t) and shareEdits(s, u, t) and s.tk.get(u).status == "open" and unknownStart(s, u)))
+    else potentialHolders(s, t).filter(u => potentialHolders(s, u).size() == 0)
+  // Older tickets that a merge of t may pass: not done, or done and waiting. An unfinished one may still have no recorded edit.
+  pure def passableOlder(s: S, t: int): Set[int] =
+    TICKETS.filter(u => older(s, u, t) and not(s.tk.get(u).merged) and s.edits.contains(Set(u, t)) and
+      (s.tk.get(u).status != "done" or dependencyHolders(s, u).size() > 0 or mergeHolders(s, u).size() > 0))
 
   // TKT-011/R8: in flight while the branch holds a recorded stage not merged, whatever the status.
   pure def inFlight(s: S, u: int): bool = s.tk.get(u).rec > 0 and not(s.tk.get(u).merged) and s.tk.get(u).status != "absorbed"
@@ -467,11 +465,9 @@ module concurrency {
       else if (tt.status != "done") yes(refuseMerge(s0, p))
       else if (s.mainBr != 0) yes(refuseMerge(note(s0, "merge:not-on-base", t), p))
       else if (dependencyHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-dependency", t), p))
-      else if (mergeEvidenceMissing(s0, t)) yes(refuseMerge(note(s0, "merge:missing-evidence", t), p))
       else if (mergeHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-order", t), p))   // PIP-027/R1
       else {
-        val passedEarlier = TICKETS.filter(u => older(s, u, t) and not(s.tk.get(u).merged) and shareEdits(s, u, t))
-        val preflight = if (LIVE_ORDER) { ...s0, released: s0.released.union(passedEarlier.map(u => (u, t))) } else s0
+        val preflight = if (LIVE_ORDER) { ...s0, released: s0.released.union(passableOlder(s, t).map(u => (u, t))) } else s0
         yes(goto(setPr(preflight, p, y => { ...y, snap: s.baseTip, testedBase: s.baseTestRevision, tries: 0 }), p, 3))
       }
     }

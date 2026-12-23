@@ -438,17 +438,16 @@ it('PIP-031/S16 A shared path holds a stage until the done ticket merges', async
   });
 
   const reason = 'TASK-902 is done; merge ticket/TASK-902 first';
-  const note = 'TASK-901 waits on TASK-902; TASK-902 may merge first';
   const result = await listing(r, SIBLING, SAME);
   expect(result.later.find(({ id }) => id === SIBLING)).toMatchObject({ wave: 2, after: [{ id: SAME, reason }] });
   expect([...result.running, ...result.now, ...result.later, ...result.blocked].map(({ id }) => id)).not.toContain(SAME);
-  expect(result.mergeNotes).toContainEqual({ id: SAME, reason: note });
+  expect.soft(result).not.toHaveProperty('mergeNotes');
   const text = await invoke(r.fx.repo, ['plan', SIBLING, SAME]);
   expect(text.code, text.stderr).toBe(0);
   const sections = text.stdout.split(/^## /m);
   expect(sections.find((section) => section.startsWith('Later'))).toMatch(/^- TASK-901 .*wave 2/m);
   expect(sections.find((section) => section.startsWith('Later'))).toContain('after TASK-902: ' + reason);
-  expect(sections.find((section) => section.startsWith('Merge order'))?.split('\n')).toContain('- ' + note);
+  expect.soft(text.stdout).not.toMatch(/^## Merge order$/m);
 
   const direct = await start(earlier, SIBLING, 'implementer');
   expect(direct.code, direct.stderr).toBe(1);

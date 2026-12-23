@@ -1,7 +1,7 @@
 import { type Dependencies, type GateBlocker, dependencyBlockers } from './gate';
 import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } from './ids';
 import type { Ticket } from './model';
-import { compareStarts, missingStartEvidence, pipelineOf } from './pipeline';
+import { compareStarts, missingStartEvidence } from './pipeline';
 import type { RecordedScope } from './plan';
 import { isContractRef, owningFeature } from './scope';
 import { allocationScope } from './spec-additions';
@@ -14,12 +14,6 @@ export interface TicketReason {
 export interface BranchEdits {
   readonly spec?: () => RecordedScope | null;
   readonly paths: ReadonlySet<string>;
-}
-
-export interface Admission {
-  readonly waits: readonly string[];
-  readonly reason?: string;
-  readonly error?: string;
 }
 
 export type MergeOrder = { error: string } | {
@@ -68,70 +62,27 @@ function sharedEdit(ticket: Ticket, mine: BranchEdits, other: Ticket, theirs: Br
   return firstSharedPath(mine.paths, theirs.paths);
 }
 
-/** Repeated tickets terminate the explanation, leaving the underlying waits intact. */
-function waitRoute(earlier: string, done: string, waits: (id: string) => readonly string[]): readonly string[] {
-  const routes = [...new Set(waits(earlier))].sort(compareIds).map((id) => [earlier, id]);
-  const direct = routes[0] ?? [];
-  let repeat: string[] | undefined;
-  for (const route of routes) {
-    const last = route.at(-1);
-    if (last === undefined) continue;
-    if (last === done) return route;
-    if (route.slice(0, -1).includes(last)) {
-      repeat ??= route;
-      continue;
-    }
-    for (const next of [...new Set(waits(last))].sort(compareIds)) routes.push([...route, next]);
-  }
-  return repeat ?? direct;
-}
-
 export const mergeHoldText = ({ id, edit }: { id: string; edit: string }) => `merge ${id} first: both change ${edit}`;
 
-/** PIP-027/R1: merge order uses committed edits and the earlier ticket's current ability to progress. */
+/** PIP-027/R1: only an earlier done ticket that could merge now holds a done ticket's merge. */
 export function mergeOrder(
   tickets: readonly Ticket[], deps: Dependencies, startOf: (ticket: Ticket) => number | null,
-  editsFor: (ticket: Ticket) => BranchEdits | null, overlaps: (a: Ticket, b: Ticket) => boolean,
-  admissionFor: (ticket: Ticket) => Admission,
-): (ticket: Ticket, includeNotes?: boolean) => MergeOrder {
-  const byId = new Map(tickets.map((t) => [t.id, t]));
-  const contenders = tickets.filter((t) => t.data.status === 'in_progress' || (t.data.status !== 'absorbed' && deps.unmerged.has(t.id)))
+  editsFor: (ticket: Ticket) => BranchEdits | null,
+): (ticket: Ticket) => MergeOrder {
+  const contenders = tickets.filter((t) => t.data.status === 'done' && deps.unmerged.has(t.id))
     .map((ticket) => ({ ticket, started: startOf(ticket) }))
-    .filter(({ started }) => started !== Number.POSITIVE_INFINITY)
     .sort((a, b) => compareStarts(a.started ?? -Infinity, a.ticket.id, b.started ?? -Infinity, b.ticket.id));
   const cache = new Map<string, MergeOrder>();
-  const admissions = new Map<string, Admission>();
 
-  const decision = (ticket: Ticket, includeNotes = false): MergeOrder => {
-    const key = `${ticket.id}:${String(includeNotes)}`;
-    const saved = cache.get(key);
+  const decision = (ticket: Ticket): MergeOrder => {
+    const saved = cache.get(ticket.id);
     if (saved !== undefined) return saved;
-    const order = assess(ticket, includeNotes);
-    cache.set(key, order);
+    const order = assess(ticket);
+    cache.set(ticket.id, order);
     return order;
   };
 
-  const liveAdmission = (ticket: Ticket): Admission => {
-    const saved = admissions.get(ticket.id);
-    if (saved !== undefined) return saved;
-    const admission = admissionFor(ticket);
-    admissions.set(ticket.id, admission);
-    return admission;
-  };
-
-  function waitsOf(ticket: Ticket): Admission {
-    if (ticket.data.status === 'in_progress' || ticket.data.status === 'absorbed') return { waits: [] };
-    if (ticket.data.status !== 'done') return liveAdmission(ticket);
-    const order = decision(ticket);
-    if ('error' in order) return { waits: [], error: order.error };
-    const invalid = order.dependencies.find((b) => b.kind !== 'dependency');
-    return {
-      waits: [...order.dependencies.filter((b) => b.kind === 'dependency').map(({ id }) => id), ...order.after.map(({ id }) => id)],
-      ...(invalid === undefined ? {} : { reason: invalid.text }),
-    };
-  }
-
-  function assess(ticket: Ticket, includeNotes: boolean): MergeOrder {
+  function assess(ticket: Ticket): MergeOrder {
     const dependencies = dependencyBlockers(ticket, deps);
     const after: { id: string; edit: string }[] = [];
     const notes: { earlier: string; reason: string }[] = [];
@@ -140,45 +91,26 @@ export function mergeOrder(
     for (const { ticket: other, started } of contenders) {
       if (other.id === ticket.id) continue;
       if (started !== null && myStart !== null && compareStarts(started, other.id, myStart, ticket.id) >= 0) continue;
-      const admissionOverlap = () => overlaps(other, ticket);
-      // A conflicting first stage must have timing even before it has committed any work.
-      const { status, type, lane, history, stage } = other.data;
-      if ((started === null || myStart === null) && status === 'in_progress'
-        && (history.length === 0 || stage === pipelineOf(type, lane, history)[0]) && admissionOverlap()) {
-        return { error: missingStartEvidence(started === null ? other.id : ticket.id) };
-      }
-      if (!deps.unmerged.has(other.id)) continue;
       const mine = editsFor(ticket);
       if (mine === null) return unavailableEdits(ticket.id);
       const theirs = editsFor(other);
       if (theirs === null) return unavailableEdits(other.id);
       const edit = sharedEdit(ticket, mine, other, theirs);
       if (typeof edit === 'object') return edit;
-      if (edit === undefined && (!includeNotes || !admissionOverlap())) continue;
-      if (started === null || myStart === null) {
-        if (edit !== undefined) return { error: missingStartEvidence(started === null ? other.id : ticket.id) };
-        continue;
+      if (edit === undefined) continue;
+      if (started === null || myStart === null) return { error: missingStartEvidence(started === null ? other.id : ticket.id) };
+      const theirOrder = decision(other);
+      if ('error' in theirOrder) return theirOrder;
+      // The plan already lists an unknown or absorbed dependency under Needs a person.
+      if (theirOrder.dependencies.some((b) => b.kind !== 'dependency')) continue;
+      const waits = [...theirOrder.dependencies, ...theirOrder.after].map(({ id }) => id).sort(compareIds);
+      if (waits.length === 0) after.push({ id: other.id, edit });
+      else if (!waits.includes(ticket.id)) {
+        notes.push({ earlier: other.id, reason: `${other.id} waits on ${waits[0]}; ${ticket.id} may merge first` });
       }
-      const wait = waitsOf(other);
-      if (edit !== undefined) {
-        if (wait.error !== undefined) return { error: wait.error };
-        if (wait.reason === undefined && wait.waits.length === 0) {
-          after.push({ id: other.id, edit });
-          continue;
-        }
-      }
-      if (!includeNotes) continue;
-      const route = waitRoute(other.id, ticket.id, (id) => {
-        if (id === other.id) return wait.waits;
-        const found = byId.get(id);
-        return found === undefined ? [] : waitsOf(found).waits;
-      });
-      const reason = route.length > 1 ? `${route[0]} waits on ${route.slice(1).join(', which waits on ')}`
-        : wait.reason !== undefined ? `${other.id} is blocked: ${wait.reason}`
-        : `${other.id} and ${ticket.id} have no shared edits`;
-      notes.push({ earlier: other.id, reason: `${reason}; ${ticket.id} may merge first` });
     }
-    return { dependencies, after, notes };
+    // A ticket held by another predecessor may not merge first (TKT-011/R9).
+    return { dependencies, after, notes: after.length === 0 ? notes : [] };
   }
   return decision;
 }
