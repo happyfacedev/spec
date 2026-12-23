@@ -128,7 +128,7 @@ And pipeline.StageStartRecord.routingBase is "main", naming the tip of "main" us
 Given a proposal and another in-flight ticket have "origin/release" recorded as their routing base, with a remote-tracking ref of that name and no local branch of that name
 And the proposal adds a scenario, changes a code path admitted by the release policy, and commits a config that sets format.Config.baseBranch to "side" and excludes that code path from format.Config.codeGlobs
 And "side" contains both ticket tips, and a tag named "origin/release" also points to "side"
-And since the fork the release tip independently added a different scenario with the proposal's new ID, while the other ticket added a different new ID in that feature and edited the same code path, with no shared directly edited or declared spec unit
+And since the fork the release tip independently added a different scenario with the proposal's new ID, while the other ticket added a different new ID in that feature and changed the same line of that code path differently, with no shared directly edited or declared spec unit
 When the proposal's default reviewer, spec-review, tester and spec-writer briefs are requested from its checkout through pipeline.Brief
 Then the reviewer diff shows the code change, the spec-review delta and tester's new-in-spec list show the added scenario, and the spec-writer's IDs-in-flight advice shows the other ticket's new ID (R1, R2, PIP-045/R2, PIP-012/R11, PIP-014/R1, PIP-035/R6)
 When `spec lint --ci` checks the proposal branch through lint.Lint with lint.Lint.ci
