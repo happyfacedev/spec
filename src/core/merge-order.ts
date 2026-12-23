@@ -22,7 +22,28 @@ export type MergeOrder = { error: string } | {
   readonly notes: readonly { earlier: string; reason: string }[];
 };
 
-function sharedUnit(a: RecordedScope, b: RecordedScope): string | undefined {
+/** Reads the repository-relative paths that conflict when two branch tips merge; null when no trial merge could be read. */
+export type TrialMerge = () => ReadonlySet<string> | null;
+
+/** PIP-027/R4: the path both branches changed in ways that clash. Without a readable trial merge, any shared path does. */
+export function clashingPath(a: ReadonlySet<string>, b: ReadonlySet<string>, trialMerge: TrialMerge): string | undefined {
+  const [shared] = [...a].filter((path) => b.has(path)).sort(compareStrings);
+  if (shared === undefined) return undefined;
+  const conflicts = trialMerge();
+  // A rename can move the conflict to a path only one branch changed.
+  return conflicts === null ? shared : [...conflicts].filter((path) => a.has(path) || b.has(path)).sort(compareStrings)[0];
+}
+
+/** PIP-027/R4: whether both branches' edits to a screen clash in its file. Unknown files mean an unreadable diff, which always clashes. */
+export function screenClashes(id: string, a: RecordedScope['screens'], b: RecordedScope['screens'], trialMerge: TrialMerge): boolean {
+  const mine = a?.get(id);
+  const theirs = b?.get(id);
+  if (mine === undefined || theirs === undefined) return true;
+  const conflicts = trialMerge();
+  return conflicts === null || [...mine, ...theirs].some((file) => conflicts.has(file));
+}
+
+function sharedUnit(a: RecordedScope, b: RecordedScope, trialMerge: TrialMerge): string | undefined {
   const independent = (id: string) => a.added.has(id) && b.added.has(id) && allocationScope(id) !== null;
   const units = new Set<string>();
   for (const left of a.units) {
@@ -30,7 +51,8 @@ function sharedUnit(a: RecordedScope, b: RecordedScope): string | undefined {
     if (feature !== null && independent(feature)) continue;
     for (const right of b.units) {
       if (left === right) {
-        if (!independent(left)) units.add(left);
+        if (independent(left)) continue;
+        if (classifyId(left) !== 'screen' || screenClashes(left, a.screens, b.screens, trialMerge)) units.add(left);
       } else if (isContractRef(left) && isContractRef(right) && refsMatch(left, right)) {
         units.add(parseContractRef(left).field === null ? right : left);
       } else if (feature !== null && feature === owningFeature(right)) {
@@ -44,22 +66,20 @@ function sharedUnit(a: RecordedScope, b: RecordedScope): string | undefined {
 
 export const unavailableEdits = (id: string) => ({ error: `${id}: committed branch edits are unavailable` });
 
-export function firstSharedPath(a: ReadonlySet<string>, b: ReadonlySet<string>): string | undefined {
-  return [...a].filter((path) => b.has(path)).sort(compareStrings)[0];
-}
-
-function sharedEdit(ticket: Ticket, mine: BranchEdits, other: Ticket, theirs: BranchEdits): string | undefined | { error: string } {
+function sharedEdit(
+  ticket: Ticket, mine: BranchEdits, other: Ticket, theirs: BranchEdits, trialMerge: TrialMerge,
+): string | undefined | { error: string } {
   if (mine.spec !== undefined && theirs.spec !== undefined) {
     const a = mine.spec();
     if (a === null) return unavailableEdits(ticket.id);
     if (a.units.length > 0) {
       const b = theirs.spec();
       if (b === null) return unavailableEdits(other.id);
-      const shared = sharedUnit(a, b);
+      const shared = sharedUnit(a, b, trialMerge);
       if (shared !== undefined) return shared;
     }
   }
-  return firstSharedPath(mine.paths, theirs.paths);
+  return clashingPath(mine.paths, theirs.paths, trialMerge);
 }
 
 export const mergeHoldText = ({ id, edit }: { id: string; edit: string }) => `merge ${id} first: both change ${edit}`;
@@ -67,7 +87,7 @@ export const mergeHoldText = ({ id, edit }: { id: string; edit: string }) => `me
 /** PIP-027/R1: only an earlier done ticket that could merge now holds a done ticket's merge. */
 export function mergeOrder(
   tickets: readonly Ticket[], deps: Dependencies, startOf: (ticket: Ticket) => number | null,
-  editsFor: (ticket: Ticket) => BranchEdits | null,
+  editsFor: (ticket: Ticket) => BranchEdits | null, conflictsFor: (a: Ticket, b: Ticket) => ReturnType<TrialMerge>,
 ): (ticket: Ticket) => MergeOrder {
   const contenders = tickets.filter((t) => t.data.status === 'done' && deps.unmerged.has(t.id))
     .map((ticket) => ({ ticket, started: startOf(ticket) }))
@@ -95,7 +115,7 @@ export function mergeOrder(
       if (mine === null) return unavailableEdits(ticket.id);
       const theirs = editsFor(other);
       if (theirs === null) return unavailableEdits(other.id);
-      const edit = sharedEdit(ticket, mine, other, theirs);
+      const edit = sharedEdit(ticket, mine, other, theirs, () => conflictsFor(ticket, other));
       if (typeof edit === 'object') return edit;
       if (edit === undefined) continue;
       if (started === null || myStart === null) return { error: missingStartEvidence(started === null ? other.id : ticket.id) };

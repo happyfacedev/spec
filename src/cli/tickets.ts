@@ -92,6 +92,7 @@ export function planFor(ws: Workspace, only: readonly string[] | null = null) {
     (t) => startOf(ws.projectRoot, t), (t) => recordedScope(ws, t), {
       baseError: evidence.baseError,
       pathsFor: evidence.pathsFor,
+      conflictsFor: evidence.conflictsFor,
       routingBase: (ticket) => loadStageStartRecord(ws.projectRoot, ticket.id)?.routingBase,
       overlapsFor: (ticket, role) => {
         const resolved = resolveTicketPolicy(ws, ticket);
@@ -365,7 +366,8 @@ export async function restartTicketStage(ws: Workspace, id: string, role: Role, 
 function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, policy: TicketPolicy | TicketPolicyFailure, state = mergeGitState(ws, policy), evidence = branchEditsFor(ws, state, policy)) {
   const overlaps = stageOverlaps(
     [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])], (t) => startOf(ws.projectRoot, t),
-    (t) => directFootprint(t, recordedScope(ws, t, t.id === ticket.id && 'config' in policy ? policy : undefined), () => evidence.pathsFor(t)),
+    (t) => directFootprint(t, recordedScope(ws, t, t.id === ticket.id && 'config' in policy ? policy : undefined), () => evidence.pathsFor(t),
+      (other) => evidence.conflictsFor(t, other)),
     dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase),
     evidence.baseError,
   );
