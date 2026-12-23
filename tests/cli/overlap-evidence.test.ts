@@ -18,19 +18,15 @@ it('PIP-027/S14 The plan reports unavailable first-start evidence', async () => 
     const unreadableFirst = finishedHistory(PROP).map((record, i) =>
       i === 0 ? { ...record, at: 'not a recorded time' } : record);
     const r = overlapRepo('plan-missing-start', {
-      first: done
+      secondEdits: true,
+      first:done
         ? { status: 'done', history: unreadableFirst, changed: [CONTRACT] }
         : { status: 'in_progress', stage: 'spec-writer', history: [] },
       second: done
         ? { status: 'done', history: finishedHistory(SECOND), changed: [CONTRACT] }
         : { history: writers(SECOND) },
     });
-    if (done) {
-      changeProviderId(r.younger);
-      commit(r.younger, SECOND + ': edit the provider ID', PROVIDER_CONTRACTS);
-    } else {
-      rmSync(stageRecordPath(r.fx, PROP));
-    }
+    if (!done) rmSync(stageRecordPath(r.fx, PROP));
     const before = stateOf(r);
     const out = await next(r.fx.repo, SECOND);
     expect(out.code).not.toBe(0);
@@ -58,7 +54,8 @@ it('PIP-027/S14 The plan reports unavailable first-start evidence', async () => 
 
 it('PIP-027/S15 A file-changing stage waits without a wave while an earlier review runs', async () => {
   const r = overlapRepo('plan-no-wave-during-review', {
-    first: { status: 'in_progress', stage: 'reviewer', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review', 'tester', 'implementer') },
+    secondEdits: true,
+    first:{ status: 'in_progress', stage: 'reviewer', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review', 'tester', 'implementer') },
     second: { history: writers(SECOND) },
     dependency: true,
   });
@@ -110,7 +107,8 @@ it('PIP-027/S17 A recorded time is sufficient for legacy first-start evidence', 
   };
 
   const r = overlapRepo('legacy-start-timing', {
-    first: { status: 'in_progress', stage: 'spec-writer', history: [] },
+    secondEdits: true,
+    first:{ status: 'in_progress', stage: 'spec-writer', history: [] },
     second: { history: writers(SECOND) },
   });
   rmSync(stageRecordPath(r.fx, PROP));
@@ -119,7 +117,8 @@ it('PIP-027/S17 A recorded time is sufficient for legacy first-start evidence', 
   expect(entry(response)).toMatchObject({ ticket: SECOND, action: 'error', blockers: [expect.objectContaining({ text: evidenceError })] });
   expect(stateOf(r)).toEqual(before);
   const laterFirst = withoutDuration(timed((id) => history(id, 'spec-writer')));
-  setState(r.older, PROP, { status: 'in_progress', stage: 'spec-review', changed: [CONTRACT], history: laterFirst });
+  changeProviderId(r.older);
+  setState(r.older, PROP, { status: 'in_progress', stage: 'spec-review', changed: [CONTRACT], history: laterFirst }, PROVIDER_CONTRACTS);
   expect(existsSync(stageRecordPath(r.fx, PROP))).toBe(false);
   const started = await next(r.fx.repo, SECOND);
   expect.soft(started.code, started.stderr || started.stdout).toBe(0);

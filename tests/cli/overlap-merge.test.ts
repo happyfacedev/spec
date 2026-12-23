@@ -73,7 +73,8 @@ it('PIP-027/S8 Missing or unreadable first-start evidence refuses the operation'
       const badHistory = evidence === 'unreadable-history-time';
       const untimed = history(PROP, 'spec-writer').map((record) => ({ ...record, at: 'not a recorded time' }));
       const r = overlapRepo('missing-start-evidence', {
-        first: { status: 'in_progress', stage: 'spec-writer', history: badHistory ? untimed : [], changed: badHistory ? [CONTRACT] : [] },
+        secondEdits: true,
+        first:{ status: 'in_progress', stage: 'spec-writer', history: badHistory ? untimed : [], changed: badHistory ? [CONTRACT] : [] },
         second: {
           status: done ? 'done' : 'open', changed: [CONTRACT],
           history: done ? [...earlierSecond, ...history(SECOND, 'reviewer')] : earlierSecond.slice(0, 2),
@@ -90,8 +91,6 @@ it('PIP-027/S8 Missing or unreadable first-start evidence refuses the operation'
           changeProviderId(r.older);
           commit(r.older, PROP + ': edit the provider ID', PROVIDER_CONTRACTS);
         }
-        changeProviderId(r.younger);
-        commit(r.younger, SECOND + ': edit the provider ID', PROVIDER_CONTRACTS);
         const olderTip = head(r.older);
         const youngerTip = head(r.younger);
         const offered = await next(r.fx.repo, SECOND);

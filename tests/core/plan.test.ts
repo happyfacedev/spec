@@ -67,11 +67,11 @@ describe('plan', () => {
     expect(p.later.map((e) => e.id)).toEqual(['BUG-301']);
   });
 
-  const runningSet = (id: string): TicketSet => ({
+  const runningSet = (id: string, ...recorded: string[]): TicketSet => ({
     ...fx.tickets,
-    tickets: specced(fx.tickets, 'PROP-201', 'PROP-205').tickets.map((x) => {
-      // Both proposals have passed spec review and are at tester, a file-changing stage.
-      const data = x.id === 'PROP-201' || x.id === 'PROP-205' ? {
+    tickets: specced(fx.tickets, ...recorded).tickets.map((x) => {
+      // A recorded proposal has passed spec review and is at tester, a file-changing stage.
+      const data = recorded.includes(x.id) ? {
         ...x.data,
         history: [...x.data.history, {
           at: '2026-10-27T13:00:00.000Z', role: 'spec-review' as const, result: 'done' as const,
@@ -83,9 +83,9 @@ describe('plan', () => {
   });
 
   it('TKT-011/S10 A running ticket holds its place: conflicting writers wait', () => {
-    const set = runningSet('PROP-201');
+    const set = runningSet('PROP-201', 'PROP-201');
     const p = buildPlan(fx.spec, fx.index, set, none, ['BUG-301', 'PROP-205'], fixtureStartOf,
-      ({ id }) => ({ units: id === 'PROP-201' ? ['PRV-002', 'CNV-001'] : [], added: new Set(), texts: new Map(), numbered: new Map() }),
+      ({ id }) => (id === 'PROP-201' ? { units: ['PRV-002', 'CNV-001'], added: new Set() } : null),
     );
     expect(p.running.map((e) => [e.id, e.stage])).toEqual([['PROP-201', 'tester']]);
     expect(p.now).toEqual([]);
@@ -96,15 +96,12 @@ describe('plan', () => {
   });
 
   it('TKT-011/S11 First fit: work that is free now starts, even behind a ticket that has to wait', () => {
-    // Both proposals are ready for tester and their branches are merged, so neither is in flight (TKT-011/R8, S11).
+    // Neither proposal has a recorded stage, so neither is in flight (TKT-011/R8, S11).
     const set = withTouches(runningSet('BUG-301'), {
       'PROP-201': ['INV-001', 'INV-002', 'providers.ProviderId'], 'PROP-205': ['providers.ProviderId'],
       'BUG-301': ['INV-001'], 'TASK-103': ['INV-002'],
     });
-    const merged = new Set(['PROP-201', 'PROP-205']);
-    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf,
-      () => ({ units: [], added: new Set(), texts: new Map(), numbered: new Map() }),
-    );
+    const p = buildPlan(fx.spec, fx.index, set, none, ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
     expect(p.now.map((e) => e.id)).toEqual(['PROP-205', 'TASK-103']);
     expect(p.later.map((e) => [e.id, e.after.map((a) => a.id)])).toEqual([['PROP-201', ['BUG-301', 'PROP-205', 'TASK-103']]]);
   });

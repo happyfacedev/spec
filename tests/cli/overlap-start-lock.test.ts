@@ -66,7 +66,8 @@ it('PIP-027/S5 Two calls cannot start the same review', async () => {
 it('PIP-027/S7 Exactly one of two concurrent conflicting writers starts', async () => {
   for (const stale of [false, true]) {
     const r = overlapRepo('conflicting-start-race', {
-      first: { history: history(PROP, 'spec-writer', 'spec-review'), changed: [CONTRACT] },
+      secondEdits: true,
+      first:{ history: history(PROP, 'spec-writer', 'spec-review'), changed: [CONTRACT] },
       second: { history: history(SECOND, 'spec-writer', 'spec-review') },
     });
     const before = stateOf(r);
