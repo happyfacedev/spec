@@ -16,9 +16,13 @@ const TRACKED_TICKET = ticketPath('TASK-499');
 const IGNORED_GENERATED = ['spec/_generated/fixture.txt', '.spec/bin/generated-fixture'];
 const EXCLUDED = ['spec/index.md', 'src/generated/fixture.ts', 'governed/fixture.txt', LOCK];
 const original = ['first', ...Array.from({ length: 10 }, (_, i) => `common ${i}`), 'last'].map((line) => '// ' + line).join('\n') + '\n';
+/** The two sides edit opposite ends of a file, which merges cleanly. */
 const branchText = (side: 'earlier' | 'done', before: string) => side === 'earlier'
   ? before + '\n// Earlier branch edit\n'
   : '// Done branch edit\n\n' + before;
+/** Both sides change the first line differently, which clashes in a trial merge. */
+const clashText = (side: 'earlier' | 'done') => original.replace('// first', '// ' + side + ' branch edit');
+const CLEAN = 'src/api.ts';
 
 function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } = {}) {
   const paths = [...EXCLUDED, ...(legacy ? [LEGACY] : [])];
@@ -29,7 +33,7 @@ function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } 
       testGlobs: ['tests/**'], specGlobs: ['governed/**'], generated: { globs: ['src/generated/**'] },
       ...(legacy ? { generatedGlobs: [LEGACY] } : {}),
     });
-    for (const path of paths) write(dir, path, original);
+    for (const path of [...paths, CLEAN]) write(dir, path, original);
     write(dir, TRACKED_TICKET, read(dir, TRACKED_TICKET) + original);
     write(dir, TEST, original);
     if (caseDistinct) rmSync(join(dir, CODE));
@@ -44,17 +48,15 @@ function excludedEdits(prefix: string, { legacy = false, caseDistinct = false } 
   const earlierState = { status: 'done' as const, touches: ['FMT-002'], changed: ['FMT-002/S12'], history: atHour(PROP, 10) };
   const doneState = { status: 'done' as const, touches: ['FMT-002'], changed: ['FMT-002/S13'], history: atHour(SECOND, 12) };
   for (const [dir, side] of [[earlier, 'earlier'], [done, 'done']] as const) {
-    for (const path of branchPaths) write(dir, path, branchText(side, original));
+    for (const path of branchPaths) write(dir, path, clashText(side));
+    write(dir, CLEAN, branchText(side, original));
     g(dir, 'add', '-f', '--', ...IGNORED_GENERATED);
-    const body = read(dir, TRACKED_TICKET);
-    write(dir, TRACKED_TICKET, side === 'earlier'
-      ? body + '\nEarlier ticket-file edit\n'
-      : body.replace('Ticket body.', 'Done ticket-file edit.'));
+    replace(dir, TRACKED_TICKET, 'Ticket body.', side + ' ticket-file edit.');
   }
   replace(earlier, CONFIG_FEATURE, 'uses the parent folder', 'resolves a parent folder');
   replace(done, CONFIG_FEATURE, 'uses a configured folder', 'resolves a configured folder');
-  setState(earlier, PROP, earlierState, CONFIG_FEATURE, TRACKED_TICKET, ...paths);
-  setState(done, SECOND, doneState, CONFIG_FEATURE, TRACKED_TICKET, ...paths);
+  setState(earlier, PROP, earlierState, CONFIG_FEATURE, TRACKED_TICKET, CLEAN, ...paths);
+  setState(done, SECOND, doneState, CONFIG_FEATURE, TRACKED_TICKET, CLEAN, ...paths);
   return { ...r, earlier, done, earlierState, doneState };
 }
 
@@ -86,17 +88,17 @@ it('PIP-027/S21 Only shared spec units and eligible code or test paths hold a me
   await land(r.repo, SECOND);
 
   const eligible = excludedEdits('eligible-merge-edits');
-  write(eligible.earlier, TEST, branchText('earlier', original));
-  write(eligible.done, TEST, branchText('done', original));
+  write(eligible.earlier, TEST, clashText('earlier'));
+  write(eligible.done, TEST, clashText('done'));
   setState(eligible.earlier, PROP, eligible.earlierState, TEST);
   setState(eligible.done, SECOND, eligible.doneState, TEST);
   await heldByEdit(eligible.repo, TEST);
 
   committedFile(eligible.earlier, TEST, original);
-  committedFile(eligible.earlier, CODE, branchText('earlier', original));
-  committedFile(eligible.done, CODE, branchText('done', original));
+  committedFile(eligible.earlier, CODE, clashText('earlier'));
+  committedFile(eligible.done, CODE, clashText('done'));
   await heldByEdit(eligible.repo, CODE);
-  committedFile(eligible.earlier, TEST, branchText('earlier', original));
+  committedFile(eligible.earlier, TEST, clashText('earlier'));
   await heldByEdit(eligible.repo, CODE);
 
   for (const [dir, id, state] of [[eligible.earlier, PROP, eligible.earlierState], [eligible.done, SECOND, eligible.doneState]] as const) {
