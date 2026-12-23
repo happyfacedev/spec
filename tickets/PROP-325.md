@@ -1,0 +1,25 @@
+---
+id: PROP-325
+type: proposal
+title: An agent resolves a merge clash as a stage, and a short review reads the resolution
+status: open
+stage: null
+touches: [PIP-002/R6, CLI-009/R4, WSP-006, PIP-001]
+violates: []
+depends_on: []
+changed: []
+questions: []
+---
+Alex approved this on 2026-12-23. Today a base sync or a merge that clashes in source files ends with "a person must merge", and the ticket stops until someone does it by hand. With more tickets building side by side this happens more often. Wanted: resolving the clash is a stage an agent runs. It resolves the conflict, the gate runs again, and a short review reads the resolution. A person is asked only when the agent cannot decide.
+
+Wanted behaviour:
+
+1. When `spec next <ID>` (or a Claude Code stage request, or a wave start) finds that the branch cannot sync with the base because source files conflict, it starts a merge stage in the ticket's worktree and returns it as a normal delegate entry. This covers a ticket between stages and a done ticket whose branch clashes with the base. `spec merge` on such a done ticket still refuses and leaves everything as it was, and its message says to run `spec next <ID>`.
+2. The stage begins with the base merge in progress in the worktree. Its task lists the conflicting files, what the ticket is for, and says to keep the intent of both sides. The agent may edit the conflicting files, whoever normally owns them (spec, tests or code), and code files the combination needs. Generated files are never merged by hand; spec rebuilds them as it does now.
+3. Recording the stage refuses leftover conflict markers or unmerged paths, runs the usual checks (lint, check commands, generated files), and runs the tests when the ticket's implementation is finished. Before that, tests written first are still meant to fail, so the next stages' own checks cover them. spec makes the sync commit itself, with the usual message and trailer.
+4. A reviewer stage always follows, whatever the risk rules say. Its brief shows the resolution only, meaning how the committed merge differs from the automatic one, not the whole ticket again. Approve: the ticket goes on with the stage it was about to start, or is done again. Changes: the merge stage runs again with the findings. The usual round limit applies, then a person decides.
+5. A blocked report from the merge stage asks a person, like any other stage. That is the way out when the two sides contradict each other in meaning.
+
+Keep it lean. Prefer the existing implementer role for the merge stage, as the build lane already does (PIP-021/R9), so no new role, prompt file, delegation key or project setting is needed: the implementer's model runs it. Reuse the reopening that a failed merge gate already uses (WSP-010) where it fits. Conflicts only in generated files, clean renumbering, stopped rebases or cherry-picks, and a manual merge a person already began all stay as they are. So does the direct `spec ticket start`, apart from pointing to `spec next` instead of asking a person to merge, if that is simpler than keeping its question.
+
+If an existing model invariant, witness or gate run must be weakened, stop and report a blocker: only Alex can approve that.
