@@ -153,9 +153,9 @@ function compareOverlap(a: Footprint, b: Footprint): Overlap | null {
   return path === undefined ? null : { reason: `both change ${path}`, unit: false };
 }
 
-/** A known conflict, including for a merge note backed by its own committed evidence check. */
-export function conflict(a: Footprint, b: Footprint, includeDependencies = true): string | null {
-  const dependency = includeDependencies ? dependencyConflict(a, b) : null;
+/** A known conflict; unavailable path evidence establishes none. */
+export function conflict(a: Footprint, b: Footprint): string | null {
+  const dependency = dependencyConflict(a, b);
   if (dependency !== null) return dependency;
   const overlap = compareOverlap(a, b);
   return overlap !== null && 'reason' in overlap ? overlap.reason : null;
@@ -282,7 +282,7 @@ export interface PlanGroup {
 interface PlanEvidence {
   readonly baseError?: string | undefined;
   readonly pathsFor: (ticket: Ticket) => PathEvidence;
-  readonly mergeOrder: (ticket: Ticket, includeNotes: boolean) => MergeOrder;
+  readonly mergeOrder: (ticket: Ticket) => MergeOrder;
   readonly gateIndex: (ticket: Ticket, scope: RecordedScope | null) => UnitIndex;
   readonly routingBase?: (ticket: Ticket) => string | undefined;
   readonly overlapsFor?: (ticket: Ticket, role: Role) => StageOverlaps;
@@ -407,7 +407,7 @@ export function buildPlan(
   for (const id of asked) if (!byId.has(id)) blocked.push({ id, reason: `${id} is not a ticket` });
   for (const t of set.tickets) {
     if (t.data.status !== 'done' || !deps.unmerged.has(t.id)) continue;
-    const order = evidence?.mergeOrder(t, true);
+    const order = evidence?.mergeOrder(t);
     if (!order) continue;
     if ('error' in order) {
       if (requested.has(t.id)) blocked.push({ id: t.id, reason: order.error });

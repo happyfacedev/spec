@@ -3,9 +3,9 @@ import { relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { type MemberOnlyFor, dependencies } from '../core/gate';
 import { isSpecPath, matchesAny } from '../core/glob';
-import { type BranchEdits, type Admission, mergeOrder } from '../core/merge-order';
+import { type BranchEdits, mergeOrder } from '../core/merge-order';
 import type { Spec, Ticket } from '../core/model';
-import { type PathEvidence, type RecordedScope, conflict, directFootprint } from '../core/plan';
+import type { PathEvidence, RecordedScope } from '../core/plan';
 import { memberOnlyContracts, specDelta } from '../core/delta';
 import type { Config } from '../core/schemas';
 import type { UnitIndex } from '../core/units';
@@ -274,16 +274,8 @@ export function branchEditsFor(ws: Workspace, state: ReturnType<typeof mergeGitS
   };
 }
 
-export function mergeOrderFor(ws: Workspace, admission: (ticket: Ticket) => Admission, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
+export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
   const tickets = [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])];
-  const prints = new Map<string, ReturnType<typeof directFootprint>>();
-  const print = (ticket: Ticket) => {
-    const saved = prints.get(ticket.id);
-    if (saved !== undefined) return saved;
-    const made = directFootprint(ticket, recordedScope(ws, ticket), () => evidence.pathsFor(ticket));
-    prints.set(ticket.id, made);
-    return made;
-  };
-  return mergeOrder(tickets, deps, (t) => startOf(ws.projectRoot, t), evidence.editsFor, (a, b) => conflict(print(a), print(b), false) !== null, admission);
+  return mergeOrder(tickets, deps, (t) => startOf(ws.projectRoot, t), evidence.editsFor);
 }
