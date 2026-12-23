@@ -187,11 +187,12 @@ And while it runs, after it has checked "main" for uncommitted changes and befor
 Then merging "TASK-103" fails with workspace.BaseBranchDirty, stdout is "TASK-103: not merged, main has uncommitted changes: plugin/generated/extra.js", and the exit code is 1 (R4)
 And "npm run build --silent" did not run, "main" is still at "a1b2c3d" with no merge in progress, and "plugin/generated/extra.js" is still untracked with the content it had (INV-002, R4)
 
-### S28: An earlier unmerged ticket holds the merge when its next stage can start
+### S28: An earlier unmerged ticket holds the merge only once it is done
 Given the shared edit and unmerged branches in PIP-027/S6, but the earlier proposal "PROP-201" is open between stages and its spec review can start now
-When the person runs `spec merge PROP-202 --format json` through workspace.Merge from a clean base checkout
-Then workspace.MergeResult.ok is false, workspace.MergeResult.error is "merge PROP-201 first: both change providers.ProviderId", the exit code is 1, and neither branch moves (R5, PIP-027/R1)
-But if they only independently added different features under one shared feature ID, there is no merge-order refusal (R5, PIP-027/S18)
+When the person runs `spec merge PROP-202 --format json` through workspace.Merge from a clean base checkout and the ordinary merge checks pass
+Then workspace.MergeResult.ok is true, the base takes the change from "PROP-202", and the branch of "PROP-201" does not move (R5, PIP-027/R1)
+But if "PROP-201" is done with no wait of its own, workspace.MergeResult.ok is false, workspace.MergeResult.error is "merge PROP-201 first: both change providers.ProviderId", the exit code is 1, and neither branch moves (R5, PIP-027/R1)
+And if they only independently added different features under one shared feature ID, there is no merge-order refusal (R5, PIP-027/S18)
 
 ### S29: A question or blocker on the earlier branch does not hold the merge
 Given the shared edit and unmerged branches in S28, except the earlier proposal's next stage is held by an unanswered question or, in a separate case, another gate blocker that a person must resolve
