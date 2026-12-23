@@ -1,12 +1,10 @@
 import { eventPath } from '../core/ticket-events';
 // gate, queue, plan and ticket start/answer: the commands that decide whether work may begin.
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withBlocker } from '../core/advance';
 import { type Dependencies, type GateBlocker, type GateResult, dependencies, gateTicket, renderGate } from '../core/gate';
-import type { Admission } from '../core/merge-order';
 import { PATTERNS, closestId, levenshtein } from '../core/ids';
 import { GRAPH_PATH } from '../core/index-md';
 import { PIPELINES, backRefusal, changesFiles, laneOf, nextStage, pipelineOf, uncoveredForDocs } from '../core/pipeline';
@@ -25,7 +23,7 @@ import { closeResolution } from '../io/close-resolution';
 import { realPath, relativeInside, replaceFileSync, toPosix } from '../io/fs';
 import { branchExists, commonDir, currentBranch, filesAt, git, gitWithInput, isRepo, resolveCommit } from '../io/git';
 import { readOperationState, unmergedPaths } from '../io/git-operation';
-import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockOwner, lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
+import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
@@ -36,7 +34,7 @@ import { committedSpec, specFolder } from './committed-spec';
 import { incomingDeletions, isGenerated, isProjectGenerated, mergedWorkspace, projectGlobs, rebuildAfterStash, rebuildGenerated, rebuildProjectGenerated, specGenerated } from './generated';
 import { gateReason, syncConflict, type NextReason, type SyncConflict } from './next-reason';
 import type { DelegateEntry } from './next';
-import { branchEditsFor, citedIntroductions, memberOnlyFor, mergeGitState, mergeOrderFor as decideMergeOrder, recordedScope, startOf } from './overlap';
+import { branchEditsFor, citedIntroductions, memberOnlyFor, mergeGitState, mergeOrderFor, recordedScope, startOf } from './overlap';
 import { type Out, json, ok, usageError } from './output';
 import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
@@ -103,7 +101,7 @@ export function planFor(ws: Workspace, only: readonly string[] | null = null) {
         }
         return liveStageOverlaps(ws, ticket, role, resolved);
       },
-      mergeOrder: (t, notes) => (mergeOrder ??= mergeOrderFor(ws, state, evidence))(t, notes),
+      mergeOrder: (t) => (mergeOrder ??= mergeOrderFor(ws, state, evidence))(t),
       gateIndex: (t, scope) => {
         const added = new Set([...(scope?.added ?? [])].filter((id) => !index.byId.has(id)));
         if (![...t.data.touches, ...t.data.violates].some((id) => added.has(id))) return index;
@@ -388,92 +386,6 @@ export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?:
   return no(reason, {
     reason: { kind: 'overlap', tickets: [other] },
   });
-}
-
-export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
-  const deps = depsOf(ws, state);
-  return decideMergeOrder(ws, (ticket) => readStageAdmission(ws, ticket, state, deps), state, evidence);
-}
-
-/** Snapshot the checks for an idle predecessor without taking a start lock or changing a checkout. */
-function readStageAdmission(ws: Workspace, ticket: Ticket, state: ReturnType<typeof mergeGitState>, deps: Dependencies): Admission {
-  const { id, data } = ticket;
-  try {
-    const spec = committedGateSpec(ws, id);
-    const findings = ws.tickets.findings.filter((f) => f.file === ticket.file || f.file === eventPath(ticket.file));
-    const gate = gateTicket(spec, buildIndex(spec), id, ticket, findings, deps, memberOnlyFor(ws));
-    const blocker = gate.blockers.find((b) => b.kind !== 'dependency');
-    const waits = gate.blockers.filter((b) => b.kind === 'dependency').map((b) => b.id);
-    const blockerText = blocker === undefined ? undefined : blocker.kind === 'question' ? `${blocker.id}: ${blocker.text}` : blocker.text;
-    // Admission overlaps become live once the gate passes. The plan can still show the
-    // waits of the pending stage alongside its gate dependencies when assigning a wave.
-    if (!gate.ready) return { waits, ...(blockerText === undefined ? {} : { reason: blockerText }) };
-    const policy = resolveTicketPolicy(ws, ticket);
-    const next = nextStage(data.type, data.history, data.questions, data.lane, 'config' in policy ? policy.start?.routingBase : undefined);
-    if (!('stage' in next)) return { waits, reason: 'blocked' in next ? next.blocked : `${id} has finished its pipeline` };
-    const branch = ticketBranch(id);
-    const overlaps = liveStageOverlaps(ws, ticket, next.stage, policy);
-    waits.push(...overlaps.waits.keys());
-    const error = admissionError(overlaps);
-    if (error !== undefined) return { waits, error };
-    if ('error' in policy) return { waits, error: policy.error };
-    const lock = startLockPath(ws.projectRoot, id);
-    if (lock === null) throw new Error('start lock path is unavailable');
-    const owner = lockOwner(lock);
-    if (owner !== null) return { waits, reason: busyTicketStart(id, lock, owner.pid) };
-    const checkout = state.worktrees.get(id) ?? rebasingWorktree(ws.projectRoot, branch);
-    if (checkout !== undefined) {
-      const target = { ...ws, projectRoot: join(checkout, state.prefix), specRoot: join(checkout, state.prefix, specFolder(ws)), spec };
-      const stopped = manualSync(target, id, policy.baseBranch);
-      if (stopped?.sync !== undefined) return { waits, reason: stopped.error };
-      if (stopped !== null) throw new Error(stopped.error);
-      const dirty = stageChanges(target.projectRoot, ws.ticketsRel, id, true, { GIT_OPTIONAL_LOCKS: '0' });
-      if (dirty.length > 0) return { waits, reason: `uncommitted changes in ${dirty.join(', ')}` };
-    }
-    if (waits.length > 0) return { waits };
-    const reason = prospectiveSyncWait(ws, id, branch, policy, state.prefix, checkout);
-    return reason === null ? { waits } : { waits, reason };
-  } catch {
-    return { waits: [], error: `${id}: stage admission could not be determined` };
-  }
-}
-
-function prospectiveSyncWait(ws: Workspace, id: string, branch: string, policy: TicketPolicy, prefix: string, checkout: string | undefined): string | null {
-  const root = ws.projectRoot;
-  const { baseBranch: base, base: baseTip } = policy;
-  const tip = resolveCommit(root, `refs/heads/${branch}`);
-  if (tip === null) throw new Error('branch tips are unavailable');
-  const ancestry = git(root, ['merge-base', '--is-ancestor', baseTip, tip]);
-  if (ancestry.code === 0) return null;
-  if (ancestry.code !== 1) throw new Error(ancestry.stderr);
-  if (checkout !== undefined) {
-    const staged = git(checkout, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
-    if (staged.code !== 0) throw new Error(staged.stderr);
-    if (staged.stdout !== '') return `cannot sync ${branch} with ${base}: staged changes`;
-  }
-  const plan = prepareRenumber(ws, id, tip, baseTip);
-  if (plan && 'error' in plan) return plan.error;
-  const objectDir = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']);
-  if (objectDir.code !== 0) throw new Error(objectDir.stderr);
-  // merge-tree needs object writes for its candidate; keep them private to this read-only check.
-  const scratch = mkdtempSync(join(tmpdir(), 'spec-admission-'));
-  try {
-    const result = git(root, ['merge-tree', '--write-tree', '--name-only', '-z', tip, baseTip], {
-      GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objectDir.stdout.replace(/\n$/, '')),
-    });
-    if (result.code === 0) return null;
-    if (result.code !== 1 || result.stderr !== '') throw new Error(result.stderr);
-    const paths = result.stdout.split('\0').slice(1);
-    const end = paths.indexOf('');
-    if (end < 1) throw new Error('merge-tree did not report conflict paths');
-    const source = paths.slice(0, end).filter((path) => {
-      const local = path.slice(prefix.length);
-      return !path.startsWith(prefix) || (!isGenerated(ws, local) && !plan?.conflicts.has(local));
-    });
-    return source.length === 0 ? null : `syncing ${branch} with ${base} conflicts in ${source.join(', ')}; a person must merge`;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
 }
 
 /** Detect an in-progress Git operation before any stage changes are set aside. */

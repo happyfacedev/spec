@@ -24,8 +24,8 @@ import { briefFor, briefTicketPolicy } from './brief';
 import { ticketSpecEdits } from './spec-delta';
 import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
-import { mergeGitState } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, mergeOrderFor, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
+import { mergeGitState, mergeOrderFor } from './overlap';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 

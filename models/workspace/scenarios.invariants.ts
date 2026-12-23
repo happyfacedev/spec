@@ -124,7 +124,7 @@ export const witnesses = [
   },
   {
     name: 'unavailable evidence after a start crash refuses the operation',
-    rule: 'PIP-027/S8, PIP-027/S26',
+    rule: 'PIP-027/S8',
     reached: (start: { readonly crashedBeforeRecording: boolean; readonly evidenceRefused: boolean }) =>
       start.crashedBeforeRecording && start.evidenceRefused,
   },
