@@ -2,7 +2,8 @@
 id: PROP-323
 type: proposal
 title: An unfinished ticket never holds a done ticket's merge
-status: open
+status: absorbed
+absorbed_into: PROP-311
 stage: null
 touches: [PIP-027/R1, TKT-011/R9]
 violates: []
