@@ -11,7 +11,7 @@ An overlap holds back work that can change files and preserves merge order, but 
 
 ## Behaviour
 ### S1: Either review starts on its own synced branch
-Given "PROP-201" and "PROP-202" both touch "providers.ProviderId", and "PROP-201" started first, has "providers.ProviderId" in tickets.Ticket.changed from a recorded spec-writer stage, and is running another spec-writer stage in another worktree
+Given the recorded spec diffs of "PROP-201" and "PROP-202" both edit "providers.ProviderId", and "PROP-201" started first and is running another spec-writer stage in another worktree
 And "PROP-202" has spec-review or reviewer next, its gate passes, a delegation model is available, and its branch lacks the tip of the base branch but can sync cleanly
 When the session runs `spec ticket start <ID> <role>` through pipeline.StartStage or, from the same initial state, `spec next <ID>`
 Then the requested review starts in the later ticket's worktree after its branch contains the base tip and its own recorded work, not the earlier proposal's unmerged work (PIP-002/R2, PIP-002/R6)
@@ -134,7 +134,7 @@ When `spec next TASK-101 --format json` syncs the branch and then the repository
 Then it returns the "running" wait with the lock diagnostic as in S11; the branch returns to its pre-sync commit, the working tree is clean with its pre-sync contents, and no stage or start record is created (PIP-002/R6, PIP-002/R7, CLI-009/R1)
 
 ### S17: A recorded time is sufficient for legacy first-start evidence
-Given "PROP-201" and "PROP-202" both touch "providers.ProviderId", and "PROP-202" has usable first-start evidence earlier than the time recorded for "PROP-201"'s first stage
+Given "PROP-201" and "PROP-202" both touch "providers.ProviderId" and their recorded spec diffs both edit it, and "PROP-202" has usable first-start evidence earlier than the time recorded for "PROP-201"'s first stage
 And "PROP-201" has no stage start record from when it ran that first stage, its first history entry has a readable recorded time but no duration, and it is now running a spec review
 When the session runs `spec next PROP-202` with that ticket otherwise ready for a file-changing stage, or, in a separate case, runs `spec merge PROP-202` through workspace.Merge with the ticket done, unmerged and able to pass the ordinary merge checks
 Then the start is admitted or the merge succeeds, respectively, using the first stage's recorded time for "PROP-201" instead of refusing for missing evidence (PIP-002/R2, R1)
