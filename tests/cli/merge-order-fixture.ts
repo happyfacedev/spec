@@ -75,14 +75,16 @@ export function configPair(prefix: string, extraIds: string[] = [], wholeContrac
   const earlier = r.checkout(EARLIER);
   const done = r.checkout(DONE);
   const earlierState = { touches: [CONFIG_MEMBER], changed: [CONFIG_MEMBER], history: atHour(EARLIER, 10, 'spec-writer', 'spec-review') };
+  // The done ticket always names format.Config; only the whole-contract case also edits its own text.
   const doneState = {
-    status: 'done' as const, touches: wholeContract ? ['FMT-002', 'format.Config'] : ['FMT-002'],
+    status: 'done' as const, touches: ['FMT-002', 'format.Config'],
     changed: CONFIG_SCENARIOS, history: atHour(DONE, 12),
   };
   addTestLoad(earlier);
   changeConfigScenarios(done);
+  if (wholeContract) replace(done, CONFIG_CONTRACTS, 'Project settings.', 'The settings of one project.');
   setState(earlier, EARLIER, earlierState, CONFIG_CONTRACTS);
-  setState(done, DONE, doneState, CONFIG_FEATURE);
+  setState(done, DONE, doneState, CONFIG_FEATURE, ...(wholeContract ? [CONFIG_CONTRACTS] : []));
   return { ...r, earlier, done, earlierState, doneState };
 }
 
