@@ -2,7 +2,7 @@
 id: PROP-322
 type: proposal
 title: Naming a screen, or a unit the spec stage left alone, holds nobody back
-status: open
+status: done
 stage: null
 touches: [TKT-011/R2, PIP-031/R1]
 violates: []
