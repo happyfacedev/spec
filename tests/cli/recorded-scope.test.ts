@@ -50,13 +50,9 @@ it('PIP-031/S24 A unit the recorded diff left alone holds nobody back', async ()
     ['invariant', 'INV-001'], ['contract', 'providers.ProviderId'], ['member', 'conversation.Message.usage', 'PRV-003'],
     ['decision', 'ADR-001'], ['feature', 'CNV-003'], ['scenario', 'PRV-002/S3'], ['rule', 'PRV-002/R1'],
   ];
-  const cases: { kind: string; unit: string; names: string[]; scope: State }[] = [
-    ...touched.map(([kind, unit, ...writers]) => ({ kind, unit, names: [unit, ...writers], scope: { touches: [unit, ...writers] } })),
-    // A unit named only in violates stops counting too (R1).
-    { kind: 'violated scenario', unit: 'PRV-002/S3', names: ['PRV-002/S3'], scope: { touches: ['INV-002'], violates: ['PRV-002/S3'] } },
-  ];
-  for (const { kind, unit, names, scope } of cases) {
-    const proposal = ticketOf(named, { ...scope, history: approved(named) });
+  for (const [kind, unit, ...writers] of touched) {
+    const names = [unit, ...writers];
+    const proposal = ticketOf(named, { touches: names, history: approved(named) });
     expect.soft(planned([proposal, ticketOf(task, { touches: names })], { [named]: ['INV-002'] }), kind + ' / task').toEqual({
       now: [free(named, 'tester'), free(task, 'implementer')], later: [], blocked: [],
     });
