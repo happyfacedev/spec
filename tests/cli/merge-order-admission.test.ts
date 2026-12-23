@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { delegate, g, hook, invoke, next, read, ticket, wait } from './next-waits-fixture';
-import { CONTRACT, PROP, PROVIDER_CONTRACTS, changeProviderId, head, plan, setState, start } from './overlap-fixture';
+import { PROP, head, plan, setState, start } from './overlap-fixture';
 import {
   CONFIG_FEATURE, CONFIG_MEMBER, DONE, EARLIER, RUN_FEATURE, SHARED_DONE, admittedAfter, atHour, changeRunScenario, hashOf,
-  configPair, land, merge, offerMerge, releasedBy, sharedPair,
+  configPair, land, offerMerge, sharedPair,
 } from './merge-order-fixture';
 
 const TIMEOUT = 120_000;
@@ -95,52 +95,36 @@ it('PIP-002/S34 A follow-up waits for conflicting done work to land', async () =
   }
 }, TIMEOUT);
 
-it('PIP-027/S20 A start-admission wait cannot hold the merge it needs', async () => {
-  const simple = sharedPair('release-the-merge');
-  const pending = wait(await next(simple.repo, PROP), PROP, 'overlap');
-  expect(pending.reason?.tickets).toEqual([SHARED_DONE]);
-  await offerMerge(simple.repo, SHARED_DONE);
-  await land(simple.repo, SHARED_DONE);
-  expect(ticket(simple.earlier, PROP)?.stage).toBeNull();
-
-  const writerId = 'PROP-204';
-  const runningId = 'PROP-200';
-  const r = sharedPair('another-start-wait', [writerId, runningId]);
-  changeRunScenario(r.earlier);
-  setState(r.earlier, PROP, { ...r.earlierState, touches: [CONTRACT, 'PIP-009/S1'], changed: [CONTRACT, 'PIP-009/S1'] }, RUN_FEATURE);
-  const writer = r.checkout(writerId);
-  changeRunScenario(writer);
-  setState(writer, writerId, {
-    status: 'in_progress', stage: 'implementer', touches: ['PIP-009/S1'], changed: ['PIP-009/S1'],
-    history: atHour(writerId, 13, 'spec-writer', 'spec-review', 'tester'),
-  }, RUN_FEATURE);
-  const { result } = await plan(r.repo, PROP, SHARED_DONE);
-  expect(result.later.find(({ id }) => id === PROP)?.after).toEqual(expect.arrayContaining([
-    admittedAfter(SHARED_DONE), expect.objectContaining({ id: writerId }),
-  ]));
-  await offerMerge(r.repo, SHARED_DONE);
-
-  const running = r.checkout(runningId);
-  changeProviderId(running);
-  setState(running, runningId, {
-    status: 'in_progress', stage: 'spec-review', changed: [CONTRACT], history: atHour(runningId, 8, 'spec-writer'),
-  }, PROVIDER_CONTRACTS);
-  const expected = 'merge ' + runningId + ' first: both change ' + CONTRACT;
-  const held = wait(await next(r.repo, SHARED_DONE), SHARED_DONE, 'overlap');
-  expect(held.reason?.tickets).toEqual([runningId]);
-  expect(held.blockers).toContainEqual(expect.objectContaining({ text: expected }));
-  const out = await merge(r.repo, SHARED_DONE);
-  expect(out.code).toBe(1);
-  expect(JSON.parse(out.stdout)).toMatchObject([{ ticket: SHARED_DONE, ok: false, error: expected }]);
-  expect(ticket(r.earlier, PROP)?.stage).toBeNull();
-}, TIMEOUT);
+it("PIP-027/S20 An unfinished earlier ticket never holds a done ticket's merge", async () => {
+  for (const unfinished of ['tester next', 'running a stage', 'startable spec review', 'blocked on a question'] as const) {
+    const r = sharedPair('unfinished-earlier');
+    if (unfinished === 'running a stage') {
+      setState(r.earlier, PROP, { ...r.earlierState, status: 'in_progress', stage: 'tester' });
+    } else if (unfinished === 'startable spec review') {
+      setState(r.earlier, PROP, { ...r.earlierState, history: atHour(PROP, 10, 'spec-writer') });
+    } else if (unfinished === 'blocked on a question') {
+      setState(r.earlier, PROP, { ...r.earlierState, status: 'blocked', blocked: true });
+    } else {
+      const pending = wait(await next(r.repo, PROP), PROP, 'overlap');
+      expect.soft(pending.reason?.tickets).toEqual([SHARED_DONE]);
+      expect.soft(ticket(r.earlier, PROP)?.stage).toBeNull();
+    }
+    const before = { tip: head(r.earlier), ticket: hashOf(r.earlier, PROP) };
+    await offerMerge(r.repo, SHARED_DONE);
+    await land(r.repo, SHARED_DONE);
+    expect.soft({ tip: head(r.earlier), ticket: hashOf(r.earlier, PROP) }, unfinished).toEqual(before);
+    expect.soft(ticket(r.earlier, PROP), unfinished).toMatchObject(
+      unfinished === 'running a stage' ? { status: 'in_progress', stage: 'tester' }
+        : { status: unfinished === 'blocked on a question' ? 'blocked' : 'open', stage: null },
+    );
+  }
+}, 2 * TIMEOUT);
 
 it('PIP-027/S23 The plan shows which merge releases the waiting tester', async () => {
   const first = 'TASK-101';
   const dependency = 'TASK-102';
   const r = configPair('admission-merge-plan', [EARLIER_REVIEW, first, dependency]);
   const ids = [[], [EARLIER, DONE], [DONE, EARLIER], [EARLIER], [DONE]];
-  const note = releasedBy(EARLIER, DONE, DONE);
   for (const selection of ids) {
     const { out, result } = await plan(r.repo, ...selection);
     expect.soft(out.code, out.stderr).toBe(0);
@@ -150,11 +134,10 @@ it('PIP-027/S23 The plan shows which merge releases the waiting tester', async (
       }));
     }
     expect.soft([...result.now, ...result.later, ...result.running, ...result.blocked].map(({ id }) => id)).not.toContain(DONE);
-    expect.soft(result.mergeNotes).toContainEqual(note);
+    expect.soft(result).not.toHaveProperty('mergeNotes');
     const text = await invoke(r.repo, ['plan', ...selection]);
     expect.soft(text.code).toBe(0);
-    expect.soft(text.stdout).toMatch(/^## Merge order$/m);
-    expect.soft(text.stdout).toContain(note.reason);
+    expect.soft(text.stdout).not.toMatch(/^## Merge order$/m);
   }
 
   const review = r.checkout(EARLIER_REVIEW);
@@ -183,7 +166,6 @@ it('PIP-027/S23 The plan shows which merge releases the waiting tester', async (
 
   if (await land(r.repo, DONE)) {
     const afterMerge = (await plan(r.repo)).result;
-    expect(afterMerge.mergeNotes ?? []).not.toContainEqual(note);
     expect(afterMerge.later.find(({ id }) => id === EARLIER)?.after.map(({ id }) => id)).not.toContain(DONE);
     expect(afterMerge.now.map(({ id }) => id)).not.toContain(EARLIER);
     setState(review, EARLIER_REVIEW, { history: atHour(EARLIER_REVIEW, 8, 'spec-writer'), touches: ['PIP-009/S1'], changed: ['PIP-009/S1'] });

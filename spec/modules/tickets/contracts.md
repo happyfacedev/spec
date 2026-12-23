@@ -451,7 +451,7 @@ Waiting for a person, by ID. Type: tickets.TicketReason[]
 Tickets that could be combined into one, by first ID: advice that changes no wave. Type: tickets.PlanGroup[]
 
 #### tickets.PlanResult.mergeNotes
-One explanation per pair whose overlap does not hold a merge (TKT-011/R9). Each tickets.TicketReason.id is the done ticket and each tickets.TicketReason.reason names the earlier ticket and the reason it can go later. Omitted when there are no notes. Type: tickets.TicketReason[]?
+One note per pair of done tickets where the later-started one may merge before the earlier one despite a shared edit (TKT-011/R9). Each tickets.TicketReason.id is the ticket that may merge first and each tickets.TicketReason.reason names the earlier ticket and what it waits on. Omitted when there are no notes. Type: tickets.TicketReason[]?
 
 ### tickets.PlanGroup
 Kind: type · Status: active

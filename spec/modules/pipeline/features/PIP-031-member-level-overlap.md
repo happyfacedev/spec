@@ -135,7 +135,7 @@ Given the earlier-started "TASK-901" has implementer next after a recorded stage
 And they have disjoint spec scope, no dependencies or other holds, usable first-start evidence, and committed edits to the same eligible code path "src/app.ts"
 When the session runs `spec plan TASK-901 TASK-902` through tickets.Plan in text or with `--format json`
 Then "TASK-901" is in tickets.PlanResult.later in wave 2 with a sole tickets.PlanEntry.after entry naming "TASK-902" and reason "TASK-902 is done; merge ticket/TASK-902 first" (TKT-011/R8, TKT-011/R9)
-And "TASK-902" takes no wave, with a tickets.PlanResult.mergeNotes entry for "TASK-902" in JSON and a line under Merge order in text, each with "TASK-901 waits on TASK-902; TASK-902 may merge first" (PIP-027/R1, TKT-011/R9)
+And "TASK-902" takes no wave, and neither output gives a merge note for the pair (PIP-027/R1, TKT-011/R9)
 And a direct start of "TASK-901" through pipeline.StartStage exits 1 with pipeline.StageRefused and that same done-ticket wait diagnostic, and `spec next TASK-901 --format json` exits 1 with cli.Next.action "waiting", cli.Next.reason.kind "overlap", cli.Next.reason.tickets ["TASK-902"] and the done-ticket wait diagnostic in cli.Next.blockers (PIP-002/R2)
 
 ### S17: Recorded scope is compared with the configured remote-tracking base

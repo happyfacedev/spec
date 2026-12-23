@@ -4,7 +4,8 @@ import { expect, it } from 'vitest';
 import { stageRecordPath } from './model-lists-helpers';
 import { commit, entry, g, invoke, next, ticket, tree, wait, write } from './next-waits-fixture';
 import {
-  CONTRACT, DEP, PROP, SECOND, finishedHistory, head, history, mergeEntries, overlapRepo, plan, setState, stateOf, wave,
+  CONTRACT, DEP, PROP, PROVIDER_CONTRACTS, SECOND, changeProviderId, finishedHistory, head, history, mergeEntries, overlapRepo, plan,
+  setState, stateOf, wave,
 } from './overlap-fixture';
 
 const TIMEOUT = 120_000;
@@ -13,11 +14,23 @@ const writers = (id: string) => history(id, 'spec-writer', 'spec-review', 'teste
 
 it('PIP-027/S14 The plan reports unavailable first-start evidence', async () => {
   for (const done of [false, true]) {
+    // Only between two done tickets does a done ticket need the order: PROP-201's first time is then unreadable.
+    const unreadableFirst = finishedHistory(PROP).map((record, i) =>
+      i === 0 ? { ...record, at: 'not a recorded time' } : record);
     const r = overlapRepo('plan-missing-start', {
-      first: { status: 'in_progress', stage: 'spec-writer', history: [] },
-      second: { status: done ? 'done' : 'open', history: done ? finishedHistory(SECOND) : writers(SECOND) },
+      first: done
+        ? { status: 'done', history: unreadableFirst, changed: [CONTRACT] }
+        : { status: 'in_progress', stage: 'spec-writer', history: [] },
+      second: done
+        ? { status: 'done', history: finishedHistory(SECOND), changed: [CONTRACT] }
+        : { history: writers(SECOND) },
     });
-    rmSync(stageRecordPath(r.fx, PROP));
+    if (done) {
+      changeProviderId(r.younger);
+      commit(r.younger, SECOND + ': edit the provider ID', PROVIDER_CONTRACTS);
+    } else {
+      rmSync(stageRecordPath(r.fx, PROP));
+    }
     const before = stateOf(r);
     const out = await next(r.fx.repo, SECOND);
     expect(out.code).not.toBe(0);
@@ -88,37 +101,41 @@ it('PIP-027/S15 A file-changing stage waits without a wave while an earlier revi
 }, TIMEOUT);
 
 it('PIP-027/S17 A recorded time is sufficient for legacy first-start evidence', async () => {
-  for (const done of [false, true]) {
-    const laterFirst = history(SECOND, 'spec-writer').map((record) => ({ ...record, at: '2026-10-28T15:00:00.000Z' }));
-    for (const record of laterFirst) delete record.duration_s;
-    const r = overlapRepo('legacy-start-timing', {
-      first: { status: 'in_progress', stage: 'spec-writer', history: [] },
-      second: { status: done ? 'done' : 'open', history: done ? finishedHistory(SECOND) : writers(SECOND) },
-    });
-    rmSync(stageRecordPath(r.fx, PROP));
-    const before = stateOf(r);
-    const response = await next(r.fx.repo, SECOND);
-    expect(entry(response)).toMatchObject({ ticket: SECOND, action: 'error', blockers: [expect.objectContaining({ text: evidenceError })] });
-    if (done) {
-      const result = await invoke(r.fx.repo, ['merge', SECOND, '--format', 'json']);
-      expect(result.code).toBe(1);
-      expect(mergeEntries(result)).toMatchObject([{ ticket: SECOND, ok: false, error: evidenceError }]);
-    }
-    expect(stateOf(r)).toEqual(before);
-    setState(r.older, PROP, { status: 'in_progress', stage: 'spec-review', changed: [CONTRACT], history: laterFirst });
-    expect(existsSync(stageRecordPath(r.fx, PROP))).toBe(false);
+  // PROP-201's first entry has a time, later than PROP-202's start, and no duration.
+  const timed = (roles: typeof finishedHistory) => roles(PROP).map((record, i) =>
+    ({ ...record, at: `2026-10-28T${String(15 + i)}:00:00.000Z` }));
+  const withoutDuration = (records: ReturnType<typeof finishedHistory>) => {
+    delete records[0]?.duration_s;
+    return records;
+  };
 
-    if (done) {
-      const tip = head(r.younger);
-      const result = await invoke(r.fx.repo, ['merge', SECOND, '--format', 'json']);
-      expect.soft(result.code, result.stdout || result.stderr).toBe(0);
-      expect.soft(mergeEntries(result)).toMatchObject([{ ticket: SECOND, ok: true }]);
-      expect.soft(g(r.fx.repo, 'merge-base', 'main', tip)).toBe(tip);
-    } else {
-      const started = await next(r.fx.repo, SECOND);
-      expect.soft(started.code, started.stderr || started.stdout).toBe(0);
-      expect.soft(entry(started)).toMatchObject({ ticket: SECOND, action: 'delegate', role: 'implementer' });
-      expect.soft(ticket(r.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
-    }
-  }
+  const r = overlapRepo('legacy-start-timing', {
+    first: { status: 'in_progress', stage: 'spec-writer', history: [] },
+    second: { history: writers(SECOND) },
+  });
+  rmSync(stageRecordPath(r.fx, PROP));
+  const before = stateOf(r);
+  const response = await next(r.fx.repo, SECOND);
+  expect(entry(response)).toMatchObject({ ticket: SECOND, action: 'error', blockers: [expect.objectContaining({ text: evidenceError })] });
+  expect(stateOf(r)).toEqual(before);
+  const laterFirst = withoutDuration(timed((id) => history(id, 'spec-writer')));
+  setState(r.older, PROP, { status: 'in_progress', stage: 'spec-review', changed: [CONTRACT], history: laterFirst });
+  expect(existsSync(stageRecordPath(r.fx, PROP))).toBe(false);
+  const started = await next(r.fx.repo, SECOND);
+  expect.soft(started.code, started.stderr || started.stdout).toBe(0);
+  expect.soft(entry(started)).toMatchObject({ ticket: SECOND, action: 'delegate', role: 'implementer' });
+  expect.soft(ticket(r.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+
+  const both = overlapRepo('legacy-merge-timing', {
+    first: { status: 'done', history: withoutDuration(timed(finishedHistory)), changed: [CONTRACT] },
+    second: { status: 'done', history: finishedHistory(SECOND), changed: [CONTRACT] },
+  });
+  changeProviderId(both.younger);
+  commit(both.younger, SECOND + ': edit the provider ID', PROVIDER_CONTRACTS);
+  expect(existsSync(stageRecordPath(both.fx, PROP))).toBe(false);
+  const tip = head(both.younger);
+  const result = await invoke(both.fx.repo, ['merge', SECOND, '--format', 'json']);
+  expect.soft(result.code, result.stdout || result.stderr).toBe(0);
+  expect.soft(mergeEntries(result)).toMatchObject([{ ticket: SECOND, ok: true }]);
+  expect.soft(g(both.fx.repo, 'merge-base', 'main', tip)).toBe(tip);
 }, TIMEOUT);

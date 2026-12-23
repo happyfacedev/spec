@@ -34,7 +34,8 @@ import { specFolder } from './committed-spec';
 import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
 import { prepareRenumber } from './sync-renumber';
-import { mergeOrderFor, syncWithBase } from './tickets';
+import { mergeOrderFor } from './overlap';
+import { syncWithBase } from './tickets';
 import { projectBaseBranch } from './ticket-comparison';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' | 'spec-writer' };

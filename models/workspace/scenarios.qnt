@@ -38,14 +38,33 @@ module scenarios {
     .then(stage(2))
     .then(all { st.tk.get(2).status == "done", not(hasCycle(waitMap(st, waitsWave))), st' = st })
 
-  // PIP-027/S21: an admission overlap alone adds no merge hold. The same recorded stages with a shared edit do.
-  run sharedEditTest = init.then(setConf(Set(Set(1, 2)))).then(stage(2))
+  // PIP-027/S20: an older ticket whose review can start now does not hold the younger done ticket's merge, although they share an edit.
+  run unfinishedNeverHoldsTest = init.then(setConf(Set(Set(1, 2)))).then(stage(2))
     .then(stage(1)).then(stage(1)).then(stage(1))
-    .then(all { mergeHolders(st, 1) == Set(2), st' = st })
-    .then(setEdits(Set()))
+    .then(all { st.tk.get(2).status == "open", admitted(st, 2), shareEdits(st, 2, 1), mergeHolders(st, 1) == Set(), st' = st })
+    .then(merge(1))
+    .then(all { st.tk.get(1).merged, not(st.tk.get(2).merged), st' = st })
+
+  // PIP-027/S6, S21: a shared edit with an older done ticket holds the merge. An admission overlap alone does not.
+  run sharedEditTest = init.then(setConf(Set())).then(setEdits(Set(Set(1, 2))))
+    .then(stage(2)).then(stage(2)).then(stage(2)).then(stage(1)).then(stage(1)).then(stage(1))
+    .then(all { mergeHolders(st, 1) == Set(2), mergeHolders(st, 2) == Set(), st' = st })
+    .then(setConf(Set(Set(1, 2)))).then(setEdits(Set()))
     .then(all { mergeHolders(st, 1) == Set(), st' = st })
     .then(merge(1))
     .then(all { st.tk.get(1).merged, not(st.tk.get(2).merged), st' = st })
+
+  // PIP-027/S22: an older done ticket that itself waits, for a dependency or for a still older done ticket, does not hold the merge.
+  run waitingDoneTest = init.then(setConf(Set())).then(setEdits(Set(Set(1, 2))))
+    .then(stage(3)).then(stage(3)).then(stage(3)).then(stage(2)).then(stage(2)).then(stage(2))
+    .then(stage(1)).then(stage(1)).then(stage(1))
+    .then(all { mergeHolders(st, 1) == Set(2), st' = st })
+    .then(setDeps(Set((2, 3))))
+    .then(all { mergeHolders(st, 1) == Set(), dependencyHolders(st, 2) == Set(3), st' = st })
+    .then(setDeps(Set())).then(setEdits(Set(Set(1, 2), Set(2, 3))))
+    .then(all { mergeHolders(st, 2) == Set(3), mergeHolders(st, 1) == Set(), st' = st })
+    .then(merge(1))
+    .then(all { st.tk.get(1).merged, not(st.tk.get(2).merged), not(st.tk.get(3).merged), st' = st })
 
   // PIP-027/S25: the shared code edit and stage admission concern different pairs.
   run transitiveWaitTest = init.then(setConf(Set(Set(1, 2)))).then(setEdits(Set(Set(1, 3))))

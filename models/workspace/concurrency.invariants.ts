@@ -3,6 +3,7 @@ import type { Edge } from '../explore';
 
 interface Predecessor {
   readonly sharesCommittedEdit: boolean;
+  /** PIP-027/R1: the earlier ticket is itself done and no dependency or merge order holds its merge. False for every ticket that is not done. */
   readonly canProgress: boolean;
   readonly wouldCloseCycle: boolean;
   readonly holdsMerge: boolean;
