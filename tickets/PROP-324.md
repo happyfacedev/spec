@@ -2,7 +2,7 @@
 id: PROP-324
 type: proposal
 title: Two tickets that share a file wait only when their branches really clash
-status: open
+status: done
 stage: null
 touches: [PIP-027/R2, TKT-011/R2]
 violates: []
