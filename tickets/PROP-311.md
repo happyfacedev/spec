@@ -2,7 +2,7 @@
 id: PROP-311
 type: proposal
 title: Two tickets that touch one unit never wait on each other at once
-status: open
+status: done
 stage: null
 touches: [PIP-031, PIP-027/R1, TKT-011/R9]
 violates: []
