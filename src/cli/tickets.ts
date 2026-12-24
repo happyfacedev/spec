@@ -1090,7 +1090,7 @@ function closeLocked(ws: Workspace, format: Args['format'], id: string, by: stri
 
 /**
  * spec ticket new: a ticket from JSON on stdin ({ type, title, touches, violates, depends_on,
- * questions, body }), with the next free ID. In a repository the ticket file is committed on its
+ * questions, lane, body }), with the next free ID. In a repository the ticket file is committed on its
  * own, so worktrees made from this branch see it. Prints the ID and what the gate says.
  */
 async function ticketNew(ws: Workspace, args: Args, stdin: string, cwd: string): Promise<Out> {
@@ -1108,15 +1108,16 @@ async function ticketNew(ws: Workspace, args: Args, stdin: string, cwd: string):
     raw = JSON.parse(text);
   } catch {
     const where = path === undefined ? 'on stdin' : `from ${path}`;
-    return usageError(`spec ticket new reads the ticket as JSON ${where}: { "type", "title", "touches", "violates", "depends_on", "questions", "body" }`, USAGE);
+    return usageError(`spec ticket new reads the ticket as JSON ${where}: { "type", "title", "touches", "violates", "depends_on", "questions", "lane", "body" }`, USAGE);
   }
   const r = prepareNewTicket(raw, (type) => nextTicketId(type, ws.store.taken(ws.tickets, ws.ticketGit)), ws.ticketsRel);
   if ('error' in r) return fail(r.error);
   const { id, input } = r;
   if (args.dryRun) {
     const gate = gateTicket(ws.spec, buildIndex(ws.spec), id, r.ticket, [], depsOf(ws));
-    if (args.format === 'json') return json({ ticket: id, file: null, dryRun: true, gate });
-    return ok(`${id} would be created (dry run; nothing saved)\n\n${renderGate(gate, null)}`);
+    const { lane } = input;
+    if (args.format === 'json') return json({ ticket: id, file: null, dryRun: true, ...(lane === undefined ? {} : { lane }), gate });
+    return ok(`${id} would be created (dry run; nothing saved)\n${lane === undefined ? '' : `lane: ${lane}\n`}\n${renderGate(gate, null)}`);
   }
   const repo = ws.ticketsInRepo && isRepo(ws.projectRoot);
   if (repo) {

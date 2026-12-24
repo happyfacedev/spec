@@ -461,6 +461,11 @@ export const BUG_NEEDS_VIOLATES = {
   fix: 'add the violated scenario IDs to violates, or turn the ticket into a proposal',
 };
 
+export const LIGHT_LANE_NEEDS_PROPOSAL = {
+  message: 'only a proposal may run in a light lane',
+  fix: 'remove lane, or set lane: full',
+};
+
 /**
  * The type's required fields. Shared by L020 and the gate. Each problem is a message plus its fix.
  */
@@ -479,7 +484,7 @@ export function ticketTypeProblems(t: TicketFrontmatter): { message: string; fix
     out.push({ message: `only bugs may list violates`, fix: 'move the IDs to touches, or set type: bug' });
   }
   if (t.type !== 'proposal' && t.lane !== undefined && t.lane !== 'full') {
-    out.push({ message: 'only a proposal may run in a light lane', fix: 'remove lane, or set lane: full' });
+    out.push(LIGHT_LANE_NEEDS_PROPOSAL);
   }
   return out;
 }
