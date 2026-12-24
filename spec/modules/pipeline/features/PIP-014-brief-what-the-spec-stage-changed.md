@@ -93,6 +93,13 @@ Given a proposal whose latest done spec-writer stage lists no pipeline.StageReco
 When pipeline.Brief runs for the spec review
 Then the brief flags both scenarios under "Token check: candidates for documents" (R7)
 
+### S16: A moved scenario is listed as removed, under its new ID as added
+Given the base spec has "SET-001/S3" and rule "SET-001/R1", and the branch moved both to the new feature "SET-003" with `spec split`, as "SET-003/S1" and "SET-003/R1"
+And the branch also added "SET-001/S4" and then moved it to "SET-003/S2"
+When pipeline.Brief runs for the tester, the implementer and the reviewer
+Then each brief's group lists "SET-003/S1", "SET-003/S2" and "SET-003/R1" as "(added)", and has no line for "SET-001/S3", "SET-001/S4" or "SET-001/R1" (R1, R9)
+And it ends as in S5, with "Removed from the spec: SET-001/S3." and that role's instruction (R1, R9)
+
 ## Rules
 - R7: On a proposal whose latest done spec-writer stage lists no documents, the spec-review brief flags a changed scenario under "Token check: candidates for documents" when the ordered tokens for quoted values, IDs and numbers in its steps and their attachments match the base's. The token check misses changes to other unquoted text and steps added or removed without changing those tokens. This is a hint to check documents, not a declaration or a change to the test-first check (PIP-006/R3, PIP-006/R10). An unchanged set of steps with only a title change is reworded under R2, not a candidate.
 - R6: On a proposal's reviewer brief, list the IDs in pipeline.StageRecord.documents of the latest eligible done tester stage after the latest done spec-writer stage, if any (PIP-006/R11, PIP-033/R1), under the heading in S11. A later implementer stage does not hide the list.
@@ -103,6 +110,7 @@ Then the brief flags both scenarios under "Token check: candidates for documents
 - R3: The group appears only on a proposal, only for the tester, implementer and reviewer, and only when there is something to list.
 
 - R8: In the group's list, a rule, a contract and a contract member are named by their text up to the end of its first sentence, cut after 99 characters, without trailing spaces, with "…" when longer than 100, so the group does not grow with the rules it names; every other unit is named by its title.
+- R9: A scenario or rule of the base spec that the branch moved to another feature (FMT-004/R5) counts as removed, never as added or changed; the unit under its new ID is the added one. An ID the branch both added and moved is not in the comparison. This holds in the group's list and in every check that uses the same comparison, such as PIP-006/R1, PIP-019/R1 and PIP-023/R1.
 
 ## Out of scope
 - The checks that use the same comparison (PIP-006, PIP-007)
