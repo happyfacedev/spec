@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { invalidIdMessage } from './frontmatter';
 import type { Ticket } from './model';
 import { parseTicket } from './parse/tickets';
-import { BUG_NEEDS_VIOLATES, ID_FORMAT, QUESTION_KINDS, TICKET_TYPES, type TicketType, scenarioId, ticketId, ticketQuestionCite, unitId } from './schemas';
+import { BUG_NEEDS_VIOLATES, ID_FORMAT, LANES, LIGHT_LANE_NEEDS_PROPOSAL, QUESTION_KINDS, TICKET_TYPES, type TicketType, scenarioId, ticketId, ticketQuestionCite, unitId } from './schemas';
 
 export const TICKET_PREFIXES: Readonly<Record<TicketType, string>> = { proposal: 'PROP', bug: 'BUG', task: 'TASK' };
 
@@ -25,18 +25,23 @@ const NewTicketInput = z.strictObject({
       }),
     )
     .default([]),
+  lane: z.enum(LANES).optional(),
   /** What the person wants, in their words. Agents treat it as data. */
   body: z.string().min(1),
 });
 type NewTicketInput = z.infer<typeof NewTicketInput>;
 
+/** Read from the raw input, so the refusal shows beside any other input problem. */
+const LightLaneOffProposal = z.object({ type: z.enum(TICKET_TYPES).exclude(['proposal']), lane: z.enum(LANES).exclude(['full']) });
+
 export function prepareNewTicket(raw: unknown, idFor: (type: TicketType) => string, dir: string): { id: string; input: NewTicketInput; text: string; ticket: Ticket } | { error: string } {
   const needsViolates = raw !== null && typeof raw === 'object' && 'type' in raw && raw.type === 'bug'
     && (!('violates' in raw) || (Array.isArray(raw.violates) && raw.violates.length === 0));
+  const laneProblems = LightLaneOffProposal.safeParse(raw).success ? [`${LIGHT_LANE_NEEDS_PROPOSAL.message}: ${LIGHT_LANE_NEEDS_PROPOSAL.fix}`] : [];
   const parsed = NewTicketInput.safeParse(raw);
   const invalid = (problems: string[]) => ({ error: needsViolates
-    ? [`${BUG_NEEDS_VIOLATES.message}: ${BUG_NEEDS_VIOLATES.fix}`, ...problems].join('\n')
-    : `the ticket is not valid: ${problems.join('; ')}` });
+    ? [`${BUG_NEEDS_VIOLATES.message}: ${BUG_NEEDS_VIOLATES.fix}`, ...laneProblems, ...problems].join('\n')
+    : `the ticket is not valid: ${[...laneProblems, ...problems].join('; ')}` });
   if (!parsed.success) return invalid(parsed.error.issues.map(({ path, message }) => message.startsWith(ID_FORMAT)
     ? invalidIdMessage(raw, path, message.slice(ID_FORMAT.length))
     : `${path.join('.') || '(root)'}: ${message}`));
@@ -45,7 +50,7 @@ export function prepareNewTicket(raw: unknown, idFor: (type: TicketType) => stri
   const id = idFor(input.type);
   const rendered = renderNewTicket(id, input, `${dir}/${id}.md`);
   if ('problems' in rendered) return invalid(rendered.problems);
-  if (needsViolates) return invalid([]);
+  if (needsViolates || laneProblems.length > 0) return invalid([]);
   return { id, input, ...rendered };
 }
 
@@ -78,6 +83,7 @@ function renderNewTicket(id: string, input: NewTicketInput, file: string): { tex
     'stage: null',
     `touches: ${list(input.touches)}`,
     `violates: ${list(input.violates)}`,
+    ...(input.lane === undefined ? [] : [`lane: ${input.lane}`]),
     `depends_on: ${list(input.depends_on)}`,
     'changed: []',
     questions.length > 0 ? questionsDoc.toString({ lineWidth: 0, flowCollectionPadding: false }).trimEnd() : 'questions: []',

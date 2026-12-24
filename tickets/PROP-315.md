@@ -2,12 +2,12 @@
 id: PROP-315
 type: proposal
 title: Let ticket new set a lane and suggest docs for documented work
-status: open
+status: done
 stage: null
 touches: [TKT-005, PIP-044]
 violates: []
 depends_on: []
-changed: []
+changed: [INV-013, TKT-005, TKT-005/R2, TKT-005/R5, TKT-005/R6, TKT-005/S13, TKT-005/S24, TKT-005/S32, TKT-005/S33, tickets.NewTicket.lane, tickets.Ticket.lane, tickets.TicketNewResult.lane]
 questions: []
 ---
 `spec ticket new` rejects `lane` in its JSON input at `src/core/ticket-new.ts:12`, even though the ticket format already supports a docs lane. Accept the existing lane values subject to the same ticket-type constraints as the ticket format. Show the selected lane in the dry run and preserve it in the filed ticket. Omitted lane keeps its current default.
