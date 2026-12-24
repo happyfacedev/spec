@@ -2,7 +2,7 @@
 id: PROP-325
 type: proposal
 title: An agent resolves a merge clash as a stage, and a short review reads the resolution
-status: open
+status: done
 stage: null
 touches: [PIP-002/R6, CLI-009/R4, WSP-006, PIP-001]
 violates: []
