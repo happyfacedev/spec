@@ -5,7 +5,7 @@ import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } f
 import { computeImpact } from './impact';
 import { allocationScope } from './spec-additions';
 import type { Feature, Spec, Ticket, TicketSet } from './model';
-import { changesFiles, compareStarts, missingStartEvidence, nextStage } from './pipeline';
+import { changesFiles, compareStarts, hasFinished, missingStartEvidence, nextStage } from './pipeline';
 import { clashingPath, type MergeOrder, screenClashes, type TicketReason, type TrialMerge, unavailableEdits } from './merge-order';
 import type { Role } from './schemas';
 import { isContractRef, owningFeature } from './scope';
@@ -208,7 +208,8 @@ export function stageOverlaps(
     let unavailable: PathFailure | undefined;
     for (const other of contenders) {
       const done = other.data.status === 'done';
-      if (other.id === ticket.id || (done && ticket.data.history.length === 0)) continue;
+      // A finished ticket's merge stage never waits for a done ticket, whose merge waits for it (PIP-060/R1).
+      if (other.id === ticket.id || (done && (ticket.data.history.length === 0 || hasFinished(ticket.data)))) continue;
       const myStart = started(ticket);
       const theirStart = started(other);
       const order = myStart === null || theirStart === null ? null : compareStarts(theirStart, other.id, myStart, ticket.id);

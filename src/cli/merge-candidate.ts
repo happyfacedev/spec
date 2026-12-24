@@ -10,7 +10,7 @@ import type { PlainShell } from '../io/test-run-turn';
 import { isAlive } from '../io/ticket-state';
 import { loadWorkspace, type Workspace } from '../io/workspace';
 import { commitWithToken } from './enforcement';
-import { conflictedPaths, isGenerated, rebuildGenerated, specGenerated } from './generated';
+import { conflictedPaths, isGenerated, mergeClash, rebuildGenerated, specGenerated } from './generated';
 import { mergeLine } from './merge-progress';
 import { copyLocalPinnedCli, repoOf, worktreeDir } from './worktree';
 
@@ -217,7 +217,7 @@ export async function prepareCandidate(
     const other = conflicts.filter((file) => !file.startsWith(prefix) || !isGenerated(effective, file.slice(prefix.length)));
     if (conflicts.length === 0 || other.length > 0) {
       if (landing) return { error: landingConflict(path, merge, other, landing) };
-      return { error: `merging ${branch} conflicts in ${other.join(', ') || 'the tree'}; a person must merge it` };
+      return { error: other.length === 0 ? `merging ${branch} conflicts in the tree; a person must merge it` : mergeClash(branch, other, ticket.id) };
     }
   }
   const blocked = checkGenerated(effective);

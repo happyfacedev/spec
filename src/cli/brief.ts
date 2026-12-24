@@ -8,18 +8,19 @@ import { join, relative } from 'node:path';
 import type { Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
-import { DEFAULT_MAX_HANDOFFS } from '../core/pipeline';
+import { DEFAULT_MAX_HANDOFFS, openMerge } from '../core/pipeline';
 import { ROLES } from '../core/schemas';
 import { bodyText } from '../core/ticket-edit';
 import { buildIndex } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFiles, filesAt, git, gitContext, mergeBase, resolveCommit } from '../io/git';
+import { hasStash, mergeStashName } from '../io/stash';
 import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
 import { committedSpec } from './committed-spec';
 import { generatedPaths, isGenerated } from './generated';
 import { type Out, ok } from './output';
-import { REVIEW_DIFF_FLAGS, reviewDiff, reviewReplay } from './reviewer-diff';
+import { REVIEW_DIFF_FLAGS, mergeReviewDiff, reviewDiff, reviewReplay } from './reviewer-diff';
 import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
 import { projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
@@ -141,7 +142,9 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const sharedConfigPath = editingProposal
     ? toPosix(join(policy?.specPrefix ?? relative(ws.projectRoot, ws.specRoot), 'config.json')) : undefined;
   // Both review groups report unavailable diffs even when there is no Git-backed path policy.
-  const diff = r === 'reviewer' ? reviewDiff(ws, base ?? selected ?? resolveTicketPolicy(ws, ticket ?? null, 'comparison')) : null;
+  const against = () => selected ?? resolveTicketPolicy(ws, ticket ?? null, 'comparison');
+  const merging = ticket !== undefined && openMerge(ticket.data.history).length > 0;
+  const diff = r !== 'reviewer' ? null : merging ? mergeReviewDiff(ws, ticket, against()) : reviewDiff(ws, base ?? against());
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
   const edits = prepared?.edits !== undefined ? prepared.edits
     : proposal && policy ? ticketSpecEdits(baseWorkspace, policy.base) : null;
@@ -164,6 +167,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
     idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff,
     reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query,
     deltaMemberOnly: edits?.memberOnly, pathPolicy, sharedConfigPath, reviewComparisonCommand,
+    mergeStash: merging && r === 'implementer' && hasStash(ws.projectRoot, mergeStashName(ticket.id)) ? mergeStashName(ticket.id) : null,
   });
 }
 

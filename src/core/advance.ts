@@ -2,7 +2,7 @@
 // writes the ticket, runs build and commits.
 import { compareIds } from './ids';
 import type { Ticket } from './model';
-import { hasSpecFinding, isBuildStage, laneOf, nextStage } from './pipeline';
+import { hasSpecFinding, isBuildStage, isMergeStage, laneOf, nextStage } from './pipeline';
 import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
 import type { TicketPatch } from './ticket-edit';
 import { type UnitIndex, isLive, statusOf } from './units';
@@ -57,7 +57,7 @@ function recordedLane(ticket: Ticket, report: Report, widen: boolean): Lane | un
 }
 
 /** The lane of a first record that holds no report (an invalid one): the light lane the ticket starts in, so it is fixed (PIP-021/R2). */
-const firstLane = (ticket: Ticket): Lane | undefined => {
+export const firstLane = (ticket: Ticket): Lane | undefined => {
   const lane = laneOf(ticket.data.type, ticket.data.lane, ticket.data.history);
   return ticket.data.history.length === 0 && lane !== 'full' ? lane : undefined;
 };
@@ -80,6 +80,9 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** A commit subject of at most 120 characters; the ticket history keeps the full summary. */
 const subject = (s: string) => (s.length <= 120 ? s : `${s.slice(0, 119).trimEnd()}…`);
+
+/** The subject of the commit that records this stage. */
+export const stageSubject = (id: string, entry: Pick<HistoryEntry, 'role' | 'summary'>): string => subject(`${id} ${entry.role}: ${entry.summary}`);
 
 /**
  * Records a checked report. Blockers become blocker questions, so the gate refuses until answered.
@@ -108,7 +111,7 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   // The last question it adds says where the stage's work is kept, and why a hand-off was refused.
   const problems = options.notHanded ?? [];
   const noted = (text: string) => {
-    const kept = stash === null ? text : `${/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`}${stashNote(report.role, stash, build ? lane ?? 'build' : undefined)}`;
+    const kept = stash === null ? text : `${/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`}${stashNote(report.role, stash, build ? lane ?? 'build' : undefined, isMergeStage(d, report.role))}`;
     return problems.length === 0 ? kept : `${/[.!?]$/.test(kept.trim()) ? kept.trim() : `${kept.trim()}.`} Not handed to the tester: ${problems.join('; ')}`;
   };
   blockers.forEach((b, i) => questions.push(blockerQuestion(n++, i === blockers.length - 1 ? noted(b.text) : b.text, b.cites, report.role, b.external === true ? 'external' : 'blocker')));
@@ -144,7 +147,7 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
     patch: { status, stage: null, changed, questions, history },
     next: nextRole,
     status,
-    commitMessage: subject(`${ticket.id} ${report.role}: ${oneLine(report.summary)}`),
+    commitMessage: stageSubject(ticket.id, entry),
   };
 }
 
@@ -153,10 +156,12 @@ export const withBlocker = (qs: readonly Question[], text: string, raisedBy: str
 
 /**
  * What a blocked stage's question says about the work it left: where it is kept, or nothing. `lane` is a build stage's:
- * only the next build stage gets its work back, and none once its record left the lane (PIP-021/R11).
+ * only the next build stage gets its work back, and none once its record left the lane (PIP-021/R11). A merge stage's work is
+ * only read again, never applied (PIP-060/R3).
  */
-export const stashNote = (role: Role, stash: string | null, lane?: Lane): string => {
+export const stashNote = (role: Role, stash: string | null, lane?: Lane, merge = false): string => {
   if (stash === null) return '';
+  if (merge) return ` Its changes are kept in git stash "${stash}"; the next merge stage can read them, and no stage applies them.`;
   const back = lane === 'full' ? 'no later stage gets them back' : `the next ${lane === 'build' ? 'build' : role} stage gets them back`;
   return ` Its changes are kept in git stash "${stash}"; ${back}.`;
 };
@@ -167,7 +172,7 @@ export const stashNote = (role: Role, stash: string | null, lane?: Lane): string
  */
 export function planInvalid(ticket: Ticket, role: Role, problems: readonly string[], at: string, measured: Measured = { duration_s: 0 }, stash: string | null = null, routingBase?: string): AdvancePlan {
   const d = ticket.data;
-  const text = `The ${role} stage ended with an invalid report: ${problems.join('; ')}.${stashNote(role, stash, isBuildStage(d, role) ? 'build' : undefined)} Answer to resume.`;
+  const text = `The ${role} stage ended with an invalid report: ${problems.join('; ')}.${stashNote(role, stash, isBuildStage(d, role) ? 'build' : undefined, isMergeStage(d, role))} Answer to resume.`;
   const questions = withBlocker(d.questions, text, role);
   const lane = firstLane(ticket);
   const history = [...d.history, { at, role, result: 'blocked' as const, summary: 'invalid report', verdict: null, ...(lane === undefined ? {} : { lane }),

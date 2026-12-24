@@ -24,8 +24,8 @@ import { briefFor, briefTicketPolicy } from './brief';
 import { ticketSpecEdits } from './spec-delta';
 import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
-import { mergeGitState, mergeOrderFor } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, planFor, restartTicketStage, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
+import { clashesWithBase, mergeGitState, mergeOrderFor } from './overlap';
+import { busyTicketStart, committedGateSpec, gateFor, manualSync, planFor, restartTicketStage, saveFinished, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -332,7 +332,7 @@ function syncWait(target: Workspace, models: Workspace, ticket: string, sync: Sy
   return waitEntry(ticket, reason, [{ text }]);
 }
 
-async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number, deferScope = false): Promise<NextEntry | Out> {
+async function startEntry(ws: Workspace, ticket: string, role: StageRole, harness: string | null, models: Workspace, now: () => string, gate: EffortGate, warnings: string[], mode: 'named' | 'wave' | 'restart' | 'hook', timeout: number, deferScope = false, finished = false): Promise<NextEntry | Out> {
   try {
     const checkout = stageCheckout(ws, ticket);
     if ('error' in checkout) return fail(checkout.error);
@@ -359,13 +359,25 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
     const options = {
       selectedSpec: mode === 'wave',
       deferScope,
-      prepare: (fresh: Workspace, branch: string, policy: TicketPolicy) => {
-        const prepared = delegateEntry(fresh, ticket, role, project, harness, models, gate, false, policy);
+      finished,
+      prepare: (fresh: Workspace, branch: string, policy: TicketPolicy, asked: StageRole) => {
+        if (asked !== role) {
+          // The clash changed the role, so the checks its model had before the start are made for the implementer.
+          const selection = selectionFor(models, harness, asked);
+          const marked = markedWait(ticket, models, asked, selection);
+          if (marked?.reason) return { error: (marked.blockers ?? []).map((b) => b.text).join('\n'), reason: marked.reason };
+          if (mode === 'hook' && selection.model === null) return { error: `no ${harness ?? '(none)'} model for ${asked}` };
+        }
+        const prepared = delegateEntry(fresh, ticket, asked, project, harness, models, gate, false, policy);
         return 'code' in prepared ? { error: prepared.stderr.trim() } : { ...prepared, entry: { ...prepared.entry, branch } };
       },
     };
     const started = mode === 'restart' ? await restartTicketStage(target, ticket, role, now, timeout, options) : await startTicket(target, ticket, role, now, timeout, options);
     if (!started.ok) {
+      if (started.noClash) {
+        const error = target.tickets.tickets.some((t) => t.id === ticket && leftUnsaved(t)) ? await saveFinished(target, ticket, project) : null;
+        return error === null ? { ticket, action: 'merge' } : fail(error);
+      }
       if (started.sync !== undefined) return syncWait(target, models, ticket, started.sync, started.error, mode === 'restart');
       if (started.reason?.kind === 'running') {
         // The holder decides: a remove or a close that took the lock after it was read is busy, not running (CLI-009/S22).
@@ -504,7 +516,30 @@ function asOut(entries: readonly NextEntry[], args: Args, singular: boolean, cod
 export type OneNext = { entry: NextEntry; code: number } | { failure: string; code: number } | { unmodelled: StageRole };
 
 type NextMode = 'named' | 'restart' | 'hook' | 'preview';
-type NextDecision = OneNext | { role: StageRole; models: Workspace; deferScope: boolean };
+type NextDecision = OneNext | { role: StageRole; models: Workspace; deferScope: boolean; finished?: boolean };
+
+/** A ticket with no stage left that a blocked merge stage kept from being done (PIP-060/R7). */
+const leftUnsaved = ({ data }: Ticket): boolean => data.status !== 'done' && data.history.some((h) => h.conflicts !== undefined);
+
+/** A ticket with no stage left merges, unless it clashes with the base: then a merge stage runs first (PIP-060/R1). */
+async function finished(ws: Workspace, ticket: Ticket, harness: string | null, mode: NextMode): Promise<NextDecision> {
+  const result = terminal(ws, ticket);
+  if (mode === 'preview' || !('entry' in result) || result.entry.action !== 'merge') return result;
+  if (clashesWithBase(ws, ticket) === false) {
+    if (!leftUnsaved(ticket)) return result;
+    const checkout = stageCheckout(ws, ticket.id);
+    const error = 'error' in checkout ? checkout.error : await saveFinished(ws, ticket.id, checkout.project);
+    return error === null ? result : { failure: error, code: 1 };
+  }
+  const { gate, deferScope } = stagePreflight(ws, ticket.id, ticket);
+  if (!gate?.ready) return { entry: gateWait(ticket.id, gate?.blockers ?? []), code: 1 };
+  const models = await primaryWorkspace(ws);
+  const selection = selectionFor(models, harness, 'implementer');
+  const marked = markedWait(ticket.id, models, 'implementer', selection);
+  if (marked !== null) return { entry: marked, code: 1 };
+  if (mode === 'hook' && selection.model === null) return { unmodelled: 'implementer' };
+  return { role: 'implementer', models, deferScope, finished: true };
+}
 
 /** Decide from the live ticket and committed gate without admitting or preparing a stage. */
 async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null, mode: NextMode): Promise<NextDecision> {
@@ -531,7 +566,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
       if (data.status !== 'in_progress' || data.stage === null) return { failure: '--restart requires a ticket with an in-progress stage', code: 1 };
       if (!STAGE_ROLES.includes(data.stage)) return { failure: `the running stage ${data.stage} cannot be restarted`, code: 1 };
     } else {
-      if (data.status === 'done') return terminal(ws, ticket);
+      if (data.status === 'done') return await finished(ws, ticket, harness, mode);
       if (data.status === 'in_progress') return { entry: await runningEntry(ws, id, ticket, undefined, undefined, preview), code: 1 };
     }
     const preflight = preview ? null : stagePreflight(ws, id, ticket);
@@ -540,7 +575,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
     if (!gated?.ready) return { entry: gateWait(id, gated?.blockers ?? []), code: 1 };
     const next = nextStage(data.type, data.history, data.questions, data.lane, recorded);
     if ('blocked' in next) return { entry: waitEntry(id, { kind: 'question' }, [{ text: next.blocked }]), code: 1 };
-    if (!restart && 'done' in next) return terminal(ws, ticket);
+    if (!restart && 'done' in next) return await finished(ws, ticket, harness, mode);
     const role = restart ? data.stage : 'stage' in next ? next.stage : null;
     if (role === null || !STAGE_ROLES.includes(role)) return { failure: `the stage ${role ?? '(none)'} cannot be delegated`, code: 1 };
     const models = await primaryWorkspace(ws);
@@ -582,7 +617,7 @@ async function nextOne(ws: Workspace, id: string, harness: string | null, now: (
   }
   const decision = await decideNext(ws, ticket, harness, mode);
   if (!('models' in decision)) return decision;
-  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout, decision.deferScope);
+  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout, decision.deferScope, decision.finished);
   return 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: entry.action === 'waiting' ? 1 : 0 };
 }
 

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { matchesAny } from '../core/glob';
 import type { Ticket } from '../core/model';
-import { isBuildStage } from '../core/pipeline';
+import { isBuildStage, isMergeStage } from '../core/pipeline';
 import type { Role } from '../core/schemas';
 import { changedPaths, currentBranch, git, projectRelative } from './git';
 import { stashOperationRefusal } from './git-operation';
@@ -24,8 +24,11 @@ const STASH_LOCK_WAIT_MS = 60_000;
 /** The project's pinned CLI is left out of a stash like a generated file (WSP-009/R5, R6). */
 const PINNED_CLI_GLOB = '.spec/bin/**';
 
-/** The stash name of a stage that blocked; a build stage's has its own, so no other stage restores it (PIP-021/R11). */
-export const blockedStashName = (id: string, role: Role, data: Pick<Ticket['data'], 'type' | 'lane' | 'history'>): string => `${id} ${isBuildStage(data, role) ? 'build' : role}: blocked`;
+/** The stash name of a stage that blocked; a build stage's has its own, so no other stage restores it (PIP-021/R11), and a merge stage's too (PIP-060/R7). */
+export const blockedStashName = (id: string, role: Role, data: Pick<Ticket['data'], 'type' | 'lane' | 'history'>): string =>
+  isMergeStage(data, role) ? mergeStashName(id) : `${id} ${isBuildStage(data, role) ? 'build' : role}: blocked`;
+
+export const mergeStashName = (id: string): string => `${id} merge: blocked`;
 
 const inside = (path: string, dir: string) => dir !== '' && (path === dir || path.startsWith(`${dir}/`));
 

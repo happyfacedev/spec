@@ -2,8 +2,11 @@ import type { ReviewDiff, ReviewOmission } from '../core/brief';
 import { globToRegExp } from '../core/glob';
 import { PATTERNS, compareStrings } from '../core/ids';
 import { realPath, relativeInside } from '../io/fs';
-import { type GitResult, git, gitContext } from '../io/git';
+import type { Ticket } from '../core/model';
+import { type GitResult, git, gitContext, projectRelative } from '../io/git';
+import { resolutionSteps } from '../io/merge-stage';
 import type { Workspace } from '../io/workspace';
+import { isGenerated } from './generated';
 import { configAt, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 export const REVIEW_DIFF_FLAGS = ['--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
@@ -83,15 +86,67 @@ export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy |
   const from = fork.code === 0 ? fork.stdout.trim() : '';
   if (!PATTERNS.objectId.test(from)) return unavailable(firstError(fork), budget);
 
-  const diff = (flags: readonly string[], literalPaths: readonly string[]) =>
-    git(root, ['--literal-pathspecs', 'diff', ...REVIEW_DIFF_FLAGS, ...flags, from, tip, '--', ...literalPaths]);
-  const changed = diff(['--name-status', '-z'], project === '' ? [] : [project + '/']);
-  if (changed.code !== 0) return unavailable(firstError(changed), budget);
   const prefix = project === '' ? '' : project + '/';
   const patterns = generated.map((glob) => new RegExp(globToRegExp(glob).source, 's'));
+  const read = readComparison(root, prefix, from, tip, (all) => {
+    const generatedPaths = all.filter((path) => patterns.some((pattern) => pattern.test(path.slice(prefix.length))));
+    if (paths.length === 0 || generatedPaths.length === all.length) return { shown: [], listed: generatedPaths };
+    // Use Git glob semantics for ordinary review scope, then read the selected literal paths.
+    const scoped = git(projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
+    if (scoped.code !== 0) return { error: firstError(scoped) };
+    const known = new Set(all);
+    const generatedSet = new Set(generatedPaths);
+    return { shown: scoped.stdout.split('\0').filter((path) => known.has(path) && !generatedSet.has(path)), listed: generatedPaths };
+  });
+  if ('error' in read) return unavailable(read.error, budget);
+  return { base, paths, error: null, budget, comparisonCommand: reviewReplay(root, from, tip), ...withinBudget(read, diffBudget) };
+}
+
+const MERGE_SCOPE = "The committed resolution against Git's automatic merge of the same two commits, and each later correction against the commit before it";
+
+/** PIP-060/R3: every committed step of the open merge stage, whatever the project's globs say, without ticket and generated files. */
+export function mergeReviewDiff(ws: Workspace, ticket: Ticket, policy: TicketPolicy | TicketPolicyFailure): ReviewDiff {
+  const base = policy.baseBranch ?? 'base';
+  const unavailable = (error: string, budget?: number): ReviewDiff => ({ base, paths: [], scope: MERGE_SCOPE, text: null, error, budget });
+  if ('error' in policy) return unavailable(policy.error);
+  const { config, project } = policy;
+  const budget = config.budgets['brief.reviewer'];
+  const top = git(project, ['rev-parse', '--show-toplevel']);
+  if (top.code !== 0) return unavailable(firstError(top), budget);
+  const root = realPath(top.stdout.slice(0, -1));
+  const steps = resolutionSteps(project, ticket, policy.base);
+  if (steps === null) return unavailable('git could not read the committed merge or rebuild its automatic merge', budget);
+  const stage = { ...ws, projectRoot: project, config };
+  const patches: Patch[] = [];
+  for (const { from, tip } of steps) {
+    const read = readComparison(root, '', from, tip, (all) => {
+      const local = projectRelative(project, all);
+      return { shown: all.filter((_, i) => !(local[i] ?? '').startsWith(`${ws.ticketsRel}/`) && !isGenerated(stage, local[i] ?? '')), listed: [] };
+    });
+    if ('error' in read) return unavailable(read.error, budget);
+    patches.push(...read);
+  }
+  return { base, paths: [], scope: MERGE_SCOPE, error: null, budget, ...withinBudget(patches, config.budgets['brief.reviewer.diff'] ?? DEFAULT_DIFF_BUDGET) };
+}
+
+/** One changed file of a comparison; `text` is null for a file that is only listed. */
+interface Patch {
+  readonly path: string;
+  readonly text: string | null;
+  readonly counts: Counts | null;
+  readonly comparison: string;
+}
+
+/** The files under `prefix` that differ between two trees: `select` says which show their patch and which are only listed. */
+function readComparison(root: string, prefix: string, from: string, tip: string,
+  select: (all: readonly string[]) => { shown: readonly string[]; listed: readonly string[] } | { error: string },
+): Patch[] | { error: string } {
+  const diff = (flags: readonly string[], literalPaths: readonly string[]) =>
+    git(root, ['--literal-pathspecs', 'diff', ...REVIEW_DIFF_FLAGS, ...flags, from, tip, '--', ...literalPaths]);
+  const changed = diff(['--name-status', '-z'], prefix === '' ? [] : [prefix]);
+  if (changed.code !== 0) return { error: firstError(changed) };
   const all = new Map<string, string>();
   const parents = new Set<string>();
-  const generatedPaths: string[] = [];
   const records = changed.stdout.split('\0');
   for (let i = 0; i + 1 < records.length; i += 2) {
     const status = records[i] ?? '';
@@ -99,66 +154,58 @@ export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy |
     if (!path || !path.startsWith(prefix)) continue;
     all.set(path, status);
     for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) parents.add(path.slice(0, slash));
-    if (patterns.some((pattern) => pattern.test(path.slice(prefix.length)))) generatedPaths.push(path);
   }
+  const selected = select([...all.keys()]);
+  if ('error' in selected) return selected;
+  const { shown, listed } = selected;
 
-  // Use Git glob semantics for ordinary review scope, then read the selected literal paths.
-  const generatedSet = new Set(generatedPaths);
-  let ordinary: string[] = [];
-  if (paths.length > 0 && generatedPaths.length < all.size) {
-    const scoped = git(projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
-    if (scoped.code !== 0) return unavailable(firstError(scoped), budget);
-    ordinary = scoped.stdout.split('\0').filter((path) => all.has(path) && !generatedSet.has(path));
-  }
-
-  const selected = [...ordinary, ...generatedPaths];
   const counts = new Map<string, Counts | null>();
-  for (const batch of pathBatches(selected)) {
+  for (const batch of pathBatches([...shown, ...listed])) {
     const result = diff(['--numstat', '-z'], batch);
-    if (result.code !== 0) return unavailable(firstError(result), budget);
+    if (result.code !== 0) return { error: firstError(result) };
     readNumstat(result.stdout, counts);
   }
-  if (selected.some((path) => !counts.has(path))) return unavailable('', budget);
+  if ([...shown, ...listed].some((path) => !counts.has(path))) return { error: '' };
 
-  const patches = new Map<string, { text: string; lines: number }>();
-  let characters = 0;
-  for (const path of ordinary) {
+  const comparison = reviewReplay(root, from, tip);
+  const patches: Patch[] = [];
+  for (const path of shown) {
     // When a file is replaced by a directory (or vice versa), a pathspec for the file
     // also selects the directory's contents. Their changes have the opposite status.
     const flags = parents.has(path) ? [`--diff-filter=${all.get(path) ?? ''}`] : [];
     const patch = diff(flags, [path]);
-    if (patch.code !== 0 || !patch.stdout) return unavailable(firstError(patch), budget);
-    const stat = counts.get(path);
-    patches.set(path, { text: patch.stdout, lines: stat ? stat.added + stat.deleted : 0 });
-    characters += patch.stdout.length;
+    if (patch.code !== 0 || !patch.stdout) return { error: firstError(patch) };
+    patches.push({ path, text: patch.stdout, counts: counts.get(path) ?? null, comparison });
   }
+  return [...patches, ...listed.map((path) => ({ path, text: null, counts: counts.get(path) ?? null, comparison }))];
+}
 
-  const omitted: string[] = [];
+/** The patches that fit the diff budget, and a listing of the files left out, the largest first to go. */
+function withinBudget(patches: readonly Patch[], diffBudget: number): Pick<ReviewDiff, 'overBudget' | 'generated' | 'more'> & { readonly text: string } {
+  const omitted = new Set<Patch>();
+  const shown = patches.filter((patch) => patch.text !== null);
+  const listed = patches.filter((patch) => patch.text === null);
   const patchLimit = diffBudget * 4;
+  let characters = shown.reduce((sum, patch) => sum + (patch.text?.length ?? 0), 0);
   if (characters > patchLimit) {
-    const ranked = [...patches].sort(([a, x], [b, y]) => y.lines - x.lines || compareStrings(a, b));
-    for (const [path, patch] of ranked) {
-      omitted.push(path);
-      patches.delete(path);
-      characters -= patch.text.length;
+    const lines = ({ counts }: Patch) => counts ? counts.added + counts.deleted : 0;
+    for (const patch of [...shown].sort((a, b) => lines(b) - lines(a) || compareStrings(a.path, b.path))) {
+      omitted.add(patch);
+      characters -= patch.text?.length ?? 0;
       if (characters <= patchLimit) break;
     }
   }
-
-  const text = [...patches.values()].map((patch) => patch.text).join('');
-  const comparison = reviewReplay(root, from, tip);
-  function entries(paths: string[], limit: number): ReviewOmission[] {
-    return paths.sort(compareStrings).slice(0, limit).map((path) => {
-      const stat = counts.get(path);
-      return {
-        path,
-        counts: stat ? `+${stat.added} / -${stat.deleted}` : 'binary (line counts unavailable)',
-        command: `${comparison} -- ${quote(path)}`,
-      };
-    });
-  }
-  const overBudget = entries(omitted, LISTING_LIMIT);
-  const generatedEntries = entries(generatedPaths, LISTING_LIMIT - overBudget.length);
-  const more = omitted.length + generatedPaths.length - overBudget.length - generatedEntries.length;
-  return { base, paths, text, error: null, budget, comparisonCommand: comparison, overBudget, generated: generatedEntries, more: more > 0 ? { count: more, command: comparison } : undefined };
+  const entries = (files: readonly Patch[], limit: number): ReviewOmission[] =>
+    [...files].sort((a, b) => compareStrings(a.path, b.path)).slice(0, limit).map(({ path, counts, comparison }) => ({
+      path,
+      counts: counts ? `+${counts.added} / -${counts.deleted}` : 'binary (line counts unavailable)',
+      command: `${comparison} -- ${quote(path)}`,
+    }));
+  const overBudget = entries([...omitted], LISTING_LIMIT);
+  const generated = entries(listed, LISTING_LIMIT - overBudget.length);
+  const more = omitted.size + listed.length - overBudget.length - generated.length;
+  return {
+    text: shown.filter((patch) => !omitted.has(patch)).map((patch) => patch.text).join(''), overBudget, generated,
+    more: more > 0 ? { count: more, command: [...new Set(patches.map((patch) => patch.comparison))].join('\n') } : undefined,
+  };
 }

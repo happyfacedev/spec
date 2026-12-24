@@ -10,7 +10,7 @@ import { PATTERNS, classifyId, sortIds } from '../core/ids';
 import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
-import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, laneOf, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
+import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestRun, coversScenario, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
@@ -21,13 +21,14 @@ import { isSpecPath, matchesAny } from '../core/glob';
 import { filesAddingStubs } from '../core/stubs';
 import { addedLinesSince, changedPaths, currentBranch, git, gitContext, isRepo, mergeBase, projectRelative, resolveCommit, uncommittedHunks } from '../io/git';
 import { stashOperationRefusal } from '../io/git-operation';
+import { mergeStageWork, mergingTip, resolutionSteps, setMergeAside, unfinishedMerge } from '../io/merge-stage';
 import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
 import { forgetStageStartMeasures, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel, rememberRecordedRouting } from '../io/ticket-state';
 import { runCheckCommands } from '../io/check-commands';
 import { blockedStashName, closeStashName, findStash, restoreStashAdvice, stageExcludes, stashStage } from '../io/stash';
-import { projectGlobs, stageGeneratedProblem } from './generated';
+import { isGenerated, projectGlobs, rebuildProjectGenerated, specGenerated, stageGeneratedProblem } from './generated';
 import { rebasingWorktree, ticketBranch, withTicketTrailer } from '../io/ticket-git';
 import { fullRunNotice, runTestCommandWithTurn, testRunLocation, testRunTicket, withInterruptCleanup, type TestRunTurnOptions } from '../io/test-run-turn';
 import { resolveTestGate, runTestGate } from '../io/test-gate';
@@ -477,12 +478,20 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     ticketsRel: ws.ticketsRel === '' ? '' : toPosix(relative(policy.project, resolve(ws.projectRoot, ws.ticketsRel))) || '.',
   };
   const baseRef = policy?.base;
-  // The branch delta is needed for changed-list, C1 and mutation checks before any project command.
-  let facts = stageContext(stage, ticket, role, done, lint, config, baseRef);
+  const merging = done && policy !== null && isMergeStage(ticket.data, role) ? mergeStageFacts(stage, ticket, policy) : null;
+  if (merging && 'error' in merging) return refuseWith({ ok: false, problems: [], report: parsed }, 'unavailableEvidence', [merging.error]);
+  // The branch delta is needed for changed-list, C1 and mutation checks before any project command. A merge stage has none of them.
+  const gather = (work: ReturnType<typeof mergeStageFacts> | null): StageContext => {
+    const context = stageContext(stage, ticket, role, done && merging === null, lint, config, baseRef);
+    return work === null || 'error' in work ? context : { ...context, changedPaths: work.changedPaths, merge: work.merge };
+  };
+  let facts = gather(merging);
   const structure = () => checkReportStructure(extracted, facts);
   // PIP-037/R1: only a structural problem stops the check before the commands. A problem of the stage's work
   // waits in `pure`, so the commands still run and one refusal reports everything.
   let pure = structure();
+  // PIP-060/R4: no check can judge files that are still half merged.
+  if (merging && merging.unfinished.length > 0) return hasStructuralProblem(pure) ? pure : refuseWith(pure, 'paths', merging.unfinished);
   const configLint = policy !== null && lint.some((f) => f.severity === 'error' && f.rule === 'L001' && f.file === 'config.json');
   if (configLint) {
     if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
@@ -501,7 +510,13 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const noConfig = done && needsTests(role) && config === null;
   if (noConfig) pure = checkReportEvidence(pure, { ...facts, tests: failedToRun('config.json has no testCommand') });
   const canRunCommands = done && !noConfig && !hasStructuralProblem(pure);
-  const generated = canRunCommands ? stageGeneratedProblem(stage, facts) : null;
+  let stale: string | null = null;
+  if (canRunCommands && merging) {
+    await writeGenerated(ws); // A spec that does not parse is a lint problem already.
+    const rebuilt = await rebuildProjectGenerated(stage, stage.projectRoot, merging.clashing);
+    if (!rebuilt.ok) stale = rebuilt.error;
+  }
+  const generated = canRunCommands ? stale ?? stageGeneratedProblem(stage, facts) : null;
   if (!canRunCommands || generated !== null) {
     if (use && done && needsTests(role)) dropTestRun(ws.projectRoot, ticket.id);
     return generated === null ? pure : refuseWith(pure, 'generated', [generated], true);
@@ -529,7 +544,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     return checkDocsTester(stage, ticket, compared, uncovered, pure, testPolicy, use);
   }
   // PIP-026/S7: validate selection inputs before either kind of command.
-  const selection = needsTests(role) && policy ? stageRunContext(stage, ticket, role, policy) : undefined;
+  const runsTests = needsTests(role) && merging?.merge.finished !== false;
+  const selection = runsTests && policy ? stageRunContext(stage, ticket, role, policy) : undefined;
   if (selection && 'error' in selection) {
     if (use) dropTestRun(ws.projectRoot, ticket.id);
     return checkReportEvidence(pure, { ...facts, selectionProblem: selection.error });
@@ -548,7 +564,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
     sourceProblems = documentationProblems(inputs, claims.keys(), facts.changedScenarios ?? []);
   }
   // PIP-057/R2: for a tester after a hand-off, the live stage tree includes the kept code and the repair.
-  const checks = stageCheckCommands(stage, ticket, role, use, policy, { report: parsed, index: facts.index });
+  // Before the ticket's implementation is finished, a merge stage's string checks refuse only as a tester's do (PIP-060/R4).
+  const checks = merging?.merge.finished === false ? stageCheckCommands(stage, ticket, 'tester', use, policy)
+    : stageCheckCommands(stage, ticket, role, use, policy, { report: parsed, index: facts.index });
   let checkProblems = checks.problems;
   const checkDiagnostics = [...checkProblems, ...checks.unavailable];
   const documentationChanged = () => documentation !== undefined && policy !== null &&
@@ -569,7 +587,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
   // Only a command that ran and failed skips full runs; a report mismatch or an unselectable protocol check does not.
   const refused = checks.failed.length > 0;
-  const tried = needsTests(role)
+  const tried = runsTests
     ? await testsFor(stage, ticket, role, testPolicy, use, testerPolicy, { problems: checkDiagnostics, selection, refused }, policy ?? undefined) : null;
   if (tried && 'selectionProblem' in tried) {
     return withUnavailableChecks(checkReportEvidence(pure, { ...facts, checkProblems, selectionProblem: tried.selectionProblem }), checks.unavailable);
@@ -585,7 +603,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   if (runs) {
     // The test runner can leave changes. Apply the same pure rules to the tree it leaves.
-    facts = stageContext(stage, ticket, role, done, lint, config, baseRef);
+    facts = gather(merging && policy ? mergeStageFacts(stage, ticket, policy) : null);
     pure = structure();
   }
   const first = fullSkipped ? null : runs?.full ?? runs?.run ?? null;
@@ -663,8 +681,9 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   keepProof?.();
   if (runs && use && !fullSkipped) keepTestRun(ws.projectRoot, ticket.id, runs.context, runs.at, runs.run, 'whole', runs.full);
-  if (c.ok && wantsRisk && policy && (role === 'implementer' || c.passed === true)) {
-    if (history.some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) {
+  if (c.ok && merging) c = { ...c, reviewRequired: true }; // Whatever PIP-043 decides (PIP-060/R5).
+  else if (c.ok && wantsRisk && policy && (role === 'implementer' || c.passed === true)) {
+    if (ordinaryHistory(history).some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) {
       c = { ...c, reviewRequired: true };
     } else {
       const compared = compareTicket(stage, ticket, policy);
@@ -674,6 +693,32 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const flakyTests = [...(selectedResult?.cleared ?? []), ...(fullResult?.cleared ?? [])].map((test) => test.name);
   return flakyTests.length === 0 ? c : { ...c, flakyTests };
+}
+
+/**
+ * PIP-060/R2, R4: what a merge stage changed, which paths it may change whoever owns them, and what it left unresolved. All of it
+ * comes from Git, never from the ticket's file or the report.
+ */
+function mergeStageFacts(ws: Workspace, ticket: Ticket, policy: TicketPolicy) {
+  const root = ws.projectRoot;
+  const work = mergeStageWork(root, ticket.id);
+  if ('error' in work) return work;
+  const steps = resolutionSteps(root, ticket, policy.base);
+  if (steps === null) return { error: 'git could not read the merge stages recorded before this one' };
+  const clashing = projectRelative(root, work.conflicts);
+  // spec rebuilds these itself, and the start took the base's side of a generated clash.
+  const rebuilt = (path: string) => (clashing.includes(path) ? isGenerated(ws, path) : specGenerated(ws).some((g) => path.startsWith(g)));
+  const { type, history, questions, lane } = ticket.data;
+  const next = ordinaryStage(type, history, questions, lane, policy.start?.routingBase);
+  return {
+    clashing,
+    changedPaths: projectRelative(root, work.changed).filter((path) => !rebuilt(path)),
+    unfinished: unfinishedMerge(root, policy.baseBranch, policy.start?.mergeTip ?? policy.base, work.changed),
+    merge: {
+      conflicts: [...clashing, ...projectRelative(root, steps.flatMap((step) => step.conflicts))],
+      finished: 'stage' in next ? next.stage === 'reviewer' : 'done' in next,
+    },
+  };
 }
 
 function reviewComparisonProblem(reason: string): string {
@@ -1319,7 +1364,9 @@ async function advanceStage(
     // under its lock, since a Git operation may begin while advance waits for that lock.
     const recordsRefusal = c?.ok !== true && (c === null || !couldNotRun(c, ws.config !== null))
       && loadReportRefusals(ws.projectRoot, ticket.id, role) >= MAX_BOUNCES - 1;
-    if (recordsRefusal || (c?.ok && setsStageWorkAside(ticket, role, c, use))) {
+    // A merge stage's own merge is ended before its work is set aside (PIP-060/R7).
+    const ownMerge = isMergeStage(ticket.data, role) && mergingTip(ws.projectRoot) !== null;
+    if (!ownMerge && (recordsRefusal || (c?.ok && setsStageWorkAside(ticket, role, c, use)))) {
       const refusal = stashOperationRefusal(ws.projectRoot, ticketBranch(ticket.id));
       if (refusal !== null) return fail(refusal);
     }
@@ -1385,6 +1432,8 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
     }
     const name = blockedStashName(ticket.id, role, ticket.data);
     const stage = use.policy === undefined ? ws : { ...ws, config: use.policy.config };
+    const failure = isMergeStage(ticket.data, role) ? setMergeAside(ws.projectRoot, ws.ticketsRel, ticket, (path) => isGenerated(stage, path)) : null;
+    if (failure !== null) return fail(`${failure}; nothing was recorded, the stage is still running`);
     const s = stashStage(ws.projectRoot, ws.ticketsRel, ticket.id, name, projectGlobs(stage));
     if ('error' in s) return fail(`${s.error}; nothing was recorded, the stage is still running`);
     if (s.stashed) stash = name;
@@ -1397,6 +1446,14 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
     handoff, notHanded, widen, routingBase, specIndex, passed: c.passed, flakyTests: c.flakyTests,
     reviewRequired: c.reviewRequired, uncoveredScenarios: c.uncoveredScenarios,
   }) : planInvalid(ticket, role, c.problems, at, measured, stash, routingBase);
+  const excludes = stageExcludes(ws.projectRoot, ws.ticketsRel, ticket.id);
+  // The resolution is the merge's own commit, so the stage commit below holds only the record (PIP-060/R4).
+  if (c.ok && c.report?.result === 'done' && isMergeStage(ticket.data, role) && mergingTip(ws.projectRoot) !== null) {
+    const added = git(ws.projectRoot, ['add', '-A', '--', '.', ...excludes]);
+    const merged = added.code !== 0 ? added
+      : git(ws.projectRoot, ['commit', '-q', '-m', withTicketTrailer(`${ticket.id}: sync with ${use.policy?.baseBranch ?? 'base'}`, ticket.id)]);
+    if (merged.code !== 0) return fail(`git could not commit the merge: ${merged.stderr.trim() || merged.stdout.trim()}; nothing was recorded, the stage is still running`);
+  }
   const updated = await ws.store.update(ticket.id, plan.patch, plan.commitMessage || `${ticket.id} ${role}: invalid report`);
   if (!updated.ok) return fail(updated.error);
   if (routingBase !== undefined && ticket.data.history.length === 0) rememberRecordedRouting(ws.projectRoot, ticket.id);
@@ -1413,7 +1470,7 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   // Only this ticket's file: another ticket's uncommitted edit must not ride along, and neither does
   // what the worktree's setup made (PIP-008/R6). A tracker's tickets are not in the repository; the
   // store has already saved this one.
-  const add = git(ws.projectRoot, ['add', '-A', '--', '.', ...stageExcludes(ws.projectRoot, ws.ticketsRel, ticket.id)]);
+  const add = git(ws.projectRoot, ['add', '-A', '--', '.', ...excludes]);
   const addTicket = ws.ticketsInRepo ? git(ws.projectRoot, ['add', '--', ticket.file, ...(existsSync(resolve(ws.projectRoot, eventPath(ticket.file))) ? [eventPath(ticket.file)] : [])]) : add;
   if (add.code !== 0 || addTicket.code !== 0) return fail(`git add failed: ${add.stderr.trim() || addTicket.stderr.trim()}`);
   // Every stage leaves a commit, even one that changed nothing: with a tracker, no ticket file
