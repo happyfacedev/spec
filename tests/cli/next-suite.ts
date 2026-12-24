@@ -1606,7 +1606,30 @@ describe('spec next', () => {
     const done = await pending.spec('', 'next', id, '--format', 'json');
     expect(done.code, done.stderr).toBe(0);
     expect(JSON.parse(done.stdout)).toMatchObject({ ticket: id, action: 'done' });
-  }, 60_000);
+
+    // But an unmerged branch that conflicts with the base gets the merge stage.
+    const clashing = gitFixture('spec-next-merge-conflict');
+    fixtures.push(clashing);
+    const source = 'src/conversation/export.ts';
+    const commit = (text: string, ...paths: string[]) => {
+      const original = readFileSync(join(clashing.repo, source), 'utf8');
+      writeFileSync(join(clashing.repo, source), original.replace("join('\\n\\n')", text));
+      for (const args of [['add', source, ...paths], ['commit', '-qm', 'Change the export']]) {
+        const out = clashing.git(...args);
+        expect(out.code, out.stderr).toBe(0);
+      }
+    };
+    expect(clashing.git('checkout', '-qb', 'ticket/' + id).code).toBe(0);
+    const doneText = readFileSync(join(clashing.repo, file), 'utf8').replace('status: open', 'status: done')
+      .replace('history: []', 'history:\n' + [record('implementer', 'null'), record('reviewer', 'approve')].join('\n'));
+    writeFileSync(join(clashing.repo, file), doneText);
+    commit("join('\\n---\\n')", file);
+    expect(clashing.git('checkout', '-q', 'main').code).toBe(0);
+    commit("join('\\n\\n\\n')");
+    const stage = await clashing.spec('', 'next', id, '--format', 'json');
+    expect(stage.code, stage.stderr || stage.stdout).toBe(0);
+    expect(JSON.parse(stage.stdout)).toMatchObject({ ticket: id, action: 'delegate', role: 'implementer' });
+  }, 120_000);
 
   it('CLI-007/S7 JSON reports an error when a stage cannot start', async () => {
     const fx = gitFixture('spec-next-error');

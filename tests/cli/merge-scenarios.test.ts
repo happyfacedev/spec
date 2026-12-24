@@ -34,7 +34,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     expect(out.code).toBe(1);
   }, 120_000);
 
-  it('WSP-006/S7 Any other conflict needs a person', async () => {
+  it('WSP-006/S7 Any other conflict refuses the merge and points to spec next', async () => {
     const fx = project();
     finish(fx, 'TASK-103', () => {
       replaceIn(fx, EXPORT, "join('\\n\\n')", "join('\\n---\\n')");
@@ -45,8 +45,12 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
       write(fx, 'spec/index.md', `${read(fx, 'spec/index.md')}\nmain line\n`);
     });
     const before = head(fx);
+    const branch = () => fx.git('rev-parse', 'ticket/TASK-103').stdout;
+    const ticketFile = () => fx.git('show', 'ticket/TASK-103:tickets/TASK-103.md').stdout;
+    const [tip, ticket] = [branch(), ticketFile()];
     const out = await fx.spec('', 'merge', 'TASK-103');
-    expect(out.stdout).toBe(`TASK-103: not merged, merging ticket/TASK-103 conflicts in ${EXPORT}; a person must merge it\n`);
+    expect(out.stdout).toBe(`TASK-103: not merged, merging ticket/TASK-103 conflicts in ${EXPORT}; run spec next TASK-103\n`);
+    expect([branch(), ticketFile()]).toEqual([tip, ticket]);
     expect(head(fx)).toBe(before);
     expect(existsSync(join(fx.repo, '.git/MERGE_HEAD'))).toBe(false);
     expect(clean(fx)).toBe('');
@@ -152,7 +156,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     bothChangeGenerated(fx);
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-109');
-    expect(out.stdout).toBe('TASK-109: not merged, merging ticket/TASK-109 conflicts in .claude/agents/reviewer.md; a person must merge it\n');
+    expect(out.stdout).toBe('TASK-109: not merged, merging ticket/TASK-109 conflicts in .claude/agents/reviewer.md; run spec next TASK-109\n');
     expect(head(fx)).toBe(before);
     expect(clean(fx)).toBe('');
     const json = project({ setup: withBundle, tickets: [['TASK-109', 'Refresh the generated files']] });
