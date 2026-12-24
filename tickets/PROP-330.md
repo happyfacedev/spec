@@ -2,7 +2,7 @@
 id: PROP-330
 type: proposal
 title: A scenario moved by spec split is not a changed scenario for later stages
-status: open
+status: done
 stage: null
 touches: [PIP-014, PIP-019]
 violates: []
