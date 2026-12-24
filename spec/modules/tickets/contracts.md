@@ -39,7 +39,7 @@ Spec units the ticket changes: features, scenarios, rules, contracts, members, i
 Bugs only, and required on a bug: the scenario IDs the code breaks. Type: string[]
 
 #### tickets.Ticket.lane
-Which stages the ticket runs (PIP-021). Written by a person; a proposal only may name a light lane. Read only until the first stage is recorded, which keeps it (PIP-021/R2). Left out, it is "full". Type: tickets.Lane?
+Which stages the ticket runs (PIP-021). Set by a person, in the file or in the input of `spec ticket new`; a proposal only may name a light lane. Read only until the first stage is recorded, which keeps it (PIP-021/R2). Left out, it is "full". Type: tickets.Lane?
 
 #### tickets.Ticket.depends_on
 Ticket IDs that must be done and merged into the base branch before this one starts. Type: string[]
@@ -198,6 +198,9 @@ Type: string[]?
 #### tickets.NewTicket.questions
 Numbered Q1, Q2, … in order. Type: tickets.NewQuestion[]?
 
+#### tickets.NewTicket.lane
+The new ticket's tickets.Ticket.lane; only a proposal may name a light lane. Type: tickets.Lane?
+
 #### tickets.NewTicket.body
 Not empty; trimmed. Type: string
 
@@ -229,6 +232,9 @@ Where the ticket was written, relative to the project root; null for a tracker o
 
 #### tickets.TicketNewResult.dryRun
 Present, and true, only on a dry run. Type: bool?
+
+#### tickets.TicketNewResult.lane
+Dry run only: the input's lane. Left out when the input has none. Type: tickets.Lane?
 
 #### tickets.TicketNewResult.gate
 The gate on the new ticket. Type: tickets.GateResult

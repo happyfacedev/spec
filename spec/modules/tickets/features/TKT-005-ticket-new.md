@@ -6,6 +6,7 @@ status: active
 writes: [tickets.Ticket]
 provides: [tickets.TicketNew]
 decisions: [ADR-002]
+invariants: [INV-013]
 questions:
   - id: Q1
     kind: preference
@@ -119,7 +120,7 @@ Then cli.CommandResult.stdout holds the line "- draft CNV-003: CNV-003 is a draf
 Given stdin holds "not json"
 When the developer runs `spec ticket new` through tickets.TicketNew
 Then the command fails with tickets.NotJson
-And cli.CommandResult.stderr starts "spec ticket new reads the ticket as JSON on stdin: ", then the seven keys of tickets.NewTicket in braces, a blank line and the usage text (R10)
+And cli.CommandResult.stderr starts "spec ticket new reads the ticket as JSON on stdin: ", then the eight keys of tickets.NewTicket in braces, a blank line and the usage text (R10)
 And cli.CommandResult.exitCode is 2
 
 ### S14: A malformed ID
@@ -189,7 +190,7 @@ And cli.CommandResult.exitCode is 0
 Given the file "ticket.json" holds "not json"
 When the developer runs `spec ticket new ticket.json` through tickets.TicketNew with tickets.TicketNew.file "ticket.json"
 Then the command fails with tickets.NotJson
-And cli.CommandResult.stderr starts "spec ticket new reads the ticket as JSON from ticket.json: ", then the seven keys of tickets.NewTicket in braces, a blank line and the usage text (R10)
+And cli.CommandResult.stderr starts "spec ticket new reads the ticket as JSON from ticket.json: ", then the eight keys of tickets.NewTicket in braces, a blank line and the usage text (R10)
 And cli.CommandResult.exitCode is 2
 And nothing is saved
 
@@ -223,13 +224,23 @@ When the developer runs `spec ticket new` through tickets.TicketNew with that in
 Then it fails with tickets.InvalidTicket and exits 1 without saving anything (R6)
 And cli.CommandResult.stderr has exactly two lines, in either order: the blocker text of TKT-001/S2 and "body: Invalid input: expected string, received undefined" (R6)
 
+### S32: A dry run shows the lane and the filed ticket keeps it
+Given the input of S4 with tickets.NewTicket.lane "docs", "tests", "build" or "full" added, or valid task or bug input with "full"
+When the developer runs `spec ticket new` through tickets.TicketNew, first with `--dry-run`, as text and as JSON, then without it
+Then the dry run's text has the line "lane: <lane>" right after its first line, and its JSON has that tickets.TicketNewResult.lane (R5); the filed ticket has that tickets.Ticket.lane, and without its lane line the file is exactly what the same input without a lane gives, as in S4 (R2, INV-013)
+
+### S33: A lane the ticket may not have is refused
+Given otherwise valid input: a task or a bug with tickets.NewTicket.lane "docs", "tests" or "build", or any type with "quick" or null
+When the developer runs `spec ticket new` through tickets.TicketNew, with or without `--dry-run`
+Then it fails with tickets.InvalidTicket, exits 1 and saves nothing, and cli.CommandResult.stderr is "the ticket is not valid: " and the blocker text of TKT-001/S32 for a light lane, or "lane: Invalid option: expected one of "full"|"docs"|"tests"|"build"" for "quick" and null (R6, INV-013); with the body key missing too, stderr also gives the body problem of S15 (R6)
+
 ## Rules
 - R1: A new ID is the type's prefix (PROP, BUG or TASK), a dash, and one more than the highest number of that type, written with at least three digits. With the files store, the highest number counts every ticket in the store, absorbed ones included, every `.md` file under the ticket folder named `<prefix>-<n>.md`, and every ticket whose live copy is on a ticket branch or in another worktree (WSP-004), whether or not that file or copy parses, so the ID picked is never taken here nor when that branch merges. With the command store, it counts the tickets of the list the command read first; no later list changes the ID
-- R2: The new ticket is open, with no stage, nothing changed and no history; lists of IDs are on one line, questions are a block numbered from Q1, each unanswered and raised by no role; the body is the input's body, trimmed, with one newline after it
+- R2: The new ticket is open, with no stage, nothing changed and no history; lists of IDs are on one line, questions are a block numbered from Q1, each unanswered and raised by no role; it has the input's lane, "full" included, and no lane key when the input has none; the body is the input's body, trimmed, with one newline after it
 - R3: In a git repository, a ticket saved as a file is committed alone, with the subject "<ID>: new <type>, <title>"
 - R4: Once the input passes R6, the ticket is saved whatever the gate says; the gate tells the person what to fix, and the command still exits 0
-- R5: `--dry-run` picks the ID and gates the ticket, and saves and commits nothing
-- R6: Input that does not make a valid ticket (a missing or unknown key, a malformed ID, an empty title or body, a title over 120 characters) is refused with each problem, and nothing is saved. A bug with an empty or omitted violates list is also refused before any write, even on a dry run, with the gate's own blocker text (TKT-001/S2, TKT-001/R2). In this case stderr prints every problem on its own line, including that blocker text, without a shared prefix
+- R5: `--dry-run` picks the ID and gates the ticket, shows the lane when the input has one, and saves and commits nothing
+- R6: Input that does not make a valid ticket (a missing or unknown key, a malformed ID, an empty title or body, a title over 120 characters, a lane TKT-001/R14 does not allow for the type) is refused with each problem, and nothing is saved. A bug with an empty or omitted violates list is also refused before any write, even on a dry run, with the gate's own blocker text (TKT-001/S2, TKT-001/R2). In this case stderr prints every problem on its own line, including that blocker text, without a shared prefix
 - R7: A title of 1 to 120 characters is written on one line, never folded onto a second line, so the file is valid and the ticket is created
 - R8: With the files store in a git repository, filing requires the local base branch under WSP-004/R2 to be checked out here. On any other branch, the refusal uses tickets.NotOnBaseBranch. A dry run skips the base write checks (S10, S21, WSP-004/S20).
 - R9: When git refuses to stage or commit the new file, the file is removed and unstaged, and nothing is saved
