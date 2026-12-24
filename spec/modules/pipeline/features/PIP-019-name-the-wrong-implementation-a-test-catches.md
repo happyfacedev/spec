@@ -51,6 +51,13 @@ And the second gives pipeline.ReportCheck.ok true, and "spec ticket advance" kee
 And a later build stage, or a tester once the ticket has left the lane, need not name "PRV-001/S4" again unless a done "spec-writer" stage was recorded since (R1)
 But a done implementer report on a proposal in the full lane that holds one gives the problem of S3 (R1)
 
+### S8: A moved scenario needs no mutation and no test under its old ID
+Given the branch of a proposal moved "SET-001/S3" to the new feature "SET-003" as "SET-003/S1" with `spec split`, and the test named after "SET-001/S3" is now named after "SET-003/S1"
+When a done tester report, and in the build lane a done implementer report, is checked through pipeline.CheckReport with a pipeline.Mutation for "SET-003/S1" only, every other check passing
+Then pipeline.ReportCheck.ok is true (R1, R5, PIP-014/R9)
+And without that mutation the only problem that names one is S1's for "SET-003/S1" (R1)
+And without that test a problem is "no test covers SET-003/S1; name it \"SET-003/S1 <scenario title>\"", and none names "SET-001/S3" (PIP-006/R1, PIP-014/R9)
+
 ## Rules
 - R5: A build stage (PIP-021/R9) is held to R1, R2 and R3 as a tester stage on a proposal is, a report that gives up its lane (PIP-021/R10) aside, and its done record counts as an earlier round.
 - R1: A done tester report on a proposal or a bug holds a pipeline.Mutation for every scenario the ticket changes that no earlier round names one for, before or after the implementer's first stage: on a proposal each scenario its branch added or changed, a reworded one aside and documented ones (PIP-006/R10) included; on a bug each scenario it violates. An earlier round names one when a done tester stage in the ticket's history holds a mutation for the scenario in its pipeline.StageRecord.mutations, and, on a proposal, no done spec-writer stage was recorded after it. Each scenario without one is one problem, in the order of the scenario IDs. A mutation for a scenario the spec does not have is refused; one for any other scenario is accepted. A blocked tester report, or one on a task, need hold none. Only a tester report, or a build stage's (R5), may hold mutations; any other role's report that holds one is refused, whatever its result. Every scenario in this spec that shows a done tester report on a proposal or bug being accepted gives that report these mutations.
