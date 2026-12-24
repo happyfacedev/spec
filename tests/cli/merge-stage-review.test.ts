@@ -4,11 +4,11 @@ import { expect, it } from 'vitest';
 import { report, validTesterMutations } from '../helpers';
 import { nextStage } from '../../src/core/pipeline';
 import type { HistoryEntry } from '../../src/core/schemas';
-import { entry, g, invoke, mergeHead, read, ticket, write } from './next-waits-fixture';
+import { g, invoke, mergeHead, read, ticket, write } from './next-waits-fixture';
 import {
   BOTH_LINES, INDEX, NAMES, ONE, OTHER, PROP, SET_TWO,
   accepted, advance, answer, briefOf, clash, conflictsOf, groupNames, implemented, propClash, propTicket, records, refusal,
-  resolve, reviewed, reviewedClash, start, startStage, stopped, type Clash,
+  resolve, reviewed, reviewedClash, startStage, stopped, type Clash,
 } from './merge-stage-fixture';
 import { commands, group, replay } from './reviewer-diff-helpers';
 
@@ -143,8 +143,6 @@ it('PIP-060/S21 A review that did not finish runs again', async () => {
   const expectReviewAgain = async (s: Clash) => {
     expect(ticket(s.wt, PROP)).toMatchObject({ status: 'blocked' });
     await answer(s.wt, PROP);
-    const again = await start(s.fx, PROP);
-    expect(entry(again), again.stderr || again.stdout).toMatchObject({ ticket: PROP, action: 'delegate', role: 'reviewer' });
     expect(groupNames(briefOf(await startStage(s.fx, PROP, 'reviewer')))).toEqual(GROUPS);
   };
 

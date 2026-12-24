@@ -7,7 +7,7 @@ import {
   JSON_ARGS, entries, entry, g, hook, invoke, mergeHead, read, ticket, ticketPath, write,
 } from './next-waits-fixture';
 import {
-  BOTH_LINES, DONE, EXPORT, INDEX, LATER, NAMES, ONE, OTHER, PROP, SET_ONE, SET_TWO, TASK, NEWER,
+  BOTH_LINES, DONE, EXPORT, INDEX, LATER, NAMES, ONE, OTHER, PROP, SET_ONE, SET_TWO, TASK,
   accepted, advance, baseOne, branchOne, briefOf, clash, conflictsOf, doneClash, expectMergeStage, groupNames, holds,
   implemented, oneFiles, propClash, propTicket, records, refusal, resolve, reviewed, revision, start, startStage, stashes,
   taskClash, taskTicket, unmerged, type Clash,
@@ -203,12 +203,14 @@ it('PIP-060/S13 Recording the resolution commits the merge', async () => {
     expect(g(s.wt, 'status', '--porcelain')).toBe('');
   }
 
-  // Lint runs: an unreadable ticket refuses the report.
+  // Lint runs: a lint error in the stage's own ticket refuses the report (PIP-030/R1).
   const linted = taskClash('merge-s13-lint');
   await startStage(linted.fx, TASK, 'implementer');
   resolve(linted.wt, ONE, BOTH_LINES);
-  write(linted.wt, ticketPath(NEWER), 'not a ticket\n');
-  expect(refusal(await advance(linted.fx, TASK, implemented(TASK))).text).toContain(NEWER);
+  const own = read(linted.wt, ticketPath(TASK));
+  write(linted.wt, ticketPath(TASK), own.replace(/^depends_on:.*$/m, 'depends_on: [TASK-404]'));
+  expect(read(linted.wt, ticketPath(TASK))).not.toBe(own);
+  expect(refusal(await advance(linted.fx, TASK, implemented(TASK))).text).toContain('TASK-404');
   expect(revision(linted.wt)).toBe(linted.head);
 
   // A done ticket's implementation is finished, so its tests run and must pass.

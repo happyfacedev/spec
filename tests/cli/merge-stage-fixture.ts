@@ -151,7 +151,9 @@ export function doneClash(prefix: string) {
 export const start = (fx: Fx, id: string, ...args: string[]) => next(fx.repo, id, '--harness', 'claude-code', ...args);
 export const startStage = async (fx: Fx, id: string, role: string): Promise<WaitEntry> => delegate(await start(fx, id), id, role);
 
-export const advance = (fx: Fx, id: string, message: string) => invoke(fx.repo, ['ticket', 'advance', id, ...JSON_ARGS], { stdin: message });
+/** Report intake (PIP-018/S5): a refused report counts an attempt and leaves the stage running. */
+export const advance = (fx: Fx, id: string, message: string) =>
+  invoke(fx.repo, ['ticket', 'advance', id, '--report', '-', ...JSON_ARGS], { stdin: message });
 export interface Recorded { next: string | null; status: string; problems: string[]; attempt?: number; stash?: string }
 export async function accepted(fx: Fx, id: string, message: string): Promise<Recorded> {
   const out = await advance(fx, id, message);
@@ -197,9 +199,12 @@ export const conflictsOf = (brief: string): string => group(brief, 'Merge confli
 /** The state PIP-060/S10 leaves: the base merge in progress, one unmerged file and the reopened entry. */
 export function expectMergeStage(s: { wt: string; head: string; tip: string }, id: string, paths: string[]): void {
   expect(ticket(s.wt, id)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
-  expect(records(s.wt, id).at(-1)).toMatchObject({ role: 'implementer', result: 'reopened', conflicts: paths });
+  const last = records(s.wt, id).at(-1) as { conflicts?: string[] } | undefined;
+  expect(last).toMatchObject({ role: 'implementer', result: 'reopened' });
+  // No scenario sets an order for the paths.
+  expect([...last?.conflicts ?? []].sort()).toEqual([...paths].sort());
   expect(mergeHead(s.wt)).toBe(s.tip);
-  expect(unmerged(s.wt)).toEqual(paths);
+  expect(unmerged(s.wt).sort()).toEqual([...paths].sort());
   expect(revision(s.wt)).toBe(s.head);
 }
 
