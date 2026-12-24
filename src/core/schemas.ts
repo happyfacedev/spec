@@ -233,6 +233,8 @@ export const HistoryEntry = z.looseObject({
   summary: z.string(),
   /** Merge reopenings only: unresolved and new named failures from the gate (WSP-010/R2). */
   mergeFailures: z.array(z.string()).optional(),
+  /** The entry that starts a merge stage only: the clashing paths, for display; every check works them out from Git (PIP-060/R2). */
+  conflicts: z.array(z.string()).optional(),
   /** Stats ignores malformed values without discarding the historical record. */
   flakyTests: z.unknown().optional(),
   /** Reviewer and spec-review stages only: the verdict decides whether the ticket loops back. */

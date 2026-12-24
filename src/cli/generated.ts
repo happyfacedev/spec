@@ -276,6 +276,9 @@ export function rebuildAfterStash(ws: Workspace, root: string, id: string): stri
   return `${id}: the generated files do not rebuild after the stash: ${failure}; they are as ticket/${id} has them`;
 }
 
+/** What a refused merge says of a clash the next stage resolves (WSP-006/R2). */
+export const mergeClash = (branch: string, paths: readonly string[], id: string): string => `merging ${branch} conflicts in ${paths.join(', ')}; run spec next ${id}`;
+
 export const conflictedPaths = (root: string): string[] => unmergedPaths(root).stdout.split('\0').filter(Boolean);
 
 /** On a conflicted path a missing index stage 3 means the incoming side deleted it. */

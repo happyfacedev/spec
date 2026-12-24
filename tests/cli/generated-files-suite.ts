@@ -184,12 +184,12 @@ describe('WSP-009: rebuild a project\'s generated files when they conflict', () 
     expect(fx.git('show', `HEAD:${ASSETS}`).stdout).toBe(built(MERGED_TEMPLATE));
     expect(fx.git('status', '--porcelain').stdout).toBe('');
 
-    // Without format.Config.generated the same conflict needs a person.
+    // Without format.Config.generated the same conflict refuses the merge and points to spec next.
     const plain = project('spec-wsp9-s1-plain');
     finish(plain, branchEdit, mainEdit);
     const before = head(plain);
     const refused = await plain.spec('', 'merge', 'TASK-101');
-    expect(refused.stdout).toBe(`TASK-101: not merged, merging ticket/TASK-101 conflicts in ${ASSETS}; a person must merge it\n`);
+    expect(refused.stdout).toBe(`TASK-101: not merged, merging ticket/TASK-101 conflicts in ${ASSETS}; run spec next TASK-101\n`);
     expect(refused.code).toBe(1);
     expect(head(plain)).toBe(before);
     expect(noMerge(plain)).toBe(true);
@@ -393,7 +393,7 @@ describe('WSP-009 regressions found in review', () => {
     finish(fx, (f) => { branchEdit(f); setGenerated(f, undefined); }, mainEdit);
     const before = head(fx);
     const out = await fx.spec('', 'merge', 'TASK-101');
-    expect(out.stdout).toBe(`TASK-101: not merged, merging ticket/TASK-101 conflicts in ${ASSETS}; a person must merge it\n`);
+    expect(out.stdout).toBe(`TASK-101: not merged, merging ticket/TASK-101 conflicts in ${ASSETS}; run spec next TASK-101\n`);
     expect(out.code).toBe(1);
     expect(gen.runs()).toBe(0);
     expect(head(fx)).toBe(before);
@@ -406,7 +406,7 @@ describe('WSP-009 regressions found in review', () => {
     diverged(fx, branchEdit, (f) => { mainEdit(f); setGenerated(f, undefined); });
     const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
     expect(out.code).toBe(1);
-    expect(out.stderr).toBe(`syncing ticket/TASK-101 with main conflicts in ${ASSETS}; a person must merge. TASK-101 is blocked; ticket/TASK-101 is as it was.\n`);
+    expect(out.stderr).toBe(`syncing ticket/TASK-101 with main conflicts in ${ASSETS}; run spec next TASK-101. ticket/TASK-101 is as it was.\n`);
     expect(gen.runs()).toBe(0);
     expect(noMerge(fx)).toBe(true);
   }, 60_000);

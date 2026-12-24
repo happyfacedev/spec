@@ -18,7 +18,7 @@ Then the requested review starts in the later ticket's worktree after its branch
 And a start through `spec next` returns cli.Next.action "delegate"; for reviewer, cli.Next.task shows the later ticket's branch diff (PIP-016/R1)
 And the equivalent Claude Code stage request has the same allow response shape as the implementer request in INS-020/S1, but starts the review and supplies its task
 And the earlier proposal's stage is still running, and the review itself changes no files (INV-003)
-But if the review's branch cannot sync cleanly because a source change conflicts with the base, neither command starts it: the direct start refuses as in PIP-002/S25, and `spec next` returns cli.Next.reason.kind "sync-conflict" (PIP-002/R6, CLI-009/S8)
+But if the review's branch cannot sync cleanly because a source change conflicts with the base, neither command starts it: the direct start refuses as in PIP-002/S25, and `spec next` goes on to the merge stage, which may change files and so waits for the overlap (PIP-002/R6, PIP-060/R1)
 
 ### S2: The wave admits the review, not its file-changing follow-up
 Given the recorded spec diffs of the proposals in S1 both edit "providers.ProviderId", "PROP-201" is still running, and "PROP-202" is in the full lane with spec-review or reviewer next and no other wait

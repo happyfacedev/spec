@@ -88,7 +88,7 @@ A shell command run in each new ticket worktree and each temporary merge worktre
 A shell command `spec merge` runs in the project root, on the base branch, after each successful merge, for example one that rebuilds and copies the bundled CLI. Default: none, and merge runs nothing after it. Type: string?
 
 #### format.Config.generated
-The project's own generated files: never merged as text. A conflict in one, in `spec merge` or in the sync at a stage's start, takes one side, and when format.GeneratedConfig.command is set the command then rebuilds them. An old config's format.Config.generatedGlobs is read as more of these globs, without a command. Default: none, and a conflict in such a file needs a person. Type: format.GeneratedConfig?
+The project's own generated files: never merged as text. A conflict in one, in `spec merge` or in the sync at a stage's start, takes one side, and when format.GeneratedConfig.command is set the command then rebuilds them. An old config's format.Config.generatedGlobs is read as more of these globs, without a command. Default: none, and a conflict in such a file is handled as in any other source file. Type: format.GeneratedConfig?
 
 #### format.Config.dispatchCommand
 Status: deprecated · Superseded by: format.Config.delegation

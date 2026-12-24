@@ -6,7 +6,7 @@ import { scopeQuestions } from './gate';
 import { isSpecPath, matchesAny } from './glob';
 import type { Spec, Ticket } from './model';
 import { parseMarkdown } from './markdown';
-import { DEFAULT_MAX_HANDOFFS, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
+import { DEFAULT_MAX_HANDOFFS, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
 import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role } from './schemas';
 import { classifyId, sortIds } from './ids';
@@ -146,6 +146,11 @@ export interface StageContext {
   readonly checkProblems?: readonly string[];
   /** A refusing check command skipped every otherwise required full run, so only a selected run may hold results (PIP-037/R1). */
   readonly fullTestsSkipped?: boolean;
+  /**
+   * Merge stages only (PIP-060/R2, R4): the clashing paths as Git reports them now, which this stage may change whoever owns them,
+   * and whether the ticket's implementation is finished, so that its tests must pass.
+   */
+  readonly merge?: { readonly conflicts: readonly string[]; readonly finished: boolean };
 }
 
 /**
@@ -290,6 +295,7 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   for (const b of report.blockers) {
     if (b.tests !== true) continue;
     if (role !== 'implementer') add('blocker', 'only the implementer marks a blocker tests: true');
+    else if (isMergeStage(ticket.data, role)) continue; // A question like any other: a merge stage hands nothing over (PIP-060/R7).
     else if (ticket.data.type === 'task') add('blocker', 'a task has no tester stage: fix the test in this stage, and drop tests: true from the blocker');
     else if (build) add('blocker', 'the build lane has no tester stage: fix the test in this stage, and drop tests: true from the blocker');
     else if (b.external === true) add('blocker', 'a blocker is marked tests or external, not both');
@@ -402,7 +408,7 @@ export function checkReportEvidence(check: ReportCheck, ctx: StageContext): Repo
   if (report?.result !== 'done' || givesUpBuild(ticket, role, report)) return check;
   const found = [...(check.found ?? [])];
   found.push(...(ctx.checkProblems ?? []).map((text) => problem('checkCommands', text)));
-  if (needsTests(role)) {
+  if (needsTests(role) && ctx.merge?.finished !== false) {
     found.unshift(...earlyEndProblems(ctx).map((text) => problem('tests', text)));
     found.push(...testProblems(ctx, role, role === 'tester' ? testerClaims(ticket, report, ctx.newScenarios) : new Map()).map((text) => problem('tests', text)));
   }
@@ -410,13 +416,15 @@ export function checkReportEvidence(check: ReportCheck, ctx: StageContext): Repo
 }
 
 /** The paths of a done implementer stage that break PIP-005's rules: spec files, tests on a ticket with a tester, and a SPEC-STUB left in code. */
-function implementerPathProblems(ctx: StageContext, paths: readonly string[]): string[] {
+function implementerPathProblems(ctx: StageContext, changed: readonly string[]): string[] {
   const out: string[] = [];
+  const { type, lane, history } = ctx.ticket.data;
+  const paths = changed.filter((x) => !ctx.merge?.conflicts.includes(x));
   const spec = paths.filter((path) => isStageSpecPath(ctx, path));
   const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
   if (spec.length > 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
-  if (testerOwnsTests(ctx.ticket.data.type) && !isBuildStage(ctx.ticket.data, 'implementer') && tests.length > 0) {
-    out.push(`on a ${ctx.ticket.data.type} the tests are the tester's and the implementer changes code only; revert ${tests.join(', ')}, or report a blocker that cites the scenario whose test is wrong`);
+  if (testerOwnsTests(type) && laneOf(type, lane, history) !== 'build' && tests.length > 0) {
+    out.push(`on a ${type} the tests are the tester's and the implementer changes code only; revert ${tests.join(', ')}, or report a blocker that cites the scenario whose test is wrong`);
   }
   if (ctx.stubsLeft.length > 0) out.push(`${STUB_MARKER} is still in ${ctx.stubsLeft.join(', ')}; replace every stub with the real code`);
   return out;
@@ -444,7 +452,7 @@ export const stagePaths = (ctx: StageContext): string[] => ctx.changedPaths.filt
  * before the CLI reads the base policy.
  */
 export function handoffCandidate(ticket: Ticket, report: Report, limit: number | null = DEFAULT_MAX_HANDOFFS): boolean {
-  if (report.role !== 'implementer' || report.result !== 'blocked' || !pipelineOf(ticket.data.type, ticket.data.lane, ticket.data.history).includes('tester')) return false;
+  if (report.role !== 'implementer' || report.result !== 'blocked' || isMergeStage(ticket.data, report.role) || !pipelineOf(ticket.data.type, ticket.data.lane, ticket.data.history).includes('tester')) return false;
   if (report.blockers.length === 0 || !report.blockers.every((b) => b.tests === true)) return false;
   return limit === null || ticket.data.history.filter(isHandoff).length < limit;
 }
@@ -460,7 +468,7 @@ export function handoffProblems(ctx: StageContext): string[] {
 
 /** PIP-008/R14: the last implementer or reviewer stage of the history (a reopened entry is not a stage) is a hand-off. */
 export function followsHandoff(history: readonly HistoryEntry[]): boolean {
-  const stage = history.findLast((h) => (h.role === 'implementer' || h.role === 'reviewer') && h.result !== 'reopened');
+  const stage = ordinaryHistory(history).findLast((h) => (h.role === 'implementer' || h.role === 'reviewer') && h.result !== 'reopened');
   return stage !== undefined && isHandoff(stage);
 }
 
@@ -822,6 +830,7 @@ function testProblems(ctx: StageContext, role: Role, documented: Claims): string
   if (run.error !== null) return extra;
   if (role === 'implementer') {
     const out = [...extra, ...failedRunProblem(run)];
+    if (ctx.merge) return out; // The ticket's own stages answer for coverage (PIP-060/R4).
     // PIP-024/R1: a build stage wrote the tests, so they are held as a tester's are; its scenarios include PIP-023's.
     if (isBuildStage(ctx.ticket.data, role)) return [...out, ...testNameProblems(ctx, run)];
     // PIP-023/R1: a proposal or a bug needs a test, of any status, for each scenario it violates, adds or changes.

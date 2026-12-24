@@ -2,7 +2,7 @@
 import { MAX_BOUNCES } from './finish-report';
 import { compareIds } from './ids';
 import type { Ticket } from './model';
-import { laneOf, uncoveredForDocs } from './pipeline';
+import { laneOf, ordinaryHistory, uncoveredForDocs } from './pipeline';
 import { terminalLine } from './test-report';
 import { FINDING_CLASSES, readBriefMeasure, ROLES, type Role, type TicketType } from './schemas';
 
@@ -112,8 +112,9 @@ function sumCounts(parts: readonly Readonly<Record<string, number>>[]): Record<s
 
 /** The fewest stages the ticket's type needs: its lane's stages for a proposal still in a light lane, 4 for a proposal recorded before the spec review existed (PIP-020/R2). */
 function minimumOf(ticket: Ticket): number {
-  const { type, history, lane } = ticket.data;
-  const running = laneOf(type, lane, history);
+  const { type, lane } = ticket.data;
+  const running = laneOf(type, lane, ticket.data.history);
+  const history = ordinaryHistory(ticket.data.history);
   const review = history.findLast((h) => h.reviewRequired !== undefined)?.reviewRequired === false ? 0 : 1;
   if (running === 'docs') return ticket.data.status === 'done' && uncoveredForDocs(ticket.data)?.length === 0 ? 2 : 3;
   if (running === 'tests') return ticket.data.status === 'done' && history.at(-1)?.role === 'tester' ? 2 : 3;

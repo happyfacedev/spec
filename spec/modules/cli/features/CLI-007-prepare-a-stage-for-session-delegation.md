@@ -48,6 +48,7 @@ Given "TASK-101" has completed all stages, its branch is not merged, and no earl
 When the main session runs `spec next TASK-101 --format json`
 Then cli.Next.action is "merge" (R5)
 And when "TASK-101" is already merged, cli.Next.action is "done" (R5)
+But when its unmerged branch conflicts with the base in "src/export.ts", cli.Next.action is "delegate" for the merge stage of PIP-060/S11 (R5)
 
 ### S6: Detect the harness for model selection
 Given `SPEC_HARNESS` is set, `CLAUDECODE=1` and `CLAUDE_CODE_ENTRYPOINT=astro`
@@ -198,7 +199,7 @@ Then cli.Next.action is "delegate", cli.Next.role is "spec-review", and cli.Next
 - R2: A gate that is not ready, including the restart gate, returns waiting with its open question IDs or blockers and the applicable cli.Next.reason (CLI-009/R1), and starts nothing.
 - R3: Without a ticket ID, `next`, `--summary` and `--start` take only the selected spec root's tickets.PlanResult.now, capped by format.Config.maxParallel when set, and list only its entries with a delegable next stage. No entries are added for tickets the plan already excludes for gates, dependencies, running stages or overlaps. A selected candidate that cannot prepare or start remains a waiting entry, with its reason; the wave exits 1 if any entry is waiting and 0 otherwise. Listing has no side effects; `--start` attempts each selected start and refreshes workspace state between attempts (CLI-009/R1, CLI-009/R3).
 - R4: Without `--restart`, an in-progress ticket is never started or delegated twice; its wait names the running role and shows the entry rebuilt from live state (CLI-009/R2). The explicit restart exception is R10.
-- R5: A merged ticket returns done. For a done, unmerged ticket, return merge only if no earlier overlap holds it back; otherwise report the merge-order wait (CLI-009/R1, PIP-027/R1). If the overlap order cannot be determined from the required start evidence, return an error, not merge (PIP-027/S8).
+- R5: A merged ticket returns done. For a done, unmerged ticket, return merge only if no earlier overlap holds it back; otherwise report the merge-order wait (CLI-009/R1, PIP-027/R1). If the overlap order cannot be determined from the required start evidence, return an error, not merge (PIP-027/S8). When merge would be returned but the branch conflicts with the base in a file that is not generated, start the merge stage instead (PIP-060/R1).
 - R6: Harness selection is `--harness`, then non-empty `SPEC_HARNESS`, then Astro when `CLAUDE_CODE_ENTRYPOINT=astro`, `ASTRO_RUN_ID` is set or `ASTRO_HOOK=1`, then `CLAUDECODE=1` as `claude-code`, else unset.
 - R7: With `--format json`, a single-ticket command failure returns a JSON cli.Next error object rather than plain text (CLI-009/R1).
 - R8: A missing role model is shown in the text header as `(not set — choose one for <role>)`.

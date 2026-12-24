@@ -80,6 +80,21 @@ describe('PIP-012 briefs', () => {
       expect(groups.at(-1)).toBe('Expand');
       expect(group(text, 'Expand').trim()).toBe('Run `spec show <ID>` for anything listed by title only.');
     }
+
+    // Once a merge stage's review has approved, no brief shows the merge stage's group.
+    const merged: HistoryEntry[] = [
+      { ...stage, role: 'spec-writer' }, { ...stage, role: 'spec-review', verdict: 'approve' },
+      { ...stage, role: 'implementer', result: 'reopened', conflicts: ['src/conversation/export.ts'] },
+      { ...stage, role: 'implementer' }, { ...stage, role: 'reviewer', verdict: 'approve' },
+    ];
+    const after = { ...proposal, data: { ...proposal.data, history: merged } };
+    const afterTickets = { ...fx.tickets, tickets: fx.tickets.tickets.map((t) => t.id === id ? after : t) };
+    for (const role of Object.keys(ORDER)) {
+      const groups = groupsOf(buildBrief({ ...fx, tickets: afterTickets, role, id }));
+      expect(groups, role).not.toContain('Merge conflicts');
+      expect(groups[0], role).toBe('Ticket');
+    }
+
     const proposalGroups = groupsOf(brief('spec-writer', 'PROP-201'));
     expect(proposalGroups).toContain('Case checklist');
     expect(proposalGroups.indexOf('Conventions')).toBeLessThan(proposalGroups.indexOf('Case checklist'));

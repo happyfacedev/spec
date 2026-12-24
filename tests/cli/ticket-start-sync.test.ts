@@ -1,6 +1,6 @@
 // PIP-002/R6: a stage starts on the current base. When the ticket's branch lacks the base branch's
 // tip, ticket start merges the base in first; conflicts only in generated files are rebuilt, any
-// other conflict blocks the ticket for a person (ADR-002, H2).
+// other conflict refuses a direct start, leaving `spec next` to start the stage that resolves it.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import { installGitHooks } from '../../src/cli/enforcement';
 import { FileTicketStore } from '../../src/io/ticket-store';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { gitFixture } from '../helpers';
-import { TASK, commitCommand, inOrder, mergeCommand, next, retryCommand, syncFixture, ticket as ticketAt, treeState, wait } from './next-waits-fixture';
+import { TASK, delegate, mergeHead, next, syncFixture, ticket as ticketAt, treeState, wait } from './next-waits-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -222,30 +222,26 @@ describe('ticket start syncs the branch with the base', () => {
     expect(fx.git('status', '--porcelain', '--', 'spec').stdout).toBe('');
   }, 60_000);
 
-  it('PIP-002/S25 Any other conflict in the sync blocks the ticket', async () => {
+  it('PIP-002/S25 Any other conflict in the sync refuses a direct start', async () => {
     const fx = diverged(
       'spec-sync-s25',
       (f) => { write(f, EXPORT, read(f, EXPORT).replace("join('\\n\\n')", "join('\\n---\\n')")); },
       (f) => { write(f, EXPORT, read(f, EXPORT).replace("join('\\n\\n')", "join('\\n\\n\\n')")); },
     );
     const branchTip = fx.git('rev-parse', 'ticket/TASK-101').stdout.trim();
+    const unstarted = ticket(fx);
     const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
     expect(out.code).toBe(1);
-    expect(out.stderr).toBe(`syncing ticket/TASK-101 with main conflicts in ${EXPORT}; a person must merge. TASK-101 is blocked; ticket/TASK-101 is as it was.\n`);
+    expect(out.stderr).toBe(`syncing ticket/TASK-101 with main conflicts in ${EXPORT}; run spec next TASK-101. ticket/TASK-101 is as it was.\n`);
     expect(fx.git('rev-parse', 'HEAD').stdout.trim()).toBe(branchTip);
     expect(existsSync(join(fx.repo, '.git/MERGE_HEAD'))).toBe(false);
-    expect(fx.git('status', '--porcelain').stdout).toBe(' M tickets/TASK-101.md\n');
-    const t = ticket(fx);
-    expect(t).toMatchObject({ status: 'blocked', stage: null });
-    expect(t?.questions.at(-1)).toMatchObject({ kind: 'blocker', raised_by: 'implementer', answer: null, text: `syncing ticket/TASK-101 with main conflicts in ${EXPORT}; a person must merge` });
+    expect(fx.git('status', '--porcelain').stdout).toBe('');
+    expect(ticket(fx)).toEqual(unstarted);
 
+    // The same original state, requested through `spec next`, starts the stage that resolves it.
     const original = syncFixture('spec-sync-s25-next', { sources: [EXPORT] });
-    const before = ticketAt(original.wt, TASK);
-    const state = treeState(original.wt, [EXPORT]);
-    const held = wait(await next(original.fx.repo, TASK), TASK, 'sync-conflict');
-    expect(held.reason?.paths).toEqual([EXPORT]);
-    inOrder(held.reason?.commands ?? [], [mergeCommand(original), commitCommand(original), retryCommand()]);
-    expect(ticketAt(original.wt, TASK)).toEqual(before);
-    expect(treeState(original.wt, [EXPORT])).toEqual(state);
+    delegate(await next(original.fx.repo, TASK), TASK, 'implementer');
+    expect(ticketAt(original.wt, TASK)?.history.at(-1)).toMatchObject({ role: 'implementer', result: 'reopened', conflicts: [EXPORT] });
+    expect(mergeHead(original.wt)).toBe(original.tip);
   }, 120_000);
 });

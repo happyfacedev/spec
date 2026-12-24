@@ -2,12 +2,12 @@
 id: PROP-325
 type: proposal
 title: An agent resolves a merge clash as a stage, and a short review reads the resolution
-status: open
+status: done
 stage: null
 touches: [PIP-002/R6, CLI-009/R4, WSP-006, PIP-001]
 violates: []
 depends_on: []
-changed: []
+changed: [CLI-007/R5, CLI-007/S5, CLI-009, CLI-009/R1, CLI-009/R4, CLI-009/S8, CLI-009/S10, CLI-009/S12, CLI-009/S14, CLI-009/S15, CLI-009/S17, CLI-009/S24, INS-001, INS-020/S27, INV-003, INV-004, PIP-001/R4, PIP-001/R7, PIP-001/R12, PIP-001/S41, PIP-002, PIP-002/R6, PIP-002/S25, PIP-012/R2, PIP-012/S2, PIP-021, PIP-027, PIP-027/S1, PIP-031, PIP-035, PIP-045, PIP-060, PIP-060/R1, PIP-060/R2, PIP-060/R3, PIP-060/R4, PIP-060/R5, PIP-060/R6, PIP-060/R7, PIP-060/R8, PIP-060/R9, PIP-060/S10, PIP-060/S11, PIP-060/S12, PIP-060/S13, PIP-060/S14, PIP-060/S15, PIP-060/S16, PIP-060/S17, PIP-060/S18, PIP-060/S19, PIP-060/S20, PIP-060/S21, PIP-060/S22, TKT-008, TKT-012, WSP-006/R2, WSP-006/S5, WSP-006/S7, WSP-006/S34, WSP-009, WSP-009/R1, WSP-009/S1, format.Config.generated, pipeline.StageRecord.conflicts, pipeline.StageRecord.result, pipeline.StageRefused, workspace.MergeConflict]
 questions: []
 ---
 Alex approved this on 2026-12-23. Today a base sync or a merge that clashes in source files ends with "a person must merge", and the ticket stops until someone does it by hand. With more tickets building side by side this happens more often. Wanted: resolving the clash is a stage an agent runs. It resolves the conflict, the gate runs again, and a short review reads the resolution. A person is asked only when the agent cannot decide.

@@ -13,7 +13,7 @@ import type { Config } from '../core/schemas';
 import type { UnitIndex } from '../core/units';
 import { PATTERNS, classifyId, idsInText } from '../core/ids';
 import { toPosix } from '../io/fs';
-import { commonDir, git, gitContext, resolveCommit } from '../io/git';
+import { commonDir, git, gitContext, projectRelative, resolveCommit } from '../io/git';
 import { occupiedIds } from '../core/spec-additions';
 import { committedSpec, commonAncestors, specFolder } from './committed-spec';
 import { ticketAt, ticketGitState } from '../io/ticket-git';
@@ -219,6 +219,16 @@ function trialMerge(top: string, base: string, a: string, b: string): ReturnType
   } finally {
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/** Whether merging the base into a finished ticket's branch clashes outside generated files; null when Git cannot say (PIP-060/R1). */
+export function clashesWithBase(ws: Workspace, ticket: Ticket): boolean | null {
+  const policy = resolveTicketPolicy(ws, ticket);
+  const tip = resolveCommit(ws.projectRoot, `refs/heads/ticket/${ticket.id}`);
+  const top = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
+  if ('error' in policy || tip === null || top.code !== 0) return false;
+  const paths = trialMerge(top.stdout.replace(/\n$/, ''), policy.base, tip, policy.base);
+  return paths && projectRelative(ws.projectRoot, [...paths]).some((path) => !isGenerated({ ...ws, config: policy.config }, path));
 }
 
 function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, config: Config) {

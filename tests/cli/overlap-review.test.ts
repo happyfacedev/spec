@@ -68,21 +68,21 @@ it('PIP-027/S1 Either review starts on its own synced branch', async () => {
 
     const direct = reviewRepo('review-conflict-direct', role, { conflict: true });
     const directTip = head(direct.younger);
+    const unstarted = ticket(direct.younger, SECOND);
     const refused = await directReview(direct.younger, role);
-    const diagnostic = `syncing ticket/${SECOND} with main conflicts in ${BOTH_SOURCE}; a person must merge`;
     expect(refused.code).toBe(1);
-    expect(refused.stderr.trimEnd()).toBe(`${diagnostic}. ${SECOND} is blocked; ticket/${SECOND} is as it was.`);
+    expect(refused.stderr.trimEnd()).toBe(
+      `syncing ticket/${SECOND} with main conflicts in ${BOTH_SOURCE}; run spec next ${SECOND}. ticket/${SECOND} is as it was.`);
     expect(head(direct.younger)).toBe(directTip);
     expect(mergeHead(direct.younger)).toBeNull();
-    expect(g(direct.younger, 'status', '--porcelain')).toBe(' M ' + ticketPath(SECOND));
-    expect(ticket(direct.younger, SECOND)).toMatchObject({
-      status: 'blocked', stage: null,
-      questions: [expect.objectContaining({ kind: 'blocker', raised_by: role, text: diagnostic })],
-    });
+    expect(g(direct.younger, 'status', '--porcelain')).toBe('');
+    expect(ticket(direct.younger, SECOND)).toEqual(unstarted);
 
+    // The merge stage may change files, so it waits for the earlier overlapping ticket.
     const named = reviewRepo('review-conflict-next', role, { conflict: true });
     const before = stateOf(named);
-    expect(wait(await next(named.fx.repo, SECOND), SECOND, 'sync-conflict').reason?.paths).toEqual([BOTH_SOURCE]);
+    const held = wait(await next(named.fx.repo, SECOND), SECOND, 'overlap');
+    expect(JSON.stringify(held)).toContain(PROP);
     expect(mergeHead(named.younger)).toBeNull();
     expect(stateOf(named)).toEqual(before);
   }

@@ -48,6 +48,10 @@ export interface RenumberPlan {
   readonly files: ReadonlyMap<string, FileRewrite>;
   readonly conflicts: ReadonlyMap<string, ConflictResolution>;
   readonly issues: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Files the two sides changed differently: an ordinary sync refuses them, a merge stage resolves them (PIP-060/R9). */
+  readonly clashing: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The same rewrites on the ticket's own files, for a renumber before the merge. */
+  readonly branch: ReadonlyMap<string, FileRewrite>;
   readonly required: readonly { readonly old: string; readonly next: string; readonly baseUnit?: Unit }[];
   readonly claimed: readonly string[];
 }
@@ -279,6 +283,8 @@ function planRewrites(
   const conflicts = new Map<string, ConflictResolution>();
   const edits = new Map<string, FileRewrite>();
   const issues = new Map<string, ReadonlySet<string>>();
+  const clashing = new Map<string, ReadonlySet<string>>();
+  const branch = new Map<string, FileRewrite>();
   const outside = new Map<string, ReadonlySet<string>>();
   const scratch = mkdtempSync(join(tmpdir(), 'spec-renumber-'));
   try {
@@ -303,7 +309,9 @@ function planRewrites(
         } else {
           const original = { mode: ourBlob.mode, text: a };
           const append = JSON.stringify({ kind: 'renumber', ids: Object.fromEntries(mapping) }) + '\n';
-          edits.set(path, { original, final: { mode: ourBlob.mode, text: a + append } });
+          const edit = { original, final: { mode: ourBlob.mode, text: a + append } };
+          edits.set(path, edit);
+          branch.set(path, edit);
         }
         continue;
       }
@@ -332,9 +340,12 @@ function planRewrites(
           issues.set(repoPath, new Set([own.id]));
           continue;
         }
-        const original = theirBlob ? { mode: theirBlob.mode, text: b } : { mode: ourBlob.mode, text: a };
+        const mineOnly = { mode: ourBlob.mode, text: a };
+        const final = { mode: ourBlob.mode, text: rewrite.text };
+        const original = theirBlob ? { mode: theirBlob.mode, text: b } : mineOnly;
         if (theirBlob && !sameEntry(ourBlob, theirBlob)) conflicts.set(path, { ours: ourBlob, theirs: theirBlob, content: original });
-        edits.set(path, { original, final: { mode: ourBlob.mode, text: rewrite.text }, rename, keepOriginal: theirBlob !== undefined });
+        edits.set(path, { original, final, rename, keepOriginal: theirBlob !== undefined });
+        branch.set(path, { original: mineOnly, final, rename });
         continue;
       }
 
@@ -356,13 +367,15 @@ function planRewrites(
         }
       }
 
+      const edit = { original: { mode: ourBlob.mode, text: a }, final: { mode: ourBlob.mode, text: rewrite.text } };
+      branch.set(path, edit);
       if (sameEntry(theirBlob, oldBlob)) {
-        edits.set(path, { original: { mode: ourBlob.mode, text: a }, final: { mode: ourBlob.mode, text: rewrite.text } });
+        edits.set(path, edit);
       } else if (theirBlob && (oldBlob !== undefined || theirBlob.mode === ourBlob.mode)) {
         const rawMode = ourBlob.mode === oldBlob?.mode ? theirBlob.mode : ourBlob.mode;
         const merged = mergeFile(root, scratch, o, a, b, rewrite.text, leftBlocks, rightBlocks, mapping);
         if (!merged) {
-          issues.set(repoPath, rewrite.ids);
+          clashing.set(repoPath, rewrite.ids);
           continue;
         }
         const original = { mode: rawMode, text: merged.raw };
@@ -371,15 +384,19 @@ function planRewrites(
         }
         edits.set(path, { original, final: { mode: rawMode, text: merged.rewritten } });
       } else if (theirBlob || !sameEntry(ourBlob, oldBlob)) {
-        issues.set(repoPath, rewrite.ids);
+        clashing.set(repoPath, rewrite.ids);
       }
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
   if (outside.size > 0) return referenceIssue(outside);
-  return { mapping, files: edits, conflicts, required, issues, claimed: [] };
+  return { mapping, files: edits, conflicts, required, issues, clashing, branch, claimed: [] };
 }
+
+/** The plan that renumbers the ticket's branch alone, before the base is merged (PIP-060/R9). */
+export const branchRenumber = (plan: RenumberPlan): RenumberPlan =>
+  ({ ...plan, files: plan.branch, clashing: new Map(), required: plan.required.map(({ old, next }) => ({ old, next })) });
 
 function objectFor(root: string, edit: BlobEdit): string | null {
   const result = gitWithInput(root, ['hash-object', '-w', '--stdin'], edit.text);
@@ -404,8 +421,11 @@ export function additionResolution(root: string, path: string, plan: RenumberPla
   };
 }
 
-/** Build the full renumber tree in an isolated index, then apply its exact patch to the live index. */
-export function stageRenumber(ws: Workspace, synced: string, plan: RenumberPlan, graph: boolean): { patch: string; tree: string } | RenumberIssue {
+/**
+ * Build the full renumber tree in an isolated index, then apply its exact patch to the live index. `graph` says whether the
+ * committed graph is rebuilt too; without it, a graph that cites a renumbered ID decides.
+ */
+export function stageRenumber(ws: Workspace, synced: string, plan: RenumberPlan, rebuildGraph?: boolean): { patch: string; tree: string } | RenumberIssue {
   const root = realPath(ws.projectRoot);
   const bad = (paths: string[], detail: string) => issueFor(plan.mapping.keys(), paths, detail);
   const folder = specFolder(ws);
@@ -414,7 +434,8 @@ export function stageRenumber(ws: Workspace, synced: string, plan: RenumberPlan,
   const prefix = git(root, ['rev-parse', '--show-prefix']);
   if (prefix.code !== 0) return bad([], 'could not locate the synced files');
   const project = prefix.stdout.slice(0, -1);
-  const issues = new Map([...plan.issues].filter(([path]) => !graph || path !== project + graphPath));
+  const graph = rebuildGraph ?? plan.issues.has(project + graphPath);
+  const issues = new Map([...plan.issues, ...plan.clashing].filter(([path]) => !graph || path !== project + graphPath));
   if (issues.size > 0) return referenceIssue(issues);
   const original = blobTree(root, synced);
   if (!original) return bad([], 'could not read the synced tree');
