@@ -2,7 +2,7 @@
 id: PROP-315
 type: proposal
 title: Let ticket new set a lane and suggest docs for documented work
-status: open
+status: done
 stage: null
 touches: [TKT-005, PIP-044]
 violates: []
