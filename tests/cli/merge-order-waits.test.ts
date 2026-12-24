@@ -107,10 +107,10 @@ it("PIP-027/S25 A three-ticket wait loop does not hold a done ticket's merge", a
   const middle = r.checkout(SECOND);
   const done = r.checkout(SHARED_DONE);
   changeProviderId(older);
-  committedFile(older, APP, '// Shared app change\n');
+  committedFile(older, APP, '// Older app change\n');
   commit(older, 'Change the provider ID', PROVIDER_CONTRACTS);
   changeConfigScenarios(done);
-  committedFile(done, APP, '// Shared app change\n');
+  committedFile(done, APP, '// Done app change\n');
   commit(done, 'Update the configuration scenarios', CONFIG_FEATURE);
   addTestLoad(middle);
   changeConfigScenario12(middle);

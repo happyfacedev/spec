@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { relative, resolve } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { type MemberOnlyFor, dependencies } from '../core/gate';
 import { isSpecPath, matchesAny } from '../core/glob';
-import { type BranchEdits, mergeOrder } from '../core/merge-order';
+import { type BranchEdits, type TrialMerge, mergeOrder } from '../core/merge-order';
 import type { Spec, Ticket } from '../core/model';
 import type { PathEvidence, RecordedScope } from '../core/plan';
 import { memberOnlyContracts, specDelta } from '../core/delta';
@@ -51,12 +53,13 @@ interface ParsedScope {
 interface ScopeCache {
   readonly specs: Map<string, ParsedScope | null>;
   readonly scopes: Map<string, RecordedScope | null>;
+  readonly trialMerges: Map<string, ReturnType<TrialMerge>>;
 }
 
 const scopeCache = new AsyncLocalStorage<ScopeCache>();
 
 export function withRecordedScopeCache<T>(command: () => T): T {
-  return scopeCache.run({ specs: new Map(), scopes: new Map() }, command);
+  return scopeCache.run({ specs: new Map(), scopes: new Map(), trialMerges: new Map() }, command);
 }
 
 /** The recorded proposal edit scope, derived only from its committed branch diff. */
@@ -75,14 +78,17 @@ function committedScope(ws: Workspace, base: string, tip: string, ancestors?: re
   const key = JSON.stringify([location, tip, base]);
   const saved = cache?.scopes.get(key);
   if (saved !== undefined) return saved;
-  const scope = readRecordedScope(ws.projectRoot, root, tip, location, cache, ancestors ?? commonAncestors(ws.projectRoot, base, tip));
+  const specPrefix = gitPrefix(ws) + (root === '.' ? '' : root + '/');
+  const scope = readRecordedScope(ws.projectRoot, root, specPrefix, tip, location, cache, ancestors ?? commonAncestors(ws.projectRoot, base, tip));
   cache?.scopes.set(key, scope);
   return scope;
 }
 
+const gitPrefix = (ws: Workspace): string =>
+  ws.ticketGit.repoTop === null ? git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1) : ws.ticketGit.prefix;
+
 function specLocation(ws: Workspace, folder: string): string {
-  const prefix = ws.ticketGit.repoTop === null ? git(ws.projectRoot, ['rev-parse', '--show-prefix']).stdout.slice(0, -1) : ws.ticketGit.prefix;
-  return JSON.stringify([commonDir(ws.projectRoot) ?? ws.projectRoot, prefix, folder]);
+  return JSON.stringify([commonDir(ws.projectRoot) ?? ws.projectRoot, gitPrefix(ws), folder]);
 }
 
 function scopeSpec(project: string, folder: string, commit: string, location: string, cache = scopeCache.getStore()): ParsedScope | null {
@@ -159,7 +165,9 @@ function stageAdditions(ws: Workspace, ticket: Ticket, base: string, tip: string
   return additions;
 }
 
-function readRecordedScope(project: string, root: string, tip: string, location: string, cache: ScopeCache | undefined, ancestors: readonly string[]): RecordedScope | null {
+function readRecordedScope(
+  project: string, root: string, specPrefix: string, tip: string, location: string, cache: ScopeCache | undefined, ancestors: readonly string[],
+): RecordedScope | null {
   const versions = ancestors.map((ancestor) => scopeSpec(project, root, ancestor, location, cache));
   const [ancestor] = ancestors;
   const [priorSpec] = versions;
@@ -186,8 +194,31 @@ function readRecordedScope(project: string, root: string, tip: string, location:
     }
   }
   units.push(...changedFeatures);
+  const screens = new Map(units.filter((id) => classifyId(id) === 'screen').map((id) =>
+    [id, [beforeIndex, afterIndex].flatMap(({ byId }) => byId.get(id)?.file ?? []).map((file) => specPrefix + file)]));
   const taken = occupiedIds(beforeIndex);
-  return { units, added: new Set(delta.added.filter((id) => !taken.has(id))), memberOnlyContracts: memberOnly };
+  return { units, added: new Set(delta.added.filter((id) => !taken.has(id))), memberOnlyContracts: memberOnly, screens };
+}
+
+/** PIP-027/R4: the paths that conflict when two branch tips merge, or null when Git gives no readable answer. */
+function trialMerge(top: string, base: string, a: string, b: string): ReturnType<TrialMerge> {
+  const objects = commonDir(top);
+  if (objects === null) return null;
+  let scratch: string | undefined;
+  try {
+    // merge-tree writes its result tree; keep those objects out of the repository.
+    scratch = mkdtempSync(join(tmpdir(), 'spec-trial-merge-'));
+    const { code, stdout } = git(top, [`--attr-source=${base}`, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a, b], {
+      GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(join(objects, 'objects')),
+    });
+    if (code === 0) return new Set();
+    const paths = stdout.split('\0').slice(1).filter(Boolean);
+    return code === 1 && paths.length > 0 ? new Set(paths) : null;
+  } catch {
+    return null;
+  } finally {
+    if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, config: Config) {
@@ -215,12 +246,19 @@ export function branchEditsFor(ws: Workspace, state: ReturnType<typeof mergeGitS
   let eligible: ReturnType<typeof basePathPolicy> | undefined;
   type Evidence = BranchEdits | 'absent' | { error: string } | null;
   const edits = new Map<string, Evidence>();
+  const tips = new Map<string, string | null>();
+  const tipOf = ({ id }: Ticket): string | null => {
+    let tip = tips.get(id);
+    if (tip === undefined) tips.set(id, (tip = resolveCommit(ws.projectRoot, `refs/heads/ticket/${id}`)));
+    return tip;
+  };
+  const trialMerges = scopeCache.getStore()?.trialMerges ?? new Map<string, ReturnType<TrialMerge>>();
   const readEdits = (ticket: Ticket): Evidence => {
     if ('error' in resolved) return null;
     const { base, config } = resolved;
-    const ref = `refs/heads/ticket/${ticket.id}`;
-    const tip = resolveCommit(ws.projectRoot, ref);
+    const tip = tipOf(ticket);
     if (tip === null) {
+      const ref = `refs/heads/ticket/${ticket.id}`;
       // Unlike rev-parse, show-ref --exists distinguishes an absent ref from a read failure.
       const { code } = git(ws.projectRoot, ['show-ref', '--exists', ref]);
       if (code === 2) return 'absent';
@@ -271,11 +309,20 @@ export function branchEditsFor(ws: Workspace, state: ReturnType<typeof mergeGitS
       const evidence = read(ticket);
       return evidence !== null && evidence !== 'absent' && !('error' in evidence) ? evidence : null;
     },
+    /** Tried at most once per pair of tips in a command, in either order. */
+    conflictsFor: (a: Ticket, b: Ticket): ReturnType<TrialMerge> => {
+      const [first, second] = [tipOf(a), tipOf(b)].sort();
+      if ('error' in resolved || state.repoTop === null || !first || !second) return null;
+      const key = `${first} ${second}`;
+      let conflicts = trialMerges.get(key);
+      if (conflicts === undefined) trialMerges.set(key, (conflicts = trialMerge(state.repoTop, resolved.base, first, second)));
+      return conflicts;
+    },
   };
 }
 
 export function mergeOrderFor(ws: Workspace, state = mergeGitState(ws), evidence = branchEditsFor(ws, state)) {
   const deps = dependencies([...ws.tickets.tickets, ...ws.archivedDependencies()], state.branches, state.mergedIntoBase);
   const tickets = [...ws.tickets.tickets, ...(ws.tickets.unreadableTiming ?? [])];
-  return mergeOrder(tickets, deps, (t) => startOf(ws.projectRoot, t), evidence.editsFor);
+  return mergeOrder(tickets, deps, (t) => startOf(ws.projectRoot, t), evidence.editsFor, evidence.conflictsFor);
 }

@@ -1,12 +1,12 @@
 // `spec plan`: which tickets can run at the same time. Dependencies and direct
-// conflicts in spec units or committed code or test paths determine the waves.
+// conflicts in spec units or clashing code or test paths determine the waves.
 import { type Dependencies, dependencyBlockers, gateTicket, introductionWaits } from './gate';
 import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } from './ids';
 import { computeImpact } from './impact';
 import { allocationScope } from './spec-additions';
 import type { Feature, Spec, Ticket, TicketSet } from './model';
 import { changesFiles, compareStarts, missingStartEvidence, nextStage } from './pipeline';
-import { firstSharedPath, type MergeOrder, type TicketReason, unavailableEdits } from './merge-order';
+import { clashingPath, type MergeOrder, screenClashes, type TicketReason, type TrialMerge, unavailableEdits } from './merge-order';
 import type { Role } from './schemas';
 import { isContractRef, owningFeature } from './scope';
 import type { UnitIndex } from './units';
@@ -17,7 +17,10 @@ interface Footprint {
   readonly units: ReadonlySet<string>;
   readonly edits: ReadonlySet<string>;
   readonly added: ReadonlySet<string> | undefined;
+  readonly screens: RecordedScope['screens'];
   readonly paths: () => PathEvidence;
+  /** The paths that conflict in a trial merge with the other ticket's branch (PIP-027/R4). */
+  readonly conflictsWith: (other: Ticket) => ReturnType<TrialMerge>;
 }
 
 export type PathEvidence = ReadonlySet<string> | { error: string } | null;
@@ -26,6 +29,8 @@ export interface RecordedScope {
   readonly units: readonly string[];
   readonly added: ReadonlySet<string>;
   readonly memberOnlyContracts?: ReadonlySet<string>;
+  /** The repository-relative files of each edited screen, before and after the edit. */
+  readonly screens?: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Shared units whose declaration alone establishes direct proposal work. */
@@ -41,7 +46,10 @@ export function footprint(_spec: Spec, _index: UnitIndex, ticket: Ticket, record
 
 const noPaths: ReadonlySet<string> = new Set();
 
-export function directFootprint(ticket: Ticket, recorded?: RecordedScope | null, paths: Footprint['paths'] = () => noPaths): Footprint {
+export function directFootprint(
+  ticket: Ticket, recorded?: RecordedScope | null, paths: Footprint['paths'] = () => noPaths,
+  conflictsWith: Footprint['conflictsWith'] = () => null,
+): Footprint {
   const { type, history, touches, violates, changed } = ticket.data;
   const proposal = type === 'proposal';
   const recordedStage = proposal && history.some((h) => h.role === 'spec-writer' && h.result === 'done');
@@ -62,7 +70,7 @@ export function directFootprint(ticket: Ticket, recorded?: RecordedScope | null,
   const units = new Set(edits);
   // A readable recorded diff is the whole scope; declared work counts only without one (PIP-031/R1).
   if (!scope) for (const id of declared) units.add(proposal && isContractRef(id) ? parseContractRef(id).entity : id);
-  return { ticket, features: new Set(featureIds(units)), units, edits, added: scope?.added, paths };
+  return { ticket, features: new Set(featureIds(units)), units, edits, added: scope?.added, screens: scope?.screens, paths, conflictsWith };
 }
 
 /** The contract refs a feature reads or writes. */
@@ -88,7 +96,7 @@ const same = (a: string, b: string): boolean => (isContractRef(a) && isContractR
 const independent = (a: Footprint, b: Footprint, id: string): boolean =>
   allocationScope(id) !== null && a.added?.has(id) === true && b.added?.has(id) === true;
 
-function specConflict(a: Footprint, b: Footprint): string | null {
+function specConflict(a: Footprint, b: Footprint, trialMerge: TrialMerge): string | null {
   if (a.ticket.data.type !== 'proposal' && b.ticket.data.type !== 'proposal') return null;
 
   // A whole feature edit also covers work on any of its numbered units.
@@ -105,7 +113,8 @@ function specConflict(a: Footprint, b: Footprint): string | null {
     for (const right of b.units) {
       if (!same(left, right) || (left === right && independent(a, b, left))) continue;
       const edited = a.edits.has(left) || b.edits.has(right);
-      if (classifyId(left) === 'screen' && !(a.edits.has(left) && b.edits.has(right))) continue;
+      if (classifyId(left) === 'screen'
+        && !(a.edits.has(left) && b.edits.has(right) && screenClashes(left, a.screens, b.screens, trialMerge))) continue;
       if (!edited && !SHARED.has(classifyId(left) ?? '')) continue;
       const unit = classifyId(right) === 'field' ? right : left;
       // When both branches edit the contract itself, their member edits do not narrow the conflict.
@@ -134,7 +143,8 @@ type Overlap = KnownOverlap | PathFailure;
 const readablePaths = (evidence: PathEvidence): evidence is ReadonlySet<string> => evidence !== null && !('error' in evidence);
 
 function compareOverlap(a: Footprint, b: Footprint): Overlap | null {
-  const spec = specConflict(a, b);
+  const trialMerge = () => a.conflictsWith(b.ticket);
+  const spec = specConflict(a, b, trialMerge);
   if (spec !== null) return { reason: spec, unit: true };
   const mine = a.paths();
   if (readablePaths(mine) && mine.size === 0) return null;
@@ -144,7 +154,7 @@ function compareOverlap(a: Footprint, b: Footprint): Overlap | null {
   if (theirs !== null && 'error' in theirs) return { unavailable: b.ticket.id, error: theirs.error };
   if (mine === null) return { unavailable: a.ticket.id };
   if (theirs === null) return { unavailable: b.ticket.id };
-  const path = firstSharedPath(mine, theirs);
+  const path = clashingPath(mine, theirs, trialMerge);
   return path === undefined ? null : { reason: `both change ${path}`, unit: false };
 }
 
@@ -277,6 +287,7 @@ export interface PlanGroup {
 interface PlanEvidence {
   readonly baseError?: string | undefined;
   readonly pathsFor: (ticket: Ticket) => PathEvidence;
+  readonly conflictsFor?: (a: Ticket, b: Ticket) => ReturnType<TrialMerge>;
   readonly mergeOrder: (ticket: Ticket) => MergeOrder;
   readonly gateIndex: (ticket: Ticket, scope: RecordedScope | null) => UnitIndex;
   readonly routingBase?: (ticket: Ticket) => string | undefined;
@@ -381,7 +392,8 @@ export function buildPlan(
   const print = (t: Ticket): Footprint => {
     const existing = footprints.get(t);
     if (existing) return existing;
-    const made = directFootprint(t, recorded(t), evidence === undefined ? undefined : () => evidence.pathsFor(t));
+    const made = directFootprint(t, recorded(t), evidence === undefined ? undefined : () => evidence.pathsFor(t),
+      (other) => evidence?.conflictsFor?.(t, other) ?? null);
     footprints.set(t, made);
     return made;
   };

@@ -432,9 +432,9 @@ it('PIP-031/S16 A shared path holds a stage until the done ticket merges', async
     history: history('PROP-201', 'implementer', 'reviewer').map((record) => ({
       ...record, verdict: record.role === 'reviewer' ? 'changes' : null,
     })),
-  }, { [path]: 'export const first = 1;\n' });
+  }, { [path]: 'export const original = 1;\n' });
   r.checkout(SAME, { status: 'done', history: history(SAME, 'implementer', 'reviewer') }, {
-    [path]: 'export const second = 2;\n',
+    [path]: 'export const original = 2;\n',
   });
 
   const reason = 'TASK-902 is done; merge ticket/TASK-902 first';
@@ -608,8 +608,9 @@ it.each([
       config(dir, { codeGlobs: ['src/**'], testGlobs: ['tests/**'], generated: { globs: ['src/generated/**'] } });
       write(dir, path, 'export const original = 0;\n');
     });
-    r.checkout(SIBLING, { status: 'in_progress', stage: 'implementer', history: review(SIBLING) }, { [path]: 'export const first = 1;\n' });
-    const dir = r.checkout(SAME, { history: review(SAME) }, shared ? { [path]: 'export const second = 2;\n' } : {});
+    // Both sides change the one line differently, so a shared path also clashes in a trial merge (PIP-027/R4).
+    r.checkout(SIBLING, { status: 'in_progress', stage: 'implementer', history: review(SIBLING) }, { [path]: 'export const original = 1;\n' });
+    const dir = r.checkout(SAME, { history: review(SAME) }, shared ? { [path]: 'export const original = 2;\n' } : {});
     if (!shared) {
       replace(dir, ticketPath(SAME), 'Ticket body.', `The work mentions ${path}.`);
       commit(dir, 'Mention the test path in the ticket', ticketPath(SAME));
