@@ -15,7 +15,7 @@ And "main" and "ticket/TASK-113" both changed "templates/reviewer.md" and "src/g
 When "spec merge TASK-113" runs through workspace.Merge
 Then format.GeneratedConfig.command ran once, before the tests, and the merge commit holds the "src/generated/assets.ts" it wrote from the merged "templates/" (R1, R2)
 And stdout is "TASK-113: merged (<abbreviated HEAD>, generated files rebuilt)" and the exit code is 0
-But without format.Config.generated, merging "TASK-113" fails with workspace.MergeConflict, stdout "TASK-113: not merged, merging ticket/TASK-113 conflicts in src/generated/assets.ts; a person must merge it" (R1)
+But without format.Config.generated, merging "TASK-113" fails with workspace.MergeConflict, stdout "TASK-113: not merged, merging ticket/TASK-113 conflicts in src/generated/assets.ts; run spec next TASK-113" (R1)
 
 ### S2: A merge whose generated files do not rebuild
 Given format.Config.generated names "src/generated/**", only "src/generated/assets.ts" conflicts, and format.GeneratedConfig.command prints "build a", "build b", "build c", "build d" and exits 1
@@ -135,7 +135,7 @@ And the worktree's real index stays in place with both edits staged, and the clo
 And the ticket, its running stage and the stash list remain as they were (R9, INV-012)
 
 ## Rules
-- R1: A file that format.GeneratedConfig.globs matches is generated, as the spec's own generated files are (WSP-006/R2, PIP-002/R6), whether or not format.GeneratedConfig.command is set: a conflict in it takes the side being merged in, the ticket's branch in a merge and the base branch in a sync, and never needs a person. Without format.Config.generated such a conflict needs a person, as any other does
+- R1: A file that format.GeneratedConfig.globs matches is generated, as the spec's own generated files are (WSP-006/R2, PIP-002/R6), whether or not format.GeneratedConfig.command is set: a conflict in it takes the side being merged in, the ticket's branch in a merge and the base branch in a sync, and is never resolved by hand. Without format.Config.generated such a conflict is handled as any other is (WSP-006/R2, PIP-060/R1)
 - R2: When such a file conflicted and format.GeneratedConfig.command is set, the command runs once in the project root, after the spec's own files are rebuilt and before lint and the tests, and the merge commit or the sync commit holds what it wrote to the files the globs match. When none of them conflicted, or no command is set, nothing runs and the side taken stands
 - R3: A command that exits non-zero discards the merge candidate without moving the base branch and refuses with workspace.GeneratedRebuildFails. In a sync it aborts the sync and refuses the start with pipeline.StageRefused, "syncing ticket/<ID> with <base>: the generated files do not rebuild: <its last three lines of output, joined by " | ">", leaving the branch and the ticket as they were
 - R4: An old config's `generatedGlobs` is read as more format.GeneratedConfig.globs without a command (FMT-002/R9): a conflict in its paths takes one side as R1 says, and the command runs only when a file the `generated` globs match conflicted
@@ -147,6 +147,6 @@ And the ticket, its running stage and the stash list remain as they were (R9, IN
 - R9: When closing a running ticket needs a stash and some staged edits are excluded (TKT-013), the close exclusively creates "<index>.lock" beside the worktree's real Git index. It uses two copies of that index. The copy used for the stash resets excluded paths to the worktree's HEAD. The copy for the worktree resets the stashed paths to HEAD and retains the excluded staging. The close installs the worktree's filtered copy by renaming the lock over the real index only after a successful Git stash push and confirmation that this push created a new close stash entry. A failure to read staged paths reports "git could not read the stash index: <Git's message>". If the close cannot acquire the index lock, prepare the copies or establish that a stash was made, it refuses with "git could not stash the stage's changes: <reason>". The reason is "no close stash was created" when Git exits 0 without output and the push creates no new entry. Failure to acquire the lock leaves the real index and pre-existing lock alone. If preparation or the stash command fails, or the close cannot establish that the push created a new close stash entry, it leaves the real index in place and releases the lock it acquired. A later close failure after the stash is handled under TKT-013/R6.
 
 ## Out of scope
-- Which other conflicts need a person and what a refused merge leaves untouched (WSP-006)
-- When the sync runs and how a sync conflict blocks a ticket (PIP-002)
+- What a merge refused for any other conflict leaves untouched (WSP-006)
+- When the sync runs (PIP-002) and how any other sync conflict is resolved (PIP-060)
 - When a stage is stashed and restored, and how a stash that does not apply blocks the ticket (PIP-008, PIP-002)

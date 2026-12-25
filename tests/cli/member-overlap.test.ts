@@ -432,23 +432,22 @@ it('PIP-031/S16 A shared path holds a stage until the done ticket merges', async
     history: history('PROP-201', 'implementer', 'reviewer').map((record) => ({
       ...record, verdict: record.role === 'reviewer' ? 'changes' : null,
     })),
-  }, { [path]: 'export const first = 1;\n' });
+  }, { [path]: 'export const original = 1;\n' });
   r.checkout(SAME, { status: 'done', history: history(SAME, 'implementer', 'reviewer') }, {
-    [path]: 'export const second = 2;\n',
+    [path]: 'export const original = 2;\n',
   });
 
   const reason = 'TASK-902 is done; merge ticket/TASK-902 first';
-  const note = 'TASK-901 waits on TASK-902; TASK-902 may merge first';
   const result = await listing(r, SIBLING, SAME);
   expect(result.later.find(({ id }) => id === SIBLING)).toMatchObject({ wave: 2, after: [{ id: SAME, reason }] });
   expect([...result.running, ...result.now, ...result.later, ...result.blocked].map(({ id }) => id)).not.toContain(SAME);
-  expect(result.mergeNotes).toContainEqual({ id: SAME, reason: note });
+  expect.soft(result).not.toHaveProperty('mergeNotes');
   const text = await invoke(r.fx.repo, ['plan', SIBLING, SAME]);
   expect(text.code, text.stderr).toBe(0);
   const sections = text.stdout.split(/^## /m);
   expect(sections.find((section) => section.startsWith('Later'))).toMatch(/^- TASK-901 .*wave 2/m);
   expect(sections.find((section) => section.startsWith('Later'))).toContain('after TASK-902: ' + reason);
-  expect(sections.find((section) => section.startsWith('Merge order'))?.split('\n')).toContain('- ' + note);
+  expect.soft(text.stdout).not.toMatch(/^## Merge order$/m);
 
   const direct = await start(earlier, SIBLING, 'implementer');
   expect(direct.code, direct.stderr).toBe(1);
@@ -609,8 +608,9 @@ it.each([
       config(dir, { codeGlobs: ['src/**'], testGlobs: ['tests/**'], generated: { globs: ['src/generated/**'] } });
       write(dir, path, 'export const original = 0;\n');
     });
-    r.checkout(SIBLING, { status: 'in_progress', stage: 'implementer', history: review(SIBLING) }, { [path]: 'export const first = 1;\n' });
-    const dir = r.checkout(SAME, { history: review(SAME) }, shared ? { [path]: 'export const second = 2;\n' } : {});
+    // Both sides change the one line differently, so a shared path also clashes in a trial merge (PIP-027/R4).
+    r.checkout(SIBLING, { status: 'in_progress', stage: 'implementer', history: review(SIBLING) }, { [path]: 'export const original = 1;\n' });
+    const dir = r.checkout(SAME, { history: review(SAME) }, shared ? { [path]: 'export const original = 2;\n' } : {});
     if (!shared) {
       replace(dir, ticketPath(SAME), 'Ticket body.', `The work mentions ${path}.`);
       commit(dir, 'Mention the test path in the ticket', ticketPath(SAME));

@@ -206,7 +206,7 @@ And when every model of a ready stage's list is marked, the request is denied wi
 And install.PluginPackage.skills has feature, change, bug and run skills that say the same, and that tell the person which models are marked and how to unmark one when nothing can start (R13, R14)
 
 ### S27: An overlap or sync wait denies delegation and tells the user how to resume
-Given a modeled stage reaches the overlap in CLI-009/S2, or separately the sync conflict in CLI-009/S8
+Given a modeled stage reaches the overlap in CLI-009/S2, or separately a manual merge of the base that a person has begun in the ticket's worktree and not committed (CLI-009/R4)
 When Claude Code sends the corresponding stage request through install.Hook
 Then install.AgentToolDecision.permissionDecision is "deny", no stage starts, and the request is reported as a wait, not a preparation error (R3)
 And the overlap's install.AgentToolDecision.permissionDecisionReason names the conflicting ticket and tells the session to wait for it to finish and merge (R3)

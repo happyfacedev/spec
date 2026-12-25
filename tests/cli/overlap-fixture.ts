@@ -65,8 +65,11 @@ export function setState(dir: string, id: string, state: State, ...files: string
   return commit(dir, id + ': fixture state', ticketPath(id), ...files);
 }
 
-export function overlapRepo(prefix: string, options: { first?: State; second?: State; dependency?: boolean; conflict?: boolean } = {}) {
-  const { first = { status: 'in_progress', stage: 'spec-writer', changed: [CONTRACT], history: history(PROP, 'spec-writer') }, second = {}, dependency = false, conflict = false } = options;
+type RepoOptions = { first?: State; second?: State; dependency?: boolean; conflict?: boolean; secondEdits?: boolean };
+
+/** `secondEdits`: PROP-202's branch edits the provider ID too, so both recorded diffs hold it. */
+export function overlapRepo(prefix: string, options: RepoOptions = {}) {
+  const { first = { status: 'in_progress', stage: 'spec-writer', changed: [CONTRACT], history: history(PROP, 'spec-writer') }, second = {}, dependency = false, conflict = false, secondEdits = false } = options;
   const fx = fixture(prefix, dependency ? [PROP, SECOND, DEP] : [PROP, SECOND], (dir) => {
     pinnedLayout(dir);
     config(dir, {
@@ -88,7 +91,8 @@ export function overlapRepo(prefix: string, options: { first?: State; second?: S
     olderFiles.push(PROVIDER_CONTRACTS);
   }
   setState(older, PROP, first, ...olderFiles);
-  setState(younger, SECOND, second, YOUNGER_SOURCE);
+  if (secondEdits) changeProviderId(younger);
+  setState(younger, SECOND, second, YOUNGER_SOURCE, ...(secondEdits ? [PROVIDER_CONTRACTS] : []));
   if (first.status === 'in_progress' && first.stage && first.history?.length === 0) {
     saveStageStart(older, PROP, first.stage, '2026-10-28T09:00:00.000Z');
   }
@@ -96,7 +100,7 @@ export function overlapRepo(prefix: string, options: { first?: State; second?: S
 }
 
 export function reviewRepo(prefix: string, role: ReviewRole, options: { conflict?: boolean; dependency?: boolean; first?: State } = {}) {
-  const r = overlapRepo(prefix, { ...options, second: {
+  const r = overlapRepo(prefix, { ...options, secondEdits: true, second: {
     history: toReview(SECOND, role),
     ...(options.dependency ? { dependsOn: [DEP] } : {}),
   } });

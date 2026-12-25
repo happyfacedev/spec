@@ -1,0 +1,1 @@
+{"at":"2026-12-21T10:50:50.158Z","role":"implementer","result":"done","summary":"Reservation fixture resolves its temp location with realpathSync so PIP-052/S2 passes on macOS","verdict":null,"assumed":[],"duration_s":1048,"model":"opus","brief":{"tokens":5464,"budget":6000},"reviewRequired":false,"routingBase":"main","kind":"stage"}

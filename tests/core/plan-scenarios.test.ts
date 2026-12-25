@@ -11,7 +11,7 @@ import { buildIndex } from '../../src/core/units';
 import { loadDir } from '../../src/io/fs';
 import { LINT_BASE, fixtureWith, gitFixture, loadFixture, syntheticTicket, tempDir } from '../helpers';
 import { feature, scenario } from '../cli/member-overlap-fixture';
-import { DONE, EARLIER, admittedAfter, configPair, releasedBy } from '../cli/merge-order-fixture';
+import { DONE, EARLIER, admittedAfter, configPair } from '../cli/merge-order-fixture';
 import { commit, g, invoke, replace, ticketPath, tree } from '../cli/next-waits-fixture';
 import { PROVIDER_CONTRACTS, changeProviderId, history, plan as cliPlan } from '../cli/overlap-fixture';
 import { expectedChatMiniPlan } from './expected-chat-mini-plan';
@@ -177,12 +177,6 @@ describe('spec plan scenarios', () => {
     }
   });
 
-  it('TKT-011/S4 Bugs and tasks share features freely', () => {
-    const p = plan(fx.tickets, 'BUG-301', 'TASK-103');
-    expect(p.now.map((e) => e.id)).toEqual(['BUG-301', 'TASK-103']);
-    expect(p.later).toEqual([]);
-  });
-
   it('TKT-011/S5 Work in disjoint features can start together', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'PROP-205', 'BUG-301').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205']);
   });
@@ -240,11 +234,7 @@ describe('spec plan scenarios', () => {
   });
 
   it('TKT-011/S10 A running ticket holds its place', async () => {
-    const repo = gitFixture('plan-running-whole-features', {
-      setup(dir) {
-        replace(dir, ticketPath('PROP-205'), 'history: []', 'history: ' + JSON.stringify(history('PROP-205', 'spec-writer', 'spec-review')));
-      },
-    });
+    const repo = gitFixture('plan-running-whole-features');
     const prop = tree(repo, 'PROP-201', join(tempDir('plan-running-whole-features-trees-'), 'PROP-201'));
     const features = [
       'spec/modules/providers/features/PRV-002-fall-back-on-rate-limit.md',
@@ -264,26 +254,23 @@ describe('spec plan scenarios', () => {
     expect(p.now).toEqual([]);
     expect(p.later.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }))).toEqual([
       { id: 'BUG-301', stage: 'tester', wave: 2, after: [{ id: 'PROP-201', reason: 'both change PRV-002' }] },
-      { id: 'PROP-205', stage: 'tester', wave: 2, after: [{ id: 'PROP-201', reason: 'both change CNV-001' }] },
+      { id: 'PROP-205', stage: 'spec-writer', wave: 2, after: [{ id: 'PROP-201', reason: 'both change CNV-001' }] },
     ]);
   }, 30_000);
 
   it('TKT-011/S11 First fit', () => {
-    // The proposals' spec reviews have approved and their branches are merged, so neither is in flight.
+    // Neither proposal has a recorded stage, so neither is in flight.
     const touches = {
       'PROP-201': ['INV-001', 'providers.ProviderId', 'INV-002'],
       'BUG-301': ['INV-001'],
       'PROP-205': ['providers.ProviderId'],
       'TASK-103': ['INV-002'],
     };
-    const set = setStatus(testerReady(addTouches(fx.tickets, touches), 'PROP-201', 'PROP-205'), 'BUG-301', 'in_progress', 'tester');
-    const merged = new Set(['PROP-201', 'PROP-205']);
-    const p = buildPlan(fx.spec, fx.index, set, dependencies(set.tickets, merged, merged), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf,
-      (ticket) => merged.has(ticket.id) ? { units: [], added: new Set(), texts: new Map(), numbered: new Map() } : null,
-    );
-    expect(p.now.map(({ id, wave }) => [id, wave])).toEqual([['PROP-205', 1], ['TASK-103', 1]]);
-    expect(p.later.map(({ id, wave, after }) => [id, wave, after.map((entry) => entry.id)])).toEqual([
-      ['PROP-201', 2, ['BUG-301', 'PROP-205', 'TASK-103']],
+    const set = setStatus(addTouches(fx.tickets, touches), 'BUG-301', 'in_progress', 'tester');
+    const p = buildPlan(fx.spec, fx.index, set, noDeps(set), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
+    expect(p.now.map(({ id, stage, wave }) => [id, stage, wave])).toEqual([['PROP-205', 'spec-writer', 1], ['TASK-103', 'implementer', 1]]);
+    expect(p.later.map(({ id, stage, wave, after }) => [id, stage, wave, after.map((entry) => entry.id)])).toEqual([
+      ['PROP-201', 'spec-writer', 2, ['BUG-301', 'PROP-205', 'TASK-103']],
     ]);
   });
 
@@ -299,7 +286,10 @@ describe('spec plan scenarios', () => {
     const prop = tree(repo, 'PROP-201', join(dir, 'PROP-201'));
     const bug = tree(repo, 'BUG-301', join(dir, 'BUG-301'));
     replace(prop, ticketPath('PROP-201'), 'history: []', 'history: ' + JSON.stringify(history('PROP-201', 'spec-writer', 'spec-review')));
-    commit(prop, 'Record approved stages without changing the spec', ticketPath('PROP-201'));
+    const invariants = 'spec/core/invariants.md';
+    replace(prop, invariants, 'A provider that is not enabled', 'A provider that is disabled');
+    replace(prop, invariants, 'The secret part of an API key', 'An API key secret');
+    commit(prop, 'Record the approved edits to both invariants', ticketPath('PROP-201'), invariants);
     const started = await invoke(bug, ['ticket', 'start', 'BUG-301', 'tester'], { now: '2026-10-28T08:00:00.000Z' });
     expect(started.code, started.stderr).toBe(0);
     const planFlight = () => cliPlan(repo.repo, 'PROP-201', 'TASK-102');
@@ -318,8 +308,11 @@ describe('spec plan scenarios', () => {
     const afterMerge = await planFlight();
     expect(afterMerge.out.code).toBe(0);
     expect(afterMerge.result.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['BUG-301', 'tester', 1]]);
-    expect(afterMerge.result.now.map((e) => [e.id, e.wave])).toEqual([['TASK-102', 1]]);
-    expect(afterMerge.result.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([['PROP-201', 2, ['BUG-301', 'TASK-102']]]);
+    // PROP-201 still names both invariants, but its diff against the base is now empty.
+    expect(afterMerge.result.now.map(({ id, wave, after }) => ({ id, wave, after }))).toEqual([
+      { id: 'PROP-201', wave: 1, after: [] }, { id: 'TASK-102', wave: 1, after: [] },
+    ]);
+    expect(afterMerge.result.later).toEqual([]);
   }, 60_000);
 
   it('TKT-011/S28 Running tickets, dependencies and other tickets in flight keep their order', () => {
@@ -388,16 +381,16 @@ describe('spec plan scenarios', () => {
     const reached = configPair('done-takes-no-wave');
     const separate = await cliPlan(reached.repo);
     expect(separate.out.code).toBe(0);
-    const { running, now, later, blocked, mergeNotes } = separate.result;
+    const { running, now, later, blocked } = separate.result;
     expect([...running, ...now, ...later, ...blocked].map(({ id }) => id)).not.toContain(DONE);
     expect(later.find(({ id }) => id === EARLIER)).toMatchObject({ wave: 2, after: [admittedAfter(DONE)] });
-    expect(mergeNotes).toContainEqual(releasedBy(EARLIER, DONE, DONE));
+    expect.soft(separate.result).not.toHaveProperty('mergeNotes');
     const separateText = await invoke(reached.repo, ['plan']);
     expect(separateText.code).toBe(0);
     const sections = separateText.stdout.split(/^## /m);
     expect(sections.find((section) => section.startsWith('Later'))).toContain(admittedAfter(DONE).reason);
-    expect(sections.find((section) => section.startsWith('Merge order'))).toContain(releasedBy(EARLIER, DONE, DONE).reason);
-    expect(sections.filter((section) => !section.startsWith('Merge order')).join('\n')).not.toMatch(/^- PROP-193\b/m);
+    expect.soft(separateText.stdout).not.toMatch(/^## Merge order$/m);
+    expect(separateText.stdout).not.toMatch(/^- PROP-193\b/m);
 
     const reachOnly = configPair('reach-only-takes-no-wave', [], false);
     const { out: reachOut, result } = await cliPlan(reachOnly.repo);

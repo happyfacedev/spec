@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { git } from '../../src/io/git';
 import { saveStageStart } from '../../src/io/ticket-state';
 import { report, tempDir } from '../helpers';
 import { FIRST, SECOND, feature, featurePath, memberRepo } from './member-overlap-fixture';
@@ -66,7 +67,7 @@ function committedBaseFixture(sharedUnit = false) {
   }, CONFIG, PATH, FEATURE_FILE);
   saveStageStart(proposal, PROPOSAL, 'spec-review', '2026-10-28T13:00:00Z', null, 1, BASE, undefined, proposalTip);
 
-  write(other, PATH, lines(0, 2));
+  write(other, PATH, lines(2, 0));
   write(other, FEATURE_FILE, feature(FEATURE, [otherInitial, caseText(2, releaseTitle), caseText(3, contenderTitle)]));
   setState(other, OTHER, { history: records(OTHER), touches: otherTouches }, PATH, FEATURE_FILE);
   saveStageStart(other, OTHER, 'spec-review', '2026-10-28T13:00:00Z', null, 1, BASE);
@@ -127,6 +128,10 @@ it('PIP-046/S17 A ticket config edit cannot hide its committed changes', async (
   for (const [shared, reason] of [[false, PATH], [true, SHARED_UNIT]] as const) {
     const r = committedBaseFixture(shared);
     setState(r.proposal, PROPOSAL, { history: r.approved, touches: r.proposalTouches });
+    // The Given: a trial merge of the two branches clashes in the code path (PIP-027/R4).
+    const clash = git(r.repo, ['merge-tree', '--write-tree', '--name-only', head(r.proposal), head(r.other)]);
+    expect(clash.code, clash.stderr).toBe(1);
+    expect(clash.stdout.split('\n')).toContain(PATH);
     const race = await raceAtAdmission(r.repo, PROPOSAL, () => next(r.proposal, PROPOSAL), async () => {
       expect(ticket(r.other, OTHER)).toMatchObject({ status: 'open', stage: null });
       expect.soft(g(r.proposal, 'merge-base', 'HEAD', REMOTE)).toBe(r.release);

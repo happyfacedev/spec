@@ -131,7 +131,8 @@ it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
   // PROP-202 started before PROP-201, even though its first stage was recorded after PROP-201's.
   for (const [incoming, running] of [['spec-review', 'tester'], ['tester', 'spec-review'], ['tester', 'tester']] as const) {
     const earlier = overlapRepo('next-overlap-earlier', {
-      first: {
+      secondEdits: true,
+      first:{
         status: 'in_progress', stage: running, changed: [CONTRACT],
         history: running === 'tester' ? history(SECOND, 'spec-writer', 'spec-review') : history(SECOND, 'spec-writer'),
       },

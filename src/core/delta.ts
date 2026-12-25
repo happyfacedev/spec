@@ -9,7 +9,7 @@ export interface SpecDelta {
   readonly base: string;
   readonly added: readonly string[];
   readonly changed: readonly string[];
-  /** In the base, gone now. A unit is retired, never deleted, so check-report questions each one. */
+  /** In the base, gone now or moved to another feature (PIP-014/R9). A unit is retired, never deleted, so check-report questions each one. */
   readonly removed: readonly string[];
   /**
    * Units whose wording changed but whose behaviour did not, so no red test: a scenario's title
@@ -42,17 +42,22 @@ const norm = (text: string): string =>
     .join('\n')
     .trim();
 
+/** The tombstone a scenario or rule leaves under its old ID when it moves to another feature. */
+const isMoved = (u: Unit): boolean => (u.type === 'scenario' || u.type === 'rule') && u.supersededBy !== undefined;
+
 export function specDelta(base: string, before: UnitIndex, after: UnitIndex): SpecDelta {
   const added: string[] = [];
   const changed: string[] = [];
   const reworded: string[] = [];
+  const removed = [...before.byId.keys()].filter((id) => !after.byId.has(id));
   for (const [id, u] of after.byId) {
     const old = before.byId.get(id);
-    if (!old) added.push(id);
+    if (isMoved(u)) {
+      if (old && !isMoved(old)) removed.push(id);
+    } else if (!old) added.push(id);
     else if (substance(old) !== substance(u)) changed.push(id);
     else if (norm(old.text) !== norm(u.text) && (u.type === 'scenario' || u.type === 'screen')) reworded.push(id);
   }
-  const removed = [...before.byId.keys()].filter((id) => !after.byId.has(id));
   const unretired: string[] = [];
   for (const old of before.byId.values()) {
     const now = after.byId.get(old.id);

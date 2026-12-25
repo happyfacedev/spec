@@ -341,7 +341,7 @@ Merge refusal: `ticket/<ID> is already merged into <base>`. Before it refuses, m
 
 ### workspace.MergeConflict
 Kind: error · Status: active
-Merge refusal: `merging ticket/<ID> conflicts in <paths>; a person must merge it`, naming every conflicted path that is not a generated file. The base branch does not move.
+Merge refusal: `merging ticket/<ID> conflicts in <paths>; run spec next <ID>`, naming every conflicted path that is not a generated file. `spec next` starts a stage that resolves the conflict (PIP-060). The base branch does not move.
 
 ### workspace.MergedSpecDoesNotBuild
 Kind: error · Status: active

@@ -49,6 +49,8 @@ export function recordedSpecUnits({ delta, before, after, memberOnly }: NonNulla
     const now = after.byId.get(id);
     const old = before.byId.get(id);
     const unit = now ?? old;
+    // A module page is prose: its own ID never enters the recorded list.
+    if (unit?.type === 'module') return false;
     if (unit?.type === 'scenario' || unit?.type === 'rule') return now !== undefined && isLive(statusOf(now, after.byId));
     if (now?.type === 'feature' && old?.type === 'feature') return featureOwnText(now) !== featureOwnText(old);
     return true;

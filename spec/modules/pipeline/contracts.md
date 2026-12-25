@@ -168,7 +168,7 @@ When it was recorded, as an ISO timestamp. Type: string
 The role that ran the stage. Type: pipeline.Role
 
 #### pipeline.StageRecord.result
-How it ended, or "reopened" for an entry that makes this role's stage run again, by `spec ticket answer --back` or WSP-010. Type: pipeline.Result | "reopened"
+How it ended, or "reopened" for an entry that makes this role's stage run again, by `spec ticket answer --back`, WSP-010 or a clash with the base (PIP-060/R1). Type: pipeline.Result | "reopened"
 
 #### pipeline.StageRecord.summary
 The report's summary on one line, or "invalid report". Type: string
@@ -194,6 +194,9 @@ Names of tests that failed and then passed on the stage check's rerun (PIP-032).
 
 #### pipeline.StageRecord.mergeFailures
 Only on a spec-writer or implementer "reopened" entry for a refused merge under WSP-010. The unresolved and new failed test names followed by failed files or suites and their diagnostics from the finished merge reports, as WSP-010/R2 specifies; duplicates are kept. Type: string[]?
+
+#### pipeline.StageRecord.conflicts
+Only on an implementer "reopened" entry that starts a merge stage (PIP-060/R1): the paths, relative to the Git checkout, that conflict between the ticket's branch and the base and are not generated, as Git lists them. Left out on every other record. Type: string[]?
 
 #### pipeline.StageRecord.mergeFailedTests
 Status: removed
@@ -530,7 +533,7 @@ Kind: error · Status: active
 
 ### pipeline.StageRefused
 Kind: error · Status: active
-`spec ticket start` will not begin the stage. stderr holds the reason and the exit code is 1. A failed gate read, gate refusal or admission refusal after sync uses the guarded undo in PIP-002/R6, including its checkout handling. A sync or stash conflict can block the ticket as in PIP-002/R5 and PIP-002/R6.
+`spec ticket start` will not begin the stage. stderr holds the reason and the exit code is 1. A failed gate read, gate refusal or admission refusal after sync uses the guarded undo in PIP-002/R6, including its checkout handling. A stash conflict or an ambiguous renumbering can block the ticket as in PIP-002/R5 and PIP-002/R6.
 
 ### pipeline.InvalidReport
 Kind: error · Status: active

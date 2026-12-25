@@ -32,6 +32,7 @@ interface PathDecision {
   readonly pathComparisonRequired: boolean;
   readonly pathEvidence: 'readable' | 'no-branch' | 'no-eligible-edits' | 'unavailable' | 'unsupported-git';
   readonly unitOverlapHolds: boolean;
+  /** False when a trial merge clears the shared path (PIP-027/R4). */
   readonly sharesEligiblePath?: boolean;
   readonly checkedPresentTicketRef?: boolean;
   readonly outcome: 'refused-naming-base' | 'refused-for-tag' | 'refused-for-ambiguity' | 'refused-for-git-version' | 'unit-wait'
@@ -124,7 +125,7 @@ export const witnesses = [
   },
   {
     name: 'unavailable evidence after a start crash refuses the operation',
-    rule: 'PIP-027/S8, PIP-027/S26',
+    rule: 'PIP-027/S8',
     reached: (start: { readonly crashedBeforeRecording: boolean; readonly evidenceRefused: boolean }) =>
       start.crashedBeforeRecording && start.evidenceRefused,
   },

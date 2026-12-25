@@ -119,27 +119,25 @@ it('CLI-009/S24 A sync conflict takes precedence over a stale scope refusal', as
   const s = deferredGate('next-deferred-conflict', { conflict: APP, touchesFeature: true });
   const out = await next(s.fx.repo, PROP);
   const result = entry(out);
-  expect.soft(out.code).toBe(1);
-  expect.soft(result).toMatchObject({ action: 'waiting', reason: { kind: 'sync-conflict', paths: [APP] } });
-  const diagnostic = 'syncing ticket/PROP-201 with main conflicts in src/app.ts; a person must merge';
-  expect.soft(result.blockers?.map(({ text }) => text).join('\n')).toContain(diagnostic);
-  expect.soft(result.blockers?.map(({ kind }) => kind)).not.toContain('scope_gap');
-  expect.soft(result.blockers?.map(({ kind }) => kind)).not.toContain('unresolved');
-  stillPending(s);
+  expect.soft(out.code).toBe(0);
+  expect(result).toMatchObject({ ticket: PROP, action: 'delegate', role: 'implementer' });
+  expect.soft(result.blockers?.map(({ kind }) => kind) ?? []).not.toContain('scope_gap');
+  expect.soft(result.blockers?.map(({ kind }) => kind) ?? []).not.toContain('unresolved');
+  expect(ticket(s.wt, PROP)?.history.at(-1)).toMatchObject({ role: 'implementer', result: 'reopened', conflicts: [APP] });
+  expect(ticket(s.wt, PROP)?.questions).toEqual([]);
+  expect(g(s.wt, 'rev-parse', 'HEAD')).toBe(s.before);
+  expect(mergeHead(s.wt)).toBe(s.base);
 
   const source = 'src/conversation/export.ts';
   const directRepo = deferredGate('direct-deferred-conflict', { id: TASK, conflict: source, touchesFeature: true });
   const direct = await start(directRepo.wt, TASK, 'implementer');
-  const directDiagnostic = 'syncing ticket/TASK-101 with main conflicts in ' + source + '; a person must merge';
   expect.soft(direct.code).toBe(1);
-  expect.soft(direct.stderr.trim()).toBe(directDiagnostic + '. TASK-101 is blocked; ticket/TASK-101 is as it was.');
-  expect.soft(ticket(directRepo.wt, TASK)).toMatchObject({
-    status: 'blocked', stage: null,
-    questions: [expect.objectContaining({ kind: 'blocker', raised_by: 'implementer', text: directDiagnostic })],
-  });
+  expect.soft(direct.stderr.trim()).toBe(
+    'syncing ticket/TASK-101 with main conflicts in ' + source + '; run spec next TASK-101. ticket/TASK-101 is as it was.');
+  expect.soft(ticket(directRepo.wt, TASK)).toMatchObject({ status: 'open', stage: null, questions: [] });
   expect(g(directRepo.wt, 'rev-parse', 'HEAD')).toBe(directRepo.before);
   expect(mergeHead(directRepo.wt)).toBeNull();
-  expect(g(directRepo.wt, 'status', '--porcelain')).toBe(' M ' + ticketPath(TASK));
+  expect(g(directRepo.wt, 'status', '--porcelain')).toBe('');
 }, TIMEOUT);
 
 it('CLI-009/S25 A question introduced by sync holds admission', async () => {

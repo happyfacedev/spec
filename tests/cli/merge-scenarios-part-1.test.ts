@@ -37,7 +37,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     finish(ordinary, 'TASK-103', () => { write(ordinary, 'plugin/notes.md', 'branch note\n'); });
     onMain(ordinary, () => { write(ordinary, 'plugin/notes.md', 'main note\n'); });
     const blocked = await ordinary.spec('', 'merge', 'TASK-103');
-    expect(blocked.stdout).toBe('TASK-103: not merged, merging ticket/TASK-103 conflicts in plugin/notes.md; a person must merge it\n');
+    expect(blocked.stdout).toBe('TASK-103: not merged, merging ticket/TASK-103 conflicts in plugin/notes.md; run spec next TASK-103\n');
     expect(clean(ordinary)).toBe('');
 
     const fx = project({ generatedGlobs: ['plugin/generated/**'] });

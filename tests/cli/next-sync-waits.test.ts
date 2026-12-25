@@ -26,32 +26,45 @@ function syncResult(result: WaitEntry, s: SyncFixture, generated?: string[]): vo
   else expect([...reason?.generatedPaths ?? []].sort()).toEqual([...generated].sort());
 }
 
-it('CLI-009/S8 A sync conflict gives the exact steps to resume in the right worktree', async () => {
+/** A running implementer stage, started on the branch's original base before main moves to the conflicting tip. */
+async function running(s: SyncFixture): Promise<void> {
+  g(s.fx.repo, 'reset', '--hard', s.tip + '^');
+  delegate(await next(s.fx.repo, TASK), TASK, 'implementer');
+  g(s.fx.repo, 'reset', '--hard', s.tip);
+}
+const restart = (s: SyncFixture) => next(s.fx.repo, TASK, '--restart');
+const restartText = (s: SyncFixture) => invoke(s.fx.repo, ['next', TASK, '--restart']);
+
+it("CLI-009/S8 A restart's sync conflict gives the exact steps to resume in the right worktree", async () => {
   const s = syncFixture('next-sync-recovery');
-  const { fx, wt, head, paths, sources } = s;
+  const { fx, wt, paths, sources } = s;
+  await running(s);
+  const head = g(wt, 'rev-parse', 'HEAD');
   const before = treeState(wt, [...paths, ticketPath(TASK)]);
   const metadata = ticket(wt, TASK);
-  const expected = [mergeCommand(s), addCommand(wt, sources), commitCommand(s), retryCommand()];
-  const first = wait(await next(fx.repo, TASK), TASK, 'sync-conflict');
+  expect(metadata).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+  const startRecord = readFileSync(stageRecordPath(fx, TASK), 'utf8');
+  const expected = [mergeCommand(s), addCommand(wt, sources), commitCommand(s), retryCommand(true)];
+  const first = wait(await restart(s), TASK, 'sync-conflict');
   syncResult(first, s);
   inOrder(printed(first), expected);
-  expect(printed(first).at(-1)).toBe(retryCommand());
+  expect(printed(first).at(-1)).toBe(retryCommand(true));
   expect(first).not.toHaveProperty('questions');
   expect(first.reason).not.toHaveProperty('questions');
   expect(mergeHead(wt)).toBeNull();
   expect(g(wt, 'rev-parse', 'HEAD')).toBe(head);
   expect(treeState(wt, [...paths, ticketPath(TASK)])).toEqual(before);
   expect(ticket(wt, TASK)).toEqual(metadata);
-  expect(existsSync(stageRecordPath(fx, TASK))).toBe(false);
+  expect(readFileSync(stageRecordPath(fx, TASK), 'utf8')).toBe(startRecord);
 
-  const text = await invoke(fx.repo, ['next', TASK]);
+  const text = await restartText(s);
   expect(text.code).toBe(1);
   for (const value of ['sync-conflict', ...paths, ...expected]) expect(text.stdout).toContain(value);
   expect(text.stdout).toMatch(/resolv[^\n]*conflict/i);
   expect(text.stdout).toMatch(/project root/i);
   expect(treeState(wt, [...paths, ticketPath(TASK)])).toEqual(before);
 
-  const retried = wait(await next(fx.repo, TASK), TASK, 'sync-conflict');
+  const retried = wait(await restart(s), TASK, 'sync-conflict');
   syncResult(retried, s);
   expect(printed(retried)).toEqual(printed(first));
 
@@ -61,19 +74,19 @@ it('CLI-009/S8 A sync conflict gives the exact steps to resume in the right work
   manualMerge({ ...s, wt: other });
   g(wt, 'commit', '--allow-empty', '-qm', 'TASK-101: sync with main', '-m', 'Spec-Ticket: TASK-101');
   const forged = g(wt, 'rev-parse', 'HEAD');
-  syncResult(wait(await next(fx.repo, TASK), TASK, 'sync-conflict'), s);
+  syncResult(wait(await restart(s), TASK, 'sync-conflict'), s);
   expect(g(wt, 'rev-parse', 'HEAD')).toBe(forged);
   expect(ticket(wt, TASK)).toEqual(metadata);
 
   expect(shell(fx.repo, expected[0] ?? '').status).toBe(1);
   const checkInProgress = async (remaining: string[]) => {
     const snapshot = treeState(wt, [...paths, ticketPath(TASK)]);
-    const result = wait(await next(fx.repo, TASK), TASK, 'sync-conflict');
+    const result = wait(await restart(s), TASK, 'sync-conflict');
     expect(result.reason?.paths).toEqual(remaining);
     expect(result.reason?.worktree).toBe(wt);
     expect(printed(result)).not.toContain(mergeCommand(s));
     expect(treeState(wt, [...paths, ticketPath(TASK)])).toEqual(snapshot);
-    expect(existsSync(stageRecordPath(fx, TASK))).toBe(false);
+    expect(readFileSync(stageRecordPath(fx, TASK), 'utf8')).toBe(startRecord);
   };
   await checkInProgress(sources);
   resolveSources(s);
@@ -81,7 +94,7 @@ it('CLI-009/S8 A sync conflict gives the exact steps to resume in the right work
   await checkInProgress(sources.slice(1));
   shellOk(fx.repo, expected[1] ?? '');
   await checkInProgress([]);
-  const stagedText = await invoke(fx.repo, ['next', TASK]);
+  const stagedText = await restartText(s);
   expect(stagedText.code).toBe(1);
   expect(stagedText.stdout).toMatch(/\bcommit\b/i);
   shellOk(fx.repo, expected[2] ?? '');
@@ -89,7 +102,7 @@ it('CLI-009/S8 A sync conflict gives the exact steps to resume in the right work
   expect(g(wt, 'rev-parse', 'HEAD^2')).toBe(s.tip);
   expect(g(wt, 'log', '-1', '--format=%B').split('\n').filter((line) => line.startsWith('Spec-Ticket:'))).toEqual(['Spec-Ticket: TASK-101']);
 
-  delegate(await next(fx.repo, TASK), TASK, 'implementer');
+  delegate(await restart(s), TASK, 'implementer');
   expect(g(wt, 'rev-parse', 'HEAD')).toBe(merged);
   expect(ticket(wt, TASK)).toMatchObject({ status: 'in_progress', stage: 'implementer', questions: metadata?.questions });
 
@@ -106,29 +119,31 @@ it('CLI-009/S8 A sync conflict gives the exact steps to resume in the right work
   expect(existsSync(stageRecordPath(ambiguous.fx, RIGHT))).toBe(false);
 }, TIMEOUT);
 
-it('CLI-009/S10 A sync wait adds a reason to a wave start', async () => {
-  const s = syncFixture('next-wave-sync', { index: true, wave: true });
+it('CLI-009/S10 A wave starts a merge stage, and a restart takes a mixed conflict to a person', async () => {
+  const waved = syncFixture('next-wave-sync', { index: true, wave: true });
   const other = 'TASK-103';
-  const wave = await invoke(s.fx.repo, ['next', '--start', ...JSON_ARGS]);
-  expect(wave.code, wave.stderr).toBe(1);
+  const wave = await invoke(waved.fx.repo, ['next', '--start', ...JSON_ARGS]);
+  expect(wave.code, wave.stderr || wave.stdout).toBe(0);
   const all = entries(wave);
   expect(all.map((item) => item.ticket).sort()).toEqual([TASK, other]);
-  const held = all.find((item) => item.ticket === TASK);
-  const started = all.find((item) => item.ticket === other);
-  expect(started).toMatchObject({ action: 'delegate', role: 'implementer' });
-  for (const field of [started?.task, started?.advance, started?.worktree]) expect(field).toBeTypeOf('string');
-  expect(started).not.toHaveProperty('reason');
-  expect(ticket(started?.worktree ?? '', other)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
-  expect(held).toBeDefined();
-  if (held === undefined) return;
+  for (const item of all) expect(item).toMatchObject({ action: 'delegate', role: 'implementer' });
+  expect(mergeHead(waved.wt)).toBe(waved.tip);
+  expect(ticket(waved.wt, TASK)?.history.at(-1)).toMatchObject({ role: 'implementer', result: 'reopened', conflicts: SOURCES });
+
+  const s = syncFixture('next-restart-mixed', { index: true, wave: true });
+  await running(s);
+  const before = ticket(s.wt, TASK);
+  const held = wait(await restart(s), TASK, 'sync-conflict');
   syncResult(held, s, [INDEX]);
   for (const source of SOURCES) expect(held.blockers?.map((b) => b.text).join('\n')).toContain(source);
   const commands = printed(held);
-  inOrder(commands, [mergeCommand(s), restoreCommand(s.wt, INDEX), buildCommand(s.wt), commitCommand(s), retryCommand()]);
-  expect(commands.at(-1)).toBe(retryCommand());
+  inOrder(commands, [mergeCommand(s), restoreCommand(s.wt, INDEX), buildCommand(s.wt), commitCommand(s), retryCommand(true)]);
+  expect(commands.at(-1)).toBe(retryCommand(true));
+  expect(commands.join('\n')).not.toContain(other);
   expect(commands.slice(commands.indexOf(buildCommand(s.wt)) + 1, commands.indexOf(commitCommand(s))).some((item) => /\badd\b/.test(item) && item.includes(quote(INDEX)))).toBe(true);
   expect(commands.some((item) => /\badd\b/.test(item) && SOURCES.every((path) => item.includes(quote(path))))).toBe(true);
-  noStage(s.wt, TASK);
+  expect(ticket(s.wt, TASK)).toEqual(before);
+  expect(mergeHead(s.wt)).toBeNull();
 
   const generatedOnly = syncFixture('next-wave-generated-only', { index: true, sources: [] });
   delegate(await next(generatedOnly.fx.repo, TASK), TASK, 'implementer');
@@ -142,38 +157,44 @@ it('CLI-009/S10 A sync wait adds a reason to a wave start', async () => {
 
 it('CLI-009/S12 A newer base tip still goes through the start checks', async () => {
   const clean = syncFixture('next-base-advanced');
+  await running(clean);
   const original = manualMerge(clean);
   write(clean.fx.repo, 'src/later.ts', 'base advanced\n');
   const newer = commit(clean.fx.repo, 'New nonconflicting base tip', 'src/later.ts');
-  delegate(await next(clean.fx.repo, TASK), TASK, 'implementer');
+  delegate(await restart(clean), TASK, 'implementer');
   expect(g(clean.wt, 'rev-parse', 'HEAD^1')).toBe(original);
   expect(g(clean.wt, 'rev-parse', 'HEAD^2')).toBe(newer);
   expect(read(clean.wt, 'src/later.ts')).toBe('base advanced\n');
 
   const divergent = syncFixture('next-base-advanced-conflict');
+  await running(divergent);
   const prior = manualMerge(divergent);
   const source = SOURCES[0] ?? '';
   write(divergent.fx.repo, source, 'new base collision\n');
   commit(divergent.fx.repo, 'New conflicting base tip', source);
-  const clash = wait(await next(divergent.fx.repo, TASK), TASK, 'sync-conflict');
+  const held = ticket(divergent.wt, TASK);
+  const clash = wait(await restart(divergent), TASK, 'sync-conflict');
   expect(clash.reason?.paths).toEqual([source]);
   expect(g(divergent.wt, 'rev-parse', 'HEAD')).toBe(prior);
-  noStage(divergent.wt, TASK);
+  expect(ticket(divergent.wt, TASK)).toEqual(held);
 
   for (const committed of [false, true]) {
     const s = syncFixture('next-base-question');
+    await running(s);
     manualMerge(s, committed);
     replace(s.wt, ticketPath(TASK), 'questions: []', blocker('Q2'));
     const paths = [...SOURCES, ticketPath(TASK)];
     const before = treeState(s.wt, paths);
-    expect(wait(await next(s.fx.repo, TASK), TASK, 'question').reason?.questions).toEqual([TASK + '#Q2']);
+    expect(wait(await restart(s), TASK, 'question').reason?.questions).toEqual([TASK + '#Q2']);
     expect(treeState(s.wt, paths)).toEqual(before);
-    noStage(s.wt, TASK);
   }
 
+  // The question an older version's start left behind: a blocked ticket asking a person to merge.
   const old = syncFixture('next-base-legacy-question');
-  const direct = await invoke(old.wt, ['ticket', 'start', TASK, 'implementer']);
-  expect(direct.code).toBe(1);
+  replace(old.wt, ticketPath(TASK), 'status: open', 'status: blocked');
+  replace(old.wt, ticketPath(TASK), 'questions: []', blocker('Q1')
+    .replace('Choose a behavior', '"syncing ticket/TASK-101 with main conflicts in src/one.ts; a person must merge"')
+    .replace('raised_by: overseer', 'raised_by: implementer'));
   const question = ticket(old.wt, TASK)?.questions.at(-1);
   expect(question).toMatchObject({ kind: 'blocker', answer: null });
   expect(question?.text).toContain('a person must merge');
@@ -189,19 +210,21 @@ it('CLI-009/S14 Sync recovery uses the launcher installed in a pointer-layout pr
   const launcher = '.claude/skills/spec/scripts/spec';
   expect(existsSync(join(s.fx.repo, '.spec/bin/spec.cjs'))).toBe(false);
   expect(JSON.parse(read(s.fx.repo, '.claude/skills/spec/skill.json'))).toEqual({ specRoot: 'spec' });
-  const result = wait(await next(s.fx.repo, TASK), TASK, 'sync-conflict');
+  await running(s);
+  const result = wait(await restart(s), TASK, 'sync-conflict');
   expect(printed(result)).toContain(buildCommand(s.wt, launcher));
-  expect(printed(result).at(-1)).toBe(launcher + ' next ' + TASK);
-  const text = await invoke(s.fx.repo, ['next', TASK]);
+  expect(printed(result).at(-1)).toBe(launcher + ' next ' + TASK + ' --restart');
+  const text = await restartText(s);
   expect(text.code).toBe(1);
   expect(text.stdout).toContain(buildCommand(s.wt, launcher));
-  expect(text.stdout).toContain(launcher + ' next ' + TASK);
+  expect(text.stdout).toContain(launcher + ' next ' + TASK + ' --restart');
   expect(text.stdout).toMatch(/project root/i);
 }, TIMEOUT);
 
 it('CLI-009/S15 Project-generated conflicts are not hand-merged in a mixed sync', async () => {
   const baseline = syncFixture('next-sync-project-generated', { assets: true });
-  const plain = wait(await next(baseline.fx.repo, TASK), TASK, 'sync-conflict');
+  await running(baseline);
+  const plain = wait(await restart(baseline), TASK, 'sync-conflict');
   syncResult(plain, baseline, [ASSETS]);
   expect(printed(plain)).toContain(restoreCommand(baseline.wt, ASSETS));
 
@@ -209,7 +232,8 @@ it('CLI-009/S15 Project-generated conflicts are not hand-merged in a mixed sync'
     const rebuild = mode === 'base' ? undefined : mode;
     const s = syncFixture('next-sync-generated-' + mode, { assets: true, deleted: true, index: rebuild !== undefined, ...(rebuild ? { rebuild } : {}) });
     const { wt, fx } = s;
-    const result = wait(await next(fx.repo, TASK), TASK, 'sync-conflict');
+    await running(s);
+    const result = wait(await restart(s), TASK, 'sync-conflict');
     const generated = [ASSETS, OLD, ...(rebuild ? [INDEX] : [])];
     syncResult(result, s, generated);
     const commands = printed(result);
@@ -217,7 +241,7 @@ it('CLI-009/S15 Project-generated conflicts are not hand-merged in a mixed sync'
     const remove = removeCommand(wt, OLD);
     const build = buildCommand(wt);
     const finish = commitCommand(s);
-    inOrder(commands, [merge, finish, retryCommand()]);
+    inOrder(commands, [merge, finish, retryCommand(true)]);
     expect(commands).toContain(remove);
     expect(commands.some((command) => command.includes(' restore ') && command.includes(quote(OLD)))).toBe(false);
     const rebuilding = commands.find((command) => command.includes('sh ./rebuild.sh'));
@@ -226,7 +250,7 @@ it('CLI-009/S15 Project-generated conflicts are not hand-merged in a mixed sync'
       inOrder(commands, [merge, remove, build, rebuilding ?? '', finish]);
     } else expect(rebuilding).toBeUndefined();
 
-    const text = await invoke(fx.repo, ['next', TASK]);
+    const text = await restartText(s);
     expect(text.code).toBe(1);
     expect(text.stdout).toMatch(/resolv[^\n]*conflict/i);
     for (const path of generated) expect(text.stdout).toContain(path);
@@ -263,7 +287,7 @@ it('CLI-009/S15 Project-generated conflicts are not hand-merged in a mixed sync'
 
 it('CLI-009/S16 A refused restart resumes only as a restart', async () => {
   const newFile = 'src/extra.ts';
-  const restart = '--restart';
+  const flag = '--restart';
   for (const clash of [false, true]) {
     const s = syncFixture('next-restart-sync-' + (clash ? 'stash-clash' : 'clean-restore'));
     const { fx, wt, sources } = s;
@@ -280,7 +304,7 @@ it('CLI-009/S16 A refused restart resumes only as a restart', async () => {
     const record = stageRecordPath(fx, TASK);
     const startRecord = readFileSync(record, 'utf8');
 
-    const held = wait(await next(fx.repo, TASK, restart), TASK, 'sync-conflict');
+    const held = wait(await next(fx.repo, TASK, flag), TASK, 'sync-conflict');
     syncResult(held, s);
     expect(printed(held).at(-1)).toBe(retryCommand(true));
     expect(ticket(wt, TASK)).toEqual(original);
@@ -294,7 +318,7 @@ it('CLI-009/S16 A refused restart resumes only as a restart', async () => {
     const watched = [...sources, edited, newFile, ticketPath(TASK)];
     const check = async (remaining: string[]) => {
       const before = treeState(wt, watched);
-      const result = wait(await next(fx.repo, TASK, restart), TASK, 'sync-conflict');
+      const result = wait(await next(fx.repo, TASK, flag), TASK, 'sync-conflict');
       expect(result.reason?.paths).toEqual(remaining);
       expect(result.reason?.worktree).toBe(wt);
       expect(printed(result)).not.toContain(mergeCommand(s));
@@ -321,7 +345,7 @@ it('CLI-009/S16 A refused restart resumes only as a restart', async () => {
     expect(wait(await next(fx.repo, TASK), TASK, 'running').role).toBe('implementer');
     expect(existsSync(join(wt, newFile))).toBe(false);
 
-    const resumed = await next(fx.repo, TASK, restart);
+    const resumed = await next(fx.repo, TASK, flag);
     if (!clash) {
       delegate(resumed, TASK, 'implementer');
       expect(read(wt, edited)).toBe('stage edit\n');
@@ -349,7 +373,8 @@ it('CLI-009/S17 Sync commands preserve non-ASCII names and quote apostrophes', a
   const unusual = "src/owner's café.ts";
   const base = "owner's-base";
   const s = syncFixture('next-sync-shell-quoting', { base, sources: ['src/one.ts', unusual] });
-  const held = wait(await next(s.fx.repo, TASK), TASK, 'sync-conflict');
+  await running(s);
+  const held = wait(await restart(s), TASK, 'sync-conflict');
   syncResult(held, s);
   const expectedMerge = mergeCommand(s);
   const expectedAdd = addCommand(s.wt, s.sources);
@@ -357,7 +382,7 @@ it('CLI-009/S17 Sync commands preserve non-ASCII names and quote apostrophes', a
   inOrder(actual, [expectedMerge, expectedAdd]);
   expect(printedGitArgs(actual[actual.indexOf(expectedMerge)] ?? '')).toEqual(['-C', s.wt, 'merge', '--no-ff', '--no-commit', 'refs/heads/' + base]);
   expect(printedGitArgs(actual[actual.indexOf(expectedAdd)] ?? '')).toEqual(['-C', s.wt, '--literal-pathspecs', 'add', '-A', '--', ...s.sources]);
-  const text = await invoke(s.fx.repo, ['next', TASK]);
+  const text = await restartText(s);
   expect(text.code).toBe(1);
   expect(text.stdout).toContain(unusual);
   expect(text.stdout).not.toMatch(/\\[0-7]{3}/);
@@ -374,18 +399,21 @@ it('INS-020/S27 An overlap or sync wait denies delegation and tells the user how
   expect(overlapReply.reason).toMatch(/(?:wait|once)[^\n]*(?:finish|done)[^\n]*merg/i);
   noStage(younger, SECOND);
 
+  // A person has begun the merge of the base and not committed it.
   const s = syncFixture('next-hook-sync');
-  const expected = [mergeCommand(s), addCommand(s.wt, SOURCES), commitCommand(s), retryCommand()];
+  manualMerge(s, false);
   const paths = [...SOURCES, ticketPath(TASK)];
   const before = treeState(s.wt, paths);
   const viaHook = await hook(s.fx, TASK);
   expect(viaHook.decision).toBe('deny');
   expect(viaHook.reason).not.toMatch(/could not prepare|ticket answer/i);
-  for (const value of [...SOURCES, s.wt, ...expected]) expect(viaHook.reason).toContain(value);
-  expect(expected.map((command) => viaHook.reason.indexOf(command))).toEqual(expected.map((command) => viaHook.reason.indexOf(command)).sort((a, b) => a - b));
+  for (const value of [...SOURCES, s.wt]) expect(viaHook.reason).toContain(value);
   expect(treeState(s.wt, paths)).toEqual(before);
   noStage(s.wt, TASK);
   expect(existsSync(stageRecordPath(s.fx, TASK))).toBe(false);
-  const direct = wait(await next(s.fx.repo, TASK), TASK, 'sync-conflict');
-  for (const line of printed(direct)) expect(viaHook.reason).toContain(line);
+  const commands = printed(wait(await next(s.fx.repo, TASK), TASK, 'sync-conflict'));
+  inOrder(commands, [commitCommand(s), retryCommand()]);
+  const positions = commands.map((command) => viaHook.reason.indexOf(command));
+  expect(positions.every((position) => position >= 0), viaHook.reason).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
 }, TIMEOUT);

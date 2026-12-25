@@ -4,16 +4,18 @@ import { expect, it } from 'vitest';
 import { tempDir } from '../helpers';
 import { alp, alphaFeature, project, scene } from './sync-renumber-fixture';
 import { stageRecordPath } from './model-lists-helpers';
-import { delegate, entry, g, invoke, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
+import { commit, delegate, entry, g, invoke, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
 import {
-  CONTRACT, PROP, SECOND, YOUNGER_LINE, YOUNGER_SOURCE, finishedHistory, finishedRepo, head, history, mergeEntries, overlapRepo, plan, setState, start, stateOf, toReview, wave,
+  CONTRACT, PROP, PROVIDER_CONTRACTS, SECOND, YOUNGER_LINE, YOUNGER_SOURCE, changeProviderId, finishedHistory, finishedRepo, head, history,
+  mergeEntries, overlapRepo, plan, setState, start, stateOf, toReview, wave,
 } from './overlap-fixture';
 
 const TIMEOUT = 120_000;
 const MERGE_FIRST = 'merge ' + PROP + ' first: both change ' + CONTRACT;
 
-it('PIP-027/S6 Starting the review does not change merge order', async () => {
-  const r = finishedRepo('review-merge-order');
+it('PIP-027/S6 Done tickets that share an edit merge in start order', async () => {
+  // Both are done; the younger PROP-202 finished before the earlier-started PROP-201.
+  const r = finishedRepo('done-merge-order', 'done');
   const before = stateOf(r);
   const text = await invoke(r.fx.repo, ['merge', SECOND]);
   expect(text.code, text.stderr || text.stdout).toBe(1);
@@ -54,15 +56,25 @@ it('PIP-027/S6 Starting the review does not change merge order', async () => {
 }, TIMEOUT);
 
 it('PIP-027/S8 Missing or unreadable first-start evidence refuses the operation', async () => {
+  const evidenceError = PROP + ': first-stage start evidence is unavailable';
+  const earlierSecond = toReview(SECOND, 'reviewer').map((record, i) =>
+    i === 0 ? { ...record, at: '2026-10-28T07:00:00.000Z' } : record);
+  const assertRefusedNext = async (repo: string, detail: string) => {
+    const named = await next(repo, SECOND);
+    expect.soft(named.code, detail).not.toBe(0);
+    const result = entry(named);
+    expect.soft(result, detail).toMatchObject({ ticket: SECOND, action: 'error' });
+    expect.soft(result, detail).not.toHaveProperty('reason');
+    expect.soft(result.blockers?.map((b) => b.text).join('\n').trim(), detail).toBe(evidenceError);
+  };
+
   for (const evidence of ['missing', 'unreadable', 'unreadable-history-time']) {
-    for (const operation of ['start', 'merge']) {
-      const done = operation === 'merge';
+    for (const done of [false, true]) {
       const badHistory = evidence === 'unreadable-history-time';
-      const earlierSecond = toReview(SECOND, 'reviewer').map((record, i) =>
-        i === 0 ? { ...record, at: '2026-10-28T07:00:00.000Z' } : record);
       const untimed = history(PROP, 'spec-writer').map((record) => ({ ...record, at: 'not a recorded time' }));
       const r = overlapRepo('missing-start-evidence', {
-        first: { status: 'in_progress', stage: 'spec-writer', history: badHistory ? untimed : [], changed: badHistory ? [CONTRACT] : [] },
+        secondEdits: true,
+        first:{ status: 'in_progress', stage: 'spec-writer', history: badHistory ? untimed : [], changed: badHistory ? [CONTRACT] : [] },
         second: {
           status: done ? 'done' : 'open', changed: [CONTRACT],
           history: done ? [...earlierSecond, ...history(SECOND, 'reviewer')] : earlierSecond.slice(0, 2),
@@ -71,38 +83,56 @@ it('PIP-027/S8 Missing or unreadable first-start evidence refuses the operation'
       const path = stageRecordPath(r.fx, PROP);
       if (evidence === 'missing') rmSync(path);
       if (evidence === 'unreadable') writeFileSync(path, 'not a stage record\n');
-      const before = stateOf(r);
-      const detail = evidence + ' / ' + operation;
-      const assertEvidence = (diagnostic: string | undefined) => {
-        expect(diagnostic?.trim(), detail).toBe(PROP + ': first-stage start evidence is unavailable');
-      };
+      const detail = evidence + (done ? ' / done' : ' / file-changing start');
 
       if (done) {
-        const refused = await invoke(r.fx.repo, ['merge', SECOND, '--format', 'json']);
-        expect(refused.code, refused.stderr || refused.stdout).toBe(1);
-        const [result] = mergeEntries(refused);
-        expect(result).toMatchObject({ ticket: SECOND, ok: false });
-        assertEvidence(result?.error);
-      } else {
-        const refused = await start(r.younger, SECOND, 'tester');
-        expect(refused.code, refused.stderr || refused.stdout).toBe(1);
-        assertEvidence(refused.stderr);
+        // The two branches share an edit, but PROP-201 is not done.
+        if (!badHistory) {
+          changeProviderId(r.older);
+          commit(r.older, PROP + ': edit the provider ID', PROVIDER_CONTRACTS);
+        }
+        const olderTip = head(r.older);
+        const youngerTip = head(r.younger);
+        const offered = await next(r.fx.repo, SECOND);
+        expect.soft(offered.code, detail + ': ' + (offered.stderr || offered.stdout)).toBe(0);
+        expect.soft(entry(offered), detail).toMatchObject({ ticket: SECOND, action: 'merge' });
+        const landed = await invoke(r.fx.repo, ['merge', SECOND, '--format', 'json']);
+        expect.soft(landed.code, detail + ': ' + (landed.stderr || landed.stdout)).toBe(0);
+        expect.soft(mergeEntries(landed), detail).toMatchObject([{ ticket: SECOND, ok: true }]);
+        expect.soft(g(r.fx.repo, 'merge-base', 'main', youngerTip), detail).toBe(youngerTip);
+        expect.soft(head(r.older), detail).toBe(olderTip);
+        continue;
       }
+      const before = stateOf(r);
+      const refused = await start(r.younger, SECOND, 'tester');
+      expect.soft(refused.code, refused.stderr || refused.stdout).toBe(1);
+      expect.soft(refused.stderr.trim(), detail).toBe(evidenceError);
       expect(stateOf(r)).toEqual(before);
-      const named = await next(r.fx.repo, SECOND);
-      expect(named.code, detail).not.toBe(0);
-      const result = entry(named);
-      expect(result, detail).toMatchObject({ ticket: SECOND, action: 'error' });
-      expect(result).not.toHaveProperty('reason');
-      assertEvidence(result.blockers?.map((b) => b.text).join('\n'));
+      await assertRefusedNext(r.fx.repo, detail);
       expect(stateOf(r)).toEqual(before);
       expect(existsSync(stageRecordPath(r.fx, SECOND))).toBe(false);
     }
   }
-}, TIMEOUT);
+
+  // Both done and sharing an edit: the order is needed, so the unreadable time refuses it.
+  const unreadableFirst = finishedHistory(PROP).map((record, i) =>
+    i === 0 ? { ...record, at: 'not a recorded time' } : record);
+  const both = overlapRepo('missing-start-evidence-both-done', {
+    first: { status: 'done', history: unreadableFirst, changed: [CONTRACT] },
+    second: { status: 'done', history: finishedHistory(SECOND), changed: [CONTRACT] },
+  });
+  changeProviderId(both.younger);
+  commit(both.younger, SECOND + ': edit the provider ID', PROVIDER_CONTRACTS);
+  const before = stateOf(both);
+  await assertRefusedNext(both.fx.repo, 'both done');
+  const denied = await invoke(both.fx.repo, ['merge', SECOND, '--format', 'json']);
+  expect.soft(denied.code, denied.stderr || denied.stdout).toBe(1);
+  expect.soft(mergeEntries(denied)).toMatchObject([{ ticket: SECOND, ok: false, error: evidenceError }]);
+  expect(stateOf(both)).toEqual(before);
+}, 2 * TIMEOUT);
 
 it('PIP-027/S10 A done ticket reports the merge-order wait', async () => {
-  const r = finishedRepo('review-merge-plan');
+  const r = finishedRepo('done-merge-plan', 'done');
   const { repo } = r.fx;
   const before = stateOf(r);
   const pending = wait(await next(repo, SECOND), SECOND, 'overlap');
@@ -132,7 +162,6 @@ it('PIP-027/S10 A done ticket reports the merge-order wait', async () => {
   }
   expect(stateOf(r)).toEqual(before);
 
-  setState(r.older, PROP, { status: 'done', changed: [CONTRACT], history: finishedHistory(PROP) });
   g(repo, 'merge', '-q', 'ticket/' + PROP);
   const ready = await next(repo, SECOND);
   expect(ready.code, ready.stderr).toBe(0);
@@ -153,8 +182,8 @@ function independentFeatures() {
     const path = alp('ALP-002', side.toLowerCase());
     write(dir, path, alphaFeature('ALP-002', [scene(1, side + ' display')]));
     setState(dir, id, { touches: ['ALP-001'], changed: ['ALP-002'],
-      status: id === SECOND ? 'done' : 'open',
-      history: id === SECOND ? finishedHistory(id) : history(id, 'spec-writer', 'spec-review'),
+      status: 'done',
+      history: finishedHistory(id),
     }, path);
     expect(g(dir, 'show', 'HEAD:' + path)).toContain(side + ' display');
   }
@@ -163,6 +192,9 @@ function independentFeatures() {
 
 it('PIP-027/S18 Independent additions need no merge order', async () => {
   const r = independentFeatures();
+  // Both proposals are done, so only the independence of the additions keeps them unordered.
+  expect(ticket(r.older, PROP)?.status).toBe('done');
+  expect(ticket(r.younger, SECOND)?.status).toBe('done');
   const before = stateOf(r);
   const offered = await next(r.fx.repo, SECOND);
   expect.soft(offered.code, offered.stdout || offered.stderr).toBe(0);
@@ -179,13 +211,22 @@ it('PIP-027/S18 Independent additions need no merge order', async () => {
   expect(g(r.older, 'hash-object', ticketPath(PROP))).toBe(before.older.ticket);
 }, TIMEOUT);
 
-it('WSP-007/S28 An earlier unmerged ticket holds the merge when its next stage can start', async () => {
-  const r = finishedRepo('merge-held-by-startable-review', 'open');
-  const before = stateOf(r);
-  const out = await invoke(r.fx.repo, ['merge', SECOND, '--format', 'json']);
+it('WSP-007/S28 An earlier unmerged ticket holds the merge only once it is done', async () => {
+  const open = finishedRepo('merge-past-startable-review', 'open');
+  const openTip = head(open.older);
+  const youngerTip = head(open.younger);
+  const passed = await invoke(open.fx.repo, ['merge', SECOND, '--format', 'json']);
+  expect.soft(passed.code, passed.stderr || passed.stdout).toBe(0);
+  expect.soft(mergeEntries(passed)).toMatchObject([{ ticket: SECOND, ok: true }]);
+  expect.soft(g(open.fx.repo, 'merge-base', 'main', youngerTip)).toBe(youngerTip);
+  expect(head(open.older)).toBe(openTip);
+
+  const done = finishedRepo('merge-held-by-done', 'done');
+  const before = stateOf(done);
+  const out = await invoke(done.fx.repo, ['merge', SECOND, '--format', 'json']);
   expect.soft(out.code, out.stderr || out.stdout).toBe(1);
   expect.soft(mergeEntries(out)).toMatchObject([{ ticket: SECOND, ok: false, error: MERGE_FIRST }]);
-  expect(stateOf(r)).toEqual(before);
+  expect(stateOf(done)).toEqual(before);
 
   const independent = independentFeatures();
   const earlierTip = head(independent.older);

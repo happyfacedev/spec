@@ -8,7 +8,7 @@ import { gitFixture } from '../helpers';
 import { config, g } from './next-waits-fixture';
 
 type Fixture = ReturnType<typeof gitFixture>;
-type NewResult = { ticket: string; file: string | null; dryRun?: boolean; gate: { ready: boolean; blockers: { kind: string; id: string }[]; preferences: { id: string }[] } };
+type NewResult = { ticket: string; file: string | null; dryRun?: boolean; lane?: string; gate: { ready: boolean; blockers: { kind: string; id: string }[]; preferences: { id: string }[] } };
 
 const fixtures: Fixture[] = [];
 afterAll(() => {
@@ -59,6 +59,66 @@ const PROPOSAL = {
 };
 const TASK = { type: 'task', title: 'Tidy the export', touches: ['CNV-003'], body: 'Tidy it.' };
 const BUG = { type: 'bug', title: 'Export drops the last message' };
+const VALID_BUG = { ...BUG, violates: ['CNV-003/S1'], body: 'The last message is missing.' };
+/** The files PROPOSAL, TASK and VALID_BUG give on chat-mini; the first is the text of S4. */
+const PROPOSAL_FILE = `---
+id: PROP-207
+type: proposal
+title: Show the token count under each reply
+status: open
+stage: null
+touches: [PRV-003]
+violates: []
+depends_on: []
+changed: []
+questions:
+  - id: Q1
+    kind: preference
+    text: Show counts for replies that were stopped?
+    default: yes
+    cites: []
+    answer: null
+    raised_by: null
+history: []
+---
+Under each reply, show how many tokens it used.
+`;
+const TASK_FILE = `---
+id: TASK-104
+type: task
+title: Tidy the export
+status: open
+stage: null
+touches: [CNV-003]
+violates: []
+depends_on: []
+changed: []
+questions: []
+history: []
+---
+Tidy it.
+`;
+const BUG_FILE = `---
+id: BUG-303
+type: bug
+title: Export drops the last message
+status: open
+stage: null
+touches: []
+violates: [CNV-003/S1]
+depends_on: []
+changed: []
+questions: []
+history: []
+---
+The last message is missing.
+`;
+/** The keys of tickets.NewTicket as the not-JSON message quotes them; the scenarios give no order. */
+const NEW_TICKET_KEYS = ['"body"', '"depends_on"', '"lane"', '"questions"', '"title"', '"touches"', '"type"', '"violates"'];
+const listedKeys = (stderr: string, where: string): string[] => {
+  const found = new RegExp(`^spec ticket new reads the ticket as JSON ${where}: \\{ ([^}]*) \\}\\n\\nusage: `).exec(stderr);
+  return (found?.[1] ?? '').split(', ').sort();
+};
 const NO_VIOLATES = 'a bug must name the scenario it violates; without one the behaviour is unspecified: add the violated scenario IDs to violates, or turn the ticket into a proposal';
 const filingState = (fx: Fixture) => ({
   head: fx.git('rev-parse', 'HEAD').stdout,
@@ -112,28 +172,7 @@ describe('TKT-005 spec ticket new', () => {
     const fx = mk('tkt-s4');
     const out = await createJson(fx, PROPOSAL);
     expect(out.code, out.stderr).toBe(0);
-    expect(read(fx, 'tickets/PROP-207.md')).toBe(`---
-id: PROP-207
-type: proposal
-title: Show the token count under each reply
-status: open
-stage: null
-touches: [PRV-003]
-violates: []
-depends_on: []
-changed: []
-questions:
-  - id: Q1
-    kind: preference
-    text: Show counts for replies that were stopped?
-    default: yes
-    cites: []
-    answer: null
-    raised_by: null
-history: []
----
-Under each reply, show how many tokens it used.
-`);
+    expect(read(fx, 'tickets/PROP-207.md')).toBe(PROPOSAL_FILE);
   });
 
   it('TKT-005/S5 The JSON result', async () => {
@@ -209,7 +248,7 @@ Under each reply, show how many tokens it used.
   it('TKT-005/S13 Input that is not JSON', async () => {
     const fx = mk('tkt-s13');
     const out = await fx.spec('not json', 'ticket', 'new');
-    expect(out.stderr).toMatch(/^spec ticket new reads the ticket as JSON on stdin: \{ "type", "title", "touches", "violates", "depends_on", "questions", "body" \}\n\nusage: /);
+    expect(listedKeys(out.stderr, 'on stdin'), out.stderr).toEqual(NEW_TICKET_KEYS);
     expect(out.code).toBe(2);
   });
 
@@ -388,7 +427,7 @@ Under each reply, show how many tokens it used.
     const before = ticketFiles(fx);
     const head = fx.git('rev-parse', 'HEAD').stdout;
     const out = await fx.spec('', 'ticket', 'new', 'ticket.json');
-    expect(out.stderr).toMatch(/^spec ticket new reads the ticket as JSON from ticket\.json: \{ "type", "title", "touches", "violates", "depends_on", "questions", "body" \}\n\nusage: /);
+    expect(listedKeys(out.stderr, 'from ticket\\.json'), out.stderr).toEqual(NEW_TICKET_KEYS);
     expect(out.code).toBe(2);
     expect(ticketFiles(fx)).toEqual(before);
     expect(fx.git('rev-parse', 'HEAD').stdout).toBe(head);
@@ -465,6 +504,81 @@ Under each reply, show how many tokens it used.
       'body: Invalid input: expected string, received undefined',
     ].sort());
   });
+
+  it('TKT-005/S32 A dry run shows the lane and the filed ticket keeps it', async () => {
+    const proposal = { input: PROPOSAL, id: 'PROP-207', unlaned: PROPOSAL_FILE };
+    const task = { input: TASK, id: 'TASK-104', unlaned: TASK_FILE };
+    const bug = { input: VALID_BUG, id: 'BUG-303', unlaned: BUG_FILE };
+    const dryLine = (id: string) => `${id} would be created (dry run; nothing saved)`;
+
+    // Without a lane nothing shows one, and these are the files the laned ones must match.
+    for (const { input, id, unlaned } of [proposal, task, bug]) {
+      const fx = mk(`tkt-s32-${input.type}-none`);
+      const dry = await create(fx, input, '--dry-run');
+      expect(dry.stdout.split('\n')[0], dry.stderr).toBe(dryLine(id));
+      expect(dry.stdout).not.toMatch(/^lane:/m);
+      const dryJson = await createJson(fx, input, '--dry-run');
+      expect(JSON.parse(dryJson.stdout)).not.toHaveProperty('lane');
+      const filed = await createJson(fx, input);
+      expect(JSON.parse(filed.stdout)).not.toHaveProperty('lane');
+      expect(read(fx, `tickets/${id}.md`)).toBe(unlaned);
+    }
+
+    const cases = [
+      ...['docs', 'tests', 'build', 'full'].map((lane) => ({ ...proposal, lane })),
+      { ...task, lane: 'full' },
+      { ...bug, lane: 'full' },
+    ];
+    for (const { input, id, unlaned, lane } of cases) {
+      const label = `${input.type}, lane ${lane}`;
+      const fx = mk(`tkt-s32-${input.type}-${lane}`);
+      const before = filingState(fx);
+
+      const dry = await create(fx, { ...input, lane }, '--dry-run');
+      expect(dry.code, `${label}: ${dry.stderr}`).toBe(0);
+      expect(dry.stdout.split('\n').slice(0, 2), label).toEqual([dryLine(id), `lane: ${lane}`]);
+      const dryJson = await createJson(fx, { ...input, lane }, '--dry-run');
+      expect(dryJson.code, `${label}: ${dryJson.stderr}`).toBe(0);
+      expect(JSON.parse(dryJson.stdout), label).toMatchObject({ ticket: id, file: null, dryRun: true, lane });
+      expect(filingState(fx), label).toEqual(before);
+
+      const filed = await createJson(fx, { ...input, lane });
+      expect(filed.code, `${label}: ${filed.stderr}`).toBe(0);
+      expect(JSON.parse(filed.stdout), label).not.toHaveProperty('lane');
+      const lines = read(fx, `tickets/${id}.md`).split('\n');
+      expect(lines.filter((l) => l.startsWith('lane:')), label).toHaveLength(1);
+      expect(lines.filter((l) => !l.startsWith('lane:')).join('\n'), label).toBe(unlaned);
+      expect(fx.ticket(id)?.lane, label).toBe(lane);
+    }
+  }, 60_000);
+
+  it('TKT-005/S33 A lane the ticket may not have is refused', async () => {
+    const light = 'only a proposal may run in a light lane: remove lane, or set lane: full';
+    const unknown = 'lane: Invalid option: expected one of "full"|"docs"|"tests"|"build"';
+    const noBody = 'body: Invalid input: expected string, received undefined';
+    const cases = [
+      ...[TASK, VALID_BUG].flatMap((input) => ['docs', 'tests', 'build'].map((lane) => ({ input, lane, problem: light }))),
+      ...[PROPOSAL, TASK, VALID_BUG].flatMap((input) => ['quick', null].map((lane) => ({ input, lane, problem: unknown }))),
+    ];
+    const fx = mk('tkt-s33');
+    const before = filingState(fx);
+    for (const { input, lane, problem } of cases) {
+      for (const flags of [[], ['--dry-run']]) {
+        const label = [input.type, `lane ${String(lane)}`, ...flags].join(', ');
+
+        const out = await create(fx, { ...input, lane }, ...flags);
+        expect.soft({ code: out.code, stderr: out.stderr }, label).toEqual({ code: 1, stderr: `the ticket is not valid: ${problem}\n` });
+        expect.soft(filingState(fx), label).toEqual(before);
+
+        const both = await create(fx, { ...input, lane, body: undefined }, ...flags);
+        expect.soft(both.code, `${label}, no body`).toBe(1);
+        expect.soft(both.stderr, `${label}, no body`).toMatch(/^the ticket is not valid: /);
+        expect.soft(both.stderr, `${label}, no body`).toContain(problem);
+        expect.soft(both.stderr, `${label}, no body`).toContain(noBody);
+        expect.soft(filingState(fx), `${label}, no body`).toEqual(before);
+      }
+    }
+  }, 120_000);
 
   it('TKT-005/S23 A broken file past 2^53 on the next ID is skipped, not refused', async () => {
     const fx = mk('tkt-s23-big', (dir) => {

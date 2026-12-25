@@ -5,11 +5,13 @@ import { report } from '../helpers';
 import { stageRecord } from './model-lists-helpers';
 import { delegate, g, invoke, mergeHead, next, noStage, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
 import {
-  BOTH_SOURCE, CONTRACT, DEP, OLDER_LINE, OLDER_SOURCE, PROP, REVIEW_ROLES, SECOND, YOUNGER_LINE, YOUNGER_SOURCE,
-  directReview, head, history, overlapRepo, plan, reviewRepo, setState, start, stateOf, wave,
+  BOTH_SOURCE, CONTRACT, DEP, OLDER_LINE, OLDER_SOURCE, PROP, PROVIDER_CONTRACTS, REVIEW_ROLES, SECOND, YOUNGER_LINE,
+  YOUNGER_SOURCE, directReview, head, history, overlapRepo, plan, reviewRepo, setState, start, stateOf, wave,
 } from './overlap-fixture';
 
 const TIMEOUT = 120_000;
+/** The spec file a ticket branch edited, to show that the overlap under test comes from recorded edits. */
+const editedContracts = (dir: string) => g(dir, 'diff', '--name-only', 'main...HEAD', '--', PROVIDER_CONTRACTS);
 
 it('PIP-027/S1 Either review starts on its own synced branch', async () => {
   for (const role of REVIEW_ROLES) {
@@ -18,6 +20,8 @@ it('PIP-027/S1 Either review starts on its own synced branch', async () => {
       const olderTip = head(r.older);
       const recordedWork = head(r.younger);
       const detail = role + ' via ' + command;
+      // The review starts although both recorded diffs edit the same contract.
+      expect([r.older, r.younger].map(editedContracts)).toEqual([PROVIDER_CONTRACTS, PROVIDER_CONTRACTS]);
       if (command === 'start') {
         const out = await directReview(r.younger, role);
         expect(out.code, detail + ': ' + out.stderr).toBe(0);
@@ -64,21 +68,21 @@ it('PIP-027/S1 Either review starts on its own synced branch', async () => {
 
     const direct = reviewRepo('review-conflict-direct', role, { conflict: true });
     const directTip = head(direct.younger);
+    const unstarted = ticket(direct.younger, SECOND);
     const refused = await directReview(direct.younger, role);
-    const diagnostic = `syncing ticket/${SECOND} with main conflicts in ${BOTH_SOURCE}; a person must merge`;
     expect(refused.code).toBe(1);
-    expect(refused.stderr.trimEnd()).toBe(`${diagnostic}. ${SECOND} is blocked; ticket/${SECOND} is as it was.`);
+    expect(refused.stderr.trimEnd()).toBe(
+      `syncing ticket/${SECOND} with main conflicts in ${BOTH_SOURCE}; run spec next ${SECOND}. ticket/${SECOND} is as it was.`);
     expect(head(direct.younger)).toBe(directTip);
     expect(mergeHead(direct.younger)).toBeNull();
-    expect(g(direct.younger, 'status', '--porcelain')).toBe(' M ' + ticketPath(SECOND));
-    expect(ticket(direct.younger, SECOND)).toMatchObject({
-      status: 'blocked', stage: null,
-      questions: [expect.objectContaining({ kind: 'blocker', raised_by: role, text: diagnostic })],
-    });
+    expect(g(direct.younger, 'status', '--porcelain')).toBe('');
+    expect(ticket(direct.younger, SECOND)).toEqual(unstarted);
 
+    // The merge stage may change files, so it waits for the earlier overlapping ticket.
     const named = reviewRepo('review-conflict-next', role, { conflict: true });
     const before = stateOf(named);
-    expect(wait(await next(named.fx.repo, SECOND), SECOND, 'sync-conflict').reason?.paths).toEqual([BOTH_SOURCE]);
+    const held = wait(await next(named.fx.repo, SECOND), SECOND, 'overlap');
+    expect(JSON.stringify(held)).toContain(PROP);
     expect(mergeHead(named.younger)).toBeNull();
     expect(stateOf(named)).toEqual(before);
   }
@@ -87,6 +91,8 @@ it('PIP-027/S1 Either review starts on its own synced branch', async () => {
 it('PIP-027/S2 The wave admits the review, not its file-changing follow-up', async () => {
   for (const role of REVIEW_ROLES) {
     const r = reviewRepo('review-wave', role);
+    // The follow-up is held only because both recorded diffs edit the same contract.
+    expect([r.older, r.younger].map(editedContracts)).toEqual([PROVIDER_CONTRACTS, PROVIDER_CONTRACTS]);
     const before = stateOf(r);
     const ready = await plan(r.fx.repo);
     expect(ready.out.code, ready.out.stderr).toBe(0);
@@ -136,7 +142,8 @@ it('PIP-027/S2 The wave admits the review, not its file-changing follow-up', asy
 it('PIP-027/S3 An older ticket cannot start writing while a younger one writes', async () => {
   for (const command of ['start', 'next']) {
     const r = overlapRepo('older-writer-' + command, {
-      first: { history: history(PROP, 'spec-writer', 'spec-review', 'tester'), changed: [CONTRACT] },
+      secondEdits: true,
+      first:{ history: history(PROP, 'spec-writer', 'spec-review', 'tester'), changed: [CONTRACT] },
       second: { status: 'in_progress', stage: 'implementer', history: history(SECOND, 'spec-writer', 'spec-review', 'tester') },
     });
     const before = stateOf(r);
@@ -151,7 +158,8 @@ it('PIP-027/S3 An older ticket cannot start writing while a younger one writes',
   }
 
   const reviewing = overlapRepo('older-writer-younger-review', {
-    first: { history: history(PROP, 'spec-writer', 'spec-review', 'tester'), changed: [CONTRACT] },
+    secondEdits: true,
+    first:{ history: history(PROP, 'spec-writer', 'spec-review', 'tester'), changed: [CONTRACT] },
     second: { status: 'in_progress', stage: 'reviewer', history: history(SECOND, 'spec-writer', 'spec-review', 'tester', 'implementer') },
   });
   const youngerBefore = stateOf(reviewing).younger;
