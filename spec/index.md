@@ -173,6 +173,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-057 Hand off lint and typecheck failures in tester-owned files
 - PIP-059 Select stage tests for changed product code
 - PIP-060 Resolve a clash with the base as a stage
+- PIP-063 Test several scenarios in one run
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.
