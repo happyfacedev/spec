@@ -2,7 +2,7 @@
 id: PROP-332
 type: proposal
 title: A hand-off reads Dart and Flutter analyze diagnostics in tester-owned files
-status: open
+status: done
 stage: null
 touches: [PIP-057]
 violates: []
