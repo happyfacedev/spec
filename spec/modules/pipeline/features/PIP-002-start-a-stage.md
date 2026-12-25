@@ -170,7 +170,7 @@ Given "ticket/TASK-101" and "main" both changed "spec/index.md", and nothing els
 When the developer runs `spec ticket start TASK-101 implementer` through pipeline.StartStage
 Then the exit code is 0, the sync is committed as "TASK-101: sync with main", and "spec/index.md" is what "spec build" writes from the merged spec (R6)
 And when "src/generated/assets.ts", which format.Config.generated names, conflicts too, the sync rebuilds it as WSP-009 says, and the exit code is 0 (R6)
-And when format.Config.generated names it with no format.GeneratedConfig.command, or an old `generatedGlobs` names it, the sync commit holds the "src/generated/assets.ts" of "main", nothing is rebuilt, and the exit code is 0 (R6); so it is when both sides instead added different scenarios at one place in a feature file, and the sync commit holds both (R6, PIP-035/S16)
+And when format.Config.generated names it with no format.GeneratedConfig.command, or an old `generatedGlobs` names it, the sync commit holds the "src/generated/assets.ts" of "main", nothing is rebuilt, and the exit code is 0 (R6); when a feature file that merges by unit conflicts too, the exit code is also 0 and the sync commit holds both sides' changes to that file (R6, PIP-035/R8)
 
 ### S25: Any other conflict in the sync refuses a direct start
 Given "ticket/TASK-101" and "main" both changed one line of "src/conversation/export.ts"
