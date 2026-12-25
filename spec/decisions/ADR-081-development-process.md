@@ -6,7 +6,7 @@ status: accepted
 ## Decision
 
 - **D1.** Give agents a consistent way to find the next task and build against the spec across sessions. Keep the spec files, contracts, lint, briefs and ticket commands (LNT-001/R1, PIP-012/R4, CLI-007/R1, TKT-011/R5).
-- **D2.** For behaviour changes, separate spec writing, testing and implementation. The tester works from the spec alone and proves red before code changes. The implementer makes those tests pass and leaves test edits to the tester (PIP-001/R1, PIP-005/R1, PIP-006/R3, INV-004).
+- **D2.** For behaviour changes, separate spec writing, testing and implementation. The tester works from the spec alone and proves red before code changes. The implementer makes those tests pass and lists each test it repairs for the reviewer (PIP-001/R1, PIP-005/R1, PIP-006/R3, INV-004).
 - **D3.** Review every spec change. Require final review for gate or pipeline code, code changes spanning at least two features, code paired with an edit to an existing contract member or invariant, and any shared spec config edit (PIP-001/R7, PIP-043/R1–R5).
 - **D4. Coordinator policy.** Run spec, test and code stations across tickets. Keep a few approved specs and a few tickets with confirmed red tests ready for the next station. Start only goal tickets, taking the ready wave in `spec plan <goal IDs>` priority order (TKT-011/R5, CLI-007/R3).
   Measure merges per day and size starts to machine capacity, aiming for load below the core count. The shared test turn and `testLoad` regulate test runs (PIP-009/R3, PIP-009/R6, WSP-011/R8).

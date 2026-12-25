@@ -217,7 +217,7 @@ And with an empty output the problem is "tests fail (exit 1): the test report na
 And when "spec ticket advance" blocks "TASK-101" on this refusal, its question holds the same problem text, so the role sees what broke without running the tests again (R12)
 
 ### S37: After the implementer, a documented scenario's failing test is held like any test
-Given "PROP-201" has a done "implementer" stage in its history, then a reviewer "changes" sent it back to the "tester", and its latest done "spec-writer" stage has pipeline.StageRecord.documents ["PRV-001/S4", "SET-001/S4"]
+Given "PROP-201" has a done "implementer" stage in its history, then a "reopened" "tester" entry, and its latest done "spec-writer" stage has pipeline.StageRecord.documents ["PRV-001/S4", "SET-001/S4"]
 And the tester's run has a test for every scenario in scope, "PRV-001/S4 Streams from gemini" fails on its assertion with pipeline.TestCase.failureKind "assertion", and every other test passes
 When the tester's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true: the exemption of S29 ended with the implementer's first stage, so the failing test gives no problem (R9, R10, INV-004)

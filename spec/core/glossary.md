@@ -64,8 +64,11 @@ A declaration the tester adds on a proposal so its tests compile, marked `SPEC-S
 ### Build stage
 The implementer's stage on a proposal in the build lane, which writes the tests and the code together.
 
+### Fix stage
+The implementer's stage that answers a reviewer's "changes" (PIP-001/R3, PIP-061).
+
 ### Proof run
-A run on the proof tree (PIP-024/R2) of every test or the selected files under PIP-041/R7. It checks that a build stage's tests fail first where required and verifies claims made under `documents` (PIP-033/R1).
+A run on the proof tree (PIP-024/R2) of every test or the selected files under PIP-041/R7. It checks that a build or fix stage's tests fail first where required and verifies claims made under `documents` (PIP-033/R1).
 
 ### Report block
 The fenced `report` block a role ends its final message with, which `check-report` validates.

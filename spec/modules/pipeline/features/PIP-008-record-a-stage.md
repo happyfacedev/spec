@@ -214,9 +214,9 @@ And with every test passing but a command of format.Config.checkCommands exiting
 And a done tester stage whose last implementer or reviewer stage is not a hand-off records no pipeline.StageRecord.passed (R14)
 
 ### S31: A hand-off whose code fails an implementer check is an ordinary block
-Given the "PROP-201" of S28, whose stage also changed "tests/PRV-001.test.ts", a file under testGlobs, and whose one blocker is marked tests true
+Given the "PROP-201" of S28, whose stage also changed "tests/PRV-001.test.ts", a file under testGlobs its report does not list, and whose one blocker is marked tests true
 When it is recorded through pipeline.AdvanceTicket
-Then stdout's lines are "PROP-201 implementer: Code done; one test is wrong", "status: blocked", "not handed to the tester: on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong" and "stash: PROP-201 implementer: blocked" (R13, INV-003)
+Then stdout's lines are "PROP-201 implementer: Code done; one test is wrong", "status: blocked", "not handed to the tester: test files changed but not listed under testEdits: tests/PRV-001.test.ts; list each as { path, scenario }, or revert it" and "stash: PROP-201 implementer: blocked" (R13, INV-003)
 And the git stash "PROP-201 implementer: blocked" holds "src/app.ts", "src/extra.ts" and "tests/PRV-001.test.ts", the blocker is a question of kind "blocker" whose text ends " Not handed to the tester: " followed by that problem, tickets.Ticket.status is "blocked", and the record holds no pipeline.StageRecord.blockers (R2, R9, R13)
 And the same holds, with that command's problem, when a command of format.Config.checkCommands exits 1 for an error in "src/app.ts", and when a "SPEC-STUB" line the branch added is left in "src/app.ts" (R13)
 And when the code makes generated outputs stale, the hand-off is refused before check commands with the exact rebuild command (R13, PIP-005/R8)

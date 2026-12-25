@@ -6,7 +6,7 @@ status: active
 invariants: [INV-025]
 ---
 ## Intent
-The reviewer judges the ticket's work as a whole. The brief shows the ordinary code and test patches that fit, and names generated changes and any other changes whose patches do not fit, with line counts and commands to inspect them in the ticket's worktree. A diff that cannot be made is reported inside the brief, never as a failure.
+The reviewer judges the ticket's work as a whole, and after a fix stage the fix alone. Tests the implementer changed are shown apart. The brief shows the ordinary code and test patches that fit, and names generated changes and any other changes whose patches do not fit, with line counts and commands to inspect them in the ticket's worktree. A diff that cannot be made is reported inside the brief, never as a failure.
 
 ## Behaviour
 ### S1: The diff against the base, on code and test files
@@ -149,7 +149,22 @@ When pipeline.Brief runs for the reviewer
 Then it lists all 199 ordinary omissions and only the lexically first generated path, with counts and a replay command for each, and after the listings shows "… and 2 more files" (R5)
 And the brief tells the reviewer to review the whole change and gives a command that replays the complete committed comparison, including the two unlisted paths (R5, R6)
 
+### S23: Tests the implementer changed are shown apart
+Given "PROP-201" is ready for its first "reviewer" stage, its tester added "tests/fallback.test.ts", and its implementer changed "src/fallback.ts" and one line of that test file, recorded with pipeline.StageRecord.testEdits [{path: "tests/fallback.test.ts", scenario: "PRV-002/S4"}]
+When pipeline.Brief runs for the reviewer
+Then "## Diff" holds "### Tests the implementer changed" before the ordinary patches, with the line "- tests/fallback.test.ts: PRV-002/S4" and a patch of that one line alone (R7)
+And the ordinary patches are those of a ticket with no such record (R1, R7)
+
+### S24: The review after a fix stage reads the fix in three groups
+Given the reviewer asked for changes on the "PROP-201" of S23, and its fix stage changed "PRV-002/R1", "tests/fallback.test.ts" and "src/fallback.ts", listing the test file with "PRV-002/S4"
+And the base brought a change to "src/other.ts" into the branch after that review
+When pipeline.Brief runs for the reviewer
+Then "## Diff" holds "### Spec", "### Tests the implementer changed" and "### Code" in that order, each with only the fix stage's changes to its own files, and ends with the full comparison command of R6 (R7)
+And it shows neither "src/other.ts", the generated spec files nor the changes made before that review (R7)
+But when the fix stage changed only "src/fallback.ts", only "### Code" is there (R7)
+
 ## Rules
+- R7: A reviewer brief shows, under "### Tests the implementer changed" in "## Diff", the pipeline.StageRecord.testEdits recorded since the last done reviewer stage, one line per entry as "- <path>: <scenario>", and the whole patch of each file as those implementer stages' commits made it, so an edit beyond the scenario named is seen. When the last done implementer stage is a fix stage (PIP-001/R3), "## Diff" shows that stage's commit against its parent in place of the whole branch: the spec root and format.Config.specGlobs paths under "### Spec", test paths under "### Tests the implementer changed" and code under "### Code", empty groups left out, then the full comparison command. R2 to R6 hold for these patches too, within the one diff budget.
 - R1: The diff compares the merge base of the selected base and HEAD with HEAD. The default comparison uses the resolved base and committed policy under PIP-046/R1 and R2. Its format.Config.codeGlobs and format.Config.testGlobs limit ordinary changes. An explicit `--base` selects a diagnostic comparison with the supplied commit or ref and uses the checkout's ordinary path scope. When both scope lists are empty, the scope line says "no code or test paths". Both comparisons read generated globs and reviewer budgets at the selected base tip (R3, PIP-013/R7). Rename and copy detection are disabled (INS-016/R9), so the addition and deletion of a move are separate and each is classified on its own path. Generated changes are eligible for the listing even outside the code and test globs (R3, R5).
 - R2: If the default base or its committed policy is unavailable, "## Diff" is unavailable with the applicable reason under PIP-046/R3 or PIP-045/R2. Outside a Git repository use "not a git repository". If an explicit base does not resolve to a commit or Git cannot give a complete comparison, give Git's first error line when Git reports one. In these cases the brief still exits 0 and prints neither a partial comparison nor "no changes".
 - R3: Do not inline generated patches. A path is generated for review only if it matches format.GeneratedConfig.globs (including valid legacy "generatedGlobs" as in FMT-002/R9) or the built-in ".spec/bin/**" pattern. This intentionally differs from merge conflict handling (WSP-006/R2): the spec root's index.md and _generated/ and the legacy skill bundle are not built-ins for review. Match these project-relative patterns against the case-sensitive Git path made relative to the project root (FMT-002/R8), without following symlinks. No path outside the project matches. Use the selected base tip's committed config. For an explicit comparison, an unavailable config supplies no project-generated globs and the default reviewer budgets (S19, PIP-013/R7). Nothing is rebuilt for the review brief.

@@ -115,7 +115,7 @@ Then the only problem is the one of S2 (R3, INV-004, INV-013)
 And a spec-folder change by the stage, such as an edit of testGlobs in "spec/config.json", gives the problem "the implementer never changes spec files; revert spec/config.json" and no proof run is made (R2, INV-003)
 
 ### S14: Other implementer stages have no proof run
-Given "PROP-201" in the full lane, "BUG-301" and "TASK-101", each in its "implementer" stage with every check passing
+Given "PROP-201" in the full lane, "BUG-301" and "TASK-101", each in its first "implementer" stage with every check passing
 When each implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true for each, and no stderr holds a "tests: running the proof run on the code before the build" line (R2)
 
@@ -141,6 +141,7 @@ And a test of the same scenario failing on an assertion inside the proof tree do
 - R6: A proof run that found no problem is kept and reused as PIP-008/R12 keeps and reuses the stage-tree run, under the same conditions, including PIP-041/R8 for scenario selection. Reuse also requires the same merge base and the same format.Config.worktreeSetup. A reused run adds the stderr line "tests: reused the proof run made at <time> on this tree".
 
 ## Out of scope
+- The proof run of a full-lane or bug fix stage: PIP-061/R2
 - Which stages the build lane runs, and how a ticket leaves it: PIP-021
 - Whether a proved test checks what its scenario says: the reviewer, from the diff and the mutations (PIP-019)
 - Running a test against a named mutation

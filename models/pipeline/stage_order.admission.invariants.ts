@@ -199,6 +199,16 @@ const isTest = (p: string) => p.startsWith('tests/');
 const isCode = (p: string) => p.startsWith('src/');
 const isProtected = (p: string) => p.startsWith('protected/');
 
+const unlistedTests = (tests: readonly string[]) => `test files changed but not listed under testEdits: ${listed(tests)}; list each as { path, scenario }, or revert it`;
+/** Whether the running implementer stage is a fix stage that may change the spec (PIP-001/R3, R5, PIP-061/R1). */
+function mayFixSpec({ data: { type, history } }: State): boolean {
+  const index = history.findLastIndex((h) => h.result === 'done' && h.role !== 'tester' && !(h.role === 'implementer' && h.lane === 'full'));
+  const review = history[index];
+  if (type !== 'proposal' || review?.role !== 'reviewer' || review.verdict !== 'changes') return false;
+  const documents = testerDocumented(history.slice(0, index));
+  return review.findings?.some((f) => f.spec === true || f.cites.some((id) => documents.includes(id))) ?? false;
+}
+
 const paths: Expect = (f, name) => {
   if (!name.startsWith('paths.')) return null;
   const input = f.input;
@@ -210,10 +220,8 @@ const paths: Expect = (f, name) => {
   const tests = changed.filter(isTest);
   switch (f.stage) {
     case 'implementer':
-      if (spec.length > 0) out.push(`the implementer never changes spec files; revert ${listed(spec)}`);
-      if (f.type !== 'task' && !f.build && tests.length > 0) {
-        out.push(`on a ${f.type} the tests are the tester's and the implementer changes code only; revert ${listed(tests)}, or report a blocker that cites the scenario whose test is wrong`);
-      }
+      if (spec.length > 0 && !mayFixSpec(f.state)) out.push(`the implementer never changes spec files; revert ${listed(spec)}`);
+      if (f.type !== 'task' && !f.build && tests.length > 0) out.push(unlistedTests(tests));
       if (stubs.length > 0) out.push(`SPEC-STUB is still in ${listed(stubs)}; replace every stub with the real code`);
       break;
     case 'spec-writer': {
@@ -547,10 +555,8 @@ const modelPathsGroup: Group = {
       }
     }
     if (f.stage === 'implementer') {
-      if (name === 'model-paths.intent') return only(`the implementer never changes spec files; revert ${intent}`);
-      if (name === 'model-paths.manifest') {
-        return only(`on a proposal the tests are the tester's and the implementer changes code only; revert ${manifest}, or report a blocker that cites the scenario whose test is wrong`);
-      }
+      if (name === 'model-paths.intent') return mayFixSpec(f.state) ? [] : only(`the implementer never changes spec files; revert ${intent}`);
+      if (name === 'model-paths.manifest') return only(unlistedTests([manifest]));
       if (name === 'model-paths.runner') return [];
     }
     return null;
@@ -725,10 +731,8 @@ function handoffJudged({ before, action, output }: { before: State; action: { in
   const problems: string[] = [];
   const spec = changed.filter(isSpec);
   const tests = changed.filter(isTest);
-  if (spec.length > 0) problems.push(`the implementer never changes spec files; revert ${listed(spec)}`);
-  if (before.data.type !== 'task' && lane(before) !== 'build' && tests.length > 0) {
-    problems.push(`on a ${before.data.type} the tests are the tester's and the implementer changes code only; revert ${listed(tests)}, or report a blocker that cites the scenario whose test is wrong`);
-  }
+  if (spec.length > 0 && !mayFixSpec(before)) problems.push(`the implementer never changes spec files; revert ${listed(spec)}`);
+  if (before.data.type !== 'task' && lane(before) !== 'build' && tests.length > 0) problems.push(unlistedTests(tests));
   const stubs = input.ctx?.stubsLeft ?? [];
   if (stubs.length > 0) problems.push(`SPEC-STUB is still in ${listed(stubs)}; replace every stub with the real code`);
   if (guarded.length > 0) problems.push(`protected files may not change: revert ${listed(guarded)}`);
@@ -819,8 +823,8 @@ const liveReopening = (history: State['data']['history']) => {
   return reopened >= 0 && !history.slice(reopened + 1).some((h) => h.result === 'done' && (h.role === 'implementer' || h.role === 'reviewer'));
 };
 
-/** Where a finished review of changes sends the ticket (PIP-001/R3, R5, R6, R7, R12). */
-function reviewRouting({ before, after, action, output }: { before: State; after: State; action: { input: Input }; output: Output }): string[] {
+/** Where a finished review of changes sends the ticket, whatever marks its findings carry (PIP-001/R3, R7, R12). */
+function reviewRouting({ after, action, output }: { after: State; action: { input: Input }; output: Output }): string[] {
   const { input } = action;
   if (input.kind !== 'report' || output.kind !== 'admitted') return [];
   const report = input.report;
@@ -833,15 +837,10 @@ function reviewRouting({ before, after, action, output }: { before: State; after
   if (rounds > 2 + answered) return [];
   const stages = order(after.data.type, lane(after));
   if (role === 'spec-review') return routesTo(after, 'spec-writer') ? [] : ['spec-review changes do not return to the spec-writer'];
-  const documents = testerDocumented(before.data.history);
-  const spec = report.findings.some((f) => f.spec === true || f.cites.some((id) => documents.includes(id)));
-  const back = stages.find((r) => r === 'spec-writer' || r === 'tester');
-  let want: Role = 'implementer';
-  if (spec && back !== undefined) want = back;
-  else if (report.findings.some((f) => f.tests === true) && stages.includes('tester')) want = 'tester';
   // Test first: the implementer waits for a finished tester where the lane runs one (PIP-001/R12).
-  else if (stages.includes('tester') && !after.data.history.some((h) => h.role === 'tester' && h.result === 'done')) want = 'tester';
-  return routesTo(after, want) ? [] : [`a reviewer's changes (${spec ? 'spec' : report.findings.some((f) => f.tests === true) ? 'tests' : 'plain'}) go to ${want}`];
+  const waits = stages.includes('tester') && !after.data.history.some((h) => h.role === 'tester' && h.result === 'done');
+  const want: Role = waits ? 'tester' : 'implementer';
+  return routesTo(after, want) ? [] : [`a reviewer's changes go to ${want}`];
 }
 
 /** After a finished stage, the next stage of the lane (PIP-001/R1, R2, R7, R9, PIP-021/R1). */
@@ -855,7 +854,7 @@ function handOver({ before, after, action, output }: { before: State; after: Sta
   const prior = before.data.history;
   if (role === 'tester' && isHandOff(prior.findLast((h) => h.result !== 'reopened' && (h.role === 'implementer' || h.role === 'reviewer')))) return [];
   if (role === 'implementer' && prior.some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) return [];
-  // A review's changes send the ticket back to the writer, tester or implementer; what that stage does is the same.
+  // A stage that runs again hands over as it did the first time.
   const stages = order(after.data.type, lane(after));
   const following = stages[stages.indexOf(role) + 1];
   if (!stages.includes(role) || following === undefined) return [];
@@ -983,7 +982,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
   { name: 'a blocked report is a hand-off only on the terms of PIP-008/R13', rule: 'PIP-008/R13, S28, S31, PIP-005/R3, PIP-057/R1', violations: handoffJudged },
   { name: 'a recorded stage holds the lane PIP-021 says', rule: 'PIP-021/R2–R4, R8', violations: recordedLane },
   { name: 'the fix after a review round returns to review', rule: 'PIP-001/R3, PIP-021/R8', violations: fixGoesToReview },
-  { name: 'a reviewer\'s changes go where the findings send them', rule: 'PIP-001/R3, R5–R7, R12, PIP-014/R6', violations: reviewRouting },
+  { name: 'a review\'s changes go to the fix stage or the spec-writer', rule: 'PIP-001/R3, R7, R12', violations: reviewRouting },
   { name: 'a finished stage hands over to the next stage of its lane', rule: 'PIP-001/R1, R7, R9, PIP-021/R1', violations: handOver },
   { name: 'a blocked stage resumes after its blocker is answered', rule: 'PIP-001/R2, R12', violations: resumes },
   {
@@ -1134,9 +1133,9 @@ export const moreProbes: readonly Probe<State>[] = [
   // A reopened implementer from before test first held the implementer back keeps its next stage (PIP-001/R4).
   { initial: legacy('proposal', [entry('spec-writer', 'done'), entry('spec-review', 'done', { verdict: 'approve' }), entry('implementer', 'reopened')]), actions: ['implementer done', 'reviewer approve'] },
   // A reviewer limit answered grants rounds to that reviewer alone, not to the spec review (PIP-002/R8, PIP-001/R7).
-  { initial: initial('proposal'), actions: ['spec-writer done', 'spec-review approve', 'tester done', 'implementer done', 'reviewer changes', 'implementer done', 'reviewer changes', 'implementer done', 'reviewer changes spec', 'answer Q1', 'spec-writer done', 'spec-review changes', 'spec-writer done', 'spec-review changes', 'spec-writer done', 'spec-review changes'] },
-  // A scenario the tester documented is spec-side only until the spec-writer runs again (PIP-014/R6).
-  { initial: initial('proposal', 'full', 'delta'), actions: ['spec-writer done documents', 'spec-review approve', 'tester done documents', 'implementer done', 'reviewer changes spec', 'spec-writer done', 'spec-review approve', 'tester done', 'implementer done', 'reviewer changes cites document'] },
+  { initial: initial('proposal'), actions: ['spec-writer done', 'spec-review approve', 'tester done', 'implementer done', 'reviewer changes', 'implementer done', 'reviewer changes', 'implementer done', 'reviewer changes spec', 'answer Q1 --back spec-writer', 'spec-writer done', 'spec-review changes', 'spec-writer done', 'spec-review changes', 'spec-writer done', 'spec-review changes'] },
+  // A scenario the tester documented opens the spec to a fix only until the spec-writer runs again (PIP-014/R6, PIP-061/R1).
+  { initial: initial('proposal', 'full', 'delta'), actions: ['spec-writer done documents', 'spec-review approve', 'tester done documents', 'implementer done', 'reviewer blocked', 'answer Q1 --back spec-writer', 'spec-writer done', 'spec-review approve', 'tester done', 'implementer done', 'reviewer changes cites document'] },
   { initial: initial('proposal', 'docs'), actions: ['spec-writer done', 'spec-review approve', 'reviewer approve', 'refused merge', 'implementer done', 'reviewer changes', 'tester done', 'implementer done', 'reviewer approve'] },
   { initial: initial('proposal', 'docs'), actions: ['spec-writer done', 'spec-review approve', 'reviewer approve', 'refused merge', 'implementer done', 'reviewer approve'] },
   { initial: initial('proposal', 'docs'), actions: ['spec-writer done', 'spec-review approve', 'reviewer approve', 'refused merge', 'implementer blocked', 'answer Q1', 'implementer done', 'reviewer changes', 'tester done'] },

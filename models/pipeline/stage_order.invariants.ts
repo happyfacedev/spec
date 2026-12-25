@@ -54,13 +54,12 @@ function stuckAfterAnswer({ before, after, action }: Step): string {
   return 'unexpected outcome';
 }
 const canRunLightException = (state: State) => {
-  // Plain reviewer changes can send the implementer into a light lane. A blocked or explicitly
+  // Reviewer changes can send the implementer into a light lane. A blocked or explicitly
   // reopened implementer from that fix retains its permission to run.
   if (last(state)?.role === 'implementer' && last(state)?.result === 'reopened'
     && state.data.history.some((h) => h.role === 'implementer' && h.result === 'done')) return true;
   const relevant = state.data.history.findLast((h) => h.role !== 'implementer' && h.result === 'done');
-  return relevant?.role === 'reviewer' && relevant.verdict === 'changes'
-    && !relevant.findings?.some((finding) => finding.spec || finding.tests);
+  return relevant?.role === 'reviewer' && relevant.verdict === 'changes';
 };
 
 function testFirstShape(edge: Step): string[] {
@@ -288,6 +287,8 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
       || after.data.history.some((h) => h.role === 'tester' && h.result === 'done') || !nextIs(after, 'implementer')) return true;
     return mergeFailures(after) !== undefined || last(after)?.result === 'reopened';
   }),
+  check('a review that asks for changes keeps the lane', 'PIP-021/R8', (edge) => !review(edge, 'reviewer', 'changes')
+    || edge.action.input.kind === 'report' && edge.action.input.report.lane === 'full' || lane(edge.after) === lane(edge.before)),
 ];
 
 function straight(type: TicketType, expected: readonly Role[], selected: Lane | undefined, exact = true): Check {
@@ -315,28 +316,29 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [
     && changes(edge.before, 'reviewer') === 3 && !ready(edge.before) && ready(edge.after) && nextIs(edge.after, 'implementer')),
   seen('--back schedules a finished role', 'PIP-001/R4, TKT-006/R4', ({ after, action, output }) =>
     output.kind === 'back' && action.input.kind === 'answer' && !!action.input.back && nextIs(after, action.input.back)),
-  ...(['bug', 'task'] as const).map((type) => seen(type + ' accepts older spec finding in history', 'PIP-001/R5, S15–S16',
+  ...(['bug', 'task'] as const).map((type) => seen(type + ' accepts older spec finding in history', 'PIP-001/R3, S15',
     ({ before, action }) => before.data.type === type && last(before)?.findings?.some((finding) => finding.spec) === true
-      && action.input.kind === 'report' && action.input.report.role === (type === 'bug' ? 'tester' : 'implementer'))),
+      && action.input.kind === 'report' && action.input.report.role === 'implementer')),
   seen('older proposal continues from its recorded stage', 'PIP-001/R1, S23', ({ before, action }) =>
     before.data.type === 'proposal' && before.data.history[0]?.summary === 'legacy' && last(before)?.role === 'tester'
     && action.input.kind === 'report' && action.input.report.role === 'implementer'),
-  seen('spec finding returns to writer', 'PIP-001/R5', (edge) =>
-    review(edge, 'reviewer', 'changes') && !!last(edge.after)?.findings?.some((f) => f.spec) && nextIs(edge.after, 'spec-writer')),
-  seen('documented citation beats tests mark', 'PIP-001/R5, PIP-014/R6', (edge) =>
+  seen('spec finding goes to the fix stage', 'PIP-001/R3', (edge) =>
+    review(edge, 'reviewer', 'changes') && !!last(edge.after)?.findings?.some((f) => f.spec) && nextIs(edge.after, 'implementer')),
+  seen('documented citation with a tests mark goes to the fix stage', 'PIP-001/R3', (edge) =>
     review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes tests cites document'
-    && edge.before.data.history.some((h) => h.role === 'tester' && h.documents?.includes(documented)) && nextIs(edge.after, 'spec-writer')),
-  seen('unmarked documented citation returns to writer', 'PIP-001/R5, PIP-014/R6', (edge) =>
+    && edge.before.data.history.some((h) => h.role === 'tester' && h.documents?.includes(documented)) && nextIs(edge.after, 'implementer')),
+  seen('unmarked documented citation goes to the fix stage', 'PIP-001/R3', (edge) =>
     review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes cites document'
-    && edge.before.data.history.some((h) => h.role === 'tester' && h.documents?.includes(documented)) && nextIs(edge.after, 'spec-writer')),
+    && edge.before.data.history.some((h) => h.role === 'tester' && h.documents?.includes(documented)) && nextIs(edge.after, 'implementer')),
   seen('undocumented citation does not send reviewer back to writer', 'PIP-001/R3, R5, PIP-014/R6', (edge) =>
     review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes'
     && edge.before.data.history.some((h) => h.role === 'tester' && h.documents?.includes(documented)) && nextIs(edge.after, 'implementer')),
-  seen('tests finding returns to tester', 'PIP-001/R6', (edge) =>
-    review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes tests' && nextIs(edge.after, 'tester')),
-  seen('separate marks send proposal to earliest role', 'PIP-001/R5, R6', (edge) =>
-    review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes mixed' && nextIs(edge.after, 'spec-writer')),
-  seen('task tests finding returns to implementer', 'PIP-001/R6', (edge) =>
+  seen('tests finding goes to the fix stage', 'PIP-001/R3', (edge) =>
+    review(edge, 'reviewer', 'changes') && edge.before.data.type !== 'task' && edge.action.label === 'reviewer changes tests'
+    && nextIs(edge.after, 'implementer')),
+  seen('separate marks go to one fix stage', 'PIP-001/R3, S13', (edge) =>
+    review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes mixed' && nextIs(edge.after, 'implementer')),
+  seen('task tests finding returns to implementer', 'PIP-001/R3', (edge) =>
     review(edge, 'reviewer', 'changes') && edge.before.data.type === 'task' && edge.action.label === 'reviewer changes tests'
     && !nextIs(edge.after, 'tester') && nextIs(edge.after, 'implementer')),
   seen('spec-review approval leads to tester', 'PIP-001/R7', (edge) => review(edge, 'spec-review', 'approve') && nextIs(edge.after, 'tester')),
@@ -374,9 +376,9 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [
   seen('plain light-lane review keeps lane and sends implementer', 'PIP-021/R8', (edge) =>
     review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes' && lane(edge.before) === 'docs'
     && lane(edge.after) === 'docs' && nextIs(edge.after, 'implementer')),
-  seen('marked light-lane review widens to full', 'PIP-021/R8', (edge) =>
+  seen('marked light-lane review keeps lane and sends implementer', 'PIP-021/R8', (edge) =>
     review(edge, 'reviewer', 'changes') && edge.action.label === 'reviewer changes tests' && lane(edge.before) !== 'full'
-    && lane(edge.after) === 'full' && nextIs(edge.after, 'tester')),
+    && lane(edge.after) === lane(edge.before) && nextIs(edge.after, 'implementer')),
   ...(['done', 'blocked'] as const).map((result) => seen('build gives up on ' + result, 'PIP-021/R10',
     (edge) => accepted(edge) && lane(edge.before) === 'build' && last(edge.after)?.role === 'implementer'
       && last(edge.after)?.result === result && last(edge.after)?.lane === 'full' && nextIs(edge.after, 'tester'))),
@@ -443,7 +445,7 @@ const oldBlockedReviews = (count: number, role: 'reviewer' | 'spec-review'): His
 const oldChanges = (role: 'reviewer' | 'spec-review'): HistoryEntry => ({ ...oldDone(role), verdict: 'changes', findings: [{ cites: [documented], text: 'Old finding.' }] });
 export const probes: readonly Probe<State>[] = [
   { initial: legacy('proposal', [oldDone('spec-writer'), oldDone('tester')]), actions: ['implementer done', 'reviewer approve'] },
-  { initial: legacy('bug', [oldDone('tester'), oldDone('implementer'), oldSpecFinding]), actions: ['tester done', 'implementer done', 'reviewer approve'] },
+  { initial: legacy('bug', [oldDone('tester'), oldDone('implementer'), oldSpecFinding]), actions: ['implementer done', 'reviewer approve'] },
   { initial: legacy('task', [oldDone('implementer'), oldSpecFinding]), actions: ['implementer done', 'reviewer approve'] },
   { initial: initial('proposal'), actions: [...proposal, ...fix, ...fix, 'reviewer changes', 'answer Q1', 'implementer done', 'reviewer changes', 'answer Q2'] },
   { initial: initial('proposal'), actions: [...specRound, ...specRound, ...specRound, 'answer Q1', ...specRound, 'answer Q2', ...proposal, 'reviewer changes'] },
