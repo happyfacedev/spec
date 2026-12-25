@@ -1,9 +1,9 @@
 // PROP-076: an implementer blocked only on tests hands its committed work to the tester (PIP-008/R13,
 // R14, R15). Through the CLI in real git repositories: chat-mini's PROP-201 with its earlier stages
 // seeded in the ticket file, and a test command that copies a report this file writes.
-import { appendFileSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { expandRole } from '../../src/core/roles';
 import { inScopeScenarios } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
@@ -599,6 +599,108 @@ ${failWith(failure)}`;
     expect(existsSync(selectedMarker), label).toBe(selection);
   }
 }, 360_000);
+
+it('PIP-057/S4 Dart and Flutter analyze diagnostics are judged by their own path', async () => {
+  const bin = join(scratch, 'analyzers');
+  const log = join(scratch, 'analyzer-calls.log');
+  mkdirSync(bin);
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH ?? ''}`);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+
+  // Output as the analyzers print it when piped: flutter pads its first line and sums up on stderr.
+  const flutter = (...rows: string[]) => ['Analyzing app...'.padEnd(64), '', ...rows, ''];
+  const dart = (...rows: string[]) => ['Analyzing app...', '', ...rows, ''];
+  const testError = "  error • The function 'two' isn't defined • test/a_test.dart:5:3 • undefined_function";
+  const testOverride = "  error - test/a_test.dart:5:8 - 'B.go' isn't a valid override of 'A.go'. - invalid_override";
+  interface Analysis { label: string; command: string; status: number; stdout: string[]; stderr?: string }
+  const flutterRun = (label: string, stdout: string[], count = '1 issue found.'): Analysis => (
+    { label, command: 'flutter analyze --no-pub', status: 1, stdout, stderr: `${count} (ran in 0.3s)` });
+  const dartRun = (label: string, rows: string[], count = '1 issue found.'): Analysis => (
+    { label, command: 'dart analyze', status: 3, stdout: [...dart(...rows), count] });
+
+  const accepted = [
+    flutterRun('flutter analyze, one error', flutter(testError)),
+    flutterRun('flutter analyze, a warning and an info', flutter(
+      "warning • The value of the local variable 's' isn't used • test/a_test.dart:5:9 • unused_local_variable",
+      '   info • Unnecessary use of double quotes • test/a_test.dart:5:13 • prefer_single_quotes',
+    ), '2 issues found.'),
+    dartRun('dart analyze, a context line naming lib', [testOverride, '           - The member being overridden at lib/a.dart:4:8.']),
+    dartRun('dart analyze, every severity', [
+      "  error - test/a_test.dart:6:7 - Undefined name 'two'. Try correcting the name to one that is defined, or defining the name. - undefined_identifier",
+      "warning - test/a_test.dart:7:7 - The value of the local variable 's' isn't used. Try removing the variable or using it. - unused_local_variable",
+      '   info - test/a_test.dart:8:11 - Unnecessary use of double quotes. Try using single quotes unless the string contains single quotes. - prefer_single_quotes',
+    ], '3 issues found.'),
+  ];
+  const refused: Analysis[] = [
+    flutterRun('flutter: an info in lib whose message quotes a test diagnostic', flutter(testError,
+      '   info • Moved • test/a_test.dart:5:3 • see • lib/a.dart:1:5 • prefer_single_quotes'), '2 issues found.'),
+    dartRun('dart: a warning in lib whose message quotes a test diagnostic', [testOverride,
+      'warning - lib/a.dart:1:5 - Moved - test/a_test.dart:5:3 - see - unused_element'], '2 issues found.'),
+    flutterRun('flutter: a path that names no file', flutter(testError,
+      "  error • Undefined name 'two' • a_test.dart:6:7 • undefined_identifier"), '2 issues found.'),
+    dartRun('dart: a path that names no file', [testOverride,
+      "  error - a_test.dart:6:7 - Undefined name 'two'. Try correcting the name to one that is defined, or defining the name. - undefined_identifier"], '2 issues found.'),
+    { ...flutterRun('a pub get line', ['Resolving dependencies...', ...flutter(testError)]), command: 'flutter analyze' },
+    flutterRun('no diagnostic', flutter()),
+  ];
+
+  const handOff = async ({ command, status, stdout, stderr }: Analysis) => {
+    const script = [
+      '#!/bin/sh',
+      `echo "\${0##*/} $*" >> ${quote(log)}`,
+      '[ "$*" = "pub get" ] && exit 0',
+      print(stdout.join('\n')),
+      ...(stderr === undefined ? [] : [`${print(stderr)} >&2`]),
+      `exit ${status}`,
+      '',
+    ].join('\n');
+    for (const tool of ['flutter', 'dart']) writeFileSync(join(bin, tool), script, { mode: 0o755 });
+    rmSync(log, { force: true });
+    const fx = await atImplementer('handoff-analyzers', {
+      checkCommands: ['flutter pub get', command],
+      setup(dir) {
+        config(dir, (cfg) => { cfg.testGlobs = ['test/**']; });
+        put(dir, 'test/a_test.dart', 'void main() {}\n');
+        put(dir, 'lib/a.dart', 'int one() => 1;\n');
+      },
+    });
+    work(fx);
+    const questions = fx.ticket('PROP-201')?.questions;
+    const out = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
+    return { fx, out, questions };
+  };
+
+  for (const analysis of accepted) {
+    const { label, command } = analysis;
+    const { fx, out, questions } = await handOff(analysis);
+    expect(out.code, `${label}: ${out.stderr}`).toBe(0);
+    expect.soft(out.stdout.split('\n')[1], `${label}: ${out.stdout}`).toBe('next: tester');
+    expect(readFileSync(log, 'utf8'), label).toBe(`flutter pub get\n${command}\n`);
+    expect(existsSync(fx.marker), label).toBe(false);
+    if (fx.ticket('PROP-201')?.status !== 'open') continue;
+    expect(committed(fx), label).toEqual(['src/app.ts', 'src/extra.ts', 'tickets/PROP-201.md']);
+    expect(clean(fx), label).toBe('');
+    expect(fx.git('stash', 'list').stdout, label).toBe('');
+    expect(fx.ticket('PROP-201')?.questions, label).toEqual(questions);
+    expect(last(fx), label).toMatchObject({ role: 'implementer', result: 'blocked', blockers: [TEST_BLOCKER] });
+  }
+
+  for (const analysis of refused) {
+    const { label, command, status } = analysis;
+    const { fx, out } = await handOff(analysis);
+    expect(out.code, `${label}: ${out.stderr}`).toBe(0);
+    const lines = out.stdout.trimEnd().split('\n');
+    expect.soft(lines[1], `${label}: ${out.stdout}`).toBe('status: blocked');
+    if (fx.ticket('PROP-201')?.status !== 'blocked') continue;
+    const problem = `${command} fails (exit ${status}): `;
+    expect(lines[2], label).toContain(`not handed to the tester: ${problem}`);
+    expect(stashHolds(fx), label).toEqual([['src/app.ts'], ['src/extra.ts']]);
+    expect(committed(fx), label).toEqual(['tickets/PROP-201.md']);
+    expect(fx.ticket('PROP-201')?.questions.at(-1)?.text, label).toContain(problem);
+    expect(last(fx), label).not.toHaveProperty('blockers');
+    expect(existsSync(fx.marker), label).toBe(false);
+  }
+}, 180_000);
 
 describe('Hand-off role prompts', () => {
   type Entry = { role: string; worktree: string; task: string };

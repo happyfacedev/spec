@@ -89,6 +89,11 @@ const STYLISH_SUMMARY = /^✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)$/;
 const FIXABLE_SUMMARY = /^\d+ errors? and \d+ warnings? potentially fixable with the `--fix` option\.$/;
 const TSC_SUMMARY = /^Found \d+ errors?(?: in \d+ files?)?\.$/;
 const WARNING_LIMIT = 'ESLint found too many warnings (maximum: 0).';
+// The greedy message leaves the last path field to flutter; dart prints its path before the message.
+const FLUTTER_DIAGNOSTIC = /^ *(?:error|warning|info) • .* • (.+):\d+:\d+ • \S+$/;
+const DART_DIAGNOSTIC = /^ *(?:error|warning|info) - (.+?):\d+:\d+ - .* - \S+$/;
+const ANALYZING = /^Analyzing .+\.\.\.$/;
+const ANALYZER_SUMMARY = /^\d+ issues? found\.(?: \(ran in \d+(?:\.\d+)?s\))?$/;
 
 /** PIP-057/R1: classify the complete output before truncating a refusing command's problem. */
 function testerDiagnostics(root: string, stdout: string, stderr: string, testerOwns: (path: string) => boolean): boolean {
@@ -98,12 +103,14 @@ function testerDiagnostics(root: string, stdout: string, stderr: string, testerO
     const path = projectRelative(printed, roots);
     return path !== undefined && isProjectRelativeGlob(path) && testerOwns(path) && diagnosticFile(root, path);
   };
-  let errors = false;
+  // A diagnostic that allows the hand-off by itself; a stylish warning also needs the warning limit.
+  let failing = false;
   let warnings = false;
   let warningLimit = false;
   for (const stream of [stdout, stderr]) {
     let stylish: 'header' | 'rows' | undefined;
-    let tsc = false;
+    // After a tsc or dart analyze diagnostic, indented lines continue it.
+    let continued = false;
     for (const line of stream.split(/\r?\n/)) {
       const clean = stripVTControlCharacters(line);
       const trimmed = clean.trim();
@@ -111,34 +118,37 @@ function testerDiagnostics(root: string, stdout: string, stderr: string, testerO
       if (row) {
         if (stylish === undefined) return false;
         stylish = 'rows';
-        if (row[1] === 'error') errors = true;
+        if (row[1] === 'error') failing = true;
         else warnings = true;
         continue;
       }
       if (stylish === 'header') return false;
-      const diagnostic = TSC_ERROR.exec(line);
+      // Analyzer forms go first, so text in their message is never read as a tsc path.
+      const flutter = FLUTTER_DIAGNOSTIC.exec(line);
+      const diagnostic = flutter ?? DART_DIAGNOSTIC.exec(line) ?? TSC_ERROR.exec(line);
       if (diagnostic?.[1] !== undefined) {
         if (!owned(diagnostic[1])) return false;
-        tsc = true;
+        continued = !flutter;
         stylish = undefined;
-        errors = true;
+        failing = true;
         continue;
       }
       if (trimmed === WARNING_LIMIT) warningLimit = true;
       else if (trimmed !== '' && !line.startsWith('> ') && !TSC_SUMMARY.test(line)
-        && !STYLISH_SUMMARY.test(trimmed) && !FIXABLE_SUMMARY.test(trimmed)) {
-        if (((tsc && clean === line) || stylish === 'rows') && /^ {2,}\S/.test(clean)) continue;
+        && !STYLISH_SUMMARY.test(trimmed) && !FIXABLE_SUMMARY.test(trimmed)
+        && !ANALYZING.test(trimmed) && !ANALYZER_SUMMARY.test(trimmed)) {
+        if (((continued && clean === line) || stylish === 'rows') && /^ {2,}\S/.test(clean)) continue;
         if (!owned(clean)) return false;
         stylish = 'header';
-        tsc = false;
+        continued = false;
         continue;
       }
       stylish = undefined;
-      tsc = false;
+      continued = false;
     }
     if (stylish === 'header') return false;
   }
-  return errors || (warnings && warningLimit);
+  return failing || (warnings && warningLimit);
 }
 
 /**
