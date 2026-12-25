@@ -177,7 +177,14 @@ Then lint accepts the omission with an effective limit of 4, and both set comman
 But with format.Config.maxHandoffs set to 0, 11, 1.5, "4" as a JSON string, false or null, lint reports an "L001" config error naming maxHandoffs, exits 1 and uses no default (R20)
 And `spec config set maxHandoffs 11` exits 2 with a validation error and leaves the config unchanged (R20, CLI-008/R4)
 
+### S35: A project can name its own test functions
+Given an otherwise clean format 3 config with nonempty format.Config.reviewRiskGlobs
+When `spec lint` runs with format.Config.testFunctions omitted, set to [] or set to ["testUi"]
+Then it prints "lint clean" and exits 0 in each case (R22)
+But when the key is the string "testUi", or the list contains "", "test ui", "support.testUi" or the number 5, lint reports an error "L001" naming testFunctions and exits 1 (R22)
+
 ## Rules
+- R22: format.Config.testFunctions is an optional array of plain function names: letters, digits, "_" or "$", not starting with a digit, with no import prefix. An empty array is allowed and is the default. Set the key only after each checkout's pinned CLI recognises it (R13).
 - R20: format.Config.maxHandoffs is optional and accepts whole numbers from 1 through 10 inclusive, with default 4 when omitted. Invalid values fail schema validation. The shared `config set` command accepts the key under CLI-008/R4. Set the key only after each pinned CLI recognises it (R13).
 - R19: format.Config.reviewRiskGlobs is an optional array of project-relative POSIX globs of the form in R8. An empty array is allowed and is the default. Lint warns under LNT-004/R4 when the effective list is empty. Stage checks read this key (PIP-043/R2) and R18's keys (PIP-041/R1) from the committed config at the revision resolved under PIP-046/R1 and PIP-046/R2. Set it after each checkout's pinned CLI recognises it.
 - R18: format.Config.scenarioTestCommand is optional. When present it is a non-blank shell command with one unquoted whole-word {testFiles} placeholder and a {report} placeholder. Substitute {testFiles} as separate literal arguments and {report} as in PIP-009/R2, including quoted or embedded uses of {report}. No other placeholder is allowed; shell parameter expansion is distinct (R13). format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs are optional arrays of project-relative POSIX globs of the R8 form; either array may be empty. Setting either list alone does not enable selection. Stage checks use these keys from the base revision under PIP-041/R1 and apply PIP-041/R5 before choosing a mode. Lint warns under LNT-003/R14 when the config it checks sets the scenario command and has no full-suite globs. Invalid values fail config validation. Older pinned CLIs refuse unknown keys as in R13.

@@ -149,6 +149,9 @@ Project-relative globs of additional files owned by the spec-writer and included
 #### format.Config.testGlobs
 The files the tester may change. Default: none. Type: string[]?
 
+#### format.Config.testFunctions
+The project's own functions that declare a test, for example ["testUi"], read from the base revision's config to find a claimed scenario's test (PIP-048/R4). List a function only if it registers one test under its first argument, unchanged, and that test passes only when its body does. Default: empty. Type: string[]?
+
 #### format.Config.protectedGlobs
 Files no role may change. Default: none. Type: string[]?
 
@@ -198,13 +201,10 @@ Whether agent-context bypass requests are refused. The only value is `person`. T
 ### format.ModelsConfig
 Kind: type · Status: deprecated · Superseded by: format.Config.delegation
 Legacy shape accepted only for old `config.json` files; it has no effect since X139 and lint warns when `format.Config.models` is present. `{ "small": "<model>", "large": "<model>", "threshold": <scenarios> }`.
-
 #### format.ModelsConfig.small
 The model for a small ticket. Type: string
-
 #### format.ModelsConfig.large
 The model for a large ticket. Type: string
-
 #### format.ModelsConfig.threshold
 The most scenarios a small ticket's impact reaches: a whole number of 0 or more. Type: int
 
