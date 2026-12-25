@@ -24,6 +24,7 @@ When its done report is recorded through pipeline.AdvanceTicket
 Then pipeline.Advanced.next is "spec-writer", the commit holds all of the stage's changes, and tickets.Ticket.history ends with the done "implementer" record, then a "spec-writer" record with result "reopened" (R1, INV-009)
 And the same holds when the stage instead removed "PRV-002/S4", edited "PRV-002/R2", which no spec finding cites, or edited "spec/config.json" or a file only format.Config.specGlobs names (R1)
 And it holds for "PRV-002/R2" even when the report lists it under changed, or the stage added it to the finding in the ticket's file (R1)
+And it holds when the stage ends as a hand-off: "spec-writer" is next, not "tester" (R1)
 
 ### S3: Without a spec finding the spec stays closed
 Given a fix stage of "PROP-201" whose findings are not spec findings, or of "BUG-301", with "spec/modules/providers/contracts.md" uncommitted
@@ -33,7 +34,7 @@ Then the only problem is "the implementer never changes spec files; revert spec/
 ### S4: A test written for a tests finding must fail without the implementation
 Given the fix stage of S1, but its changed test of "PRV-002/S4" passes on the code before the ticket's first implementer stage
 When its done report is checked through pipeline.CheckReport
-Then the only problem is "no test of PRV-002/S4 that this stage added or changed fails on the code before the implementation; write one that fails there on what it asserts" (R2, INV-004)
+Then the only problem is "no test of PRV-002/S4 that this stage added or changed fails on the code before the implementation; write one that fails there on what it asserts, or hand the test to the tester" (R2, INV-004)
 And the problem is the same when another test of "PRV-002/S4", which the stage left alone, fails there on its assertion (R2)
 But a failure there whose pipeline.TestCase.firstErrorLine holds "SPEC-STUB", from the tester's stub, is accepted (R2)
 And no proof run is made when the tests finding cites only "PRV-001/S1", which the ticket neither changes nor violates (R2)
@@ -48,14 +49,28 @@ But an entry with "PRV-002/S99" gives the problem "testEdits names PRV-002/S99, 
 Given the fix stage of S1 and this version's implementer and reviewer prompts
 When `spec next` prepares the fix stage's task and then the reviewer's
 Then "## Review findings" in the implementer's brief says that the spec text of "PRV-002/R1" may change, and that any other spec change sends the ticket back to the spec-writer (R4)
+And that brief's path guidance says the same of the spec root, and does not say that the implementer never changes spec files (R4, PIP-017/R21)
 And the implementer's prompt says to repair a test that contradicts its scenario, never to weaken one to make it pass, and to hand off only a test it cannot repair from the scenario or cannot prove, and its report form holds "testEdits: []" (R4)
-And the reviewer's prompt says to cite, in a finding marked "spec: true", each unit whose text must change, and to judge each test the implementer changed against its scenario (R4)
+And the reviewer's prompt says to cite, in a finding marked "spec: true", each unit whose text must change, in one marked "tests: true" the scenario whose test is missing or weak, and to judge each test the implementer changed against its scenario (R4, R5)
+
+### S7: A merge stage is not a fix stage
+Given the reviewer's findings of S1, and a clash with the base in "src/one.ts" that starts a merge stage in place of the fix stage (PIP-060/R1)
+When the merge stage's done report is recorded through pipeline.AdvanceTicket
+Then no proof run is made, and pipeline.Advanced.next is "reviewer", whose "## Diff" is that of PIP-060/S15 (PIP-001/R3, PIP-016/R7)
+And once that review approves, the next "implementer" stage is the fix stage of S1 (PIP-001/R3, PIP-060/R6)
+But when the merge stage also changed "tests/other.test.ts", which did not conflict, and lists it under testEdits, the report is refused with "a merge stage changes only the tests that conflict; revert tests/other.test.ts" (PIP-005/R1, INV-003)
+
+### S8: A finding that asks for a test names its scenario
+Given "PROP-201" is in its "reviewer" stage
+When a done report with verdict "changes" and one finding with pipeline.ReviewFinding.tests true that cites only "PRV-002/R1" is checked through pipeline.CheckReport
+Then the only problem is "a finding marked tests: true cites no scenario; cite the scenario whose test is missing or weak" (R5)
 
 ## Rules
-- R1: On a proposal, a fix stage after a review with a spec finding (PIP-001/R5) may change the spec. When its spec changes only edit the own text of units those findings cite, the reviewer runs next. After any other spec change, such as a unit added, removed or not cited, the record is followed by a "reopened" spec-writer entry (PIP-001/R4). spec decides this from the stage's commit, generated files aside, and from the findings as committed before the stage. If either cannot be read, the check could not run (PIP-022/R1). Protected files stay closed.
-- R2: A done fix stage needs a proof run (PIP-024/R2 to R6) for each scenario that a finding marked pipeline.ReviewFinding.tests cites and PIP-006/R2 or PIP-006/R3 would hold to test first. PIP-024/R3 applies to that scenario, and a failing test must be one the stage added or changed, compared as in PIP-033/R1 against the stage's start. Outside the build lane, the code is that of PIP-024/R2 with the tester's stubs as they were before the ticket's first implementer stage, an error whose line holds "SPEC-STUB" counts as an assertion (PIP-006/R8), and the texts say "before the implementation" for "before the build" and offer no `lane: full`. In the build lane the stage's own proof run serves.
+- R1: On a proposal, a fix stage after a review with a spec finding (PIP-001/R5) may change the spec. When its spec changes only edit the own text of units those findings cite, the reviewer runs next. After any other spec change, such as a unit added, removed or not cited, the record, a hand-off's included, is followed by a "reopened" spec-writer entry (PIP-001/R4). spec decides this from the stage's commit, generated files aside, and from the findings as committed before the stage. If either cannot be read, the check could not run (PIP-022/R1). Protected files stay closed.
+- R2: A done fix stage needs a proof run (PIP-024/R2 to R6) for each scenario that a finding marked pipeline.ReviewFinding.tests cites and PIP-006/R2 or PIP-006/R3 would hold to test first. PIP-024/R3 applies to that scenario, and a failing test must be one the stage added or changed, compared as in PIP-033/R1 against the stage's start. Outside the build lane, the code is that of PIP-024/R2 with the tester's stubs as they were before the ticket's first implementer stage, an error whose line holds "SPEC-STUB" counts as an assertion (PIP-006/R8), and the texts say "before the implementation" for "before the build" and offer no `lane: full`. In the build lane the stage's own proof run serves. A hand-off gets no proof run; the review reads its tests (PIP-016/R7).
 - R3: pipeline.Report.testEdits covers the test files an implementer must list under PIP-005/R1, in a done report or a hand-off (PIP-008/R13), and the stage's record keeps it. Each scenario it names is in the spec. Only an implementer's report may hold it.
 - R4: The brief of a fix stage names the units whose text may change (R1), whatever the project's role prompt says. This version's prompts say what S6 says.
+- R5: Each finding a reviewer's report marks pipeline.ReviewFinding.tests cites at least one scenario, so R2 has one to prove.
 
 ## Out of scope
 - The order of stages and the round limit: PIP-001

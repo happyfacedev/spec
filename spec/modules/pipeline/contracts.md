@@ -60,7 +60,7 @@ Any role, done or blocked: "full" when the stage found that the ticket needs a s
 A done tester's list of verified failures for invariants or witnesses added by the branch before the first implementer stage (PIP-036/R6, PIP-036/R7). Each string is one failure ID from a protocol command. Omit the list when there are no expected failures. Type: string[]?
 
 #### pipeline.Report.testEdits
-Implementer only: the test files it changed, added or removed, required on a ticket whose pipeline has a tester stage (PIP-005/R1). Type: pipeline.TestEdit[]?
+Implementer only: the test files it changed, added or removed on a ticket whose pipeline has a tester stage (PIP-005/R1). Left out or empty when there are none. Type: pipeline.TestEdit[]?
 
 ### pipeline.TestEdit
 Kind: type · Status: active
@@ -70,7 +70,7 @@ A test file an implementer changed and a scenario it checks. A file that needs s
 The file, relative to the project root. Type: string
 
 #### pipeline.TestEdit.scenario
-The scenario, as `<feature ID>/S<n>`. Type: string
+The scenario, as `<feature ID>/S<n>`; for a helper or fixture, one whose test uses it. Type: string
 
 ### pipeline.Mutation
 Kind: type · Status: active
@@ -160,7 +160,7 @@ What is wrong. Type: string
 True when the finding is a gap in the spec: a scenario, rule or invariant the diff needs is missing or wrong. The fix stage may change the text of the units it cites (PIP-061/R1). Left out, or false, when the finding is about the code. Only a verdict "changes" may carry it, and only on a proposal in a new reviewer or spec-review report (PIP-004/R13). Type: bool?
 
 #### pipeline.ReviewFinding.tests
-True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. The fix stage's test must then fail without the implementation (PIP-061/R2). Left out, or false, otherwise. Only a verdict "changes" may carry it. Type: bool?
+True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. It cites that scenario (PIP-061/R5). The fix stage's test must then fail without the implementation (PIP-061/R2). Left out, or false, otherwise. Only a verdict "changes" may carry it. Type: bool?
 
 #### pipeline.ReviewFinding.class
 The class of case the finding is about, as the conventions define the finding classes. A reviewer's or spec review's report needs it on every finding (PIP-004); a finding recorded before classes existed has none. Type: pipeline.FindingClass?

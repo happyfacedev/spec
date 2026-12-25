@@ -160,7 +160,7 @@ Whoever creates a merge can supply its subject and trailers. History verificatio
 ### INV-031: The CLI decides which final stages the ticket needs
 Status: active
 Applies to: pipeline.StageRecord.reviewRequired, pipeline.StageRecord.uncoveredScenarios
-The CLI records both decisions without accepting either from a role report. The resolved base revision supplies all classification and test policy inputs. Final review considers the ticket's net change, and docs approval matches completed base coverage evidence against the ticket's scenarios. Missing evidence cannot justify skipping a required stage.
+The CLI records both decisions without accepting either from a role report. The resolved base revision supplies all classification and test policy inputs. Final review considers the ticket's net change. A test edit a report lists can only add the review, and one it leaves out is refused (PIP-005/R1). Docs approval matches completed base coverage evidence against the ticket's scenarios. Missing evidence cannot justify skipping a required stage.
 
 ### INV-032: Report-file checks use the file and the live stage
 Status: active

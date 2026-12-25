@@ -27,9 +27,9 @@ approves: 1ed75bb8583c81c346e8c1eda4059525692bfe55b8cefafa03304db780a37e05
 
 ## Consequences
 - A round costs two stages, not up to five. A review's marks no longer widen a light lane (PIP-021/R8).
-- The reviewer alone judges a repaired test and cited spec text, so both are shown to it apart. A test written for a tests finding is proved by spec (PIP-061/R2).
+- The reviewer alone judges a repaired test and cited spec text, so a listed test edit always brings a review, low risk or not (PIP-043/R1), and both are shown to it apart. A test written for a tests finding is proved by spec (PIP-061/R2).
 - The hand-off to the tester and PIP-057 stay, for a test the implementer cannot repair from its scenario or cannot prove.
-- The model covers the order and the path rules. The detour through the spec-writer depends on a git diff, so only tests cover it.
+- The model covers the order and the path rules' refusals. Only tests cover a listed test edit, which the model never makes, and the detour through the spec-writer, which depends on a git diff.
 
 ## Context
 - PROP-335: small findings on a test or a sentence of the spec sent whole tickets back through the tester or the spec-writer.
