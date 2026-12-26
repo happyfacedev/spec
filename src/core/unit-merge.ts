@@ -2,7 +2,7 @@
 // a scenario, a rule, or the rest of a section; anything two sides changed differently clashes.
 import { isMap, isScalar, parseDocument } from 'yaml';
 import { compareStrings } from './ids';
-import { type MdDoc, blocksText, listItems, parseMarkdown, splitSections } from './markdown';
+import { type MdDoc, listItems, parseMarkdown, splitSections } from './markdown';
 import { parseFeature } from './parse/feature';
 import { placeOf } from './parse/spec';
 import { parseModule, parseScreen } from './parse/units';
@@ -16,22 +16,34 @@ export interface UnitMerge {
   readonly clashes: readonly string[];
 }
 
+/** A slice of the file, without trailing whitespace, and the whitespace before it. */
+interface Unit {
+  readonly gap: string;
+  readonly text: string;
+}
+
 interface Numbered {
-  readonly units: ReadonlyMap<number, string>;
+  readonly units: ReadonlyMap<number, Unit>;
   /** The numbers in file order. */
   readonly order: readonly number[];
 }
 
+/** The whole file: `---`, then each unit's gap and text, then the end. */
 interface Parts {
   readonly id: string;
-  readonly keys: ReadonlyMap<string, string>;
-  /** The blank lines between the frontmatter and the body. */
-  readonly gap: string;
-  readonly preamble: string;
-  /** Each section's heading with the line breaks after it, and what it holds besides scenarios and rules. */
-  readonly sections: ReadonlyMap<string, { readonly heading: string; readonly rest: string }>;
+  readonly keys: ReadonlyMap<string, Unit>;
+  /** The closing `---`. */
+  readonly close: Unit;
+  /** What comes before the first section. */
+  readonly preamble: Unit | undefined;
+  /** Each section's heading and what it holds besides scenarios and rules. */
+  readonly sections: ReadonlyMap<string, Unit>;
   readonly scenarios: Numbered;
   readonly rules: Numbered;
+  /** Everything from the first depth-1 heading on, by its title. */
+  readonly tail: ReadonlyMap<string, Unit>;
+  /** The whitespace after the last unit. */
+  readonly end: string;
 }
 
 /** The files that merge by unit. */
@@ -45,78 +57,78 @@ function parses(path: string, text: string): boolean {
   return findings.every((f) => f.severity !== 'error');
 }
 
-/** Each top-level key with its lines, as written. */
-function frontmatterKeys(raw: string): Map<string, string> | null {
+/** Each top-level key and where its lines start in the frontmatter. */
+function frontmatterKeys(raw: string): { name: string; at: number }[] | null {
   const contents: unknown = parseDocument(raw, { uniqueKeys: true }).contents;
   if (!isMap(contents)) return null;
   const starts = contents.items.map(({ key }) =>
     isScalar(key) && key.range ? { name: String(key.value), at: raw.lastIndexOf('\n', key.range[0]) + 1 } : null);
-  const keys = new Map<string, string>();
-  for (const [i, start] of starts.entries()) {
-    const next = starts[i + 1];
-    // Keys that share a line cannot be taken one by one.
-    if (start === null || next?.at === start.at) return null;
-    // A comment above the first key stays with it.
-    keys.set(start.name, raw.slice(i === 0 ? 0 : start.at, next ? next.at : raw.length).trimEnd());
-  }
-  return keys.size === starts.length ? keys : null;
+  // Keys that share a line cannot be taken one by one.
+  if (!starts.every((s) => s !== null) || new Set(starts.map((s) => s.at)).size !== starts.length) return null;
+  // A comment above the first key stays with it.
+  return starts.map((s, i) => (i === 0 ? { ...s, at: 0 } : s));
 }
 
-function numbered(entries: readonly (readonly [number, string])[]): Numbered {
-  return { units: new Map(entries), order: entries.map(([n]) => n) };
-}
-
-function scenarioUnits(doc: MdDoc, blocks: MdDoc['blocks']) {
-  const inner = splitSections(blocks, 3);
-  return {
-    rest: blocksText(doc, inner.preamble),
-    units: inner.sections.map((s) => {
-      const end = s.blocks.at(-1)?.end ?? s.heading.end;
-      return [Number(/^S(\d+):/.exec(s.title)?.[1]), doc.text.slice(s.heading.start, end).trimEnd()] as const;
-    }),
-  };
-}
-
-function ruleUnits(doc: MdDoc, blocks: MdDoc['blocks']) {
-  const units = blocks.filter((b) => b.type === 'list').flatMap((b) => {
-    const items = listItems(b);
+/** Where each rule of the section starts, after its indentation. */
+function ruleStarts(blocks: MdDoc['blocks']): { n: number; at: number }[] {
+  return blocks.filter((b) => b.type === 'list').flatMap((b) => {
     const lines = b.raw.split('\n');
-    return items.map((item, i) => {
-      const next = items[i + 1];
-      const text = lines.slice(item.line - b.line, next ? next.line - b.line : lines.length).join('\n').trim();
-      return [Number(/^R(\d+):/.exec(item.text)?.[1]), text] as const;
+    return listItems(b).map((item) => {
+      const i = item.line - b.line;
+      const at = b.start + lines.slice(0, i).reduce((sum, l) => sum + l.length + 1, 0);
+      return { n: Number(/^R(\d+):/.exec(item.text)?.[1]), at: at + (lines[i]?.search(/\S/) ?? 0) };
     });
   });
-  return { rest: blocks.filter((b) => b.type !== 'list').map((b) => b.raw).join('\n\n'), units };
 }
 
 /** Null when the version does not parse. */
 function partsOf(path: string, text: string): Parts | null {
   if (!parses(path, text)) return null;
   const doc = parseMarkdown(text);
-  const keys = doc.frontmatter ? frontmatterKeys(doc.frontmatter.raw) : null;
-  if (keys === null) return null;
-  const feature = placeOf(path).kind === 'feature';
+  const fm = doc.frontmatter?.raw;
+  const names = fm === undefined ? null : frontmatterKeys(fm);
+  if (fm === undefined || names === null) return null;
+  const keys = new Map<string, Unit>();
+  const sections = new Map<string, Unit>();
+  const scenarios = new Map<number, Unit>();
+  const rules = new Map<number, Unit>();
+  const tail = new Map<string, Unit>();
+  let close: Unit = { gap: '', text: '' };
+  let preamble: Unit | undefined;
+
+  // Where each unit starts, in file order. A unit runs to the next start, so the units hold the whole file.
+  const starts: { at: number; put: (unit: Unit) => void }[] = [];
+  const add = (at: number, put: (unit: Unit) => void) => starts.push({ at, put });
+  for (const key of names) add('---\n'.length + key.at, (u) => keys.set(key.name, u));
+  add('---\n'.length + fm.length + 1, (u) => (close = u));
   const top = splitSections(doc.blocks, 2);
-  const sections = new Map<string, { heading: string; rest: string }>();
-  let scenarios = numbered([]);
-  let rules = numbered([]);
+  if (top.preamble[0]) add(top.preamble[0].start, (u) => (preamble = u));
+  const feature = placeOf(path).kind === 'feature';
   for (const s of top.sections) {
-    if (sections.has(s.title)) return null;
-    let rest = blocksText(doc, s.blocks);
-    if (feature && (s.title === 'Behaviour' || s.title === 'Rules')) {
-      const split = s.title === 'Behaviour' ? scenarioUnits(doc, s.blocks) : ruleUnits(doc, s.blocks);
-      if (s.title === 'Behaviour') scenarios = numbered(split.units);
-      else rules = numbered(split.units);
-      rest = split.rest;
+    add(s.heading.start, (u) => sections.set(s.title, u));
+    if (feature && s.title === 'Behaviour') {
+      for (const { heading, title } of splitSections(s.blocks, 3).sections) {
+        add(heading.start, (u) => scenarios.set(Number(/^S(\d+):/.exec(title)?.[1]), u));
+      }
     }
-    const first = s.blocks[0];
-    const heading = first ? text.slice(s.heading.start, first.start) : `${s.heading.raw.trimEnd()}\n`;
-    sections.set(s.title, { heading, rest: rest.trimEnd() });
+    if (feature && s.title === 'Rules') {
+      for (const rule of ruleStarts(s.blocks)) add(rule.at, (u) => rules.set(rule.n, u));
+    }
   }
-  const id = /^id:\s*["']?([^\s"']+)/m.exec(keys.get('id') ?? '')?.[1] ?? '';
-  const gap = /\n---\n(\n*)$/.exec(text.slice(0, doc.blocks[0]?.start))?.[1] ?? '';
-  return { id, keys, gap, preamble: blocksText(doc, top.preamble).trimEnd(), sections, scenarios, rules };
+  const last = top.rest[0];
+  if (last) add(last.start, (u) => tail.set(last.title, u));
+
+  let done = '---'.length;
+  for (const [i, { at, put }] of starts.entries()) {
+    const slice = text.slice(at, starts[i + 1]?.at).trimEnd();
+    put({ gap: text.slice(done, at), text: slice });
+    done = at + slice.length;
+  }
+  const id = /^id:\s*["']?([^\s"']+)/m.exec(keys.get('id')?.text ?? '')?.[1] ?? '';
+  const numbered = (units: Map<number, Unit>) => ({ units, order: [...units.keys()] });
+  return {
+    id, keys, close, preamble, sections, scenarios: numbered(scenarios), rules: numbered(rules), tail, end: text.slice(done),
+  };
 }
 
 /** What only one side added, changed or removed takes that side; both sides the same takes that. */
@@ -183,41 +195,48 @@ function orderOf(base: Parts, ours: Parts, theirs: Parts) {
   return { of, moved: oursMoved || theirsMoved, clash: (oursMoved || theirsMoved) && mover === null };
 }
 
-/** PIP-035/R8 for one file; null when a version does not parse. */
-export function mergeUnits(path: string, baseText: string, oursText: string, theirsText: string): UnitMerge | null {
-  const base = partsOf(path, baseText);
-  const ours = partsOf(path, oursText);
-  const theirs = partsOf(path, theirsText);
-  if (base === null || ours === null || theirs === null) return null;
+function mergeParts(base: Parts, ours: Parts, theirs: Parts): UnitMerge {
   const changed: string[] = [];
   const clashes: string[] = [];
-  const pick = (name: string, b: string | undefined, o: string | undefined, t: string | undefined) => {
-    const merged = three(b, o, t);
+  const pick = (name: string, b: Unit | undefined, o: Unit | undefined, t: Unit | undefined) => {
+    const merged = three(b?.text, o?.text, t?.text);
     if (merged.changed && !changed.includes(name)) changed.push(name);
     if (merged.clash && !clashes.includes(name)) clashes.push(name);
-    return merged.value;
+    if (merged.value === undefined) return [];
+    // Blank lines are no clash: where both sides changed them differently, ours stay.
+    const gap = three(b?.gap, o?.gap, t?.gap).value ?? o?.gap ?? '';
+    return [gap + merged.value];
   };
-  const names = <V>(of: (p: Parts) => ReadonlyMap<string, V>) =>
+  const names = (of: (p: Parts) => ReadonlyMap<string, Unit>) =>
     weave([...of(base).keys()], [...of(ours).keys()], [...of(theirs).keys()], compareStrings);
+  const named = (of: (p: Parts) => ReadonlyMap<string, Unit>, name: string) =>
+    pick(name, of(base).get(name), of(ours).get(name), of(theirs).get(name));
 
-  const keys = names((p) => p.keys).flatMap((key) => pick(key, base.keys.get(key), ours.keys.get(key), theirs.keys.get(key)) ?? []);
-  const preamble = pick('responsibility', base.preamble, ours.preamble, theirs.preamble) ?? '';
+  const keys = names((p) => p.keys).flatMap((key) => named((p) => p.keys, key));
+  const close = pick('frontmatter', base.close, ours.close, theirs.close);
+  const preamble = pick('responsibility', base.preamble, ours.preamble, theirs.preamble);
   const order = orderOf(base, ours, theirs);
   const units = (kind: 'scenarios' | 'rules', letter: 'S' | 'R') => order.of(kind).flatMap((n) =>
-    pick(`${base.id}/${letter}${String(n)}`, base[kind].units.get(n), ours[kind].units.get(n), theirs[kind].units.get(n)) ?? []);
-  const sections = names((p) => p.sections).flatMap((title) => {
-    const at = [base, ours, theirs].map((p) => p.sections.get(title));
-    const [b, o, t] = at;
-    const rest = pick(title, b?.rest, o?.rest, t?.rest);
-    const numberedUnits = title === 'Behaviour' ? units('scenarios', 'S').join('\n\n')
-      : title === 'Rules' ? units('rules', 'R').join('\n') : '';
-    const heading = o?.heading ?? t?.heading ?? b?.heading ?? '';
-    return rest === undefined ? [] : [(heading + [rest, numberedUnits].filter(Boolean).join('\n')).trimEnd()];
-  });
+    pick(`${base.id}/${letter}${String(n)}`, base[kind].units.get(n), ours[kind].units.get(n), theirs[kind].units.get(n)));
+  const sections = names((p) => p.sections).flatMap((title) => [
+    ...named((p) => p.sections, title),
+    ...(title === 'Behaviour' ? units('scenarios', 'S') : title === 'Rules' ? units('rules', 'R') : []),
+  ]);
+  const tail = names((p) => p.tail).flatMap((title) => named((p) => p.tail, title));
   if (order.moved) changed.push('order');
   if (order.clash) clashes.push('order');
 
-  const text = clashes.length > 0 ? null
-    : `---\n${keys.join('\n')}\n---\n${ours.gap}${[preamble, ...sections].filter(Boolean).join('\n\n')}\n`;
+  const end = three(base.end, ours.end, theirs.end).value ?? ours.end;
+  const text = clashes.length > 0 ? null : ['---', ...keys, ...close, ...preamble, ...sections, ...tail, end].join('');
   return { text, changed, clashes };
+}
+
+/** PIP-035/R8 for one file; null when a version does not parse or would not come back as it was. */
+export function mergeUnits(path: string, baseText: string, oursText: string, theirsText: string): UnitMerge | null {
+  const [base, ours, theirs] = [baseText, oursText, theirsText].map((text) => {
+    const parts = partsOf(path, text);
+    // A version that the units cannot rebuild byte for byte would lose or rewrite text.
+    return parts && mergeParts(parts, parts, parts).text === text ? parts : null;
+  });
+  return base && ours && theirs ? mergeParts(base, ours, theirs) : null;
 }
