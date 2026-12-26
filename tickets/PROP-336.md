@@ -2,7 +2,7 @@
 id: PROP-336
 type: proposal
 title: spec test runs several scenario IDs as one file-scoped batch and prints the failures it found
-status: open
+status: done
 stage: null
 touches: [PIP-009, PIP-017]
 violates: []
