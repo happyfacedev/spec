@@ -2,7 +2,7 @@
 id: PROP-290
 type: proposal
 title: History verification accepts attribution trailers beside the spec trailer
-status: open
+status: done
 stage: null
 touches: [INS-016, INS-015]
 violates: []
