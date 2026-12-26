@@ -309,6 +309,8 @@ describe('CLI-008 detect and config set', () => {
       protectedGlobs: ['docs/**'],
       generatedGlobs: ['legacy-dist/**'],
       budgets: { 'size.feature': 250 },
+      maxSelectedShare: 0.8,
+      testFunctions: ['testUi'],
     } satisfies Omit<{ [K in keyof Config]-?: NonNullable<Config[K]> }, 'checkCommands'>
       & { checkCommands: readonly unknown[]; testLoad: unknown };
 

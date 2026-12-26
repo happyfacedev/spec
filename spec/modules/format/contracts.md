@@ -136,7 +136,8 @@ Project-relative globs of test files included in every scenario selection, read 
 
 #### format.Config.fullSuiteGlobs
 Project-relative globs of changed paths that force an unfiltered stage run. Stage selection reads them from the base revision's config (PIP-041/R1). Default: empty, which warns in lint when the config it checks sets format.Config.scenarioTestCommand (LNT-003/R14). Type: string[]?
-
+#### format.Config.maxSelectedShare
+The largest share of the full suite's file seconds a stage's selected test files may take before the full suite runs instead (PIP-041/R4): a number above 0, up to 1. At 1, cost never forces the full suite. Read from the base revision's config (PIP-041/R1). Default: 0.8. Type: number?
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
 
@@ -148,6 +149,9 @@ Project-relative globs of additional files owned by the spec-writer and included
 
 #### format.Config.testGlobs
 The files the tester may change. Default: none. Type: string[]?
+
+#### format.Config.testFunctions
+The project's own functions that declare a test, for example ["testUi"], read from the base revision's config to find a claimed scenario's test (PIP-048/R4). List a function only if it registers one test under its first argument, unchanged, and that test passes only when its body does. Default: empty. Type: string[]?
 
 #### format.Config.protectedGlobs
 Files no role may change. Default: none. Type: string[]?
@@ -198,13 +202,10 @@ Whether agent-context bypass requests are refused. The only value is `person`. T
 ### format.ModelsConfig
 Kind: type · Status: deprecated · Superseded by: format.Config.delegation
 Legacy shape accepted only for old `config.json` files; it has no effect since X139 and lint warns when `format.Config.models` is present. `{ "small": "<model>", "large": "<model>", "threshold": <scenarios> }`.
-
 #### format.ModelsConfig.small
 The model for a small ticket. Type: string
-
 #### format.ModelsConfig.large
 The model for a large ticket. Type: string
-
 #### format.ModelsConfig.threshold
 The most scenarios a small ticket's impact reaches: a whole number of 0 or more. Type: int
 

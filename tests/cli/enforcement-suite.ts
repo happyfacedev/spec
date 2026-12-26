@@ -2034,23 +2034,33 @@ describe('INS-015 enforcement', () => {
     expect(offender?.reason).toContain('ADR-777');
   });
 
-  it('INS-015/S5 reports first-parent commits without a valid ticket trailer', async () => {
-    const fx = fixture('spec-ins015-history');
+  it('INS-015/S5 History verification checks first-parent commits after its baseline: ticket and bypass evidence', async () => {
+    const fx = historyFixture('spec-ins015-history');
+    handCommit(fx, { 'src/before-baseline.ts': 'export const older = true;\n' }, 'before baseline');
     const since = fx.git('rev-parse', 'HEAD').stdout.trim();
-    writeFileSync(join(fx.repo, 'src/unaudited.ts'), 'export const unaudited = true;\n');
-    fx.git('add', 'src/unaudited.ts');
-    const committed = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'unaudited'], { env: testGitEnv(), cwd: fx.repo, encoding: 'utf8' });
-    expect(committed.status, committed.stdout + committed.stderr).toBe(0);
-    writeFileSync(join(fx.repo, 'src/forged.ts'), 'export const forged = true;\n');
-    fx.git('add', 'src/forged.ts');
-    const forged = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'forged\n\nSpec-Bypass: ADR-999'], { env: testGitEnv(), cwd: fx.repo, encoding: 'utf8' });
-    expect(forged.status, forged.stdout + forged.stderr).toBe(0);
-    const out = await call(fx.repo, 'verify-history', '--since', since, '--format', 'json');
-    expect(out.status).toBe(1);
-    expect((JSON.parse(out.stdout) as { offenders: { subject: string; paths: string[]; reason: string }[] }).offenders).toMatchObject([
+    handCommit(fx, { 'tickets/TASK-900.md': ticketText('TASK-900', 'open') + 'More context.\n' },
+      'update a ticket\n\nSpec-Ticket: TASK-900\nReviewed-by: Alice <alice@example.com>');
+    handCommit(fx, {
+      'spec/decisions/ADR-103-bypass.md': '---\nid: ADR-103\ntitle: Emergency fix\nkind: bypass\nstatus: accepted\n---\n',
+      'src/emergency.ts': 'export const emergency = true;\n',
+    }, 'valid bypass\n\nSpec-Bypass: ADR-103');
+    const clean = await fx.spec('', 'verify-history', '--since', since);
+    expect(clean).toMatchObject({ code: 0, stdout: 'history clean (2 first-parent commits checked on main)\n' });
+
+    handCommit(fx, { 'src/unaudited.ts': 'export const unaudited = true;\n' }, 'unaudited');
+    handCommit(fx, { 'src/forged.ts': 'export const forged = true;\n' }, 'forged\n\nSpec-Bypass: ADR-999');
+    const out = await historyResult(fx, since);
+    const text = await fx.spec('', 'verify-history', '--since', since);
+    expect(out.code).toBe(1);
+    expect(text.code).toBe(1);
+    expect(out.report.offenders).toMatchObject([
       { subject: 'unaudited', paths: ['src/unaudited.ts'], reason: 'missing Spec-Ticket or Spec-Bypass trailer' },
-      { subject: 'forged', paths: ['src/forged.ts'], reason: 'Spec-Bypass references missing ADR-999' },
+      { subject: 'forged', paths: ['src/forged.ts'] },
     ]);
+    expect(out.report.offenders.find(({ subject }) => subject === 'forged')?.reason).toContain('references missing ADR-999');
+    for (const { subject, paths, reason } of out.report.offenders) {
+      expect(text.stdout).toContain(` ${subject}: ${reason} (${paths.join(', ')})`);
+    }
   });
 
   it('INS-016/R1/R5 reports a wrapped subject exactly as Git %s does', async () => {
@@ -2960,10 +2970,12 @@ describe('INS-015 enforcement', () => {
 
   it('INS-015/S5 History verification checks first-parent commits after its baseline: a genuine role-update commit passes', () => {
     const fx = historyFixture('spec-ins015-s5-roles');
-    commitRoles(fx, ['tester']);
+    commitRoles(fx, ['tester', 'reviewer']);
     const since = fx.git('rev-parse', 'HEAD').stdout.trim();
     const version = pinnedVersion(fx.repo);
     handCommit(fx, { [rolePath('tester')]: shippedRoles().tester ?? '' }, `spec: update role prompts to ${version}\n\nSpec-Roles: ${version}`);
+    handCommit(fx, { [rolePath('reviewer')]: shippedRoles().reviewer ?? '' },
+      `spec: update role prompts to ${version}\n\nSpec-Roles: ${version}\nCo-Authored-By: Alice`);
     const checked = verifyRolesHistory(fx.repo, since);
     expect(checked.offenders).toEqual([]);
     expect(checked.status).toBe(0);
@@ -3177,7 +3189,8 @@ describe('INS-016 pipeline history', () => {
   const blockedReport = report('role: reviewer\nticket: TASK-103\nresult: blocked\nsummary: Needs an answer\nblockers: [{ text: Which fallback?, cites: [conversation.Message.meta] }]');
   const trailers = (fx: ReturnType<typeof gitFixture>, rev: string) => {
     const text = fx.git('log', '-1', '--format=%B', rev).stdout.replace(/\n+$/, '');
-    return { text, lines: text.split('\n').filter((l) => l.startsWith('Spec-Ticket:')) };
+    const lines = text.split('\n').filter((line) => /^(?:Spec-[\w-]+|Co-Authored-By|Signed-off-by|Reviewed-by|Acked-by|Tested-by|Reported-by|Helped-by):/i.test(line));
+    return { text, lines };
   };
 
   /** TASK-103 through start, advance (done, blocked), answer, a sync and approval, ready for `spec merge`. */
@@ -3226,20 +3239,27 @@ describe('INS-016 pipeline history', () => {
       expect(checked.code).toBe(0);
     }, 300_000);
 
-    it(`INS-016/S9 a hand-made trailerless governed side commit is listed (${how})`, async () => {
+    it.each([
+      { layout: 'ticket and attribution', footer: '\n\nSpec-Ticket: TASK-103\nCo-Authored-By: Alice <alice@example.com>', valid: true },
+      { layout: 'attribution only', footer: '\n\nCo-Authored-By: Alice <alice@example.com>', valid: false },
+      { layout: 'no trailers', footer: '', valid: false },
+    ])(`INS-016/S9 A ticket run through the pipeline and merged with spec merge leaves history clean (${how}, $layout)`, async ({ footer, valid }) => {
       const { fx, since } = await pipelineTicket(`spec-ins016-s9-hand-${hooked ? 'hooked' : 'bare'}`, hooked);
       expect(fx.git('checkout', '-q', 'ticket/TASK-103').code).toBe(0);
-      writeFileSync(join(fx.repo, 'src/fallback.ts'), 'export const fallback = false;\n');
-      expect(fx.git('add', 'src/fallback.ts').code).toBe(0);
-      const hand = fx.git('-c', 'core.hooksPath=/dev/null', 'commit', '--no-verify', '-q', '-m', 'hand edit');
-      expect(hand.code, hand.stderr).toBe(0);
+      handCommit(fx, { 'src/fallback.ts': 'export const fallback = false;\n' }, `hand edit${footer}`);
+      const side = fx.git('rev-parse', 'HEAD').stdout.trim().slice(0, 12);
       expect(fx.git('checkout', '-q', 'main').code).toBe(0);
       const merged = await fx.spec('', 'merge', 'TASK-103');
       expect(merged.code, merged.stdout + merged.stderr).toBe(0);
-      const checked = await historyResult(fx, since);
-      expect(checked.code).toBe(1);
-      expect(checked.report.offenders.map((o) => o.subject)).toEqual(['hand edit']);
-      expect(checked.report.offenders[0]?.reason).toContain('invalid side commit: side commit must carry exactly Spec-Ticket: TASK-103 and cite the same ticket TASK-103');
+      const checked = await fx.spec('', 'verify-history', '--since', since);
+      if (valid) {
+        expect(checked.code, checked.stdout + checked.stderr).toBe(0);
+        expect(checked.stdout).toMatch(/^history clean \(\d+ first-parent commits checked on main\)\n$/);
+      } else {
+        expect(checked.code, checked.stdout + checked.stderr).toBe(1);
+        expect(checked.stdout).toContain(`- ${side} hand edit`);
+        expect(checked.stdout).toContain('invalid side commit: side commit must carry exactly Spec-Ticket: TASK-103 and cite the same ticket TASK-103');
+      }
     }, 300_000);
   }
 });

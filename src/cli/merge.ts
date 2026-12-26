@@ -36,6 +36,7 @@ import type { Ticket } from '../core/model';
 import { prepareRenumber } from './sync-renumber';
 import { mergeOrderFor } from './overlap';
 import { syncWithBase } from './tickets';
+import { mergesByUnit } from './unit-sync';
 import { projectBaseBranch } from './ticket-comparison';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' | 'spec-writer' };
@@ -280,7 +281,9 @@ function mergePreflight(ws: Workspace, id: string, { base, before }: MergeBase) 
   if (earlier !== undefined) return { error: mergeHoldText(earlier) } as const;
   const renumber = prepareRenumber(ws, id, tip, before);
   if (renumber && 'error' in renumber) return { error: renumber.error } as const;
-  return { checkout, branch, tip, ticket, renumber };
+  // PIP-035/R5: the ticket branch is synced first for colliding IDs, and for a clash that merges by unit.
+  const sync = renumber !== null || mergesByUnit(ws, tip, before);
+  return { checkout, branch, tip, ticket, sync };
 }
 
 function checkGenerated(ws: Workspace, base: string, candidate: Candidate) {
@@ -421,14 +424,14 @@ async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle, o
   if (await life.interrupted()) return no('merge interrupted');
   if (life.policy === undefined) return 'needsPolicy';
 
-  const { checkout, branch, renumber } = preflight;
+  const { checkout, branch, sync } = preflight;
   let { ticket, tip } = preflight;
   const original = createCandidate(ws, id, before, life.write);
   if ('error' in original) return no(original.error);
   let candidate = original;
   life.track(candidate);
   let rebuiltOnSync = false;
-  if (renumber) {
+  if (sync) {
     const synced = await syncMergeBranch(ws, candidate, ticket, branch, base, before, tip);
     if ('error' in synced) return no(synced.error);
     tip = synced.tip;

@@ -2,7 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Config } from '../core/schemas';
 import type { Ticket } from '../core/model';
-import { trailerFooter } from '../core/commit-trailers';
+import { readCommitFooter } from '../core/commit-trailers';
 import { realPath, toPosix } from '../io/fs';
 import { git, type GitResult } from '../io/git';
 import type { ShellResult } from '../io/test-command';
@@ -246,11 +246,10 @@ export async function prepareCandidate(
     return { error: landing ? 'git could not commit the merge with the expected parents' : 'git could not commit the merge' };
   }
   const message = mergeGit(path, ['show', '-s', '--format=%B', commit]);
-  const trailers = message.stdout.match(/^Spec-Ticket:.*$/gm);
-  const valid = landing
-    ? !/^Spec-Ticket\s*:/im.test(message.stdout)
-      && trailerFooter(message.stdout).match(/^Spec-Bypass\s*:.*$/gim)?.join('\n') === `Spec-Bypass: ${landing.bypass}`
-    : trailers?.length === 1 && trailers[0] === `Spec-Ticket: ${ticket.id}`;
+  const { entries, authorization } = readCommitFooter(message.stdout);
+  const expectedTrailer = landing ? `Spec-Bypass: ${landing.bypass}` : `Spec-Ticket: ${ticket.id}`;
+  const lineCount = entries.reduce((count, entry) => count + 1 + entry.continuations.length, 0);
+  const valid = lineCount === 1 && authorization?.line === expectedTrailer;
   if (message.code !== 0 || !valid) return { error: landing ? 'git could not commit the merge with the expected trailer' : 'git could not commit the merge' };
   const restored = restoreCandidate(candidate, commit);
   if (restored !== null) return { error: restored };

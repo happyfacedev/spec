@@ -119,13 +119,14 @@ it('PIP-041/S2 A finished full report must describe a commit in the branch', asy
   commit(f.fx, 'Second ancestor');
   const olderTree = join(f.scratch, 'older');
   gitOk(f.fx, 'worktree', 'add', '--detach', '-q', olderTree, earlier);
-  f.results('full', [], { files: inventory(f.rows, 60000, 40000) });
+  // 90% is over the default limit of 0.8 and 70% is within it.
+  f.results('full', [], { files: inventory(f.rows, 90000, 10000) });
   await seed(f, f.fx.repo, '2026-10-27T12:00:00.001Z');
-  f.results('full', [], { files: inventory(f.rows, 1000, 99000) });
+  f.results('full', [], { files: inventory(f.rows, 70000, 30000) });
   await seed(f, olderTree, '2026-10-27T12:00:00.002Z');
   editCode(olderTree);
   commit(f.fx, 'Sibling commit', olderTree);
-  f.results('full', [], { files: inventory(f.rows, 60000, 40000) });
+  f.results('full', [], { files: inventory(f.rows, 90000, 10000) });
   await seed(f, olderTree, '2026-10-27T12:00:00.003Z');
   await start(f, 'implementer');
   const before = f.calls().length;
@@ -249,15 +250,22 @@ it.each([
     callsSince(f, before, variant === 'unchanged missing' ? ['full'] : ['scenario', 'full']);
   }, TIMEOUT);
 
-it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timing', 'missing failed suite timing', 'zero total'] as const)(
-  'PIP-041/S5 Compare the selected file seconds with half the full total (%s)', async (variant) => {
+it.each([
+  'at the limit', 'empty and skipped timed', 'over the limit', 'tip limit reached', 'tip limit passed', 'limit of one',
+  'missing executed timing', 'missing failed suite timing', 'zero total',
+] as const)(
+  'PIP-041/S5 Compare the selected file seconds with the limit (%s)', async (variant) => {
     const empty = 'tests/empty.test.ts';
     const skipped = 'tests/skipped.test.ts';
     const f = scenarioFixture({
       setup(dir) { for (const path of [empty, skipped]) put(dir, path, '// No executed tests.\n'); },
-      configure(cfg) { cfg.alwaysRunTestGlobs = [empty, skipped]; },
+      configure(cfg) {
+        cfg.alwaysRunTestGlobs = [empty, skipped];
+        if (variant === 'limit of one') cfg.maxSelectedShare = 1;
+      },
     });
-    const selectedTime = variant === 'zero total' ? 0 : variant === 'over half' ? 50001 : 50000;
+    const times = { 'zero total': 0, 'over the limit': 80001, 'tip limit reached': 50000, 'tip limit passed': 55000, 'limit of one': 100000 };
+    const selectedTime = variant in times ? times[variant as keyof typeof times] : 80000;
     const otherTime = variant === 'zero total' ? 0 : 100000 - selectedTime;
     const noExecutionTime = variant === 'empty and skipped timed' ? 90000 : undefined;
     const history = [
@@ -272,12 +280,19 @@ it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timin
       expect.soft((await f.fx.spec('', 'test')).code).toBe(1);
     } else await seed(f);
     await start(f, 'implementer');
+    if (variant === 'tip limit reached' || variant === 'tip limit passed') {
+      // Only the base tip sets the limit, after the ticket diverged.
+      const base = join(f.scratch, 'base');
+      gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+      config(base, (cfg) => { cfg.maxSelectedShare = 0.5; });
+      commit(f.fx, 'Lower the limit at the base tip', base);
+    }
     const newTest = 'tests/new.test.ts';
     put(f.fx.repo, newTest, '// No historical time.\n');
     const before = f.calls().length;
     f.results('full', [], { files: inventory(f.rows) });
     expect.soft(checkJson(await check(f)).ok).toBe(true);
-    const selected = variant === 'half' || variant === 'empty and skipped timed';
+    const selected = ['at the limit', 'empty and skipped timed', 'tip limit reached', 'limit of one'].includes(variant);
     callsSince(f, before, [selected ? 'scenario' : 'full'], selected ? [FIRST, empty, newTest, skipped] : []);
   }, TIMEOUT);
 

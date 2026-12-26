@@ -115,6 +115,7 @@ Putting spec into a repository and keeping the Claude Code plugin in step with i
 - INS-023 Verify Git history
 - INS-024 Inspect or cancel a bypass
 - INS-025 Approve an agent's bypass from a person's terminal
+- INS-026 Read commit trailers for history verification
 
 ## work
 

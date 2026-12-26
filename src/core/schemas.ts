@@ -580,6 +580,8 @@ export const ConfigSchema = z.strictObject({
   }).optional(),
   alwaysRunTestGlobs: z.array(ProjectGlob).optional(),
   fullSuiteGlobs: z.array(ProjectGlob).optional(),
+  /** Share of the full suite's file seconds above which a scenario selection runs the full suite; defaults to 0.8. */
+  maxSelectedShare: z.number().gt(0).max(1).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
   /** Strings and protocol checks apply to testers and implementers. All-stage and selected intent checks apply to every role. */
   checkCommands: z.array(z.union([
@@ -596,6 +598,8 @@ export const ConfigSchema = z.strictObject({
   specGlobs: z.array(ProjectGlob).default([]),
   codeGlobs: z.array(z.string()).default([]),
   testGlobs: z.array(z.string()).default([]),
+  /** The project's own functions that declare a test, read from the base revision's config (FMT-002/R22, PIP-048/R4). */
+  testFunctions: z.array(z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]*$/, 'must be a plain function name: letters, digits, "_" or "$", not starting with a digit')).optional(),
   protectedGlobs: z.array(z.string()).default([]),
   reviewRiskGlobs: z.array(ProjectGlob).default([]),
   /** Deprecated: read as more `generated.globs` without a command; lint warns L036 (FMT-002/R9). */
