@@ -19,8 +19,7 @@ When the implementer's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true, and no problem names a file under testGlobs (R1, R2, INV-003, INV-004)
 And in the proof run the project held the stage's test files and spec folder, and "src/providers.ts" and "package.json" as they were before the stage (R2)
 And the proof tree is set up using the resolved base revision's format.Config.worktreeSetup and, when run unfiltered, its format.Config.testCommand runs there (R2, PIP-046/R2)
-And when the stage-tree result comes from scenario selection, the proof uses the selected files still present on the proof tree (R2, PIP-041/R7)
-And when the base sets format.Config.scenarioTestCommand but the stage-tree result comes from the full command, the proof runs only the files holding the two scenarios' tests; without that key it runs unfiltered (R2, PIP-041/R7)
+And when the base sets format.Config.scenarioTestCommand, the proof runs only the files holding the two scenarios' tests, whether the stage-tree result comes from scenario selection or the full command; without that key it runs unfiltered (R2, PIP-041/R7)
 And stderr's lines starting "tests: " are, in order, "tests: running the test command" and "tests: running the proof run on the code before the build" (R4)
 And the stage's tree, HEAD, branches, index and stash list are as they were, and "git worktree list" shows no worktree the check made (R4)
 
