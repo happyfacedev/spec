@@ -295,7 +295,7 @@ Type: "in_progress"
 ### pipeline.CheckReport
 Kind: operation · Status: active
 Decisions: ADR-036, ADR-042
-`spec check-report <role> <TICKET> [--report-file <path>]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It does not record or refuse the stage; it may update the kept-run file (PIP-008/R12).
+`spec check-report <role> <TICKET> [--report-file <path>] [--fresh]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It does not record or refuse the stage; it may update the kept-run file (PIP-008/R12).
 Output: pipeline.ReportCheck | pipeline.UnknownRole | pipeline.UnknownTicket | pipeline.UnreadableReportFile
 
 #### pipeline.CheckReport.role
@@ -309,6 +309,9 @@ The role's final message: the content of pipeline.CheckReport.reportFile when th
 
 #### pipeline.CheckReport.reportFile
 `--report-file <path>`: the file that holds the final message, with the same meaning as on `ticket advance` (PIP-018/R1): a relative path is read from the project root. Left out, the message is read from stdin. Type: string?
+
+#### pipeline.CheckReport.fresh
+`--fresh`: run the required tests again instead of reusing kept results (PIP-066/R2). Type: bool
 
 ### pipeline.UnreadableReportFile
 Kind: error · Status: active
