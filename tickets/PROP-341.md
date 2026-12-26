@@ -2,7 +2,7 @@
 id: PROP-341
 type: proposal
 title: Stage test selection follows the units the branch changed, not every feature that cites a touched screen
-status: open
+status: done
 stage: null
 touches: [PIP-041]
 violates: []
