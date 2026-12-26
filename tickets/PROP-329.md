@@ -2,7 +2,7 @@
 id: PROP-329
 type: proposal
 title: Documentation claims find tests written through a project's own wrapper
-status: open
+status: done
 stage: null
 touches: [PIP-048]
 violates: []
