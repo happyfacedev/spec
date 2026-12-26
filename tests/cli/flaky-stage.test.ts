@@ -24,6 +24,8 @@ const file = (name: string | undefined, assertionResults: Row[], status = 'passe
   ({ name, assertionResults, status, message });
 const result = (code: number, ...rows: Row[]) => ({ code, body: jest(file(undefined, rows)) });
 const raw = (code: number, body: string) => ({ code, body });
+const checkFresh = (f: Selection) =>
+  cli(f.fx.repo, 'spec', message('implementer'), ['check-report', 'implementer', TASK, '--fresh', '--format', 'json']);
 
 async function stage(opts: Parameters<typeof selectionFixture>[0] = { select: false, configure(cfg, _selected, full) {
   cfg.testCommand = full.replace(" '{filter}'", '');
@@ -341,7 +343,7 @@ it('PIP-032/S8 Selection and display treat runner names as data', async () => {
   for (const format of ['text', 'json']) {
     f.sequence('full', result(1, failed(name), passed(lookalike)), result(0, passed(name)));
     const out = await cli(f.fx.repo, 'spec', message('implementer'),
-      ['check-report', 'implementer', TASK, ...(format === 'json' ? ['--format', format] : [])]);
+      ['check-report', 'implementer', TASK, '--fresh', ...(format === 'json' ? ['--format', format] : [])]);
     expect(out.code, out.stdout + out.stderr).toBe(0);
     if (format === 'json') expect(checkJson(out)).toMatchObject({ ok: true });
     else expect(out.stdout).toBe('report ok\n');
@@ -357,7 +359,7 @@ it('PIP-032/S9 A command with no selection reruns in full once', async () => {
   for (const retry of [result(0, passed(SAVE), passed(LIST)), result(1, failed(SAVE), passed(LIST)), result(0, passed(LIST))]) {
     const count = f.calls().length;
     f.sequence('full', result(1, failed(SAVE), passed(LIST)), retry);
-    const out = await check(f);
+    const out = await checkFresh(f);
     if (count === 0) checkAccepted(out, [SAVE]);
     else rejects(out);
     expect(f.calls().slice(count).map(({ args }) => args)).toEqual([[], []]);
@@ -370,7 +372,7 @@ it('PIP-032/S10 A failed Jest file clears when the same file passes', async () =
   for (const rows of [[passed(SAVE)], [pending(SAVE)], []]) {
     const count = f.calls().length;
     f.sequence('full', first, raw(0, jest(file(SAVE_FILE, rows))));
-    const out = await check(f);
+    const out = await checkFresh(f);
     if (count === 0) checkAccepted(out, [SAVE]);
     else {
       rejects(out);
@@ -390,7 +392,7 @@ it('PIP-032/S11 Runner paths resolve against the real project root', async () =>
   const other = tempDir('spec-outside-root-');
   put(other, 'Save.test.ts', '// other\n');
   symlinkSync(join(other, 'Save.test.ts'), join(app, 'tests/linked.test.ts'));
-  const checkLink = () => cli(link, join(link, 'spec'), message('implementer'), ['check-report', 'implementer', TASK, '--format', 'json']);
+  const checkLink = () => cli(link, join(link, 'spec'), message('implementer'), ['check-report', 'implementer', TASK, '--fresh', '--format', 'json']);
   for (const name of [path, join(link, path), join(app, path)]) {
     const count = f.calls().length;
     f.sequence('selected', raw(1, jest(file(name, [failed(SAVE)]))), raw(0, jest(file(path, [passed(SAVE)]))));
@@ -454,7 +456,7 @@ it('PIP-032/S13 The failed test itself needs a matching pass', async () => {
   for (const [first, retry, ok] of cases) {
     const count = f.calls().length;
     f.sequence('full', raw(1, jest(first)), raw(0, jest(retry)));
-    const out = await check(f);
+    const out = await checkFresh(f);
     if (ok) checkAccepted(out, [SAVE]);
     else rejects(out);
     invocationCount(f, count, 2);
@@ -499,7 +501,7 @@ it('PIP-032/S16 A JUnit suite clears only on a matching non-failed result', asyn
   ] as const) {
     const count = f.calls().length;
     f.sequence('full', first, retry);
-    const out = await check(f);
+    const out = await checkFresh(f);
     if (diagnostic) rejects(out, diagnostic, [...flakes]);
     else checkAccepted(out, [...flakes]);
     invocationCount(f, count, 2);
@@ -525,7 +527,7 @@ it('PIP-010/S22 The report supplies identity for rerun matching', async () => {
     for (const [first, retry, clears] of [[SAVE_FILE, OTHER_FILE, false], [undefined, undefined, true], [SAVE_FILE, SAVE_FILE, true]] as const) {
       const count = f.calls().length;
       f.sequence('full', raw(1, serialize(first, false)), raw(0, serialize(retry, true)));
-      const out = await check(f);
+      const out = await checkFresh(f);
       if (clears) checkAccepted(out, [SAVE]);
       else rejects(out);
       invocationCount(f, count, 2);
@@ -533,7 +535,7 @@ it('PIP-010/S22 The report supplies identity for rerun matching', async () => {
   }
   f.sequence('full', raw(1, jest(file(SAVE_FILE, [failed(SAVE)], 'failed', 'beforeAll failed'))),
     raw(0, jest(file(SAVE_FILE, [passed(SAVE)], 'failed', 'afterAll failed'))));
-  rejects(await check(f), SAVE_FILE, [SAVE]);
+  rejects(await checkFresh(f), SAVE_FILE, [SAVE]);
 }, TIMEOUT);
 
 it('PIP-022/S4 A run that gave results, or a report with another problem, is still refused', async () => {
