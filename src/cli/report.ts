@@ -411,7 +411,7 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   const evidence = stages.full ?? stages.run;
   const required = [...(build ? ctx.newScenarios : []), ...claims.keys()];
   const files = !staged && ws.config?.scenarioTestCommand !== undefined && context.selection
-    ? proofFiles(evidence, required) : null;
+    ? proofFiles(ws.projectRoot, evidence, required) : null;
   const scoped: StageSelection | undefined = staged ?? (files && context.selection
     ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : undefined);
   const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', proofSuitePaths: true,

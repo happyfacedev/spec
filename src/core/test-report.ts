@@ -214,7 +214,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
  * The Dart test runner's JSON protocol, one event per line: `dart test --reporter json`, and
  * `flutter test --machine`. Flutter can print package output before the first event.
  */
-function parseDartEvents(text: string, proof: boolean): ParsedReport | null {
+function parseDartEvents(text: string, captured: boolean): ParsedReport | null {
   const names = new Map<number, { name: string; suite: number | undefined }>();
   const suites = new Map<number, string>();
   const starts = new Map<number, number>();
@@ -259,8 +259,12 @@ function parseDartEvents(text: string, proof: boolean): ParsedReport | null {
       const failed = e.result === 'failure' || e.result === 'error';
       // Only a failed runner-internal test (such as loading a file) is listed.
       if (e.hidden === true && !failed) continue;
-      if (proof && e.hidden === true && failed && name.startsWith('loading ')) {
-        loadFailures.push({ name: name.slice('loading '.length), suite: started?.suite, message: firstLine(messages.get(e.testID)) });
+      if (captured && failed && name.startsWith('loading ')) {
+        const file = name.slice('loading '.length);
+        // The runner does not hide a failed load. Its row names the suite's own path, unlike a test called "loading …".
+        if (e.hidden === true || (started?.suite !== undefined && suites.get(started.suite) === file)) {
+          loadFailures.push({ name: file, suite: started?.suite, message: firstLine(messages.get(e.testID)) });
+        }
       }
       testSuites.push(started?.suite);
       if (failed) tests.push({ name, status: 'failed', ...failureFields(e.result === 'error' ? 'error' : 'assertion', messages.get(e.testID)) });
@@ -469,12 +473,12 @@ export function parseTestReport(text: string, proof = false, selection = false):
   try {
     raw = JSON.parse(t);
   } catch {
-    return parseDartEvents(t, proof) ?? (t.startsWith('{') || t.startsWith('[')
+    return parseDartEvents(t, proof || selection) ?? (t.startsWith('{') || t.startsWith('[')
       ? earlyEnd('the report is cut off or is not valid JSON')
       : { error: 'the test report is neither JSON nor JUnit XML' });
   }
   const r = JestJson.safeParse(raw);
-  if (!r.success) return parseDartEvents(t, proof) ?? { error: 'the JSON test report is not in the vitest/jest or Dart format' };
+  if (!r.success) return parseDartEvents(t, proof || selection) ??{ error: 'the JSON test report is not in the vitest/jest or Dart format' };
   if (r.data.wasInterrupted === true) return earlyEnd('Jest marked the test run interrupted (wasInterrupted)');
   if (record(r.data.runExecError)) {
     const message = typeof r.data.runExecError.message === 'string' ? firstLine(r.data.runExecError.message) : undefined;

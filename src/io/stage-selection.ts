@@ -218,14 +218,17 @@ function scenarioFiles(
 
 /**
  * PIP-041/R7: the files a proof needs from a full stage result: each file with a test of a scenario whose proof
- * evidence is required, and each file marked failed as a whole. Null when one has no path inside the project root.
+ * evidence is required, and each file marked failed as a whole. Null when one names no file of the stage tree inside
+ * the project root, such as a JUnit suite that gives only its own name.
  */
-export function proofFiles(run: TestRun, scenarios: readonly string[]): string[] | null {
+export function proofFiles(root: string, run: TestRun, scenarios: readonly string[]): string[] | null {
+  const extant = runnerPaths(root, true);
   const files = new Set<string>();
   const needed = run.tests.filter((test) => scenarios.some((id) => coversScenario(test.name, id)));
   for (const identity of [...needed.map((test) => test.identity), ...failedWhole(run)]) {
-    if (!identity?.path) return null;
-    files.add(identity.path);
+    const file = identity?.path && extant(identity.path).path;
+    if (!file) return null;
+    files.add(file);
   }
   return [...files].sort();
 }
