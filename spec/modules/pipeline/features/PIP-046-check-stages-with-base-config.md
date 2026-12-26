@@ -135,9 +135,9 @@ When `spec lint --ci` checks the proposal branch through lint.Lint with lint.Lin
 Then it reports L035 for the reused scenario ID (R1, LNT-018/R4)
 When a stage check runs an all-stage check command on the proposal
 Then its "SPEC_CHECK_BASE" is the commit at the proposal's merge base with the remote-tracking tip (R1, PIP-006/R13)
-When the other ticket starts a file-changing stage during preparation of an otherwise eligible file-changing start for the proposal
-Then the live overlap recheck holds the proposal for the shared code path (R1, PIP-045/R1, INV-022)
-And if the other ticket also has recorded work on the same scenario, with neither ticket declaring that unit, the hold names the shared spec unit (R1, PIP-031/R1)
+When the other ticket, which started later, is recorded done during preparation of an otherwise eligible file-changing start for the proposal
+Then the live overlap recheck holds the proposal for the shared code path until the other ticket is merged (R1, PIP-045/R1, INV-022)
+But while the other ticket is running a stage instead, `spec next` starts the proposal's stage with a cli.Next.notes entry naming that path, or the shared spec unit if the other ticket also has recorded work on the same scenario with neither ticket declaring it (R1, PIP-002/R9, PIP-031/R1)
 But when the reviewer brief and stage check are requested with the committed config at the release tip lacking format.Config.formatVersion or set to version 1, the default reviewer comparison is unavailable and the stage check starts no project command (R3, PIP-016/R2)
 
 ### S18: Worktree creation and commit hooks use the committed project base

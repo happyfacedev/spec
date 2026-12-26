@@ -1,7 +1,7 @@
 // Scripted scenarios for concurrency.qnt: each `run` replays one counterexample or witness step by step.
 // `npx quint test models/workspace/scenarios.qnt` runs them all.
 module scenarios {
-  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false).* from "./concurrency"
+  import concurrency(INFLIGHT_DONE = true, MERGE_EXEMPT = false, LIVE_ORDER = true, HOOK = false, PRE_RELOAD = false, SWITCH_BACK = "none", SETUP_PENDING = false, TWO_SETUP_TOKENS = false, REMOVE_GUARD = false, BUSY_REPORT = false, BUSY_ADVANCE = false, MERGE_LOAD = false, SPLIT_GATE = false, RUNNING_HOLDS = false).* from "./concurrency"
 
   action setConf(c: Set[Set[int]]): bool = st' = { ...st, conf: c, edits: c }
   action setEdits(e: Set[Set[int]]): bool = st' = { ...st, edits: e }
@@ -92,13 +92,20 @@ module scenarios {
     .then(all { st.tk.get(3).wt == "made", st.pr.get(1).kind == "idle", not(PROCS.exists(p => believesWt(st.pr.get(p), 3))), st' = st })
 
   // F-C5: a start dies between the running mark and the start record: ticket 2 runs with no evidence of when it started,
-  // so a conflicting ticket 1 cannot start (PIP-027/S8) and the order of merges is unknown until `--restart`.
+  // which holds no start of the conflicting ticket 1 (PIP-027/S8); `--restart` recovers ticket 2.
   run startCrashBeforeRecordTest = init.then(setConf(Set(Set(1, 2))))
     .then(sp(1, "nx", 2, "id")).then(drive(1, 9))                         // up to the running mark
     .then(all { st.tk.get(2).status == "in_progress", not(st.tk.get(2).startRec), st' = st }).then(die(1)).then(reapP(1))
-    .then(all { unavailable(st, 2), not(admitted(st, 1)), st' = st })
+    .then(all { unavailable(st, 2), admitted(st, 1), planNow(st, 1), st' = st })
     .then(sp(1, "rst", 2, "")).then(drive(1, 3))                          // the way out: `spec next 2 --restart`
     .then(all { not(unavailable(st, 2)), st.tk.get(2).ag == "alive", st' = st })
+
+  // PIP-002/R2: conflicting tickets may write at the same time, each in its own worktree. waveCycleTest shows the hold once one is done.
+  run parallelWritersTest = init.then(setConf(Set(Set(1, 2)))).then(stage(1)).then(stage(1))
+    .then(sp(1, "nx", 2, "id")).then(drive(1, 14))                        // ticket 2 runs its first writer
+    .then(all { running(st, 2), writes(st, 2), writes(st, 1), admitted(st, 1), planNow(st, 1), st' = st })
+    .then(sp(3, "nx", 1, "id")).then(drive(3, 14))                        // ticket 1 starts a writer beside it
+    .then(all { running(st, 1), running(st, 2), writes(st, 1), writes(st, 2), st' = st })
 
   // F-C4: remove takes the worktree of a running stage that has written nothing yet.
   run removeRunningTest = init.then(setConf(Set()))
