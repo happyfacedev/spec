@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { validTesterMutations } from '../helpers';
 import { body, callsSince, CONFIG, file, inventory, OTHER, seed, withScenarioCommand, type ResultFile } from './scenario-selection-fixture';
 import {
-  append, check, checkJson, failed, gitOk, message, names, passed, pending, proposal, put, PROP, PRV, SET, TIMEOUT,
+  append, check, checkJson, cli, failed, gitOk, message, names, passed, pending, proposal, put, PROP, PRV, SET, TIMEOUT,
   type Selection,
 } from './stage-selection-fixture';
 
@@ -44,9 +44,12 @@ function proofResult(f: Selection, mode: 'proof' | 'scenario-proof', files: Resu
   f.results(mode, [], { files, code });
 }
 
-async function build(f: Selection) {
+async function build(f: Selection, fresh = false) {
   const before = f.calls().length;
-  const out = await check(f, 'implementer', PROP, message('implementer', PROP, MUTATIONS));
+  const input = message('implementer', PROP, MUTATIONS);
+  const out = fresh
+    ? await cli(f.fx.repo, 'spec', input, ['check-report', 'implementer', PROP, '--fresh', '--format', 'json'])
+    : await check(f, 'implementer', PROP, input);
   return { before, out, verdict: checkJson(out) };
 }
 
@@ -76,7 +79,7 @@ it.each(['glob', 'config'] as const)(
       [file(A, [passed(PRV)]), file(B, [failed(AGAIN, 'TypeError'), failed(SET)])],
     ]) {
       proofResult(f, 'scenario-proof', files);
-      const refused = await build(f);
+      const refused = await build(f, true);
       expect.soft(refused.verdict.ok, refused.out.stdout + refused.out.stderr).toBe(false);
       expect.soft(refused.verdict.problems.join('\n')).toMatch(/PRV-001\/S4.*fails with an error, not an assertion/);
       callsSince(f, refused.before, ['full', 'scenario-proof']);
@@ -204,7 +207,7 @@ it.each([false, true])(
       { path: others, tests: [[PRV, 'failure'], ...rest.map((title): [string, 'success'] => [title, 'success'])] },
     ], hidden);
 
-    const prove = async (result: 'success' | 'failure') => {
+    const prove = async (result: 'success' | 'failure', fresh = false) => {
       // A second stage step serves a rerun of the failed rows.
       f.sequence('full', stage, stage);
       // On the proof tree the second file loads, and its test of the documented scenario runs.
@@ -214,7 +217,10 @@ it.each([false, true])(
       ]);
       for (const mode of ['proof', 'scenario-proof'] as const) f.sequence(mode, proof);
       const before = f.calls().length;
-      const out = await check(f, 'tester', PROP, message('tester', PROP, MUTATIONS));
+      const input = message('tester', PROP, MUTATIONS);
+      const out = fresh
+        ? await cli(f.fx.repo, 'spec', input, ['check-report', 'tester', PROP, '--fresh', '--format', 'json'])
+        : await check(f, 'tester', PROP, input);
       const proofs = f.calls().slice(before).filter(({ mode }) => mode !== 'full');
       return { out, verdict: checkJson(out), proofs };
     };
@@ -224,7 +230,7 @@ it.each([false, true])(
     expect.soft(accepted.proofs.map(({ mode, args }) => ({ mode, args })))
       .toEqual([{ mode: 'scenario-proof', args: [passing, unloaded] }]);
 
-    const refused = await prove('failure');
+    const refused = await prove('failure', true);
     expect.soft(refused.verdict.ok, refused.out.stdout + refused.out.stderr).toBe(false);
     expect.soft(refused.verdict.problems.join('\n')).toContain('SET-001/S4');
     expect.soft(refused.proofs.map(({ args }) => args)).toEqual([[passing, unloaded]]);
@@ -267,7 +273,7 @@ it('PIP-041/S31 A proof after a full stage run runs only the files its evidence 
 
   f.sequence('full', report({}));
   f.sequence('proof', report({ listed: 'failure', integration: 'error' }));
-  const refused = await build(f);
+  const refused = await build(f, true);
   expect.soft(refused.verdict.ok, refused.out.stdout + refused.out.stderr).toBe(false);
   expect.soft(refused.verdict.problems.join('\n')).toMatch(/PRV-001\/S4.*fails with an error, not an assertion/);
   callsSince(f, refused.before, ['full', 'proof']);
@@ -290,7 +296,7 @@ it('PIP-041/S32 A selected proof that misses a required test falls back to the f
   // The full result is the sole proof: a red test only the selected run reported does not count.
   proofResult(f, 'scenario-proof', [file(A, []), file(B, [failed(SET)])]);
   proofResult(f, 'proof', [file(A, [failed(PRV)]), file(B, [passed(SET)])]);
-  const sole = await build(f);
+  const sole = await build(f, true);
   expect.soft(sole.verdict.problems, sole.out.stdout + sole.out.stderr).toEqual([
     'no test of SET-001/S4 fails on the code before the build; write one that fails there on what it asserts',
   ]);
@@ -302,7 +308,7 @@ it('PIP-041/S32 A selected proof that misses a required test falls back to the f
       'no test of PRV-001/S4 fails on the code before the build; write one that fails there on what it asserts'],
   ] as const) {
     proofResult(f, 'proof', [...full]);
-    const refused = await build(f);
+    const refused = await build(f, true);
     expect.soft(refused.verdict.ok, refused.out.stdout + refused.out.stderr).toBe(false);
     expect.soft(refused.verdict.problems).toEqual([problem]);
     callsSince(f, refused.before, ['full', 'scenario-proof', 'proof']);
@@ -310,14 +316,14 @@ it('PIP-041/S32 A selected proof that misses a required test falls back to the f
 
   proofResult(f, 'proof', red());
   proofResult(f, 'scenario-proof', [file(A, [], undefined, LOAD_ERROR), file(B, [failed(SET)])]);
-  const unloaded = await build(f);
+  const unloaded = await build(f, true);
   expect.soft(unloaded.verdict.ok, unloaded.out.stdout + unloaded.out.stderr).toBe(false);
   expect.soft(unloaded.verdict.problems).toEqual([`${NO_TEST} (${A}: ${LOAD_ERROR})${ADVICE}`]);
   callsSince(f, unloaded.before, ['full', 'scenario-proof']);
 
   // Exit 143 ends the run early, so it gives no evidence.
   proofResult(f, 'scenario-proof', missed, 143);
-  const early = await build(f);
+  const early = await build(f, true);
   expect.soft(early.verdict.ok, early.out.stdout + early.out.stderr).toBe(false);
   expect.soft(early.verdict.problems).toEqual([
     expect.stringContaining('the test command gave no results: on the code before the build: '),

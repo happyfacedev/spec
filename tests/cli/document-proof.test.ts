@@ -48,7 +48,7 @@ it('PIP-033/S2 Passing on the tester\'s tree is not evidence that the base alrea
       ['missing', stage.inventory.filter((row) => row.title !== title), /no (?:passing )?test|missing|did not run/i],
     ] as const) {
       stage.results('proof', rows);
-      const out = await stage.check([PRV]);
+      const out = await stage.fx.spec(stage.message([PRV]), 'check-report', 'tester', TICKET, '--fresh', '--format', 'json');
       const checked = readCheck(out);
       expect.soft(out.code, `${id} ${label}`).toBe(1);
       expect.soft(checked.ok, `${id} ${label}`).toBe(false);

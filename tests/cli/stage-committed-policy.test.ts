@@ -18,8 +18,8 @@ import { childLoad, loadNotice, loadPoll } from './test-load-fixture';
 const output = (out: { stdout: string; stderr: string }) => out.stdout + out.stderr;
 const CODE = 'src/app.ts';
 const changeSource = (dir: string) => { append(dir, CODE, '\n// Ticket work\n'); };
-const check = (dir: string, id = TASK, root = 'spec') =>
-  cli(dir, root, message('implementer', id), ['check-report', 'implementer', id, '--format', 'json']);
+const check = (dir: string, id = TASK, root = 'spec', flags: string[] = []) =>
+  cli(dir, root, message('implementer', id), ['check-report', 'implementer', id, ...flags, '--format', 'json']);
 const advance = (dir: string, id = TASK) =>
   cli(dir, 'spec', message('implementer', id), ['ticket', 'advance', id, '--report', '-', '--format', 'json']);
 async function start(dir: string, id = TASK, role = 'implementer') {
@@ -173,7 +173,7 @@ it('PIP-046/S7 A nested project reads its own committed base policy', async () =
   symlinkSync(wt, symlink, 'dir');
 
   for (const root of [nested + '/spec', join(projectRoot, 'spec'), join(symlink, nested, 'spec')]) {
-    const out = await check(wt, TASK, root);
+    const out = await check(wt, TASK, root, ['--fresh']);
     expect.soft(out.code, output(out)).toBe(0);
   }
   expect(f.events()).toMatchObject(Array.from({ length: 3 }, () => ({
