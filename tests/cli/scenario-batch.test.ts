@@ -176,6 +176,7 @@ it('PIP-063/S4 A scenario that no test ran for fails the call', async () => {
   const nothing = await f.whileHeld(['test', 'CNV-002/S1', '--format', 'json']);
   expect(nothing.code, nothing.stdout + nothing.stderr).toBe(1);
   expect(parsed(nothing).error).toBe('no test ran for CNV-002/S1');
+  expect(parsed(nothing)).not.toHaveProperty('files');
 }, TIMEOUT);
 
 // Long enough to hold every line a failure frame below names.
@@ -203,13 +204,13 @@ function failureProject() {
 }
 
 /** A Dart or Flutter JSON event stream holding one suite's failed tests. */
-function dart(suite: string, failures: { name: string; error: string; stack: string; print?: string }[]) {
+function dart(suite: string, failures: { name: string; error: string; stack: string; print?: string | string[] }[]) {
   const events = [
     { protocolVersion: '0.1.1', type: 'start', time: 0 },
     { type: 'suite', suite: { id: 0, path: suite }, time: 0 },
     ...failures.flatMap(({ name, error, stack, print }, i) => [
       { type: 'testStart', test: { id: i + 1, name, suiteID: 0 }, time: 1 },
-      ...(print === undefined ? [] : [{ type: 'print', testID: i + 1, messageType: 'print', message: print, time: 2 }]),
+      ...[print ?? []].flat().map((message) => ({ type: 'print', testID: i + 1, messageType: 'print', message, time: 2 })),
       { type: 'error', testID: i + 1, error, stackTrace: stack, isFailure: print === undefined, time: 2 },
       { type: 'testDone', testID: i + 1, result: print === undefined ? 'failure' : 'error', hidden: false, skipped: false, time: 3 },
     ]),
@@ -304,6 +305,46 @@ it('PIP-063/S6 Failures reported outside the test are explained too', async () =
   expect(test?.failureMessage ?? '').toContain('Expected: exactly one matching candidate\n  Actual: _TextWidgetFinder:<Found 0 widgets>');
   expect(test?.failureFrame).toBe('test/cart_test.dart:10');
 
+  // Two printed exceptions, as `flutter test --machine` writes a layout overflow followed by a
+  // failed find: the message and the frame both come from the first, never the frame of the second.
+  const caught = (library: string, ...body: string[]) =>
+    [`══╡ EXCEPTION CAUGHT BY ${library} ╞${bar}`, ...body, bar].join('\n');
+  f.raw(dart(`${f.root}/test/cart_test.dart`, [{
+    name,
+    error: `Test failed. See exception logs above.\nThe test description was: ${name}`,
+    stack: '',
+    print: [
+      caught('RENDERING LIBRARY',
+        'The following assertion was thrown during layout:',
+        'A RenderFlex overflowed by 4200 pixels on the right.',
+        '',
+        'The relevant error-causing widget was:',
+        '  Row',
+        `  Row:${where}:17:48`,
+        '',
+        'The overflowing RenderFlex has an orientation of Axis.horizontal.'),
+      caught('FLUTTER TEST FRAMEWORK',
+        'The following TestFailure was thrown running a test:',
+        'Expected: exactly one matching candidate',
+        '  Actual: _TextWidgetFinder:<Found 0 widgets>',
+        '',
+        'When the exception was thrown, this was the stack:',
+        `#4      main.<anonymous closure> (${where}:18:5)`,
+        '<asynchronous suspension>',
+        '',
+        'The test description was:',
+        `  ${name}`),
+      caught('FLUTTER TEST FRAMEWORK',
+        'The following message was thrown:',
+        'Multiple exceptions (2) were detected during the running of the current test, and at least one was',
+        'unexpected.'),
+    ],
+  }]));
+  const two = await f.spec(['test', 'PRV-002/S3', '--format', 'json']);
+  expect(two.code, two.stdout + two.stderr).toBe(1);
+  expect(parsed(two).tests[0]?.failureMessage).toBe('A RenderFlex overflowed by 4200 pixels on the right.');
+  expect(parsed(two).tests[0]?.failureFrame).toBe('test/cart_test.dart:17');
+
   // A file that fails to load has no test to show it under: it is named on stderr.
   f.raw(JSON.stringify({ testResults: [{
     name: `${f.root}/test/cart.test.ts`, status: 'failed', message: "Cannot find module './nope'", assertionResults: [],
@@ -335,6 +376,9 @@ it('PIP-063/S7 Without a file command, several scenarios run every test once', a
   expect(out.code, out.stdout + out.stderr).toBe(1);
   expect(lines(out.stderr)).toContain(noTest('SET-001/S1'));
   expect(parsed(out).missingScenarios).toEqual(['SET-001/S1']);
+  // The run passed the command no file, so the member is left out rather than empty (R7).
+  expect(parsed(out).scenarios).toEqual(['PRV-002/S1', 'SET-001/S1']);
+  expect(parsed(out)).not.toHaveProperty('files');
   expect(parsed(out).tests).toContainEqual(expect.objectContaining({
     name, failureKind: 'assertion', failureMessage: 'AssertionError: expected 1 to be 2', failureFrame: 'test/prv.test.ts:12',
   }));
