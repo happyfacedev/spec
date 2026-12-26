@@ -16,6 +16,7 @@ import {
   ADVISER, ALP, ALP2, AMBIGUOUS, CONTRACTS, FIRST_TEST, INDEX, INVARIANTS, LEFT, OTHER, RIGHT, SECOND_TEST, TIMEOUT,
   alp, alphaFeature, assertCleanMerge, baseWork, collision, group, mapping, project, renumberTrailers, revise, rule1, scene, subject, titled,
 } from './sync-renumber-fixture';
+import { s16, unitClash } from './sync-merge-units-fixture';
 import { testGitEnv } from '../git-environment';
 
 const merge = (dir: string, id = RIGHT) => invoke(dir, ['merge', id, '--format', 'json']);
@@ -646,9 +647,29 @@ it('PIP-035/S15 A held start lock refuses a merge that needs to renumber', async
   } finally {
     held.release();
   }
+
+  // R7, R8: the same refusal when the branch needs the sync only to merge a file by unit.
+  const units = unitClash('units-merge-busy', { ...s16(), done: true });
+  const unitsLock = join(realpathSync(units.fx.repo), '.git/spec/start', LEFT + '.lock');
+  const taken = locks.tryLock(unitsLock);
+  if (!taken.ok) throw new Error('test could not take the ticket start lock');
+  const busy = `another start of ${LEFT} (pid ${process.pid}) holds ${unitsLock}; try again once it ends`;
+  try {
+    const text = await invoke(units.fx.repo, ['merge', LEFT]);
+    expect(text.stdout).toBe(`${LEFT}: not merged, ${busy}\n`);
+    expect(text.code).toBe(1);
+    const json = await merge(units.fx.repo, LEFT);
+    expect(json.code, json.stderr || json.stdout).toBe(1);
+    expect(mergeEntries(json)).toMatchObject([{ ticket: LEFT, ok: false, error: busy }]);
+    expect(g(units.fx.repo, 'rev-parse', 'main', `ticket/${LEFT}`).split('\n')).toEqual([units.tip, units.head]);
+    expect(units.checkRuns()).toBe(0);
+    expect(units.testRuns()).toBe(0);
+  } finally {
+    taken.release();
+  }
 }, TIMEOUT);
 
-it('PIP-035/S8 The spec-writer sees taken and free IDs', async () => {
+it('PIP-035/S8 The spec-writer sees taken and free IDs',async () => {
   const scratch = tempDir('renumber-advice-');
   const departed = 'PROP-093';
   const fx = project('renumber-advice', (dir) => {

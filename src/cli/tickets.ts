@@ -10,6 +10,7 @@ import { GRAPH_PATH } from '../core/index-md';
 import { PIPELINES, backRefusal, changesFiles, isMergeStage, laneOf, nextStage, pipelineOf, uncoveredForDocs } from '../core/pipeline';
 import { admissionError, admissionOverlap, buildPlan, directFootprint, renderPlan, stageOverlaps } from '../core/plan';
 import { buildQueue, renderQueue } from '../core/queue';
+import { isUnitFile } from '../core/unit-merge';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
 import { type CloseReason, type CloseResult, type KeptStash, checkClose, closeCleanup, closedTicketText, renderClose } from '../core/ticket-close';
@@ -41,6 +42,7 @@ import { commitWithToken, ticketBaseCheckout } from './enforcement';
 import { additionResolution, branchRenumber, prepareRenumber, stageRenumber, type RenumberIssue, type RenumberPlan } from './sync-renumber';
 import { releaseReservations } from './reservations';
 import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { unitSync } from './unit-sync';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 
@@ -812,6 +814,7 @@ async function applySync(ws: Workspace, id: string, branch: string, base: string
   if (currentBranch(root) !== checkedOut || resolveCommit(root, 'HEAD') !== before) return no(branchMoved(branch));
   const m = git(root, ['merge', '--no-ff', '--no-commit', '-q', baseTip]);
   let conflicted: string[] = [];
+  let unitLines: readonly string[] = [];
   let eff = policy === undefined ? ws : { ...ws, config: policy };
   const abort = (): StartRefusal | null => {
     const result = git(root, ['merge', '--abort']);
@@ -841,19 +844,29 @@ async function applySync(ws: Workspace, id: string, branch: string, base: string
       }
     }
     const other = conflicted.filter((p) => !generated.includes(p) && !resolutions.has(p));
-    if (other.length > 0) {
+    // Edits to different units of a spec file are no clash (PIP-035/R8).
+    const byUnit = plan === null && other.every(inScope) ? unitSync(eff, before, baseTip, other.map(inProject)) : null;
+    if (byUnit !== null) {
+      for (const [path, text] of byUnit.files) writeFileSync(join(root, path), text);
+      const add = git(root, ['--literal-pathspecs', 'add', '--', ...byUnit.files.keys()]);
+      if (add.code !== 0) return abort() ?? no(`git could not stage the files merged by unit for ${id}: ${add.stderr.trim()}`);
+      unitLines = byUnit.lines;
+    } else if (other.length > 0) {
       const file = `${ws.ticketsRel}/${id}.md`;
       // spec itself reads these files, so an agent cannot be started on them (PIP-060/R9).
       const own = [file, eventPath(file), toPosix(join(specFolder(ws), 'config.json'))].map((p) => prefix === '' ? p : `${prefix}/${p}`);
-      if (attempt.clash && !other.some((p) => own.includes(p)) && automaticMerge(root, before, baseTip) !== null) {
-        if (plan) {
-          const failure = abort();
-          if (failure) return failure;
-          const renumbered = await commitRenumber(ws, eff, id, branch, base, mode, branchRenumber(plan), [], before, attempt);
-          if ('ok' in renumbered) return renumbered;
-          const result = await applySync(ws, id, branch, base, mode, null, { ...attempt, before: renumbered.tip }, policy);
-          return result.ok ? result : undo(renumbered.tip, result);
-        }
+      const staged = attempt.clash && !other.some((p) => own.includes(p)) && automaticMerge(root, before, baseTip) !== null;
+      // A merge by unit is judged on the renumbered branch, so the renumbering goes first there too (PIP-035/R8).
+      const units = plan !== null && plan.issues.size === 0 && other.every((p) => inScope(p) && isUnitFile(toPosix(relative(specFolder(ws), inProject(p)))));
+      if (plan && (staged || units)) {
+        const failure = abort();
+        if (failure) return failure;
+        const renumbered = await commitRenumber(ws, eff, id, branch, base, mode, branchRenumber(plan), [], before, attempt);
+        if ('ok' in renumbered) return renumbered;
+        const result = await applySync(ws, id, branch, base, mode, null, { ...attempt, before: renumbered.tip }, policy);
+        return result.ok ? result : undo(renumbered.tip, result);
+      }
+      if (staged) {
         const taken = await rebuildGenerated(eff, root, generated.map(inProject), undefined, true);
         if (!taken.ok) return abort() ?? no(`syncing ${branch} with ${base}: ${taken.error}`);
         return {
@@ -884,7 +897,8 @@ async function applySync(ws: Workspace, id: string, branch: string, base: string
     const add = git(root, ['--literal-pathspecs', 'add', '-A', '--', ...files]);
     if (add.code !== 0) return abort() ?? no(`git could not stage generated outputs for the sync of ${branch} with ${base}: ${add.stderr.trim()}`);
   }
-  const c = git(root, ['commit', '-q', '-m', withTicketTrailer(`${id}: sync with ${base}`, id)]);
+  const message = [`${id}: sync with ${base}`, ...(unitLines.length === 0 ? [] : ['', ...unitLines])].join('\n');
+  const c = git(root, ['commit', '-q', '-m', withTicketTrailer(message, id)]);
   if (c.code !== 0) return abort() ?? no(`git could not commit the sync of ${branch} with ${base}: ${c.stderr.trim() || c.stdout.trim()}`);
   const tip = resolveCommit(root, 'HEAD');
   if (tip === null) return no(`cannot read the tip of ${branch} after syncing with ${base}`);
