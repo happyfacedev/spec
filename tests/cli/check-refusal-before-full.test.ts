@@ -206,18 +206,27 @@ it('PIP-037/S8 A refusal keeps only complete eligible stage-tree test evidence (
   expect(f.modes(), 'the refused attempt\'s selected result serves the passing advance').toEqual(['selected']);
 }, TIMEOUT);
 
-it('PIP-037/S8 A refusal keeps only complete eligible stage-tree test evidence (advance, then a fresh check-report)', async () => {
+it('PIP-037/S8 A refusal keeps only complete eligible stage-tree test evidence (advance, then check-report)', async () => {
   const f = await selectedStage();
+  const problem = `${lint(f.scratch)} fails (exit 1): src/app.ts:3 unused`;
   failLint(f, true);
   const refused = await advance(f);
   expect.soft(refused.code, refused.stdout + refused.stderr).toBe(1);
   expect.soft(f.modes()).toEqual(['selected']);
   expect.soft(existsSync(f.kept(TASK)), 'advance keeps the finished selected result').toBe(true);
 
+  const refusedAgain = await check(f);
+  expect.soft(refusedAgain.code, refusedAgain.stdout + refusedAgain.stderr).toBe(1);
+  expect.soft(refusedAgain.stderr).toMatch(REUSED);
+  expect.soft(checkJson(refusedAgain).problems).toEqual([problem]);
+  expect.soft(f.modes(), 'check-report reuses the selected result while refusing').toEqual(['selected']);
+  expect.soft(existsSync(f.kept(TASK)), 'check-report keeps the selected result').toBe(true);
+
   failLint(f, false);
   const checked = await check(f);
   expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);
-  expect(f.modes(), 'a fresh check-report runs the selection again').toEqual(['selected', 'selected']);
+  expect.soft(checked.stderr).toMatch(REUSED);
+  expect(f.modes(), 'check-report reuses the selected result once lint passes').toEqual(['selected']);
 }, TIMEOUT);
 
 it.each(['check-report', 'advance'] as const)(

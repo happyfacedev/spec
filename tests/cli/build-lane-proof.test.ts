@@ -43,6 +43,12 @@ const NOT_RUN = 'the check could not run: the test command gave no results: on t
 let shared: Promise<Case> | undefined;
 const stage = (): Promise<Case> => (shared ??= buildStage('proof-shared'));
 
+async function freshCheck(c: Case, message?: string) {
+  const out = await c.fx.spec(message ?? c.implementer(), 'check-report', 'implementer', c.id, '--fresh', '--format', 'json');
+  const parsed = safeJson<{ ok: boolean; problems: string[] }>(out.stdout);
+  return { ok: parsed?.ok, problems: parsed?.problems, stderr: out.stderr, code: out.code };
+}
+
 describe('PIP-024 a build stage is held to test first', () => {
   it('PIP-024/S1 Tests that fail first and then pass are accepted', async () => {
     const c = await buildStage('proof-committed-policy');
@@ -86,29 +92,29 @@ describe('PIP-024 a build stage is held to test first', () => {
   it('PIP-024/S2 A test that passes without the code is refused', async () => {
     const c = await stage();
     c.setProof({ failing: [{ id: 'PRV-001/S4' }] });
-    expect((await c.check()).problems).toEqual([NOFAIL('SET-001/S4')]);
+    expect((await freshCheck(c)).problems).toEqual([NOFAIL('SET-001/S4')]);
     // The same when the only test of SET-001/S4 is skipped on the proof tree.
     c.setProof({ failing: [{ id: 'PRV-001/S4' }], skip: ['SET-001/S4'] });
-    expect((await c.check()).problems).toEqual([NOFAIL('SET-001/S4')]);
+    expect((await freshCheck(c)).problems).toEqual([NOFAIL('SET-001/S4')]);
     // PRV-001/S1, reworded over the same steps, needs no failing test: it passes on the proof tree in S1.
     c.setProof();
-    expect((await c.check()).problems).toEqual([]);
+    expect((await freshCheck(c)).problems).toEqual([]);
   }, 180_000);
 
   it('PIP-024/S3 A test that fails first by an error is refused', async () => {
     const c = await stage();
     const problem = `on the code before the build, the test "${S4_PRV}" fails with an error, not an assertion: TypeError: gemini.stream is not a function; make it fail on what it asserts, or report with lane: full`;
     c.setProof({ failing: [{ id: 'PRV-001/S4', kind: 'error' }, { id: 'SET-001/S4' }] });
-    expect((await c.check()).problems).toEqual([problem]);
+    expect((await freshCheck(c)).problems).toEqual([problem]);
     // The problem is given as well when another test of PRV-001/S4 fails there on its assertion.
     c.setProof({ failing: [{ id: 'PRV-001/S4', kind: 'error' }, { id: 'SET-001/S4' }], extra: ['PRV-001/S4'] });
-    expect((await c.check()).problems).toEqual([problem]);
+    expect((await freshCheck(c)).problems).toEqual([problem]);
   }, 180_000);
 
   it('PIP-024/S4 A failure that does not say it is an assertion proves nothing', async () => {
     const c = await stage();
     c.setProof({ failing: [{ id: 'PRV-001/S4', kind: 'none' }, { id: 'SET-001/S4' }] });
-    expect((await c.check()).problems).toEqual([
+    expect((await freshCheck(c)).problems).toEqual([
       `on the code before the build, the test report does not say whether the test "${S4_PRV}" failed on an assertion; make the report tell them apart, or report with lane: full`,
     ]);
   }, 180_000);
@@ -116,12 +122,12 @@ describe('PIP-024 a build stage is held to test first', () => {
   it('PIP-024/S5 A test file that does not load on the earlier code is refused', async () => {
     const c = await stage();
     c.setProof({ omit: ['PRV-001/S4'], failing: [{ id: 'SET-001/S4' }], failedFile: { name: 'tests/PRV-001.test.ts', message: "Cannot find module '../src/gemini'" } });
-    expect((await c.check()).problems).toEqual([
+    expect((await freshCheck(c)).problems).toEqual([
       "no test of PRV-001/S4 ran on the code before the build (tests/PRV-001.test.ts: Cannot find module '../src/gemini'); write one that fails there on what it asserts, or report with lane: full",
     ]);
     // With a report that names no failed file, the problem has no text in parentheses.
     c.setProof({ omit: ['PRV-001/S4'], failing: [{ id: 'SET-001/S4' }] });
-    const bare = (await c.check()).problems ?? [];
+    const bare = (await freshCheck(c)).problems ?? [];
     expect(bare).toHaveLength(1);
     expect(bare[0]).toBe('no test of PRV-001/S4 ran on the code before the build; write one that fails there on what it asserts, or report with lane: full');
   }, 180_000);
@@ -133,18 +139,18 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect(await c.check()).toMatchObject({ ok: true, problems: [] });
     // It fails there: refused.
     c.setProof({ failing: [{ id: 'PRV-001/S4' }, { id: 'SET-001/S4' }] });
-    expect((await c.check()).problems).toEqual([
+    expect((await freshCheck(c)).problems).toEqual([
       `the test "${S4_SET}" fails on the code before the build, but the spec-writer listed SET-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites SET-001/S4`,
     ]);
     // Only a skipped test of it: refused.
     c.setProof({ failing: [{ id: 'PRV-001/S4' }], skip: ['SET-001/S4'] });
-    expect((await c.check()).problems).toEqual([
+    expect((await freshCheck(c)).problems).toEqual([
       'no test of SET-001/S4 passes on the code before the build, but the spec-writer listed it under documents as behaviour the code already has; a skipped test does not count, so make one run and pass',
     ]);
 
     // One passing result is not proof if another test of the claimed scenario fails.
     c.setProof({ failing: [{ id: 'PRV-001/S4' }], extra: ['SET-001/S4'] });
-    expect((await c.check()).problems).toEqual([
+    expect((await freshCheck(c)).problems).toEqual([
       `the test "${S4_SET} on a second provider" fails on the code before the build, but the spec-writer listed SET-001/S4 under documents as behaviour the code already has; make the test check what the code does, or report a blocker that cites SET-001/S4`,
     ]);
   }, 240_000);
@@ -201,7 +207,7 @@ describe('PIP-024 a build stage is held to test first', () => {
     for (const row of cases) {
       row.apply();
       resetRuns(c);
-      const out = await c.check(row.report);
+      const out = await freshCheck(c, row.report);
       expect(out.problems, row.name).toEqual([row.problem]);
       // A missing mutation is a structural problem of the report, so no command runs, and a refusing check
       // skips the unfiltered whole-tree run (PIP-037/R1).
@@ -230,7 +236,7 @@ describe('PIP-024 a build stage is held to test first', () => {
     expect(found('src/providers/config.ts')).toBe(0);
     // Each test that fails there on its assertion, one of each failing: accepted.
     c.setProof({ extra: ['PRV-001/S4'] });
-    expect(await c.check()).toMatchObject({ ok: true, problems: [] });
+    expect(await freshCheck(c)).toMatchObject({ ok: true, problems: [] });
   }, 300_000);
 
   it('PIP-024/S9 A branch with nothing to prove makes no proof run', async () => {
@@ -282,7 +288,7 @@ describe('PIP-024 a build stage is held to test first', () => {
         expect(loadReportRefusals(c.fx.repo, c.id, 'implementer')).toBe(0);
         expect(c.runCount(), `${mode}: ${out.stderr}`).toBe(runs);
 
-        const checked = await within(() => c.check());
+        const checked = await within(() => freshCheck(c));
         expect(checked.code).toBe(1);
         expect(checked.problems).toEqual(['the test command gave no results: on the code before the build: ' + reason]);
         unchanged();
@@ -328,7 +334,7 @@ describe('PIP-024 a build stage is held to test first', () => {
       const body = JSON.stringify({ testResults });
       writeFileSync(reportFile, body);
       expect(readFileSync(reportFile, 'utf8')).toBe(body);
-      const checked = await c.check();
+      const checked = await freshCheck(c);
       expect(checked.stderr).toContain(PROOF);
       expect.soft(checked, label).toMatchObject({ code: 1, ok: false, problems: [
         `the proof test path "${outside}" is outside the proof tree`,
@@ -364,7 +370,7 @@ describe('PIP-024 a build stage is held to test first', () => {
   it('PIP-024/S13 The report claims nothing the runs do not show', async () => {
     const c = await stage();
     c.setProof({ failing: [{ id: 'PRV-001/S4' }] });
-    const out = await c.check(c.implementer({ summary: 'every new test failed first' }));
+    const out = await freshCheck(c, c.implementer({ summary: 'every new test failed first' }));
     expect(out.problems).toEqual([NOFAIL('SET-001/S4')]);
     // A change to testGlobs in spec/config.json is refused as a spec change, and no proof run is made.
     c.setProof();

@@ -377,7 +377,8 @@ it.each(['literal paths', 'escaped path'] as const)('PIP-041/S10 Selected argume
   symlinkSync(f.fx.repo, alias, 'dir');
   const before = f.calls().length;
   for (let run = 0; run < 2; run++) {
-    const out = await cli(alias, join(alias, 'spec'), message('implementer'), ['check-report', 'implementer', TASK, '--format', 'json']);
+    const out = await cli(alias, join(alias, 'spec'), message('implementer'), ['check-report', 'implementer', TASK, ...(run > 0 ? ['--fresh'] : []), '--format', 'json']);
+    expect(out.code, out.stderr).not.toBe(2);
     expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
     const modes = variant === 'literal paths' ? ['scenario'] as const : ['full'] as const;
     const [call] = callsSince(f, before + run, [...modes], variant === 'literal paths' ? ['./' + dash, mixed, tricky] : []);

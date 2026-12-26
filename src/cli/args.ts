@@ -41,6 +41,7 @@ export interface Args {
   readonly restart: boolean;
   /** ticket advance: the final message to validate instead of the stored report. */
   readonly reportFile: string | null;
+  readonly fresh: boolean;
   readonly report: string | null;
   /** ticket advance: the role's transcript (JSONL), where the harness reports the stage's model and cost. */
   readonly transcript: string | null;
@@ -100,6 +101,7 @@ const OPTIONS = new Map<string, Option>([
   ['--restart', ['switch', 'next']],
   ['--dry-run', ['switch', 'ticket new']],
   ['--report-file', ['value', 'ticket advance', 'check-report']],
+  ['--fresh', ['switch', 'check-report', 'ticket advance']], // PIP-066: advance accepts and ignores it.
   ['--report', ['value', 'ticket advance']],
   ['--transcript', ['value', 'ticket advance']],
   ['--back', ['back', 'ticket answer']],
@@ -211,6 +213,7 @@ export function parseArgs(argv: readonly string[]): Args {
     summary: switches.has('--summary'),
     restart: switches.has('--restart'),
     reportFile: values.get('--report-file') ?? null,
+    fresh: switches.has('--fresh'),
     report: values.get('--report') ?? null,
     transcript: values.get('--transcript') ?? null,
     supersededBy: values.get('--superseded-by') ?? null,
@@ -250,7 +253,7 @@ commands:
   ${SPLIT_COMMAND.slice('spec '.length)}  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
-  check-report <role> <TICKET> [--report-file <path>] validate a finished stage (report on stdin or in the file)
+  check-report <role> <TICKET> [--report-file <path>] [--fresh] validate a finished stage (report on stdin or in the file; --fresh runs the tests again)
   test [<scenario ID|TICKET>...]      run the project's tests; one line per test
   queue                               tickets grouped as ready, waiting, blocked, in progress
   plan [<TICKET>...]                  which tickets can run in parallel now, and what waits for what
