@@ -104,7 +104,7 @@ function suiteImport(code: readonly string[], i: number, ends: ReadonlyMap<numbe
   return path && suiteSpecifier.test(path) ? path : undefined;
 }
 
-function definitions(source: string, ext: string): SourceTests {
+function definitions(source: string, ext: string, testFunctions: readonly string[]): SourceTests {
   const dart = ext === '.dart';
   const { code, unverifiable } = sourceTokens(source, ext);
   const ends = new Map<number, number>();
@@ -142,7 +142,7 @@ function definitions(source: string, ext: string): SourceTests {
     }
     // In JS/TS, `group` can be a project wrapper that rewrites the supplied title.
     const group = groups.has(token) && (dart || token !== 'group');
-    if (!group && !testCalls.has(token)) continue;
+    if (!group && !testCalls.has(token) && !testFunctions.includes(token)) continue;
     let call = i + 1;
     let expectedFailure = false;
     while (code[call] === '.') {
@@ -253,7 +253,11 @@ interface ProofSource extends ProofTests {
   captureSuitePaths(project: string, run: TestRun): TestRun;
 }
 
-export function proofTests(root: string, base: string, tree: string, globs: readonly string[], omitted: readonly string[] = []): ProofSource {
+/** `testFunctions` are the base config's own test function names; they apply to both trees (PIP-048/R4). */
+export function proofTests(
+  root: string, base: string, tree: string, globs: readonly string[],
+  testFunctions: readonly string[] = [], omitted: readonly string[] = [],
+): ProofSource {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const parsed = new Map<string, SourceTests | null>();
   let proof: Map<string, TestBlob> | null | undefined;
@@ -284,7 +288,7 @@ export function proofTests(root: string, base: string, tree: string, globs: read
         if (blob) {
           try {
             const text = decoder.decode(blob);
-            if (!text.includes('\0')) source = definitions(text, ext);
+            if (!text.includes('\0')) source = definitions(text, ext, testFunctions);
           } catch {
             // An unreadable blob cannot establish an absent definition.
           }

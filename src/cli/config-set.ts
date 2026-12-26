@@ -180,7 +180,8 @@ function valueFor(path: readonly string[], raw: string): unknown {
     try {
       return JSON.parse(raw) as unknown;
     } catch {
-      if (schema instanceof z.ZodArray) throw new Error(`${key} must be a JSON array, for example ${key === 'checkCommands' ? '["npm run lint"]' : '["src/**"]'}`);
+      const example = key === 'checkCommands' ? '["npm run lint"]' : key === 'testFunctions' ? '["testUi"]' : '["src/**"]';
+      if (schema instanceof z.ZodArray) throw new Error(`${key} must be a JSON array, for example ${example}`);
       throw new Error(`${key} must be a JSON value`);
     }
   }
