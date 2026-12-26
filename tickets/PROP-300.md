@@ -2,7 +2,7 @@
 id: PROP-300
 type: proposal
 title: A check-report reuses a kept test run for the same inputs
-status: open
+status: done
 stage: null
 touches: [PIP-037, PIP-008, PIP-026]
 violates: []
