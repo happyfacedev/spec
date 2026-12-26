@@ -51,7 +51,7 @@ const failureFields = (kind: TestFailureKind | undefined, message: string | unde
 export type TestLoadSample = readonly [number, number];
 
 const FULL_RUN_REASONS = [
-  'config edit', 'fullSuiteGlobs match', 'no retained report', 'selection above half the file time', 'unavailable evidence',
+  'config edit', 'fullSuiteGlobs match', 'no retained report', 'selection above maxSelectedShare', 'unavailable evidence',
 ] as const;
 
 export type FullRunReason = (typeof FULL_RUN_REASONS)[number];
@@ -88,6 +88,16 @@ export interface TestRun {
   readonly retryTargets?: readonly number[];
   /** New failures on a rerun are diagnostics, not part of the original test inventory. */
   readonly newFailures?: readonly TestCase[];
+}
+
+/** The files and suites a run marks failed as a whole, under every identity it gives them. */
+export function failedWhole(run: TestRun): TestIdentity[] {
+  const entries = run.entries ?? [];
+  return [
+    ...entries.flatMap((entry) => entry.independent && entry.identity ? [entry.identity] : []),
+    ...(run.failedFiles ?? []).map(({ name }): TestIdentity => entries.find(({ identity }) =>
+      identity?.name === name || identity?.path === name)?.identity ?? { kind: 'file', name }),
+  ];
 }
 
 /** Whether a usable report and its command both say the run passed. */
