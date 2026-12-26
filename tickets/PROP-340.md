@@ -2,7 +2,7 @@
 id: PROP-340
 type: proposal
 title: A stage check's proof run takes only the files that hold the scenarios it proves
-status: open
+status: done
 stage: null
 touches: [PIP-006, PIP-041]
 violates: []
