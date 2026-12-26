@@ -14,7 +14,7 @@ import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, displaySeconds, failedFileDiagnostic, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
-import { plainText } from '../io/failure-detail';
+import { failureExplainer, plainText } from '../io/failure-detail';
 import { askedScenarios, scenarioBatchFiles } from '../io/scenario-batch';
 import { runnerPaths, TEST_TIMEOUT_MS } from '../io/test-command';
 import { activeScopeGaps, ticketScope } from '../core/scope';
@@ -1117,7 +1117,7 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
         ...(scenarioCommand === undefined ? {} : {
           selection: { base: '', files: files.map((f) => Buffer.from(f.startsWith('-') ? `./${f}` : f)), scenario: true as const },
         }),
-        ...(all ? {} : { explainFailures: true }),
+        ...(all ? {} : { explainFailures: failureExplainer }),
         ...(write ? { stderr: write } : {}),
       });
   retained?.publish();
@@ -1146,7 +1146,7 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
         startLoad: run.startLoad, endLoad: run.endLoad, loadWaitSeconds: run.loadWaitSeconds,
         ...(run.fileDurations === undefined ? {} : { fileDurations: run.fileDurations }),
         ...(batch ? {
-          scenarios: ids, files, turnWaitSeconds: execution.turnWaitSeconds,
+          scenarios: ids, ...(files.length === 0 ? {} : { files }), turnWaitSeconds: execution.turnWaitSeconds,
           ...(missing.length === 0 ? {} : { missingScenarios: missing }),
         } : {}),
       }, code)

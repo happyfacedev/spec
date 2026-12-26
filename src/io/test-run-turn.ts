@@ -27,7 +27,6 @@ import { commonDir } from './git';
 import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, testTimeoutReason } from './test-command';
 import { signalGroup, stopTimedOutTree } from './test-process-tree';
 import { prepareStageCommand, type StageCommandArguments } from './stage-command';
-import { failureExplainer } from './failure-detail';
 import { lowerMilliseconds, sampleTestLoad, waitForTestLoad } from './test-load';
 import { TestTurnRequest, type TestRunLocation } from './test-turn-request';
 
@@ -100,8 +99,11 @@ export interface TestRunTurnOptions {
   readonly fullRun?: FullStageInvocation;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
   readonly captureIdentity?: true | 'proof' | 'selection';
-  /** Fill in each failed test's message and frame (PIP-063/R5). */
-  readonly explainFailures?: boolean;
+  /**
+   * Fill in each failed test's message and frame (PIP-063/R5). The caller passes the explainer, so
+   * that the protocol models, whose stage globs list what they import, do not load it.
+   */
+  readonly explainFailures?: (projectRoot: string) => Parameters<typeof testRunFromOutput>[5];
   /** Name selection for the first invocation, using the same shell-safe expansion as a rerun. */
   readonly namePattern?: string;
   /** Full-report retention samples the committed tree on both sides of the original invocation. */
@@ -1058,7 +1060,7 @@ export async function runTestCommandWithTurn(
         const endLoad = sampleTestLoad();
         const run = {
           ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined),
-            options.explainFailures ? failureExplainer(projectRoot) : undefined),
+            options.explainFailures?.(projectRoot)),
           startLoad, endLoad, loadWaitSeconds,
         };
         if (!retry && !wasInterrupted()) options.afterOriginal?.(run);

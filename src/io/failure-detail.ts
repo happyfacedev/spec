@@ -17,6 +17,8 @@ const LOCATIONS = [
   /\((.+?):(\d+)(?::\d+)?\)\s*$/g,
   /^\s*(?:at (?:async )?)?(.+?):(\d+)(?::\d+)?:?(?:\s|$)/g,
   /([^\s"'()]+?):(\d+)/g,
+  // A file URL after a label, as Flutter names a widget: "Row:file:///…/cart.dart:17:48".
+  /(file:\/\/\S+?):(\d+)/g,
 ];
 
 export const plainText = (text: string): string => text.replace(ANSI, '').replace(/\r\n?/g, '\n');

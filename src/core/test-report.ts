@@ -221,23 +221,27 @@ const decode = (s: string) => s.replace(/&(quot|apos|lt|gt|amp|#x[\da-fA-F]+|#\d
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/**
- * The Dart test runner's JSON protocol, one event per line: `dart test --reporter json`, and
- * `flutter test --machine`. Flutter can print package output before the first event.
- */
-/** PIP-063/R5: a Flutter error that only points to the logs is told by the exception the test printed. */
+/** PIP-063/R5: a Flutter error that only points to the logs is told by the first exception the test printed. */
 function dartFailure(error: string | undefined, stack: string | undefined, printed: readonly string[]): TestFailureText {
   if (error?.startsWith('Test failed. See exception logs above.')) {
     const text = printed.join('\n');
     const header = /^The following .*\bwas thrown\b.*\n/m.exec(text);
     if (header) {
-      const [message = '', ...rest] = text.slice(header.index + header[0].length).split('\n\n');
-      return { message, stack: rest.join('\n\n') };
+      // A bar closes each exception: what follows it belongs to a later one.
+      const [own = ''] = text.slice(header.index + header[0].length).split(/^═+$/m);
+      const [message = '', ...rest] = own.split('\n\n');
+      // Before its stack, an exception can also name where the failing widget was built.
+      const after = rest.join('\n\n');
+      return { message, stack: after.slice(Math.max(after.indexOf('When the exception was thrown, this was the stack:'), 0)) };
     }
   }
   return { ...(error === undefined ? {} : { message: error }), ...(stack?.trim() ? { stack } : {}) };
 }
 
+/**
+ * The Dart test runner's JSON protocol, one event per line: `dart test --reporter json`, and
+ * `flutter test --machine`. Flutter can print package output before the first event.
+ */
 function parseDartEvents(text: string, captured: boolean, explain: boolean): ParsedReport | null {
   const names = new Map<number, { name: string; suite: number | undefined }>();
   const suites = new Map<number, string>();
