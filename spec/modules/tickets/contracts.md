@@ -33,7 +33,7 @@ Set by the CLI. Type: tickets.TicketStatus
 The role whose stage is running while status is in_progress; null otherwise. Set by the CLI. Type: pipeline.Role | null
 
 #### tickets.Ticket.touches
-Spec units the ticket changes: features, scenarios, rules, contracts, members, invariants, decisions or screens. A proposal or a task names at least one. Type: string[]
+Spec units the ticket changes: features, scenarios, rules, contracts, members, invariants, decisions or screens. A proposal or a task names at least one, but a task that changes spec's machinery names those paths instead (TKT-001/R15). Type: string[]
 
 #### tickets.Ticket.violates
 Bugs only, and required on a bug: the scenario IDs the code breaks. Type: string[]

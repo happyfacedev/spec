@@ -208,11 +208,23 @@ When `spec lint` reads the store
 Then it reports a finding with lint.Finding.rule "L020", lint.Finding.severity "error" and lint.Finding.fix "use one of: full, docs, tests, build" (R6, R14)
 And `spec gate PROP-935` through tickets.Gate gives one blocker of kind "schema" for "PROP-935" and exits 1 (R6)
 
+### S35: A task that names machinery is a ready ticket
+Given task input whose tickets.NewTicket.touches is ["spec/config.json", ".spec/bin", "AGENTS.md", "spec/roles/tester.md", ".claude/skills/lint-rules"]
+When the developer files it as "TASK-940" with `spec ticket new` through tickets.TicketNew, then runs `spec gate TASK-940` through tickets.Gate, `spec impact TASK-940` and `spec lint`
+Then the saved tickets.Ticket.touches holds the five entries in that order, and the gate's first line is "TASK-940: ready" (R4, R15)
+And the impact output has no "Unresolved" line, and lint reports no finding for "tickets/TASK-940.md" (R15)
+
+### S36: Machinery is refused outside a task of its own, and so is any other path
+Given the store holds the proposal "PROP-941" and the bug "BUG-941", each valid but for "spec/config.json" added to tickets.Ticket.touches, and the task "TASK-941" with tickets.Ticket.touches ["PRV-001", "spec/config.json"]
+When the developer runs `spec gate` for each through tickets.Gate
+Then tickets.GateResult.blockers for each holds kind "schema", the ticket's ID and the text "only a task that touches no unit may name machinery: file a task whose touches names only spec/config.json" (R15)
+But a task with tickets.Ticket.touches holding "src/app.ts", ".spec/bypasses.jsonl", "spec/core/invariants.md", "Spec/config.json", "./AGENTS.md" or "spec/roles/../core/invariants.md" is refused for that entry as the malformed ID of S10 (R6, R15)
+
 ## Rules
 - R1: A list key left out, or written with no value, reads as an empty list; stage left out reads as null
 - R2: A bug names at least one scenario in violates; no other type lists violates
 - R3: The ID prefix matches the type: PROP- for a proposal, BUG- for a bug, TASK- for a task
-- R4: A proposal or a task touches at least one unit
+- R4: A proposal or a task touches at least one unit; a task may name machinery instead (R15)
 - R5: A ticket file in the files store is named `<id>.md`
 - R6: A ticket whose frontmatter does not match the schema (a missing key, a value outside its set, a malformed ID, a title over 120 characters, a question that cites a ticket ID other than its own ticket's) is refused with the problem and its fix
 - R7: Ticket IDs are unique in a store
@@ -223,6 +235,7 @@ And `spec gate PROP-935` through tickets.Gate gives one blocker of kind "schema"
 - R12: A ticket with status "absorbed" has exactly one of absorbed_into and resolved_by; other tickets have neither. Without resolved_by, absorbed_into names another ticket in the store, even if it is now closed; the links never form a cycle. Lint reports each break as an L020 error at the absorbed_into line (or the status line when the reason is missing). TKT-013 covers resolved_by. An absorbed ticket is otherwise checked like any ticket of its type
 - R13: The members of pipeline.StageRecord are the known keys of a history record, and those of pipeline.ReviewFinding the known keys of a recorded finding, so lint warns about neither as unknown; each keeps its checks (R9)
 - R14: tickets.Ticket.lane is "full", "docs", "tests" or "build", and "full" when left out; a lane other than "full" is refused on a bug or a task with the fix "remove lane, or set lane: full" (PIP-021). A CLI refuses a lane it does not know (R6), so "build" is set only once every checkout's pinned CLI has it
+- R15: Machinery is the set of files that tell spec and the agents how to work on the project: `config.json` and `roles` under the spec root, `.spec/bin`, `AGENTS.md`, `CLAUDE.md`, `.claude`, `.gitattributes` and `.gitignore`. A task that changes machinery names it in touches in place of units: each entry is one of those paths, or a path inside one of the folders `roles`, `.spec/bin` and `.claude`, written relative to the project root with the case Git records and no `.` or `..` part. A folder covers everything in it. A machinery entry adds no unit to the ticket's scope and is never an unresolved ID. A proposal, a bug, or a task that also touches a unit may not name machinery. What the task may change, its review and its merge follow PIP-005/R10, PIP-043/R1 and WSP-007/R7
 
 ## Out of scope
 - Whether the IDs in touches and violates exist, and everything else the gate checks beyond the file (TKT-007)
