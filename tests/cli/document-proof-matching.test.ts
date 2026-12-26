@@ -76,6 +76,8 @@ function claim(options: {
   extraTestGlobs?: string[];
   baseTestGlobs?: string[];
   branchTestGlobs?: string[];
+  baseTestFunctions?: string[];
+  branchTestFunctions?: string[];
   build?: { addedScenario?: { id: string; text: string }; worktreeSetup?: string };
 } = {}) {
   const { build } = options;
@@ -109,6 +111,7 @@ function claim(options: {
     cfg.testCommand = `${quote(process.execPath)} ${quote(runner)} ${quote(scratch)} ${quote(root)} "{report}"`;
     cfg.testGlobs = options.baseTestGlobs ?? ['tests/**', 'test/**', ...(options.extraTestGlobs ?? [])];
     if (build?.worktreeSetup) cfg.worktreeSetup = build.worktreeSetup;
+    if (options.baseTestFunctions) cfg.testFunctions = options.baseTestFunctions;
   });
   commit(fx, 'Configure proof runner on base');
   gitOk(fx, 'switch', '-qc', 'ticket/' + TICKET);
@@ -119,6 +122,7 @@ function claim(options: {
     source(root, featureFile, spec.replace(before, after));
   }
   if (options.branchTestGlobs) config(root, (cfg) => { cfg.testGlobs = options.branchTestGlobs; });
+  if (options.branchTestFunctions) config(root, (cfg) => { cfg.testFunctions = options.branchTestFunctions; });
   setTicket(root, TICKET, (text) => text.replace('status: open\nstage: null', `status: in_progress\nstage: ${role}`));
   commit(fx, 'Record the approved scenario change');
   const stageNames = names(root, [feature]).map((title) => title.startsWith(FALLBACK + ' ') ? options.fallbackName ?? title : title);
@@ -883,6 +887,62 @@ it('PIP-048/S3 An uncertain comparison names the files that could block proof', 
     }
   }
 }, TIMEOUT);
+
+it("PIP-048/S6 A test declared through the project's own wrapper can prove a claim", async () => {
+  const title = `${FALLBACK} Fallback enabled`;
+  const helper = 'test/support.dart';
+  const wrapper = (body: string) => "import 'package:flutter_test/flutter_test.dart';\n\n" +
+    `void testUi(String name, Future<void> Function() body) => testWidgets(name, ${body});\n`;
+  const before = '() async { expect(6, greaterThan(0)); }';
+  const after = '() async { expect(6, equals(6)); }';
+  const source = (body: string, { prefix = '', declared = `'${title}'`, extra = '' } = {}) =>
+    `import 'support.dart'${prefix ? ' as support' : ''};\n\nvoid main() {\n  ${prefix}testUi(${declared}, ${body});\n${extra}}\n`;
+  const fixture = (file: string, body: string, functions: Parameters<typeof claim>[0] = { baseTestFunctions: ['testUi'] }) =>
+    claim({ ...functions, base: { [file]: body }, fallbackName: title, onlyTestFiles: true });
+  const passing = dartReport(title, DART_FILE);
+  // A claim deferred to the proof run is refused in the proof's words, which differ when nothing there ran.
+  const noProof = /passing test.*branch.*added or changed|no test of .* passes on the code before the build/i;
+
+  const prefixed = fixture(DART_FILE, source(before, { prefix: 'support.' }));
+  prefixed.put(DART_FILE, source(after, { prefix: 'support.' }));
+  accepted(await prefixed.check(passing), 'Dart support.testUi');
+
+  const stage = fixture(DART_FILE, source(before));
+  stage.put(DART_FILE, source(after));
+  accepted(await stage.check(passing), 'Dart testUi');
+  fallbackRefused(await stage.check(dartReport(`${title} (variant: TargetPlatform.macOS)`, DART_FILE)), 'the runner adds a suffix', noProof);
+  fallbackRefused(await stage.check(dartReport('Other', DART_FILE)), 'the proof run reports no such test', noProof);
+  stage.put(DART_FILE, source(after, { declared: `'${FALLBACK} $label'` }));
+  fallbackRefused(await stage.check(passing), 'a title computed at run time', noProof);
+  stage.put(DART_FILE, source(after, { extra: `  testWidgets('${title}', (tester) async { expect(9, equals(9)); });\n` }));
+  fallbackRefused(await stage.check(passing), 'a testWidgets call with the same title', noProof);
+  stage.put(DART_FILE, source(after).replace('testUi(', 'debugPrint('));
+  fallbackRefused(await stage.check(passing), 'the title belongs to a call the config does not name', noLiteralTitle);
+
+  for (const prefix of ['', 'support.']) {
+    const call = (asserted: string) => `import ${prefix ? '* as support' : '{ testUi }'} from './support';\n` +
+      `import { expect } from 'vitest';\n\n${prefix}testUi('${title}', () => { expect(6).${asserted}; });\n`;
+    const typescript = fixture(FALLBACK_FILE, call('toBeGreaterThan(0)'));
+    typescript.put(FALLBACK_FILE, call('toBe(6)'));
+    const result = jest(fileResult(FALLBACK_FILE, title));
+    accepted(await typescript.check(result), `TypeScript ${prefix}testUi`);
+    typescript.put(FALLBACK_FILE, call('toBe(6)') + `testWidgets('${title}', () => { expect(9).toBe(9); });\n`);
+    fallbackRefused(await typescript.check(result), `TypeScript ${prefix}testUi beside testWidgets`, /ambiguous/i);
+  }
+
+  const redefined = claim({
+    base: { [DART_FILE]: source(before), [helper]: wrapper('failsAsItDid(body)') },
+    fallbackName: title, onlyTestFiles: true, baseTestFunctions: ['testUi'],
+  });
+  redefined.put(helper, wrapper('body'));
+  const unchangedCallback = await redefined.check(passing);
+  fallbackRefused(unchangedCallback, 'only the definition of testUi changed');
+  expect.soft(unchangedCallback.problems.join('\n'), 'only the definition of testUi changed').not.toMatch(noLiteralTitle);
+
+  const branchOnly = fixture(DART_FILE, source(before), { branchTestFunctions: ['testUi'] });
+  branchOnly.put(DART_FILE, source(after));
+  fallbackRefused(await branchOnly.check(passing), 'only the ticket branch names testUi', noLiteralTitle);
+}, TIMEOUT * 2);
 
 it('PIP-048/S4 Possible source evidence still needs a finished proof result', async () => {
   const vitestStage = fallbackClaim({});

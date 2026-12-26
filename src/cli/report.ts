@@ -281,7 +281,8 @@ function documentationProof(ws: Workspace, ticket: Ticket, policy: TicketPolicy 
   if (base === null) return { error: `the spec at the merge base of HEAD and ${policy?.baseBranch ?? 'base'} cannot be read` };
   if (tree === null) return { error: "git could not write the stage's tree" };
   const setupPaths = proofSetupPaths(ws.projectRoot, ticket.id);
-  const source = proofTests(ws.projectRoot, base, tree, globs, setupPaths.length ? projectRelative(ws.projectRoot, setupPaths) : []);
+  const source = proofTests(ws.projectRoot, base, tree, globs, policy?.config.testFunctions,
+    setupPaths.length ? projectRelative(ws.projectRoot, setupPaths) : []);
   return source.readableTrees() ? { base, tree, setupPaths, source } : { error: 'git could not read the stage and base test trees' };
 }
 
@@ -425,7 +426,7 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     sayReuse(use, kept, true, mode === 'selected' ? undefined : kept.run);
     return kept.run;
   };
-  const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs);
+  const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs, policy?.config.testFunctions);
   const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, testPolicy, use, {
     source: tests,
     testGlobs: ctx.testGlobs,
@@ -810,7 +811,7 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   if (run.tests.some((test) => test.status !== 'skipped' && !uncovered.some((id) => coversScenario(test.name, id)))) {
     return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane test command did not honor name selection')], true));
   }
-  const proof = proofTests(project, fork, tree, config.testGlobs);
+  const proof = proofTests(project, fork, tree, config.testGlobs, config.testFunctions);
   const withSuites = proof.captureSuitePaths(project, run);
   const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
   const problems = failedRunProblem(run);
