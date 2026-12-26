@@ -161,7 +161,7 @@ describe('PIP-037 stage check command reuse', () => {
     expect(snapshotTree(fx.repo, tickets)?.tree).not.toBe(before?.tree);
   }, 120_000);
 
-  it.each(['base', 'tree', 'config', 'command', 'unreadable entry', 'failed run', 'tree changed during command'] as const)(
+  it.each(['base', 'tree', 'config', 'command', 'unreadable entry', 'failed run', 'tree changed during command', 'repeat check-report'] as const)(
     'PIP-037/S3 A command without a reliable matching success runs again (%s)',
     async (change) => {
       const command = `${countCheck}; [ ! -f .git/mutate ] || echo '// command edit' >> src/app.ts; [ ! -f .git/fail ]`;
@@ -206,6 +206,10 @@ describe('PIP-037 stage check command reuse', () => {
         expect(readFileSync(source, 'utf8')).toContain('// command edit');
         writeFileSync(source, originalSource);
         rmSync(join(fx.repo, '.git/mutate'));
+      }
+      if (change === 'repeat check-report') {
+        expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
+        expect(counted(fx), 'repeating check-report as implementer runs the check command again').toHaveLength(2);
       }
       const out = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
       expect(out.code, out.stderr).toBe(0);

@@ -334,11 +334,11 @@ describe('PIP-004 check-report --report-file', () => {
     expect(text.stdout).toBe('report ok\n');
     expect(text.code).toBe(0);
 
-    const json = await spawnSpec(fx, done, 'check-report', 'implementer', 'TASK-101', '--format', 'json');
+    const json = await spawnSpec(fx, done, 'check-report', 'implementer', 'TASK-101', '--fresh', '--format', 'json');
     expect(json.timedOut, json.stderr).toBe(false);
+    expect(json.code, json.stderr).toBe(0);
     expect(json.stderr.split('\n')[0]).toBe(NOTICE);
     expect(JSON.parse(json.stdout)).toMatchObject({ ok: true, problems: [] });
-    expect(json.code).toBe(0);
 
     // But a blocked report, or a done reviewer or spec-writer report, runs no test and writes no "tests: " line.
     const blocked = report('role: implementer\nticket: TASK-101\nresult: blocked\nsummary: Stuck\nblockers: [{ text: Needs a name, cites: [TASK-101] }]');
