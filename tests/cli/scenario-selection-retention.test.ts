@@ -315,7 +315,8 @@ it.each(['filtered', 'staged', 'unstaged', 'untracked', 'cut off', 'runner edits
     if (variant === 'runner edits') f.sequence('full', { body: body(...inventory(f.rows)), code: 0, edit: CODE });
     const standalone = await f.fx.spec('', 'test', ...(variant === 'filtered' ? ['PRV-002/S1'] : []));
     expect.soft(standalone.code, standalone.stdout + standalone.stderr).toBe(variant === 'cut off' ? 1 : 0);
-    callsSince(f, 0, ['full']);
+    // A run given an ID goes by file and has no name filter (PIP-063/R1), and still seeds nothing.
+    callsSince(f, 0, [variant === 'filtered' ? 'scenario' : 'full']);
     expect.soft(records(f)).toEqual([]);
     if (variant === 'cut off') f.results('full', [], { files: inventory(f.rows) });
     if (variant === 'opted out') await start(f, 'implementer');

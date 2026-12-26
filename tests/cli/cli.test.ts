@@ -250,7 +250,7 @@ commands:
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
   check-report <role> <TICKET> [--report-file <path>] validate a finished stage (report on stdin or in the file)
-  test [<scenario ID>]                run the project's tests; one line per test
+  test [<scenario ID|TICKET>...]      run the project's tests; one line per test
   queue                               tickets grouped as ready, waiting, blocked, in progress
   plan [<TICKET>...]                  which tickets can run in parallel now, and what waits for what
   stats [<TICKET>...] [--since <date>] stages against the minimum, blocks, reopens, refusals, answers, review rounds, finding classes and time per ticket; stages, time and cost per role
