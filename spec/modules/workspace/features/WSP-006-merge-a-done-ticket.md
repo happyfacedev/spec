@@ -102,7 +102,7 @@ And in the JSON form workspace.MergeResult.worktreeKept is "/work/app.worktrees/
 ### S10: Several tickets, in order
 Given "TASK-101" and "TASK-103" are done, and "TASK-102" is blocked
 When "spec merge TASK-101 TASK-102 TASK-103" runs through workspace.Merge
-Then "TASK-101" merges, "TASK-102" is not merged, and "TASK-103" merges onto the result that includes "TASK-101" (R3)
+Then "TASK-101" merges, "TASK-102" is not merged, and "TASK-103" lands on the result that includes "TASK-101" after the one full test run they share (R3, WSP-013/R1)
 And stdout is three lines, "TASK-101: merged (…)", "TASK-102: not merged, TASK-102 is blocked, not done" and "TASK-103: merged (…)"
 And the exit code is 1, because one ticket was not merged
 
@@ -236,7 +236,7 @@ Then `.spec/bin/spec.cjs` is treated as generated, the branch copy is kept, and 
 ## Rules
 - R1: A merge refused before publication never writes its candidate to the base branch or leaves a merge in progress there; it keeps work made meanwhile, even at paths the candidate changes. An interrupted or unverified publication follows WSP-011/R3 (INV-002)
 - R2: Conflicts in `index.md` and under `_generated/` of the spec root, in the project-pinned `.spec/bin/` CLI, in the legacy skill bundle, and in the project's own generated files that format.Config.generated names (an old config's `generatedGlobs` among them, FMT-002/R9) are never merged by hand: the merge takes the branch's side, rebuilds the spec index and graph, rebuilds the project's own when format.GeneratedConfig.command is set, as WSP-009 says, and leaves other generated paths as the branch's copy. A conflict in any other file, unless it merges by unit (PIP-035/R8), refuses the merge, changes nothing and points to `spec next <ID>`, which starts a stage to resolve it (PIP-060/R1)
-- R3: Tickets merge one at a time in the order given, each against the result of the merges before it, and a refusal does not stop the next ticket
+- R3: Tickets land in the order given, each on the result of those before it, sharing a gate where WSP-013/R1 allows, and a refusal does not stop the next
 - R4: Before lint and the tests run, a generated-file conflict rebuilds the spec's index and graph from the merged source. The project-pinned CLI and generated files without a format.GeneratedConfig.command are not rebuilt by spec; format.Config.afterMerge can rebuild them after the merge
 - R7: One merge runs at a time in a repository, under the `spec/merge.lock` lock in its common Git directory (`.git/spec/merge.lock` when `.git` is that directory). A merge waits for the one before, then reads the base branch again. A lock whose process has ended is taken over atomically, as PIP-002/R7 says. See WSP-011 for waiting notices and status.
 - R5: The merge test gate follows WSP-010/R1, including its opt-out. Any rerun holds the first run's turn (PIP-009/R3). After deciding each verdict, report its confirmed flakes on stderr, in text and JSON modes, on separate "flaky: <test name> failed, then passed on the rerun" lines, escaping the same characters in names as PIP-032/R5. Flaky merge results are output only; do not save them in ticket history or anywhere else. With the opt-out, only the legacy refusal detail applies (WSP-010/R3).
