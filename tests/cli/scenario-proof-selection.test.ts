@@ -152,6 +152,127 @@ it('PIP-041/S31 A proof after a full stage run runs only the files its evidence 
   expect.soft(calls[2]?.args).toEqual([flaky, passing, skipped, teardown]);
 }, TIMEOUT);
 
+interface DartFile {
+  path: string;
+  tests?: [name: string, result: 'success' | 'failure'][];
+  /** The file does not load, so none of its tests run. */
+  loadError?: string;
+}
+
+/** `flutter test --machine` output. The runner does not hide a failed load row. */
+function dartReport(files: DartFile[], hiddenLoadFailure = false) {
+  const events: object[] = [{ protocolVersion: '0.1.1', type: 'start' }];
+  let id = 0;
+  const run = (suiteID: number, name: string, result: string, hidden: boolean, error?: string) => {
+    const testID = ++id;
+    events.push({ type: 'testStart', test: { id: testID, suiteID, name } });
+    if (result !== 'success') events.push({ type: 'error', testID, error: error ?? 'Expected: <1>', isFailure: result === 'failure' });
+    events.push({ type: 'testDone', testID, result, hidden, skipped: false });
+  };
+  for (const [suiteID, { path, tests = [], loadError }] of files.entries()) {
+    events.push({ type: 'suite', suite: { id: suiteID, path } });
+    if (loadError === undefined) run(suiteID, 'loading ' + path, 'success', true);
+    else run(suiteID, 'loading ' + path, 'error', hiddenLoadFailure, loadError);
+    for (const [name, result] of tests) run(suiteID, name, result, false);
+  }
+  const failed = files.some((f) => f.loadError !== undefined || f.tests?.some(([, result]) => result !== 'success'));
+  events.push({ type: 'done', success: !failed });
+  return { body: events.map((event) => JSON.stringify(event)).join('\n'), code: failed ? 1 : 0 };
+}
+
+it.each([false, true])(
+  'PIP-041/S31 A proof after a full stage run runs only the files its evidence needs (Dart file that does not load, hidden: %s)', async (hidden) => {
+    const passing = 'tests/doc_pass_test.dart';
+    const unloaded = 'tests/doc_unloaded_test.dart';
+    const others = 'tests/other_scenarios_test.dart';
+    const trigger = 'tests/setup.dart';
+    const again = SET + ' again';
+    const f = await proposal('tester', {
+      documents: ['SET-001/S4'],
+      setup: withScenarioCommand({ configure(cfg) { cfg.fullSuiteGlobs = [trigger]; } }),
+    });
+    const rest = names(f.fx.repo, DUTIES).filter((title) => title !== PRV && title !== SET);
+    const source = (title: string) => `void main() {\n  test(${JSON.stringify(title)}, () {});\n}\n`;
+    put(f.fx.repo, trigger, '// Shared setup.\n');
+    put(f.fx.repo, passing, source(SET));
+    put(f.fx.repo, unloaded, source(again));
+    put(f.fx.repo, others, '// Tests of the other scenarios.\n');
+    put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
+    const stage = dartReport([
+      { path: passing, tests: [[SET, 'success']] },
+      { path: unloaded, loadError: 'Failed to load: a helper is missing' },
+      { path: others, tests: [[PRV, 'failure'], ...rest.map((title): [string, 'success'] => [title, 'success'])] },
+    ], hidden);
+
+    const prove = async (result: 'success' | 'failure') => {
+      // A second stage step serves a rerun of the failed rows.
+      f.sequence('full', stage, stage);
+      // On the proof tree the second file loads, and its test of the documented scenario runs.
+      const proof = dartReport([
+        { path: passing, tests: [[SET, 'success']] },
+        { path: unloaded, tests: [[again, result]] },
+      ]);
+      for (const mode of ['proof', 'scenario-proof'] as const) f.sequence(mode, proof);
+      const before = f.calls().length;
+      const out = await check(f, 'tester', PROP, message('tester', PROP, MUTATIONS));
+      const proofs = f.calls().slice(before).filter(({ mode }) => mode !== 'full');
+      return { out, verdict: checkJson(out), proofs };
+    };
+
+    const accepted = await prove('success');
+    expect.soft(accepted.verdict, accepted.out.stdout + accepted.out.stderr).toMatchObject({ ok: true, problems: [] });
+    expect.soft(accepted.proofs.map(({ mode, args }) => ({ mode, args })))
+      .toEqual([{ mode: 'scenario-proof', args: [passing, unloaded] }]);
+
+    const refused = await prove('failure');
+    expect.soft(refused.verdict.ok, refused.out.stdout + refused.out.stderr).toBe(false);
+    expect.soft(refused.verdict.problems.join('\n')).toContain('SET-001/S4');
+    expect.soft(refused.proofs.map(({ args }) => args)).toEqual([[passing, unloaded]]);
+  }, TIMEOUT);
+
+interface JUnitCase {
+  name: string;
+  fails?: 'failure' | 'error';
+}
+
+/** One suite per entry; a suite without `file` names no test file at all. */
+function junitReport(suites: { name: string; file?: string; cases: JUnitCase[] }[]) {
+  const attr = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+  const xml = suites.map(({ name, file: path, cases }) =>
+    `<testsuite name="${attr(name)}"${path === undefined ? '' : ` file="${attr(path)}"`}>${cases.map((test) =>
+      `<testcase name="${attr(test.name)}">${test.fails ? `<${test.fails} message="fixture failure"/>` : ''}</testcase>`).join('')}</testsuite>`);
+  const failed = suites.some(({ cases }) => cases.some((test) => test.fails));
+  return { body: `<testsuites>${xml.join('')}</testsuites>`, code: failed ? 1 : 0 };
+}
+
+it('PIP-041/S31 A proof after a full stage run runs only the files its evidence needs (JUnit suite with no file)', async () => {
+  const f = await fullStage();
+  const inIntegration = PRV + ' in integration';
+  // Every suite but "integration", which holds a test of PRV-001/S4, says which file it came from.
+  const report = (fails: { listed?: 'failure'; integration?: 'failure' | 'error' }) => junitReport([
+    { name: 's4-a', file: A, cases: [{ name: PRV, fails: fails.listed }] },
+    { name: 's4-b', file: B, cases: [{ name: AGAIN, fails: fails.listed }, { name: SET, fails: fails.listed }] },
+    { name: 'other', file: C, cases: f.rest.map(({ title }) => ({ name: title })) },
+    { name: 'integration', cases: [{ name: inIntegration, fails: fails.integration }] },
+  ]);
+  // A selected proof would pass the checks, since it never runs the test in "integration".
+  proofResult(f, 'scenario-proof', red());
+
+  f.sequence('full', report({}));
+  f.sequence('proof', report({ listed: 'failure', integration: 'failure' }));
+  const accepted = await build(f);
+  expect.soft(accepted.verdict, accepted.out.stdout + accepted.out.stderr).toMatchObject({ ok: true, problems: [] });
+  const [, proof] = callsSince(f, accepted.before, ['full', 'proof'], []);
+  expect.soft(proof?.args).toEqual([]);
+
+  f.sequence('full', report({}));
+  f.sequence('proof', report({ listed: 'failure', integration: 'error' }));
+  const refused = await build(f);
+  expect.soft(refused.verdict.ok, refused.out.stdout + refused.out.stderr).toBe(false);
+  expect.soft(refused.verdict.problems.join('\n')).toMatch(/PRV-001\/S4.*fails with an error, not an assertion/);
+  callsSince(f, refused.before, ['full', 'proof']);
+}, TIMEOUT);
+
 it('PIP-041/S32 A selected proof that misses a required test falls back to the full proof', async () => {
   const f = await fullStage();
   // PRV-001/S4 has its only test in A.
