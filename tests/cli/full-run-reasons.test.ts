@@ -14,6 +14,9 @@ const GLOB_REASON = 'fullSuiteGlobs match';
 const CONFIG_REASON = 'config edit';
 const NO_REPORT = 'no retained report';
 const UNAVAILABLE = 'unavailable evidence';
+const OVER_LIMIT = 'selection above maxSelectedShare';
+/** The reason an older CLI kept, which is no longer recognized. */
+const OLDER_REASON = 'selection above half the file time';
 const RUNNING = 'tests: running the test command';
 const FULL_STARTED = 'full command started';
 const TRACE = 'run-order';
@@ -82,9 +85,9 @@ it('PIP-026/S15 A full stage run shows and keeps its reason', async () => {
     { reason: CONFIG_REASON, configEdit: true, glob: true },
     { reason: GLOB_REASON, glob: true },
     { reason: NO_REPORT, sibling: true },
-    { reason: 'selection above half the file time', times: [50001, 49999] },
+    { reason: OVER_LIMIT, times: [80001, 19999] },
     { reason: UNAVAILABLE, times: [undefined, 50000] },
-    { reason: null, times: [50000, 50000] },
+    { reason: null, times: [80000, 20000] },
   ];
   for (const entry of ['check', 'advance'] as const) {
     for (const { reason, configEdit, glob, sibling, times } of cases) {
@@ -179,7 +182,15 @@ const PROOF_TEST = 'tests/full-proof.test.ts';
 const DUTIES = ['PRV-001', 'SET-001'];
 const MUTATIONS = validTesterMutations('PRV-001/S4', 'SET-001/S4');
 
-async function buildFixture(glob: boolean) {
+/**
+ * A build stage and what its proof can do. After a glob match forced the full stage run, the proof selects its
+ * files ('selected'), cannot select one that is on its tree ('unlocated') or selects and misses the required
+ * tests ('missed'). With 'absent' the stage is selected and none of its files is on the proof tree.
+ */
+type Proof = 'selected' | 'unlocated' | 'missed' | 'absent';
+
+async function buildFixture(proof: Proof) {
+  const glob = proof !== 'absent';
   const f = await proposal('implementer', {
     lane: 'build',
     setup: withScenarioCommand(logFullStart({
@@ -205,33 +216,42 @@ async function buildFixture(glob: boolean) {
     f.results('scenario', [], { files: [file(STAGE_ONLY, rows)] });
   }
   editCode(f.fx.repo);
-  f.results('full', [], { files: [file(PROOF_TEST, rows)] });
+  if (proof === 'unlocated') put(f.fx.repo, STAGE_ONLY, '// Scenario tests on a stage-only path.\n');
+  f.results('full', [], { files: [file(proof === 'unlocated' ? STAGE_ONLY : PROOF_TEST, rows)] });
   f.results('proof', [], { files: [file(PROOF_TEST, red)], code: 1 });
+  const selected = proof === 'missed' ? [passed('Another test')] : red;
+  f.results('scenario-proof', [], { files: [file(PROOF_TEST, selected)], code: proof === 'missed' ? 0 : 1 });
   put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
   resetTrace(f);
   return { ...f, input: message('implementer', PROP, MUTATIONS) };
 }
 
 it('PIP-026/S17 A stage distinguishes its full proof from its stage-tree run', async () => {
-  for (const glob of [true, false]) {
-    const f = await buildFixture(glob);
+  for (const variant of ['selected', 'unlocated', 'missed', 'absent'] as const) {
+    const f = await buildFixture(variant);
+    const glob = variant !== 'absent';
     const before = f.calls().length;
     const out = await observe(f, 'check', 'implementer', PROP, { input: f.input });
     expectAccepted(out, 'check');
-    const [stage, proof] = callsSince(f, before, [glob ? 'full' : 'scenario', 'proof'], glob ? [] : [STAGE_ONLY]);
+    const proofModes = variant === 'selected' ? ['scenario-proof'] as const
+      : variant === 'missed' ? ['scenario-proof', 'proof'] as const : ['proof'] as const;
+    const [stage, ...proofs] = callsSince(f, before, [glob ? 'full' : 'scenario', ...proofModes], glob ? [] : [STAGE_ONLY]);
     expect.soft(stage?.cwd).toBe(realpathSync(f.fx.repo));
-    expect.soft(proof?.cwd).not.toBe(stage?.cwd);
-    expect.soft(proof).toMatchObject({ args: [], base: '' });
-    if (glob) {
-      expectReasons(out.stderr, stageNotice(GLOB_REASON), proofNotice(GLOB_REASON));
-      expectOrder(f, RUNNING, stageNotice(GLOB_REASON), FULL_STARTED, proofNotice(GLOB_REASON), FULL_STARTED);
-      expect.soft(kept(f.kept(PROP)).run.fullRunReason).toBe(GLOB_REASON);
+    for (const proof of proofs) expect.soft(proof.cwd).not.toBe(stage?.cwd);
+    if (glob) expect.soft(kept(f.kept(PROP)).run.fullRunReason).toBe(GLOB_REASON);
+    else expect.soft(kept(f.kept(PROP)).run).not.toHaveProperty('fullRunReason');
+    const proofEntry = kept(keptProof(f));
+    if (variant === 'selected') {
+      expectReasons(out.stderr, stageNotice(GLOB_REASON));
+      expectOrder(f, RUNNING, stageNotice(GLOB_REASON), FULL_STARTED);
+      expect.soft(proofEntry.run).not.toHaveProperty('fullRunReason');
     } else {
-      expectReasons(out.stderr, proofNotice(UNAVAILABLE));
-      expectOrder(f, RUNNING, proofNotice(UNAVAILABLE), FULL_STARTED);
-      expect.soft(kept(f.kept(PROP)).run).not.toHaveProperty('fullRunReason');
+      expect.soft(proofs.at(-1)).toMatchObject({ args: [], base: '' });
+      const stageLines = glob ? [stageNotice(GLOB_REASON), FULL_STARTED] : [];
+      expectReasons(out.stderr, ...(glob ? [stageNotice(GLOB_REASON)] : []), proofNotice(UNAVAILABLE));
+      expectOrder(f, RUNNING, ...stageLines, proofNotice(UNAVAILABLE), FULL_STARTED);
+      expect.soft((proofEntry.full ?? proofEntry.run).fullRunReason, variant).toBe(UNAVAILABLE);
     }
-    expect.soft(kept(keptProof(f)).run.fullRunReason).toBe(glob ? GLOB_REASON : UNAVAILABLE);
   }
 
   const f = await proposal('tester', { documents: ['SET-001/S4'], setup: logFullStart() });
@@ -261,31 +281,48 @@ function replaceKeptReason(path: string, reason: string | undefined) {
 }
 
 it('PIP-026/S18 Reuse shows the reason recorded with that run', async () => {
-  for (const variant of ['recognized', 'missing', 'unrecognized'] as const) {
-    const f = await buildFixture(true);
+  const reusedStage = expect.stringMatching(/^tests: reused the test run made at .+ on this tree$/) as unknown;
+  const reusedProof = expect.stringMatching(/^tests: reused the proof run made at .+ on this tree$/) as unknown;
+  const shown = (stderr: string) => stderr.split('\n').filter((line) => /^tests: (reused|full run)/.test(line));
+  const replaced = {
+    'recognized': [OVER_LIMIT, NO_REPORT],
+    'missing': [undefined, undefined],
+    'unrecognized': ['wrong stage reason', 'wrong proof reason'],
+    'older CLI': [OLDER_REASON, OLDER_REASON],
+  } as const;
+  for (const variant of ['recognized', 'missing', 'unrecognized', 'older CLI'] as const) {
+    const f = await buildFixture('unlocated');
     expectAccepted(await observe(f, 'check', 'implementer', PROP, { input: f.input }), 'check');
-    // Both otherwise eligible records come from a glob match. Use different labels for the two caches.
-    replaceKeptReason(f.kept(PROP), variant === 'recognized' ? CONFIG_REASON : variant === 'missing' ? undefined : 'wrong stage reason');
-    replaceKeptReason(keptProof(f), variant === 'recognized' ? NO_REPORT : variant === 'missing' ? undefined : 'wrong proof reason');
+    // Both otherwise eligible records are full runs. Use different labels for the two caches.
+    replaceKeptReason(f.kept(PROP), replaced[variant][0]);
+    replaceKeptReason(keptProof(f), replaced[variant][1]);
     const before = f.calls().length;
     resetTrace(f);
     const out = await observe(f, 'advance', 'implementer', PROP, { input: f.input });
     expectAccepted(out, 'advance');
     if (variant === 'recognized') {
       callsSince(f, before, []);
-      expectReasons(out.stderr, stageNotice(CONFIG_REASON), proofNotice(NO_REPORT));
-      expect.soft(out.stderr.split('\n').filter((line) => /^tests: (reused|full run)/.test(line))).toEqual([
-        expect.stringMatching(/^tests: reused the test run made at .+ on this tree$/),
-        stageNotice(CONFIG_REASON),
-        expect.stringMatching(/^tests: reused the proof run made at .+ on this tree$/),
-        proofNotice(NO_REPORT),
-      ]);
+      expectReasons(out.stderr, stageNotice(OVER_LIMIT), proofNotice(NO_REPORT));
+      expect.soft(shown(out.stderr)).toEqual([reusedStage, stageNotice(OVER_LIMIT), reusedProof, proofNotice(NO_REPORT)]);
     } else {
-      expect.soft(out.stderr).not.toMatch(/^tests: reused /m);
+      expect.soft(out.stderr, variant).not.toMatch(/^tests: reused /m);
       callsSince(f, before, ['full', 'proof'], []);
-      expectReasons(out.stderr, stageNotice(GLOB_REASON), proofNotice(GLOB_REASON));
-      expectOrder(f, RUNNING, stageNotice(GLOB_REASON), FULL_STARTED, proofNotice(GLOB_REASON), FULL_STARTED);
+      expectReasons(out.stderr, stageNotice(GLOB_REASON), proofNotice(UNAVAILABLE));
+      expectOrder(f, RUNNING, stageNotice(GLOB_REASON), FULL_STARTED, proofNotice(UNAVAILABLE), FULL_STARTED);
     }
+  }
+
+  // A full stage run is reused with a selected proof, which has no reason, and with a proof that fell back.
+  for (const variant of ['selected', 'missed'] as const) {
+    const f = await buildFixture(variant);
+    expectAccepted(await observe(f, 'check', 'implementer', PROP, { input: f.input }), 'check');
+    const before = f.calls().length;
+    const out = await observe(f, 'advance', 'implementer', PROP, { input: f.input });
+    expectAccepted(out, 'advance');
+    callsSince(f, before, []);
+    expect.soft(shown(out.stderr), variant).toEqual([
+      reusedStage, stageNotice(GLOB_REASON), reusedProof, ...(variant === 'missed' ? [proofNotice(UNAVAILABLE)] : []),
+    ]);
   }
 
   const f = scenarioFixture(logFullStart());
@@ -331,6 +368,99 @@ it('PIP-026/S19 The reason survives an early end in the stage output', async () 
     expect.soft(loadReportRefusals(f.fx.repo, TASK, 'implementer')).toBe(0);
   }
 }, TIMEOUT);
+
+const MAPPED_A = 'tests/a.test.ts';
+const MAPPED_B = 'tests/b.test.ts';
+const MANY = Array.from({ length: 12 }, (_, i) => `tests/many/f${String(i + 1).padStart(2, '0')}.test.ts`);
+const WOULD_RUN = 'tests: a selection would run ';
+const TWO_FILES = `${WOULD_RUN}2 files: ${MAPPED_A}, ${MAPPED_B}`;
+
+interface Forced {
+  readonly reason: string;
+  /** The line naming the files, or null when it is absent. */
+  readonly line: string | null;
+  readonly entry?: 'check' | 'advance';
+  readonly glob?: boolean;
+  readonly configEdit?: boolean;
+  readonly over?: boolean;
+  readonly files?: 'one' | 'twelve';
+  /** What else leaves no selection to name, or forces the full run too. */
+  readonly without?: 'report' | 'must-change scenarios' | 'mapped file';
+}
+
+/** A retained report from which the stage would select MAPPED_A and MAPPED_B, unless `forced` says otherwise. */
+async function forcedStage({ over, files, without, configEdit, glob }: Forced) {
+  const f = scenarioFixture(logFullStart({
+    configure(cfg) { if (files === 'twelve') cfg.alwaysRunTestGlobs = ['tests/many/*.test.ts']; },
+    setup(dir) {
+      for (const path of [MAPPED_A, MAPPED_B, ...MANY]) put(dir, path, '// Scenario tests.\n');
+      if (without === 'must-change scenarios') {
+        setTicket(dir, TASK, (text) => text.replace('touches: [PRV-002]', 'touches: [PRV-002, ADR-002]'));
+      }
+    },
+  }));
+  const rows = without === 'mapped file' ? f.rows.slice(0, -1) : f.rows;
+  const [first, ...rest] = rows;
+  expect(first).toBeDefined();
+  const mapped = files === 'one' ? [file(MAPPED_A, rows, 1000)]
+    : files === 'twelve' ? MANY.map((path, i) => file(path, i === 0 ? rows : [passed('Unrelated ' + String(i))], 100))
+    : [file(MAPPED_A, first ? [first] : [], over ? 50000 : 1000), file(MAPPED_B, rest, over ? 40000 : 1000)];
+  f.results('full', [], { files: [...mapped, file(OTHER, [passed('Unrelated')], over ? 10000 : 98000)] });
+  if (without !== 'report') await seed(f);
+  await start(f, 'implementer');
+  editCode(f.fx.repo);
+  if (glob) put(f.fx.repo, GLOB_PATH, '{}\n');
+  if (configEdit) {
+    append(f.fx.repo, CONFIG, '\n');
+    commit(f.fx, 'Edit the ticket config without changing its test policy');
+  }
+  return f;
+}
+
+const wouldRun = (stderr: string) => stderr.split('\n').filter((line) => line.startsWith(WOULD_RUN));
+
+function expectRunOrder(f: Selection, ...events: string[]) {
+  const relevant = trace(f).filter((line) => line === RUNNING || line === FULL_STARTED
+    || line.startsWith('tests: full run on ') || line.startsWith(WOULD_RUN));
+  expect.soft(relevant).toEqual(events);
+}
+
+it('PIP-026/S21 A forced full run names the files a selection would have run', async () => {
+  const twelve = `${WOULD_RUN}12 files: ${MANY.slice(0, 10).join(', ')}, and 2 more`;
+  const cases: Forced[] = [
+    { glob: true, reason: GLOB_REASON, line: TWO_FILES },
+    { glob: true, reason: GLOB_REASON, line: TWO_FILES, entry: 'advance' },
+    { configEdit: true, reason: CONFIG_REASON, line: TWO_FILES },
+    { over: true, reason: OVER_LIMIT, line: TWO_FILES, entry: 'advance' },
+    { glob: true, configEdit: true, over: true, reason: CONFIG_REASON, line: TWO_FILES },
+    { glob: true, files: 'twelve', reason: GLOB_REASON, line: twelve },
+    { glob: true, files: 'one', reason: GLOB_REASON, line: `${WOULD_RUN}1 file: ${MAPPED_A}` },
+    { glob: true, without: 'report', reason: GLOB_REASON, line: null },
+    { glob: true, without: 'must-change scenarios', reason: GLOB_REASON, line: null },
+    { glob: true, without: 'mapped file', reason: GLOB_REASON, line: null },
+  ];
+  for (const forced of cases) {
+    const label = JSON.stringify(forced);
+    const { reason, line, entry = 'check' } = forced;
+    const f = await forcedStage(forced);
+    resetTrace(f);
+    const before = f.calls().length;
+    const out = await observe(f, entry);
+    expectAccepted(out, entry);
+    callsSince(f, before, ['full'], []);
+    expect.soft(wouldRun(out.stderr), label).toEqual(line === null ? [] : [line]);
+    expectRunOrder(f, RUNNING, stageNotice(reason), ...(line === null ? [] : [line]), FULL_STARTED);
+  }
+
+  // A timeout retries the full command; the files are named once, before the first invocation.
+  const f = await forcedStage({ configEdit: true, reason: CONFIG_REASON, line: TWO_FILES });
+  f.results('full', f.rows, { timeout: true });
+  resetTrace(f);
+  vi.stubEnv('SPEC_TEST_RUN_TIMEOUT_MS', '2000');
+  const out = await observe(f, 'advance').finally(() => { vi.unstubAllEnvs(); });
+  expect.soft(out.code, out.stdout + out.stderr).toBe(3);
+  expectRunOrder(f, RUNNING, stageNotice(CONFIG_REASON), TWO_FILES, FULL_STARTED, stageNotice(CONFIG_REASON), FULL_STARTED);
+}, TIMEOUT * 2);
 
 it('PIP-026/S20 Simultaneous checks report the reasons for their own runs', async () => {
   const secondId = 'TASK-102';
