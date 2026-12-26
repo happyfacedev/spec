@@ -4,9 +4,9 @@ import { expect, it } from 'vitest';
 import { validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { MALFORMED, NO_RESULTS, rawResult } from './early-run-fixture';
 import {
-  advance, append, check, checkJson, commit, config, entry, failed, gitOk, implemented, message, missing,
+  advance, append, check, checkJson, cli, commit, config, entry, failed, gitOk, implemented, message, missing,
   names, passed, proposal, put, reopened, reviewed, setTicket, start, tester, testsDone,
-  PROP, PRV, SET, TIMEOUT,
+  PROP, PRV, SET, TASK, TIMEOUT,
 } from './stage-selection-fixture';
 import {
   body, callsSince, file, FIRST, inventory, records, scenarioFixture, seed, withScenarioCommand,
@@ -370,7 +370,11 @@ it('PIP-009/S4 The report path (scenario file selection)', async () => {
   await seed(f);
   await start(f, 'implementer');
   const before = f.calls().length;
-  for (let n = 0; n < 2; n++) expect.soft(checkJson(await check(f)).ok).toBe(true);
+  for (let n = 0; n < 2; n++) {
+    const out = n === 0 ? await check(f) : await cli(f.fx.repo, 'spec', message('implementer'), ['check-report', 'implementer', TASK, '--fresh', '--format', 'json']);
+    expect(out.code, out.stderr).not.toBe(2);
+    expect.soft(checkJson(out).ok).toBe(true);
+  }
   const calls = callsSince(f, before, ['scenario', 'scenario'], [FIRST]);
   expect.soft(new Set(calls.map(({ report }) => report)).size).toBe(2);
   for (const { report, args } of calls) {

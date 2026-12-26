@@ -249,7 +249,9 @@ it('PIP-026/S3 Changed-path selection needs changed paths (legacy mode)', async 
   expect(checkJson(await check(f))).toMatchObject({ ok: true });
   expect(f.calls()).toEqual([expect.objectContaining({ mode: 'full', base: '' })]);
   f.results('full', [failed(SMOKE)], { code: 1 });
-  expect(checkJson(await check(f))).toMatchObject({ ok: false, problems: ['tests fail (exit 1): ' + SMOKE] });
+  const failedCheck = await cli(f.fx.repo, 'spec', message('implementer'), ['check-report', 'implementer', TASK, '--fresh', '--format', 'json']);
+  expect(failedCheck.code, failedCheck.stderr).not.toBe(2);
+  expect(checkJson(failedCheck)).toMatchObject({ ok: false, problems: ['tests fail (exit 1): ' + SMOKE] });
 
   const bug = 'BUG-301';
   const p = selectionFixture({ setup(dir) {
@@ -261,7 +263,9 @@ it('PIP-026/S3 Changed-path selection needs changed paths (legacy mode)', async 
   const out = await check(p, 'implementer', bug);
   expect(checkJson(out).problems).toContain(missing('PRV-002/S3'));
   p.results('full', [passed('PRV-002/S3 Fallback provider also rate-limits')]);
-  expect(checkJson(await check(p, 'implementer', bug))).toMatchObject({ ok: true, problems: [] });
+  const bugPass = await cli(p.fx.repo, 'spec', message('implementer', bug), ['check-report', 'implementer', bug, '--fresh', '--format', 'json']);
+  expect(bugPass.code, bugPass.stderr).not.toBe(2);
+  expect(checkJson(bugPass)).toMatchObject({ ok: true, problems: [] });
   expect(p.modes()).toEqual(['full', 'full']);
 }, TIMEOUT);
 
@@ -357,6 +361,8 @@ it('PIP-023/S3 A run that covers its scenarios is accepted', async () => {
   outside.results('full', [passed(PRV)]);
   expect(checkJson(await check(outside, 'implementer', PROP))).toMatchObject({ ok: false, problems: [missing('SET-001/S4')] });
   outside.results('full', [passed(PRV), passed(SET)]);
-  expect(checkJson(await check(outside, 'implementer', PROP))).toMatchObject({ ok: true, problems: [] });
+  const outsidePass = await cli(outside.fx.repo, 'spec', message('implementer', PROP), ['check-report', 'implementer', PROP, '--fresh', '--format', 'json']);
+  expect(outsidePass.code, outsidePass.stderr).not.toBe(2);
+  expect(checkJson(outsidePass)).toMatchObject({ ok: true, problems: [] });
   expect(outside.modes()).toEqual(['full', 'full']);
 }, TIMEOUT);

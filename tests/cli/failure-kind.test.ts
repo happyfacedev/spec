@@ -45,7 +45,8 @@ const runner = (failing: Result[]) =>
   });
 const problemsFor = async (failing: Result[]) => {
   writeFileSync(reportFile, runner(failing));
-  const out = await fx.spec(tester, 'check-report', 'tester', 'PROP-201', '--format', 'json');
+  const out = await fx.spec(tester, 'check-report', 'tester', 'PROP-201', '--fresh', '--format', 'json');
+  expect(out.code, out.stderr).not.toBe(2);
   return JSON.parse(out.stdout) as { ok: boolean; problems: string[] };
 };
 const typeError: Result = { title: S4, status: 'failed', failureDetails: [{ name: 'TypeError' }], failureMessages: ['TypeError: gemini.stream is not a function\n    at stream (src/app.ts:1:1)'] };

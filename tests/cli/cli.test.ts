@@ -249,7 +249,7 @@ commands:
   split <feature> <scenario or rule IDs...> --into <new feature title>  split scenarios and rules into a new feature
   gate <TICKET>                       ready check for one ticket
   brief <role> [<ID>] [--base <ref>]  the brief for one role and one ticket or unit
-  check-report <role> <TICKET> [--report-file <path>] validate a finished stage (report on stdin or in the file)
+  check-report <role> <TICKET> [--report-file <path>] [--fresh] validate a finished stage (report on stdin or in the file; --fresh runs the tests again)
   test [<scenario ID|TICKET>...]      run the project's tests; one line per test
   queue                               tickets grouped as ready, waiting, blocked, in progress
   plan [<TICKET>...]                  which tickets can run in parallel now, and what waits for what

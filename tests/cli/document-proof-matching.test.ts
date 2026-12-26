@@ -136,7 +136,7 @@ function claim(options: {
     writeFileSync(log, '');
     source(scratch, 'stage.json', JSON.stringify({ body: options.stageBody ?? jest(fileResult(FILE, ...stageNames)), code: 0, observe }));
     source(scratch, 'proof.json', JSON.stringify({ body, code: options.code ?? 0, observe }));
-    const argv = options.surface === 'advance' ? ['ticket', 'advance', TICKET, '--report', '-'] : ['check-report', role, TICKET];
+    const argv = options.surface === 'advance' ? ['ticket', 'advance', TICKET, '--report', '-'] : ['check-report', role, TICKET, '--fresh'];
     return fx.spec(message, ...argv, '--format', 'json');
   };
   return {
@@ -144,6 +144,7 @@ function claim(options: {
     put(file: string, body: string) { source(root, file, body); },
     async check(body: string, options?: RunOptions) {
       const out = await run(body, options);
+      expect(out.code, out.stderr).not.toBe(2);
       return { code: out.code, stderr: out.stderr, ...readCheck(out), calls: calls() };
     },
   };

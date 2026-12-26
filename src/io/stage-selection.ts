@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { deltaScenarios, removedScenarios, specDelta } from '../core/delta';
 import { matchesAny } from '../core/glob';
 import { classifyId, PATTERNS, refsMatch } from '../core/ids';
-import { computeImpact } from '../core/impact';
 import { CODE_LINKS, type Spec, type Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { activeMergeFailures } from '../core/pipeline';
@@ -152,11 +151,9 @@ function scenarioFiles(
   if (!historic || !before) return null;
   const index = buildIndex(ws.spec);
   const delta = specDelta(revision.base, buildIndex(parseSpec(before)), index);
-  const impact = computeImpact(ws.spec, index, ticket.id, ticket);
-  if (impact.mustChange.some((entry) => entry.scenarios.length === 0)) return null;
   const scope = inScopeScenarios(ws.spec, ticket);
   const ids = new Set([...scope, ...deltaScenarios(delta), ...removedScenarios(delta),
-    ...delta.reworded.filter((id) => classifyId(id) === 'scenario'), ...impact.mustChange.flatMap((entry) => entry.scenarios)]);
+    ...delta.reworded.filter((id) => classifyId(id) === 'scenario')]);
   const changedCode = new Set(changedPaths.filter((path) => matchesAny(path, config.codeGlobs)));
   for (const id of codeLinkedScenarios(ws.spec, index, root, [revision.base, tree], changedCode)) ids.add(id);
   const extant = runnerPaths(root, true);

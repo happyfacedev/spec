@@ -39,7 +39,7 @@ import { collectFullReport } from '../io/full-test-reports';
 import { hasLoadThreshold } from '../io/test-load';
 import { localConfigDiagnostic } from '../io/local-config';
 import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
-import { type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
+import { type KeptKind, type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
 import { proofFiles, selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { ADVANCE_COMMAND, startLockPath, tryLock, waitForLock, withLockDetails } from '../io/lock';
 import { loadWorkspace, reloadWorkspace, reloadWorkspaceSpec, type Workspace } from '../io/workspace';
@@ -74,12 +74,14 @@ function readTranscriptUsage(path: string | null): StageUsage {
   }
 }
 
-/** How a check treats the kept test run (PIP-008/R12): check-report keeps its run; advance reuses one and says when it was made. */
+/** Options and notices for test evidence shared by check-report and advance (PIP-008/R12, PIP-066). */
 export interface TestRunUse {
   mode: 'check' | 'advance';
   /** The time a fresh run is kept with. */
   at: string;
-  /** Advance only: whether a reused run is said on stderr. */
+  /** Skip kept runs and collect new evidence. */
+  fresh?: boolean;
+  /** Whether a reused run is said on stderr. */
   saysReuse?: boolean;
   /** Called just before a fresh test run starts (PIP-004/R12). */
   beforeRun?: () => void;
@@ -98,6 +100,10 @@ export interface TestRunUse {
   testPolicy?: TestPolicy;
   turnWait?: TestRunTurnOptions['turnWait'];
   fileReport?: { readonly binding: ReportBindingRefusal | null; refusal?: ReportBindingRefusal };
+}
+
+function keptTestRun(root: string, ticket: string, use?: TestRunUse, kind?: KeptKind): KeptRun | null {
+  return use && !use.fresh ? readTestRun(root, ticket, kind) : null;
 }
 
 /** Puts a line on stderr at once, or with the notices that lead the result's stderr when there is no live one. */
@@ -201,7 +207,8 @@ async function testsFor(
   // PIP-037/R1: a refusing check command skips every full run, so only a selected-only set can still serve.
   const skipFull = checks?.refused === true;
   const root = ws.projectRoot;
-  const kept = use?.mode === 'advance' ? readTestRun(root, ticket.id) : null;
+  const kept = keptTestRun(root, ticket.id, use);
+  // Discard both entries before the first command so an interrupted run leaves no old evidence.
   if (use) dropTestRun(root, ticket.id);
   const at = use?.at ?? '';
   const config = ws.config;
@@ -616,7 +623,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
-  const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
+  const keptProof = needsProof ? keptTestRun(ws.projectRoot, ticket.id, use, 'proof') : null;
   // Only a command that ran and failed skips full runs; a report mismatch or an unselectable protocol check does not.
   const refused = checks.failed.length > 0;
   const tried = runsTests
@@ -786,8 +793,8 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     specRoot: ws.specRoot, ticket: ticket.id, role: 'tester', tree, checkedTree: tree,
     testCommand: config.testCommand, flakyRerun: config.flakyRerun !== false, namePattern, base: fork, configRevision: comparison.digest,
   };
-  const kept = use?.mode === 'advance' ? readTestRun(project, ticket.id) : null;
-  const keptProof = use?.mode === 'advance' ? readTestRun(project, ticket.id, 'proof') : null;
+  const kept = keptTestRun(project, ticket.id, use);
+  const keptProof = keptTestRun(project, ticket.id, use, 'proof');
   dropTestRun(project, ticket.id);
   let at = use?.at ?? '';
   let run: TestRun;
@@ -1201,7 +1208,7 @@ export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, n
   }
   // PIP-004/R12: the caller sees why it waits, before the tests start.
   const use: TestRunUse = {
-    mode: 'check', at: now(), beforeRun: () => { say(use, runningTests); },
+    mode: 'check', at: now(), fresh: args.fresh, saysReuse: true, beforeRun: () => { say(use, runningTests); },
     command: 'spec check-report', ...(write ? { stderr: write } : {}),
   };
   const project = ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id) ? worktreeProjectPath(ws, ticket.id) : null;
