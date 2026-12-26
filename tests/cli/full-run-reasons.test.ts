@@ -384,17 +384,19 @@ interface Forced {
   readonly configEdit?: boolean;
   readonly over?: boolean;
   readonly files?: 'one' | 'twelve';
+  /** The ticket also touches ADR-002, a decision with no scenario of its own. PIP-069/S5: this forces no full run. */
+  readonly touchesDecision?: boolean;
   /** What else leaves no selection to name, or forces the full run too. */
-  readonly without?: 'report' | 'must-change scenarios' | 'mapped file';
+  readonly without?: 'report' | 'mapped file';
 }
 
 /** A retained report from which the stage would select MAPPED_A and MAPPED_B, unless `forced` says otherwise. */
-async function forcedStage({ over, files, without, configEdit, glob }: Forced) {
+async function forcedStage({ over, files, without, touchesDecision, configEdit, glob }: Forced) {
   const f = scenarioFixture(logFullStart({
     configure(cfg) { if (files === 'twelve') cfg.alwaysRunTestGlobs = ['tests/many/*.test.ts']; },
     setup(dir) {
       for (const path of [MAPPED_A, MAPPED_B, ...MANY]) put(dir, path, '// Scenario tests.\n');
-      if (without === 'must-change scenarios') {
+      if (touchesDecision) {
         setTicket(dir, TASK, (text) => text.replace('touches: [PRV-002]', 'touches: [PRV-002, ADR-002]'));
       }
     },
@@ -436,7 +438,7 @@ it('PIP-026/S21 A forced full run names the files a selection would have run', a
     { glob: true, files: 'twelve', reason: GLOB_REASON, line: twelve },
     { glob: true, files: 'one', reason: GLOB_REASON, line: `${WOULD_RUN}1 file: ${MAPPED_A}` },
     { glob: true, without: 'report', reason: GLOB_REASON, line: null },
-    { glob: true, without: 'must-change scenarios', reason: GLOB_REASON, line: null },
+    { glob: true, touchesDecision: true, reason: GLOB_REASON, line: TWO_FILES },
     { glob: true, without: 'mapped file', reason: GLOB_REASON, line: null },
   ];
   for (const forced of cases) {
