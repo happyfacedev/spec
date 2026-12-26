@@ -2,7 +2,7 @@
 id: PROP-333
 type: proposal
 title: Sync merges spec files unit by unit before calling it a conflict
-status: open
+status: done
 stage: null
 touches: [PIP-035]
 violates: []
