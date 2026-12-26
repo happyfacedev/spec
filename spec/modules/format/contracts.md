@@ -129,7 +129,7 @@ Project fallback for the load wait (PIP-054/R2, PIP-009/R6, WSP-011/R8). Default
 An optional shell command for changed-path selection in ticket stage checks. The runner receives changed paths and writes the same kind of report as format.Config.testCommand. Eligible when the valid base revision's config omits format.Config.scenarioTestCommand and PIP-026/R1 allows selection. Type: string?
 
 #### format.Config.scenarioTestCommand
-An optional shell command for stage checks, receiving the test files spec selects and writing the same kind of report as format.Config.testCommand. Stage selection reads it from the base revision's config (PIP-041/R1). Default: unset. Type: string?
+An optional shell command for stage checks and for `spec test` given IDs, receiving the test files spec selects and writing the same kind of report as format.Config.testCommand. Stage selection reads it from the base revision's config (PIP-041/R1), `spec test` from the checked project's (PIP-063/R1). Default: unset. Type: string?
 
 #### format.Config.alwaysRunTestGlobs
 Project-relative globs of test files included in every scenario selection, read from the base revision's config (PIP-041/R1). Default: empty. Type: string[]?

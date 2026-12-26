@@ -379,11 +379,11 @@ A blocked stage, or a build stage that gives up its lane, only: the git stash th
 ### pipeline.RunTests
 Kind: operation · Status: active
 Decisions: ADR-035, ADR-038
-`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Eligible waiting merge runs take precedence over other eligible runs, with requests within each priority served in their recorded order (PIP-039/R1). A run that discovers it lost its own turn at the last ownership check takes a new turn before starting (PIP-039/R2).
+`spec test [<scenario ID|TICKET>...]`: runs the project's tests and reads their report, one line per test. Given IDs, it tests those scenarios in one run and says why each test failed (PIP-063). Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Eligible waiting merge runs take precedence over other eligible runs, with requests within each priority served in their recorded order (PIP-039/R1). A run that discovers it lost its own turn at the last ownership check takes a new turn before starting (PIP-039/R2).
 Output: pipeline.TestRun | pipeline.InvalidScenarioFilter | pipeline.NoTestResults | pipeline.MissingTestCommand
 
 #### pipeline.RunTests.scenario
-The scenario whose tests to run, put in place of `{filter}`; left out, `{filter}` is empty and every test runs. Type: string?
+The scenarios to test, by scenario ID or by ticket ID (PIP-063/R3); left out, `{filter}` is empty and every test runs. Type: string[]?
 
 ### pipeline.TestRunSettings
 Kind: type · Status: active
@@ -467,6 +467,12 @@ Failed tests only: "assertion" when the report says the test failed on a check, 
 #### pipeline.TestCase.firstErrorLine
 Failed tests only: the first non-blank line of the failure's message, when the report gives one. Type: string?
 
+#### pipeline.TestCase.failureMessage
+Failed tests of a `spec test` given IDs only: the failure's message without its stack, at most 20 lines and then a count of the rest (PIP-063/R5). Left out when the report gives none. Type: string?
+
+#### pipeline.TestCase.failureFrame
+Failed tests of a `spec test` given IDs only: the first project line in the failure's stack, as "<project path>:<line>" (PIP-063/R5). Left out when there is none. Type: string?
+
 ### pipeline.TestRun
 Kind: type · Status: active
 What one run of the test command gave, as `spec test --format json` prints it.
@@ -500,6 +506,18 @@ Nonnegative seconds spent waiting for load for this invocation, excluding waits 
 
 #### pipeline.TestRun.fullRunReason
 The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Present on each such result in a new kept stage check. May be absent from older kept runs. Omitted on selected runs, standalone test results and merge runs. Type: ("config edit" | "fullSuiteGlobs match" | "no retained report" | "selection above maxSelectedShare" | "unavailable evidence")?
+
+#### pipeline.TestRun.scenarios
+A `spec test` given IDs only: the scenarios it was asked to test, once each, in ID order (PIP-063/R7). Type: string[]?
+
+#### pipeline.TestRun.files
+A `spec test` given IDs only: the project-relative test files it passed to the command. Left out when it passed none (PIP-063/R7). Type: string[]?
+
+#### pipeline.TestRun.missingScenarios
+A `spec test` given IDs only: the requested scenarios no test ran for. Left out when every one has a test (PIP-063/R4). Type: string[]?
+
+#### pipeline.TestRun.turnWaitSeconds
+A `spec test` given IDs only: nonnegative seconds the call waited for test turns, including a replacement turn (PIP-063/R7). Type: number?
 
 ### pipeline.Brief
 Kind: operation · Status: active
@@ -558,11 +576,11 @@ The stage could not be recorded: the project is not a git repository, the ticket
 
 ### pipeline.InvalidScenarioFilter
 Kind: error · Status: active
-`spec test` was given something other than a scenario ID. stderr: "Unknown <arg>. spec test takes a scenario ID, or nothing for every test." and the usage text; exit 2.
+`spec test` was given something other than scenario IDs and IDs of existing tickets. stderr: "Unknown <arg>. spec test takes scenario IDs, ticket IDs, or nothing for every test.", naming the first such argument, and the usage text; exit 2.
 
 ### pipeline.NoTestResults
 Kind: error · Status: active
-The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). The same error applies when a run never starts the test command because three newly taken turns fail its launch ownership check (PIP-039/R2). In text mode, `spec test` prints "spec test: <reason>" on stderr and exits 1. For three rejected turns the reason is "could not verify the test turn after 3 attempts". In that case `spec test --format json` exits 1 and stdout parses to an object with exactly these members: `exitCode` null, `tests` an empty array, `error` the reason above, `elapsedSeconds` 0, `limitSeconds` the effective test limit in seconds, `startLoad` and `endLoad` null, and `loadWaitSeconds` the seconds already spent waiting for load for this invocation. Time waiting for a turn or backing off never contributes to `elapsedSeconds` or `loadWaitSeconds`.
+The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). The same error applies when `spec test` is given IDs and finds nothing to run (PIP-063/R3, PIP-063/R4), and when a run never starts the test command because three newly taken turns fail its launch ownership check (PIP-039/R2). In text mode, `spec test` prints "spec test: <reason>" on stderr and exits 1. For three rejected turns the reason is "could not verify the test turn after 3 attempts". In that case `spec test --format json` exits 1 and stdout parses to an object with exactly these members: `exitCode` null, `tests` an empty array, `error` the reason above, `elapsedSeconds` 0, `limitSeconds` the effective test limit in seconds, `startLoad` and `endLoad` null, and `loadWaitSeconds` the seconds already spent waiting for load for this invocation. Time waiting for a turn or backing off never contributes to `elapsedSeconds` or `loadWaitSeconds`.
 
 ### pipeline.MissingTestCommand
 Kind: error · Status: active

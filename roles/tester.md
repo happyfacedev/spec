@@ -43,7 +43,7 @@ How to work:
 - Never send a regression back with `spec ticket answer <ticket> <question> <answer> --back implementer`: a hand-off is not a finished implementer stage, and going back is refused without a finished stage.
 - Run `spec test` to see the results.
 <!-- scenario-test-command
-- Run only the ticket's scenario tests while working, using `spec test <scenario ID>` for each scenario. Show the required failing assertions before the implementation.
+- Run only the ticket's scenario tests while working, all in one call after each meaningful edit: `spec test <ticket ID>` or `spec test <scenario ID>...`. Before you run the same IDs again with nothing changed, state your reason. Show the required failing assertions before the implementation.
 -->
 - Check the files you changed and run the applicable `checkCommands` in `spec/config.json` (such as lint and typecheck) before reporting. The stage check runs these commands.
 - Before the first implementer stage, list the verified failures in `expectedModelFailures` on a done report when every failed invariant or witness was added by this branch, cites a live scenario or rule in the ticket's scope and the branch leaves the check's control files untouched (PIP-036/R6).
