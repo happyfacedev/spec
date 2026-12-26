@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { footerTicketId, ticketTrailerLines, trailerFooter } from '../core/commit-trailers';
+import { footerTicketId, readCommitFooter } from '../core/commit-trailers';
 import { matchesAny } from '../core/glob';
 import { PATTERNS } from '../core/ids';
 import type { Ticket } from '../core/model';
@@ -794,7 +794,7 @@ function consumeCommitToken(ws: Workspace, staged: readonly string[], now: strin
   const mergeMessage = git(ws.projectRoot, ['show', '-s', '--format=%B', merge]).stdout;
   const committedTicket = git(ws.projectRoot, ['show', `${merge}:./${ticketPath}`]);
   const ticket = committedTicket.code === 0 ? parseTicket(ticketPath, committedTicket.stdout).ticket : null;
-  return ticketTrailerId(mergeMessage) === purpose.ticket && ticket?.data.status === 'done';
+  return footerTicketId(mergeMessage) === purpose.ticket && ticket?.data.status === 'done';
 }
 
 /**
@@ -1051,7 +1051,7 @@ function appendTicketTrailer(ws: Workspace, msgPath: string, message: string, ti
   if (!PATTERNS.ticket.test(ticket) || git(root, ['cat-file', '-e', `HEAD:./${path}`]).code !== 0) return ok('');
   const staged = stagePaths(root);
   if (!staged.some(treeGovernor(ws))) return ok('');
-  if (!new RegExp(`^Spec-Ticket: ${ticket.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}\\s*$`, 'm').test(trailerFooter(message))) {
+  if (!readCommitFooter(message).candidates.some(({ key, id }) => key === 'ticket' && id === ticket)) {
     const trimmed = message.replace(/\s*$/, '');
     writeFileSync(msgPath, `${trimmed}${trimmed ? '\n\n' : ''}Spec-Ticket: ${ticket}\n`);
   }
@@ -1078,7 +1078,7 @@ function appendBypassTrailer(ws: Workspace, checkout: string, msgPath: string, m
     const issue = bypassRecordIssue(prior, next, state.id, resolveCommit(root, 'HEAD'), staged);
     if (issue !== null) return { stdout: '', stderr: issue + '\n', code: 1 };
   } else if (!staged.includes(bypassAdrPath(ws, state.id))) return ok('');
-  if (!new RegExp(`^Spec-Bypass: ${state.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(trailerFooter(message))) {
+  if (!readCommitFooter(message).candidates.some(({ key, id }) => key === 'bypass' && id === state.id)) {
     const trimmed = message.replace(/\s*$/, '');
     writeFileSync(msgPath, `${trimmed}${trimmed ? '\n\n' : ''}Spec-Bypass: ${state.id}\n`);
   }
@@ -1122,20 +1122,11 @@ const HISTORY_SHA_LENGTH = 12;
 
 function historyGit(root: string, args: readonly string[]): ReturnType<typeof git> {
   const context = activeHistoryRead?.root === root ? activeHistoryRead : null;
-  const commit = args[0] === 'show' && args[1] === '-s' && (args[2] === '--format=%B' || args[2] === '--format=%s') && args[3] !== undefined
-    ? historyMetadata(root, args[3])
-    : args[0] === 'rev-list' && args[1] === '--parents' && args[2] === '-n' && args[3] === '1' && args[4] !== undefined
-      ? historyMetadata(root, args[4])
-      : null;
-  const result = commit !== null
-    ? args[0] === 'show'
-      ? { code: 0, stdout: args[2] === '--format=%B' ? commit.message : `${commit.subject}\n`, stderr: '' }
-      : { code: 0, stdout: `${commit.sha} ${commit.parents.join(' ')}\n`, stderr: '' }
-    : args.length === 1 && args[0] === '--version' && context?.version !== null && context?.version !== undefined
-      ? context.version
-      : git(root, args);
+  const isVersion = args.length === 1 && args[0] === '--version';
+  if (isVersion && context?.version != null) return context.version;
+  const result = git(root, args);
   if (result.code !== 0) throw new Error(result.stderr.trim() || `git ${args.join(' ')} failed`);
-  if (args.length === 1 && args[0] === '--version' && context !== null) context.version = result;
+  if (isVersion && context !== null) context.version = result;
   return result;
 }
 
@@ -1145,11 +1136,14 @@ interface TouchedEntry {
   readonly mode: string;
 }
 
+type CommitFooter = ReturnType<typeof readCommitFooter>;
+
 interface HistoryCommit {
   readonly sha: string;
   readonly tree: string;
   readonly parents: readonly string[];
   readonly message: string;
+  readonly footer: CommitFooter;
   subject: string;
   touched: TouchedEntry[];
   touchedLoaded: boolean;
@@ -1205,7 +1199,7 @@ export function commitFromObject(sha: string, contents: Uint8Array): HistoryComm
   if (tree === undefined) throw new Error(`git could not read commit tree ${sha}`);
   const parents = [...header.matchAll(/^parent ([0-9a-f]+)$/gm)].map((match) => match[1]).filter((parent): parent is string => parent !== undefined);
   const message = separator < 0 ? '' : object.subarray(separator + 2).toString('utf8');
-  return { sha, tree, parents, message, subject: gitSubject(message), touched: [], touchedLoaded: false };
+  return { sha, tree, parents, message, footer: readCommitFooter(message), subject: gitSubject(message), touched: [], touchedLoaded: false };
 }
 
 function parseDiffTreeBatch(stdout: string, commits: readonly string[]): Map<string, TouchedEntry[]> {
@@ -1246,9 +1240,9 @@ function prefetchHistoryFiles(context: HistoryReadContext, commits: readonly His
     if (!context.files.has(key)) requests.set(key, { key, object: `${revision}:${path}` });
   };
   for (const commit of commits) {
-    const ticketId = ticketTrailerId(commit.message);
-    if (ticketId !== null) {
-      const ticketPath = `${tickets}/${ticketId}.md`;
+    const { authorization } = commit.footer;
+    if (authorization?.key === 'ticket') {
+      const ticketPath = `${tickets}/${authorization.id}.md`;
       add(commit.sha, ticketPath);
       add(commit.sha, eventPath(ticketPath));
       for (const parent of commit.parents) {
@@ -1256,12 +1250,12 @@ function prefetchHistoryFiles(context: HistoryReadContext, commits: readonly His
         add(parent, eventPath(ticketPath));
       }
     }
-    const bypasses = bypassTrailerIds(commit.message);
+    const bypasses = bypassTrailerIds(commit.footer);
     if (bypasses.some((id) => LOG_BYPASS_ID.test(id))) {
       add(commit.sha, BYPASS_LOG);
       if (commit.parents[0] !== undefined) add(commit.parents[0], BYPASS_LOG);
     }
-    const rolesCommit = rolesTrailerLines(commit.message).length > 0;
+    const rolesCommit = specialTrailerLines(commit.footer, 'spec-roles').length > 0;
     for (const entry of commit.touched) {
       if (isTicketFilePath(tickets, entry.path) || (entry.path.startsWith(`${tickets}/`) && entry.path.endsWith(EVENTS_SUFFIX))) {
         add(commit.sha, entry.path);
@@ -1441,31 +1435,51 @@ function bypassAdrAt(root: string, commit: string, specRoot: string, id: string)
   return { path, isNew: prior.code !== 0, isBypass: /^kind:\s*["']?bypass["']?\s*$/m.test(frontmatter) };
 }
 
-function bypassTrailerIds(message: string): string[] {
-  return [...trailerFooter(message).matchAll(/^Spec-Bypass:[ \t]*(ADR-\d{3,4}|BYPASS-[a-f0-9]{32})\s*$/gm)].map((m) => m[1]).filter((x): x is string => x !== undefined);
+function bypassTrailerIds(footer: CommitFooter): string[] {
+  return footer.candidates.flatMap(({ id, key }) => key === 'bypass' && id !== null ? [id] : []);
 }
 
-function ticketTrailerId(message: string): string | null {
-  const ids = [...trailerFooter(message).matchAll(/^Spec-Ticket:\s*(\S+)\s*$/gm)].map((m) => m[1]).filter((x): x is string => x !== undefined);
-  return ids.length === 1 ? ids[0] ?? null : null;
+function specialTrailerLines(footer: CommitFooter, key: 'spec-archive' | 'spec-close' | 'spec-roles') {
+  return footer.entries.filter((entry) => entry.key?.trimEnd().toLowerCase() === key);
 }
 
-function closeTrailerLines(message: string): string[] {
-  return trailerFooter(message).split('\n').filter((line) => /^Spec-Close\s*:/i.test(line));
+function withTrailerLine(line: string, reason: string): string {
+  return `${line} — ${reason}`;
 }
 
-function rolesTrailerLines(message: string): string[] {
-  return trailerFooter(message).split('\n').filter((line) => /^Spec-Roles\s*:/i.test(line));
+function footerIssue(footer: CommitFooter, except?: CommitFooter['entries'][number]): string | null {
+  const issue = footer.issues.find(({ entry }) => entry !== except);
+  return issue === undefined ? null : withTrailerLine(issue.entry.line, issue.reason);
+}
+
+/** INS-026/R4: a pull without ticket or bypass evidence still checks its history and merge tree. */
+function trailerlessPullFooterIssues(footer: CommitFooter): string[] | null {
+  if (footer.candidates.length > 0) return null;
+  return footer.entries.flatMap(({ key, line }) => {
+    switch (key?.trimEnd().toLowerCase()) {
+      case 'renumbered': return [withTrailerLine(line, 'unknown trailer')];
+      case 'spec-archive': return ['Spec-Archive: tickets requires one parent and no other authorization trailer'];
+      case 'spec-close': return [withTrailerLine(line, 'Spec-Close requires one parent')];
+      case 'spec-roles': return ['Spec-Roles is valid only on a single-parent commit'];
+      default: return [];
+    }
+  });
 }
 
 /**
  * Why a `Spec-Roles: <version>` commit is not a genuine role-update commit, or null (INS-005/R5, INS-015/R6).
  * The commit's files are read as data and hashed; nothing from the commit or its history is run.
  */
-function rolesCommitIssue(ws: Workspace, root: string, commit: string, message: string): string | null {
-  const lines = rolesTrailerLines(message);
-  const version = lines.length === 1 ? /^Spec-Roles:[ \t]*(\S+)[ \t]*$/.exec(lines[0] ?? '')?.[1] : undefined;
+function rolesCommitIssue(ws: Workspace, root: string, commit: string, footer: CommitFooter): string | null {
+  const lines = specialTrailerLines(footer, 'spec-roles');
+  const entry = lines[0];
+  if (lines.length !== 1 || entry === undefined || entry.continuations.length > 0) {
+    return 'a commit must cite exactly one "Spec-Roles: <version>" trailer';
+  }
+  const version = /^Spec-Roles:[ \t]*(\S+)[ \t]*$/.exec(entry.line)?.[1];
   if (version === undefined) return 'a commit must cite exactly one "Spec-Roles: <version>" trailer';
+  const issue = footerIssue(footer, entry);
+  if (issue !== null) return issue;
   if (!manifestHasVersion(version)) return `Spec-Roles ${version} is not in the shipped-prompt manifest`;
   const parents = historyCommit(root, commit).parents;
   if (parents.length !== 1) return 'Spec-Roles is valid only on a single-parent commit';
@@ -1591,7 +1605,7 @@ function ticketTrailerValidity(ws: Workspace, root: string, commit: string, path
   const parsed = parseTicket(ticketPath, source.stdout, eventLog.code === 0 ? eventLog.stdout : undefined).ticket;
   const ticketOnly = paths.length > 0 && paths.every((path) => path === ticketPath || path === logPath);
   if (!parsed) return { valid: false, reason: `Spec-Ticket references invalid ticket file ${ticketPath}` };
-  const parents = historyGit(root, ['rev-list', '--parents', '-n', '1', commit]).stdout.trim().split(/\s+/).slice(1);
+  const { parents } = historyCommit(root, commit);
   const [parent] = parents;
   if (parents.length === 1 && parent !== undefined && ticketOnly && (parsed.data.resolved_by !== undefined || parsed.data.status === 'absorbed')) {
     const before = historyTicket(root, parent, ticketPath)?.data;
@@ -1706,9 +1720,9 @@ function closeCommitIssue(root: string, commit: string, parent: string, id: stri
 }
 
 /** A resolution trailer authorizes only a one-file close, with evidence at its actual parent (INS-021/R1). */
-function resolvedCloseIssue(ws: Workspace, root: string, commit: string, message: string, lines: string[]): string | null {
+function resolvedCloseIssue(ws: Workspace, root: string, commit: string, lines: readonly string[]): string | null {
   const id = lines.length === 1 ? /^Spec-Close:[ \t]*(\S+)[ \t]*$/.exec(lines[0] ?? '')?.[1] : undefined;
-  if (id === undefined || !PATTERNS.ticket.test(id) || ticketTrailerLines(message).length > 0) return 'a resolved close must cite exactly one Spec-Close ticket';
+  if (id === undefined || !PATTERNS.ticket.test(id)) return 'a resolved close must cite exactly one Spec-Close ticket';
   const commitData = historyCommit(root, commit);
   const [parent] = commitData.parents;
   const path = `${toPosix(relative(root, ws.ticketsDir))}/${id}.md`;
@@ -1727,82 +1741,84 @@ function resolvedCloseIssue(ws: Workspace, root: string, commit: string, message
     : `Spec-Close ${id} has no committed resolution ${value} at its parent`;
 }
 
-function validTrailer(ws: Workspace, root: string, commit: string, message: string, ticketValid: boolean, ticketReason: string, usedBypass: ReadonlySet<string>): { valid: boolean; reason: string } {
-  const archive = trailerFooter(message).split('\n').filter((line) => /^Spec-Archive\s*:/i.test(line));
+function bypassCommitIssue(ws: Workspace, root: string, commit: string, id: string, usedBypass: ReadonlySet<string>): string | null {
+  if (usedBypass.has(id)) return `Spec-Bypass ${id} was already cited by an earlier first-parent commit`;
+  if (LOG_BYPASS_ID.test(id)) {
+    const parent = historyCommit(root, commit).parents[0] ?? null;
+    const prior = parent === null ? '' : historyFile(root, parent, BYPASS_LOG).stdout;
+    const next = historyFile(root, commit, BYPASS_LOG);
+    const entry = commitEntries(root, commit).entries.get(BYPASS_LOG);
+    if (next.code !== 0 || !entry || !REGULAR_FILE_MODES.has(entry.mode)) {
+      return `Spec-Bypass references missing ${id} in ${BYPASS_LOG}`;
+    }
+    return bypassRecordIssue(prior, next.stdout, id, parent, touchedPaths(root, commit));
+  }
+  const adr = bypassAdrAt(root, commit, ws.specRoot, id);
+  if (adr.path === null) return `Spec-Bypass references missing ${id}`;
+  if (!adr.isNew) return `Spec-Bypass ${id} was not added in this commit`;
+  if (!adr.isBypass) return `Spec-Bypass ${id} is not a bypass ADR (front matter must say kind: bypass)`;
+  return null;
+}
+
+function historyTrailerIssue(
+  ws: Workspace, root: string, commit: string, footer: CommitFooter,
+  ticketIssue: string | null, usedBypass: ReadonlySet<string>,
+): string | null {
+  const { authorization } = footer;
+  if (authorization !== null) {
+    const issue = authorization.key === 'ticket' ? ticketIssue : bypassCommitIssue(ws, root, commit, authorization.id, usedBypass);
+    return issue === null ? null : withTrailerLine(authorization.line, issue);
+  }
+  if (footer.candidates.length > 0) return footerIssue(footer) ?? 'invalid spec trailer';
+
+  const archive = specialTrailerLines(footer, 'spec-archive');
+  const close = specialTrailerLines(footer, 'spec-close');
+  if (archive.length > 0 || close.length > 0) {
+    const mapping = footer.entries.find(({ key }) => key?.trimEnd().toLowerCase() === 'renumbered');
+    if (mapping !== undefined) return withTrailerLine(mapping.line, 'unknown trailer');
+  }
   if (archive.length > 0) {
     const parents = historyCommit(root, commit).parents;
     const [parent] = parents;
-    if (archive.length !== 1 || archive[0] !== 'Spec-Archive: tickets' || parents.length !== 1 || parent === undefined
-      || ticketTrailerLines(message).length > 0 || closeTrailerLines(message).length > 0 || bypassTrailerIds(message).length > 0) {
-      return { valid: false, reason: 'Spec-Archive: tickets requires one parent and no other authorization trailer' };
+    if (archive.length !== 1 || archive[0]?.line !== 'Spec-Archive: tickets' || parents.length !== 1 || parent === undefined
+      || close.length > 0) {
+      return 'Spec-Archive: tickets requires one parent and no other authorization trailer';
     }
     const tickets = toPosix(relative(root, ws.ticketsDir));
-    const issue = archiveIssue(tickets, touchedPaths(root, commit), commitEntries(root, parent).entries, commitEntries(root, commit).entries,
+    return archiveIssue(tickets, touchedPaths(root, commit), commitEntries(root, parent).entries, commitEntries(root, commit).entries,
       (path) => {
         const source = historyFile(root, parent, path);
         return source.code === 0 ? source.stdout : null;
       });
-    return { valid: issue === null, reason: issue ?? '' };
   }
-  const closeLines = closeTrailerLines(message);
-  if (closeLines.length > 0) {
-    const issue = resolvedCloseIssue(ws, root, commit, message, closeLines);
-    return { valid: issue === null, reason: issue ?? '' };
-  }
-  const ticketLines = ticketTrailerLines(message);
-  if (ticketLines.length > 0) {
-    if (ticketTrailerId(message) !== null && ticketValid) return { valid: true, reason: '' };
-    return { valid: false, reason: ticketReason };
-  }
-  const ids = bypassTrailerIds(message);
-  const id = ids[0];
-  if (rolesTrailerLines(message).length > 0) {
-    const rolesIssue = rolesCommitIssue(ws, root, commit, message);
-    if (rolesIssue === null) return { valid: true, reason: '' };
-    if (ids.length === 0) return { valid: false, reason: rolesIssue };
-  }
-  if (ids.length === 1 && id !== undefined) {
-    if (usedBypass.has(id)) return { valid: false, reason: `Spec-Bypass ${id} was already cited by an earlier first-parent commit` };
-    if (LOG_BYPASS_ID.test(id)) {
-      const parent = historyCommit(root, commit).parents[0] ?? null;
-      const prior = parent === null ? '' : historyFile(root, parent, BYPASS_LOG).stdout;
-      const next = historyFile(root, commit, BYPASS_LOG);
-      const entry = commitEntries(root, commit).entries.get(BYPASS_LOG);
-      if (next.code !== 0 || !entry || !REGULAR_FILE_MODES.has(entry.mode)) {
-        return { valid: false, reason: `Spec-Bypass references missing ${id} in ${BYPASS_LOG}` };
-      }
-      const issue = bypassRecordIssue(prior, next.stdout, id, parent, touchedPaths(root, commit));
-      return { valid: issue === null, reason: issue ?? '' };
-    }
-    const adr = bypassAdrAt(root, commit, ws.specRoot, id);
-    if (adr.path === null) return { valid: false, reason: `Spec-Bypass references missing ${id}` };
-    if (!adr.isNew) return { valid: false, reason: `Spec-Bypass ${id} was not added in this commit` };
-    if (!adr.isBypass) return { valid: false, reason: `Spec-Bypass ${id} is not a bypass ADR (front matter must say kind: bypass)` };
-    return { valid: true, reason: '' };
-  }
-  return { valid: false, reason: ids.length > 1 ? 'a commit must cite exactly one Spec-Bypass record' : 'missing Spec-Ticket or Spec-Bypass trailer' };
+  if (close.length > 0) return resolvedCloseIssue(ws, root, commit, close.map(({ line }) => line));
+  if (specialTrailerLines(footer, 'spec-roles').length > 0) return rolesCommitIssue(ws, root, commit, footer);
+  return footerIssue(footer) ?? 'missing Spec-Ticket or Spec-Bypass trailer';
 }
 
 function ticketMergeSideOffenders(ws: Workspace, root: string, merge: string, ticketId: string, validMerges: ReadonlyMap<string, string>): HistoryOffender[] {
-  const parents = historyGit(root, ['rev-list', '--parents', '-n', '1', merge]).stdout.trim().split(/\s+/).slice(1);
-  if (parents.length !== 2) return [];
-  const first = parents[0] ?? '';
-  const second = parents[1] ?? '';
+  const [first, second] = historyCommit(root, merge).parents;
+  if (first === undefined || second === undefined) return [];
   const sideRange = historyCommitsInRange(root, ['rev-list', '--reverse', second, `^${first}`]);
+  const requirement = `side commit must carry exactly Spec-Ticket: ${ticketId} and cite the same ticket ${ticketId}`;
   const offenders: HistoryOffender[] = [];
-  for (const sideCommit of sideRange) {
-    const paths = touchedPaths(root, sideCommit).filter(treeGovernor(ws));
+  for (const commit of sideRange) {
+    const paths = touchedPaths(root, commit).filter(treeGovernor(ws));
     if (paths.length === 0) continue;
-    const message = historyGit(root, ['show', '-s', '--format=%B', sideCommit]).stdout;
-    const lines = ticketTrailerLines(message);
-    const sideTicket = ticketTrailerId(message);
-    const validity = lines.length !== 1 || sideTicket !== ticketId
-      ? { valid: false, reason: `side commit must carry exactly Spec-Ticket: ${ticketId} and cite the same ticket ${ticketId}` }
-      : ticketTrailerValidity(ws, root, sideCommit, paths, ticketId, validMerges, true);
-    if (!validity.valid) {
-      const subject = historyGit(root, ['show', '-s', '--format=%s', sideCommit]).stdout.trim();
-      offenders.push({ commit: sideCommit, subject, paths, reason: `invalid side commit: ${validity.reason}` });
+    const { footer, subject } = historyCommit(root, commit);
+    const { authorization } = footer;
+    let issue = footerIssue(footer);
+    if (issue === null) {
+      if (authorization?.key !== 'ticket') {
+        issue = requirement;
+      } else if (authorization.id !== ticketId) {
+        issue = withTrailerLine(authorization.line, `wrong ticket for merge. ${requirement}`);
+      } else {
+        const validity = ticketTrailerValidity(ws, root, commit, paths, ticketId, validMerges, true);
+        if (!validity.valid) issue = withTrailerLine(authorization.line, validity.reason);
+      }
     }
+    if (issue !== null) offenders.push({ commit, subject, paths, reason: `invalid side commit: ${issue}` });
   }
   return offenders;
 }
@@ -1815,17 +1831,16 @@ function validatePullSideHistory(
   validMerges: Map<string, string>,
   usedBypass: Set<string>,
   usedMergeTickets: Set<string>,
-  covered = new Set<string>(),
 ): HistoryOffender[] {
+  // The range already includes the incoming commits of nested pulls.
   const range = historyCommitsInRange(root, ['rev-list', '--reverse', secondParent, `^${firstParent}`]);
+  const covered = new Set<string>();
   const mergeIssues = new Map<string, HistoryOffender[]>();
   const offenders: HistoryOffender[] = [];
   for (const commit of range) {
-    const parents = historyGit(root, ['rev-list', '--parents', '-n', '1', commit]).stdout.trim().split(/\s+/).slice(1);
-    if (parents.length !== 2) continue;
-    const message = historyGit(root, ['show', '-s', '--format=%B', commit]).stdout;
-    const ticketId = ticketTrailerId(message);
-    if (ticketId === null || closeTrailerLines(message).length > 0) continue;
+    const { parents, footer: { authorization }, subject } = historyCommit(root, commit);
+    if (parents.length !== 2 || authorization?.key !== 'ticket') continue;
+    const ticketId = authorization.id;
     const paths = touchedPaths(root, commit).filter(treeGovernor(ws));
     let validation: { valid: boolean; reason: string };
     if (usedMergeTickets.has(ticketId)) {
@@ -1834,12 +1849,10 @@ function validatePullSideHistory(
       validation = ticketTrailerValidity(ws, root, commit, paths, ticketId, validMerges);
     }
     if (!validation.valid) {
-      const subject = historyGit(root, ['show', '-s', '--format=%s', commit]).stdout.trim();
-      mergeIssues.set(commit, [{ commit, subject, paths, reason: validation.reason }]);
+      mergeIssues.set(commit, [{ commit, subject, paths, reason: withTrailerLine(authorization.line, validation.reason) }]);
       continue;
     }
     const sideIssues = ticketMergeSideOffenders(ws, root, commit, ticketId, validMerges);
-    const subject = historyGit(root, ['show', '-s', '--format=%s', commit]).stdout.trim();
     const contentIssues = mergeCommitIssues(ws, root, commit, parents, subject);
     if (sideIssues.length > 0 || contentIssues.length > 0) {
       mergeIssues.set(commit, [...sideIssues, ...contentIssues]);
@@ -1856,39 +1869,34 @@ function validatePullSideHistory(
   for (const commit of range) {
     if (covered.has(commit)) continue;
     const paths = touchedPaths(root, commit).filter(treeGovernor(ws));
-    const message = historyGit(root, ['show', '-s', '--format=%B', commit]).stdout;
-    const parents = historyGit(root, ['rev-list', '--parents', '-n', '1', commit]).stdout.trim().split(/\s+/).slice(1);
-    const ticketLines = ticketTrailerLines(message);
-    const ticketId = ticketTrailerId(message);
-    const bypassIds = bypassTrailerIds(message);
-    const subject = historyGit(root, ['show', '-s', '--format=%s', commit]).stdout.trim();
-    if (parents.length === 2 && ticketId !== null && closeTrailerLines(message).length === 0) {
+    const { parents, footer, subject } = historyCommit(root, commit);
+    const { authorization } = footer;
+    const bypassIds = bypassTrailerIds(footer);
+    if (parents.length === 2 && authorization?.key === 'ticket') {
       const mergeOffenders = mergeIssues.get(commit);
       if (mergeOffenders) offenders.push(...mergeOffenders);
-      else if (!validMerges.has(commit)) offenders.push({ commit, subject, paths, reason: `Spec-Ticket ${ticketId} merge has no validated side history` });
+      else if (!validMerges.has(commit)) {
+        const reason = withTrailerLine(authorization.line, `Spec-Ticket ${authorization.id} merge has no validated side history`);
+        offenders.push({ commit, subject, paths, reason });
+      }
       covered.add(commit);
       continue;
     }
-    if (parents.length === 2 && ticketLines.length === 0 && closeTrailerLines(message).length === 0 && bypassIds.length === 0) {
-      const first = parents[0] ?? '';
-      const second = parents[1] ?? '';
-      const contentIssues = mergeCommitIssues(ws, root, commit, parents, subject);
-      const nestedOffenders = validatePullSideHistory(ws, root, first, second, validMerges, usedBypass, usedMergeTickets, covered);
-      offenders.push(...contentIssues, ...nestedOffenders);
-      covered.add(commit);
+    const pullIssues = parents.length === 2 ? trailerlessPullFooterIssues(footer) : null;
+    if (pullIssues !== null) {
+      for (const reason of pullIssues) offenders.push({ commit, subject, paths, reason });
+      offenders.push(...mergeCommitIssues(ws, root, commit, parents, subject));
       continue;
     }
-    if (paths.length === 0 && closeTrailerLines(message).length === 0) {
+    if (paths.length === 0 && parents.length !== 2 && specialTrailerLines(footer, 'spec-close').length === 0) {
       for (const id of bypassIds) usedBypass.add(id);
       continue;
     }
-    const ticketValidity = ticketId === null
-      ? { valid: false, reason: 'missing Spec-Ticket trailer' }
-      : ticketTrailerValidity(ws, root, commit, paths, ticketId, validMerges);
-    const trailer = validTrailer(ws, root, commit, message, ticketValidity.valid, ticketValidity.reason, usedBypass);
+    const validity = authorization?.key === 'ticket' ? ticketTrailerValidity(ws, root, commit, paths, authorization.id, validMerges) : null;
+    const issue = historyTrailerIssue(ws, root, commit, footer, validity?.valid === false ? validity.reason : null, usedBypass);
     const contentMergeIssues = mergeCommitIssues(ws, root, commit, parents, subject);
-    if (!trailer.valid) offenders.push({ commit, subject, paths, reason: trailer.reason });
-    if (!(trailer.valid && bypassIds.length === 1)) offenders.push(...contentMergeIssues);
+    if (issue !== null) offenders.push({ commit, subject, paths, reason: issue });
+    if (issue !== null || authorization?.key !== 'bypass') offenders.push(...contentMergeIssues);
     for (const id of bypassIds) usedBypass.add(id);
   }
   return offenders;
@@ -1907,19 +1915,17 @@ function priorHistoryContext(ws: Workspace): { validMerges: Map<string, string>;
     : ['rev-list', '--first-parent', '--reverse', `${since}..HEAD`];
   const listed = git(root, args);
   if (listed.code !== 0) throw new Error(since === null ? listed.stderr.trim() || 'could not list first-parent history' : `enforceSince ${since} does not resolve`);
-  const commits = listed.stdout.split('\n').filter(Boolean);
-  readHistoryMetadata(root, commits);
+  const commits = readHistoryMetadata(root, listed.stdout.split('\n').filter(Boolean));
   const validMerges = new Map<string, string>();
   const usedBypass = new Set<string>();
   const usedMergeTickets = new Set<string>();
-  for (const commit of commits) {
-    const message = historyGit(root, ['show', '-s', '--format=%B', commit]).stdout;
-    for (const id of bypassTrailerIds(message)) usedBypass.add(id);
-    const parents = historyGit(root, ['rev-list', '--parents', '-n', '1', commit]).stdout.trim().split(/\s+/).slice(1);
-    const ticketId = ticketTrailerId(message);
-    if (parents.length === 2 && ticketId !== null) {
-      validMerges.set(commit, ticketId);
-      usedMergeTickets.add(ticketId);
+  for (const { sha, footer, parents } of commits) {
+    for (const id of bypassTrailerIds(footer)) usedBypass.add(id);
+    if (parents.length === 2) {
+      for (const { key, id } of footer.candidates) {
+        if (key === 'ticket' && id !== null) usedMergeTickets.add(id);
+      }
+      if (footer.authorization?.key === 'ticket') validMerges.set(sha, footer.authorization.id);
     }
   }
   return { validMerges, usedBypass, usedMergeTickets };
@@ -1944,7 +1950,8 @@ function pendingPullMergeIssuesWithHistoryRead(ws: Workspace, allowFetchHeadFall
     return null;
   }
   if (mergeHead.code !== 0 && message === '' && !allowFetchHeadFallback) return null;
-  if (/^Spec-(?:Ticket|Bypass)\s*:/im.test(trailerFooter(message))) return null;
+  const pullIssues = trailerlessPullFooterIssues(readCommitFooter(message));
+  if (pullIssues === null) return null;
   const second = mergeHead.code === 0
     ? mergeHead.stdout.trim()
     : allowFetchHeadFallback
@@ -1957,7 +1964,7 @@ function pendingPullMergeIssuesWithHistoryRead(ws: Workspace, allowFetchHeadFall
   const context = priorHistoryContext(ws);
   const side = validatePullSideHistory(ws, root, first, second, context.validMerges, context.usedBypass, context.usedMergeTickets);
   const result = mergeResultIssues(ws, first, second, resultTree.stdout.trim());
-  return [...side.map((entry) => entry.reason), ...result.map((entry) => entry.reason)];
+  return [...pullIssues, ...side.map((entry) => entry.reason), ...result.map((entry) => entry.reason)];
 }
 
 export function verifyHistory(ws: Workspace, sinceArg: string | null, baseArg: string | null = null): HistoryVerification {
@@ -2021,41 +2028,45 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
       readHistoryCommits(root, commits);
     }
     for (const commit of commits) {
-      const message = historyGit(root, ['show', '-s', '--format=%B', commit]).stdout;
-      const citedBypass = bypassTrailerIds(message);
+      const { parents, footer, subject } = historyCommit(root, commit);
+      const citedBypass = bypassTrailerIds(footer);
       const paths = touchedPaths(root, commit).filter(governed);
-      const parents = historyGit(root, ['rev-list', '--parents', '-n', '1', commit]).stdout.trim().split(/\s+/).slice(1);
-      const ticketId = ticketTrailerId(message);
-      const subject = historyGit(root, ['show', '-s', '--format=%s', commit]).stdout.trim();
+      const { authorization } = footer;
+      const ticketId = authorization?.key === 'ticket' ? authorization.id : null;
+      const duplicateMergeTicket = parents.length === 2 && ticketId !== null && usedMergeTickets.has(ticketId);
+      if (parents.length === 2) {
+        for (const { key, id } of footer.candidates) {
+          if (key === 'ticket' && id !== null) usedMergeTickets.add(id);
+        }
+      }
+      const pullIssues = parents.length === 2 ? trailerlessPullFooterIssues(footer) : null;
       // A symlink under a governed path that leaves the project is listed whatever the trailer (INS-016/R14, INV-011).
       const links = commitLinkIssues(root, commit, governed);
       if (links.length > 0) {
         offenders.push({ commit, subject, paths: links.map((link) => link.path), reason: links.map(describeLink).join('; ') });
         for (const id of citedBypass) usedBypass.add(id);
-        if (parents.length === 2 && ticketId !== null) usedMergeTickets.add(ticketId);
-        continue;
+        if (pullIssues === null) continue;
       }
-      if (parents.length === 2 && ticketTrailerLines(message).length === 0 && closeTrailerLines(message).length === 0 && citedBypass.length === 0) {
+      if (pullIssues !== null) {
         const contentIssues = mergeCommitIssues(ws, root, commit, parents, subject);
         const pullOffenders = validatePullSideHistory(ws, root, parents[0] ?? '', parents[1] ?? '', validMerges, usedBypass, usedMergeTickets);
+        for (const reason of pullIssues) offenders.push({ commit, subject, paths, reason });
         offenders.push(...contentIssues, ...pullOffenders);
         continue;
       }
-      const duplicateMergeTicket = parents.length === 2 && ticketId !== null && usedMergeTickets.has(ticketId);
-      if (parents.length === 2 && ticketId !== null) usedMergeTickets.add(ticketId);
-      if (paths.length === 0 && parents.length !== 2 && closeTrailerLines(message).length === 0) {
+      if (paths.length === 0 && parents.length !== 2 && specialTrailerLines(footer, 'spec-close').length === 0) {
         for (const id of citedBypass) usedBypass.add(id);
         continue;
       }
       const ticketValidity = ticketId === null
-        ? { valid: false, reason: 'missing Spec-Ticket trailer' }
+        ? null
         : duplicateMergeTicket
           ? { valid: false, reason: `Spec-Ticket ${ticketId} was already used by a base merge` }
           : ticketTrailerValidity(ws, root, commit, paths, ticketId, validMerges);
-      const trailer = validTrailer(ws, root, commit, message, ticketValidity.valid, ticketValidity.reason, usedBypass);
-      const bypassAuthorized = trailer.valid && ticketTrailerLines(message).length === 0 && citedBypass.length === 1;
+      const issue = historyTrailerIssue(ws, root, commit, footer, ticketValidity?.valid === false ? ticketValidity.reason : null, usedBypass);
+      const bypassAuthorized = issue === null && authorization?.key === 'bypass';
       const contentIssues = bypassAuthorized ? [] : mergeCommitIssues(ws, root, commit, parents, subject);
-      if (trailer.valid) {
+      if (issue === null) {
         let sideOffenders: HistoryOffender[] = [];
         if (parents.length === 2 && ticketId !== null) {
           sideOffenders = ticketMergeSideOffenders(ws, root, commit, ticketId, validMerges);
@@ -2066,7 +2077,7 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
         continue;
       }
       for (const id of citedBypass) usedBypass.add(id);
-      offenders.push(...contentIssues, { commit, subject, paths, reason: trailer.reason });
+      offenders.push(...contentIssues, { commit, subject, paths, reason: issue });
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -2076,8 +2087,8 @@ function verifyHistoryWithHistoryRead(ws: Workspace, sinceArg: string | null, ba
 }
 
 function historyMergeTicket(merge: HistoryCommit): string | undefined {
-  const id = footerTicketId(merge.message);
-  if (id !== undefined) return id;
+  const { authorization } = merge.footer;
+  if (authorization?.key === 'ticket') return authorization.id;
   const ids = new Set(merge.subject.split(/[^A-Za-z0-9_-]+/).filter((word) => PATTERNS.ticket.test(word)));
   return ids.size === 1 ? ids.values().next().value : undefined;
 }
@@ -2176,7 +2187,7 @@ export function cmdBypass(ws: Workspace, args: Args, env: Readonly<Record<string
       // The landing may change config.json too. During the gate its first parent still
       // identifies which branch owns the approval. During setup HEAD is that parent.
       const message = git(root, ['show', '-s', '--format=%B', 'HEAD']).stdout;
-      const parent = bypassTrailerIds(message).length > 0 && resolveCommit(root, 'HEAD^2') !== null ? 'HEAD^1' : 'HEAD';
+      const parent = bypassTrailerIds(readCommitFooter(message)).length > 0 && resolveCommit(root, 'HEAD^2') !== null ? 'HEAD^1' : 'HEAD';
       const path = toPosix(relative(root, join(ws.specRoot, 'config.json')));
       const blob = git(root, ['show', `${parent}:./${path}`]);
       const config = blob.code === 0 ? parseConfig('config.json', blob.stdout).config : null;
