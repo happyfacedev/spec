@@ -32,6 +32,16 @@ export function automaticMerge(root: string, ours: string, theirs: string): Auto
 /** The other side of the merge in progress, or null when there is none. */
 export const mergingTip = (root: string): string | null => resolveCommit(root, 'MERGE_HEAD');
 
+/**
+ * The merges a merge stage works on, each as the ticket's side and the base's: the one in progress, and those already committed.
+ */
+export function stageMerges(root: string, ticket: Ticket, base: string): [string, string][] {
+  const theirs = mergingTip(root);
+  const committed = (resolutionSteps(root, ticket, base) ?? []).flatMap((step): [string, string][] =>
+    step.conflicts.length === 0 ? [] : [[`${step.tip}^1`, `${step.tip}^2`]]);
+  return theirs === null ? committed : [...committed, ['HEAD', theirs]];
+}
+
 export const holdsCommit = (root: string, commit: string): boolean => git(root, ['merge-base', '--is-ancestor', commit, 'HEAD']).code === 0;
 
 /** PIP-060/R2: the paths that differ from the automatic merge, or from HEAD once the merge is committed, and those that clash now. */

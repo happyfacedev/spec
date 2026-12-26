@@ -15,6 +15,8 @@ import { buildIndex } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFiles, filesAt, git, gitContext, mergeBase, resolveCommit } from '../io/git';
 import { hasStash, mergeStashName } from '../io/stash';
+import { stageMerges } from '../io/merge-stage';
+import { unitClashes } from './unit-sync';
 import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
 import { committedSpec } from './committed-spec';
@@ -168,6 +170,8 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
     reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query,
     deltaMemberOnly: edits?.memberOnly, pathPolicy, sharedConfigPath, reviewComparisonCommand,
     mergeStash: merging && r === 'implementer' && hasStash(ws.projectRoot, mergeStashName(ticket.id)) ? mergeStashName(ticket.id) : null,
+    mergeClashes: merging && r === 'implementer'
+      ? unitClashes(baseWorkspace, stageMerges(ws.projectRoot, ticket, policy?.base ?? projectBaseBranch(ws))) : undefined,
   });
 }
 
