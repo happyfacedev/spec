@@ -2,7 +2,7 @@
 id: PROP-337
 type: proposal
 title: A stage's selected test run stays selected when it is faster than the full suite
-status: open
+status: done
 stage: null
 touches: [PIP-026]
 violates: []
