@@ -187,13 +187,19 @@ async function buildProof(historicalExtra?: string) {
   } } });
   f.fx.apply('reference/PROP-201.implementer.patch');
   put(f.fx.repo, absentOnProof, '// A stage-only path outside the proof test overlay.\n');
+  const otherPrv = f.rows.filter(({ title }) => title.startsWith('PRV-') && title !== PRV);
+  const otherSet = f.rows.filter(({ title }) => title.startsWith('SET-') && title !== SET);
+  const added = [passed(PRV), passed(SET)];
+  const stageFiles = [file(PRV_TEST, otherPrv), file(SET_TEST, otherSet), file(NEW_TEST, added)];
+  f.results('scenario', [], { files: stageFiles });
+  f.results('full', [], { files: stageFiles });
   put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
   f.results('scenario-proof', [], { files: [file(NEW_TEST, f.red)], code: 1 });
   f.results('proof', [], { files: [file(NEW_TEST, f.red)], code: 1 });
-  return { ...f, absentOnProof, input: message('implementer', PROP, MUTATIONS) };
+  return { ...f, absentOnProof, otherPrv, otherSet, added, stageFiles, input: message('implementer', PROP, MUTATIONS) };
 }
 
-it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'tester documents'] as const)(
+it.each(['proof red', 'proof green', 'unlocated fallback', 'missing coverage', 'full fallback', 'tester documents'] as const)(
   'PIP-041/S8 Stage and proof results come from their own trees (%s)', async (variant) => {
     if (variant === 'tester documents') {
       const f = await proposalWithScenario('tester', { documents: ['SET-001/S4'] });
@@ -201,22 +207,47 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
       put(f.fx.repo, NEW_TEST, `import { it } from 'vitest';\n\nit(${JSON.stringify(SET)}, () => {});\n`);
       gitOk(f.fx, 'commit', '-qam', 'Name the documented scenario in the stage test');
       put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
-      const red = f.all.map((title) => title === PRV ? failed(title) : passed(title));
-      f.results('scenario', [], { files: [file(NEW_TEST, red)], code: 1 });
+      const otherPrv = f.rows.filter(({ title }) => title.startsWith('PRV-') && title !== PRV);
+      const otherSet = f.rows.filter(({ title }) => title.startsWith('SET-') && title !== SET);
+      f.results('scenario', [], { files: [
+        file(PRV_TEST, otherPrv),
+        file(SET_TEST, otherSet),
+        file(NEW_TEST, [failed(PRV), passed(SET)]),
+      ], code: 1 });
       // Both the selected proof and its full fallback lack the documented test.
       for (const mode of ['scenario-proof', 'proof'] as const) {
-        f.results(mode, [], { files: [file(NEW_TEST, red.filter(({ title }) => title !== SET))], code: 1 });
+        f.results(mode, [], { files: [file(NEW_TEST, [failed(PRV)])], code: 1 });
       }
       const before = f.calls().length;
       const out = await check(f, 'tester', PROP, tester(PROP, 'PRV-001/S4', 'SET-001/S4'));
       expect.soft(checkJson(out).problems.join('\n')).toMatch(/SET-001\/S4.*(?:proof|pass)|(?:proof|pass).*SET-001\/S4/i);
       const calls = callsSince(f, before, ['scenario', 'scenario-proof', 'proof']);
       if (calls[0] && calls[1]) expect.soft(calls[1].cwd).not.toBe(calls[0].cwd);
-      expect.soft(calls[1]?.args).toEqual(calls[0]?.args);
+      expect.soft(calls[0]?.args).toEqual([PRV_TEST, SET_TEST, NEW_TEST]);
+      expect.soft(calls[1]?.args).toEqual([NEW_TEST]);
       return;
     }
     const f = await buildProof();
+    if (variant === 'proof red') {
+      // An existing selected file also holds a test of an added scenario; SET_TEST holds only tests of other scenarios.
+      f.results('scenario', [], { files: [
+        file(PRV_TEST, [...f.otherPrv, passed(PRV + ' existing')]),
+        file(SET_TEST, f.otherSet),
+        file(NEW_TEST, f.added),
+      ] });
+      f.results('scenario-proof', [], { files: [
+        file(PRV_TEST, [failed(PRV + ' existing')]),
+        file(NEW_TEST, [failed(PRV), failed(SET)]),
+      ], code: 1 });
+    }
     if (variant === 'proof green') f.results('scenario-proof', [], { files: [file(NEW_TEST, f.rows)] });
+    if (variant === 'unlocated fallback') {
+      // An added scenario also has a test with no path inside the project root, so the proof widens to the stage selection.
+      f.results('scenario', [], { files: [
+        ...f.stageFiles,
+        file(join(f.scratch, 'elsewhere.test.ts'), [passed(PRV + ' outside')]),
+      ] });
+    }
     if (variant === 'missing coverage' || variant === 'full fallback') {
       f.results('scenario', [], { files: [file(NEW_TEST, f.rows.filter(({ title }) => title !== SET))] });
     }
@@ -227,7 +258,7 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
     const before = f.calls().length;
     const out = await check(f, 'implementer', PROP, f.input);
     const verdict = checkJson(out);
-    const expected = variant === 'proof red' || variant === 'full fallback';
+    const expected = variant === 'proof red' || variant === 'unlocated fallback' || variant === 'full fallback';
     expect.soft(verdict.ok, out.stdout + out.stderr).toBe(expected);
     if (variant === 'proof green') {
       expect.soft(verdict.problems).toContain(
@@ -239,9 +270,13 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
       variant === 'missing coverage' ? ['scenario', 'full'] : ['scenario', 'scenario-proof']);
     // After a full stage result the proof runs the files that hold the tests its evidence needs.
     if (variant === 'full fallback') expect.soft(calls[2]?.args).toEqual([NEW_TEST]);
-    if (variant === 'proof red' || variant === 'proof green') {
+    if (variant === 'proof red' || variant === 'proof green' || variant === 'unlocated fallback') {
       expect.soft(calls[0]?.args).toEqual([f.absentOnProof, PRV_TEST, SET_TEST, NEW_TEST]);
-      expect.soft(calls[1]?.args).toEqual([PRV_TEST, SET_TEST, NEW_TEST]);
+      expect.soft(calls[1]?.args).toEqual(
+        variant === 'proof red' ? [PRV_TEST, NEW_TEST]
+          : variant === 'proof green' ? [NEW_TEST]
+            : [PRV_TEST, SET_TEST, NEW_TEST],
+      );
       if (calls[0] && calls[1]) expect.soft(calls[1].cwd).not.toBe(calls[0].cwd);
     }
   }, TIMEOUT);
@@ -252,8 +287,8 @@ it('PIP-024/S1 Tests that fail first and then pass are accepted (scenario select
   const out = await check(f, 'implementer', PROP, f.input);
   expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
   const calls = callsSince(f, before, ['scenario', 'scenario-proof']);
-  expect.soft(calls[1]?.args ?? []).toContain(NEW_TEST);
-  expect.soft(calls[1]?.args ?? []).not.toContain(f.absentOnProof);
+  expect.soft(calls[0]?.args).toEqual([f.absentOnProof, PRV_TEST, SET_TEST, NEW_TEST]);
+  expect.soft(calls[1]?.args).toEqual([NEW_TEST]);
 }, TIMEOUT);
 
 it('PIP-041/S16 Ineligible runs leave the store empty (proof does not add a record)', async () => {
@@ -273,7 +308,7 @@ it('PIP-024/S12 Advance reuses a proof run made on the same trees (selection sou
   expect.soft(checkJson(await check(f, 'implementer', PROP, f.input)).ok).toBe(true);
   const initial = callsSince(f, before, ['scenario', 'scenario-proof']);
   expect.soft(initial[0]?.args ?? []).not.toContain(another);
-  expect.soft(initial[1]?.args ?? []).not.toContain(another);
+  expect.soft(initial[1]?.args).toEqual([NEW_TEST]);
   f.results('full', [], { files: [
     file(PRV_TEST, f.rows.filter(({ title }) => title.startsWith('PRV-')), 1000),
     file(SET_TEST, f.rows.filter(({ title }) => title.startsWith('SET-')), 1000),
@@ -294,7 +329,7 @@ it('PIP-024/S12 Advance reuses a proof run made on the same trees (selection sou
   expect.soft(out.code, out.stdout + out.stderr).toBe(0);
   const calls = callsSince(f, after, ['scenario', 'scenario-proof']);
   expect.soft(calls[0]?.args ?? []).toContain(another);
-  expect.soft(calls[1]?.args ?? []).toContain(another);
+  expect.soft(calls[1]?.args).toEqual([NEW_TEST]);
 }, TIMEOUT);
 
 async function docsLane() {
