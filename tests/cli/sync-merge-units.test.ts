@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
-  ONE, PROP, SET_TWO, briefOf, clash, expectMergeStage, propTicket, records, revision, startStage,
+  ONE, PROP, SET_TWO, briefOf, clash, expectMergeStage, propTicket, records, revision, startStage, start as startNext,
 } from './merge-stage-fixture';
 import { g, invoke, mergeHead, read, ticket } from './next-waits-fixture';
 import { start } from './overlap-fixture';
@@ -58,6 +58,57 @@ it('PIP-035/S16 Edits to different units of a file merge without a stage', async
     expectS16File(g(s.wt, 'show', 'HEAD:' + UNITS));
     expectS16Message(s.wt);
   }
+}, TIMEOUT);
+
+it('PIP-035/S16 Edits to different units of a file merge without a stage: a depth-1 heading tail is not lost', async () => {
+  const sides = s16();
+  const [base, branch, main, merged] = [sides.base[UNITS], sides.branch[UNITS], sides.main[UNITS], S16_MERGED];
+  for (const [name, heading] of [['atx', '# Notes'], ['setext', 'Notes\n=====']] as const) {
+    const tail = `\n${heading}\n\nFirst note.\n`;
+    const added = tail + 'Second note from main.\n';
+    const s = unitClash('units-s16-tail-' + name, {
+      base: { [UNITS]: base + tail }, branch: { [UNITS]: branch + tail }, main: { [UNITS]: main + added },
+    });
+    expect((await lintOf(s.fx.repo, { [UNITS]: merged + added })).code).toBe(0);
+
+    // Either way is right: a merge stage with the file as Git left it, or a sync that keeps everything.
+    const out = await startNext(s.fx, PROP);
+    expect(out.code, out.stderr || out.stdout).toBe(0);
+    if (mergeHead(s.wt) === null) {
+      expectSynced(s);
+      expect(g(s.wt, 'show', 'HEAD:' + UNITS) + '\n', name).toContain(added);
+    } else {
+      expectMergeStage(s, PROP, [UNITS]);
+      expectAsGitLeft(s, UNITS, read(s.wt, UNITS));
+    }
+    expect(read(s.wt, UNITS), name).toContain(added);
+  }
+}, TIMEOUT);
+
+it('PIP-035/S16 Edits to different units of a file merge without a stage: shared blank lines stay', async () => {
+  // One blank line between the rules, none between the sections or the scenarios.
+  const tight = ({ step = 'widget 1', title = 'Widget 2', second = 'ready' } = {}) => [
+    '---', 'id: ALP-001', 'title: Fixture ALP-001', 'module: alpha', 'status: active', '---',
+    '## Intent', 'Exercise the feature.',
+    '## Behaviour',
+    '### S1: Widget 1', 'Given a widget', 'When the widget is requested', `Then ${step} (R1, R2)`,
+    `### S2: ${title}`, 'Given a widget', 'When the widget is requested', 'Then widget 2 (R3)',
+    '## Rules', '- R1: The first widget is ready.', '', `- R2: The second widget is ${second}.`, '',
+    '- R3: The third widget is ready.',
+    '## Out of scope', '- Painting widgets', '',
+  ].join('\n');
+  // The branch's step and main's heading are on adjacent lines, so Git conflicts.
+  const ours = { step: 'widget 1 twice', second: 'painted' };
+  const theirs = { title: 'Widget two' };
+  const expected = tight({ ...ours, ...theirs });
+  const s = unitClash('units-s16-blank', {
+    base: { [UNITS]: tight() }, branch: { [UNITS]: tight(ours) }, main: { [UNITS]: tight(theirs) },
+  });
+  expect((await lintOf(s.fx.repo, { [UNITS]: expected })).code).toBe(0);
+  await startStage(s.fx, PROP, 'tester');
+  expectSynced(s);
+  expect(read(s.wt, UNITS)).toBe(expected);
+  expect(g(s.wt, 'status', '--porcelain', '--', UNITS)).toBe('');
 }, TIMEOUT);
 
 it('PIP-035/S17 A list merges only when one side changed it', async () => {
