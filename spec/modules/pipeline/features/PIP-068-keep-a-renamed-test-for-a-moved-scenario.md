@@ -42,6 +42,7 @@ Given the renamed test of S1, and the branch moved rule "PRV-002/R2" to "PRV-004
 When the otherwise valid done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true (R2)
 But if "(R2)" became "(R1)" while `moved:` maps "PRV-002/R2" to "PRV-004/R2", the only problem is the one of S3 (R2)
+And the same holds with the first `moved:` entry when a double-quoted value, or a line of a fenced `text` block, changed from "PRV-002/R2" to "PRV-004/R1" in that step (R2, FMT-005/R8)
 
 ### S7: A test that did not pass on the base is refused
 Given the renamed test of S1, passing on the stage tree and the proof tree, but the complete base report has "PRV-002/S2 Fallback disabled" skipped, or failing
@@ -68,11 +69,18 @@ Given the renamed test of S1, but no complete report for the resolved base is ke
 When the otherwise valid done report is submitted through pipeline.AdvanceTicket
 Then it fails with pipeline.CheckCouldNotRun, exits 3 with "docs lane: no complete coverage report for the resolved base", records nothing and uses no report attempt (R3, INV-015)
 But when the tester also changed what the test asserts, the report is accepted without a base report (R3, PIP-044/R4)
+And so it is when the test is only renamed and another test the branch added for "PRV-004/S1" passes on both trees (R3, PIP-044/R4)
+
+### S12: A base pass counts only for the same test
+Given the renamed test of S1, but during the tester stage the base advanced to a commit that changes what "PRV-002/S2 Fallback disabled" asserts, and the complete report for that commit has it passing
+When the otherwise valid done report is checked through pipeline.CheckReport
+Then the only problem is the one of S3 (R1, PIP-046/R1)
+But if that commit leaves the test unchanged, pipeline.ReportCheck.ok is true (R1)
 
 ## Rules
-- R1: For the docs tester's check, a test the branch only renamed counts as the added or changed test PIP-044/R4 requires, when all of this holds. The branch moved a scenario of the merge base to the uncovered ID, and the old feature's `moved:` entry names that ID (FMT-004/R5). The test's reported name is the old one with only the old ID replaced by the new, in the same form (PIP-011/R1, PIP-011/R2). The merge base has exactly one definition with the old name, the stage tree has none, and that definition is unchanged under PIP-033/R1 and PIP-033/R2, in whatever file. The base report of PIP-044/R2 has the old name passing and not failing. The rest of PIP-044/R4 still applies, including the passes on both trees. If a condition does not hold or the source leaves it uncertain, judge the test without this rule.
-- R2: R1 applies only when the moved scenario has the steps it had at the merge base. Compare them with each scenario or rule ID, short or full, read as the unit it names, and each unit the branch moved read as its new ID.
-- R3: Read the base report only for a test that meets every other condition of R1. If there is no usable one, the check could not run (PIP-022/R1), with the problem of PIP-044/S4.
+- R1: For the docs tester's check, a test the branch only renamed counts as the added or changed test PIP-044/R4 requires, when all of this holds. The branch moved a scenario of the merge base to the uncovered ID, and the old feature's `moved:` entry names that ID (FMT-004/R5). The test's reported name is the old one with only the old ID replaced by the new, in the same form (PIP-011/R1, PIP-011/R2). The merge base has exactly one definition with the old name, the stage tree has none, and that definition is unchanged under PIP-033/R1 and PIP-033/R2, in whatever file. The complete report under PIP-044/R2 has the old name passing and no failure for it. Apply PIP-033/R1 and PIP-033/R2 to identify the definition that produced that result on the resolved base, using the result's file or suite identity when available. That definition must match the old definition at the merge base after title removal and normalization. The rest of PIP-044/R4 still applies, including the passes on both trees. If a condition does not hold or the source leaves it uncertain, judge the test without this rule.
+- R2: R1 applies only when the moved scenario has the steps it had at the merge base. Resolve live scenario and rule citations under FMT-005/R2, FMT-005/R5 and FMT-005/R8 in their original feature context, and treat both IDs of a move introduced by the branch as naming the same unit. Compare the remaining step text and attached data as written.
+- R3: Evaluate the ordinary PIP-044/R4 checks first. Read the base report only for an uncovered scenario that still needs a qualifying pass and has a rename that meets every other condition of R1 and R2. If the required rename has no usable base report, follow PIP-022/R1 with the problem of PIP-044/S4.
 
 ## Out of scope
 - Moves the merge base already records
