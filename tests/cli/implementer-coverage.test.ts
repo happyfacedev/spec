@@ -56,8 +56,9 @@ const advance = async (fx: Fx, message: string, id: string) => {
   const parsed = JSON.parse(out.stdout) as { problems: string[]; next: string | null };
   expect(parsed.problems, out.stderr).toEqual([]);
 };
-const check = async (fx: Fx, id: string) => {
-  const out = await fx.spec(report(`role: implementer\nticket: ${id}\nresult: done\nsummary: The code`), 'check-report', 'implementer', id, '--format', 'json');
+const check = async (fx: Fx, id: string, fresh = false) => {
+  const out = await fx.spec(report(`role: implementer\nticket: ${id}\nresult: done\nsummary: The code`), 'check-report', 'implementer', id, ...(fresh ? ['--fresh'] : []), '--format', 'json');
+  expect(out.code, out.stderr).not.toBe(2);
   return JSON.parse(out.stdout) as { ok: boolean; problems: string[] };
 };
 
@@ -86,7 +87,7 @@ describe('PIP-023: an implementer holds tests for the scenarios it delivers', ()
     e.results([]);
     expect(await check(e.fx, 'PROP-201')).toMatchObject({ ok: false, problems: [NO_S4, NO_SET4] });
     e.results([pass(S4)]);
-    expect((await check(e.fx, 'PROP-201')).problems).toEqual([NO_SET4]);
+    expect((await check(e.fx, 'PROP-201', true)).problems).toEqual([NO_SET4]);
   }, 120_000);
 
   it('PIP-023/S2 A bug\'s violated scenario needs a test too', async () => {

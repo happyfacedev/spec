@@ -179,8 +179,8 @@ it('PIP-032/S4 The required red result is not retried as a flake', async () => {
   expect(f.modes().filter((mode) => mode === 'full')).toEqual(['full']);
 
   f.sequence('full', raw(1, jest(file(sameFile, [...rows, failed(requiredRed), failed(SET)]))), green);
-  const checked = await check(f, 'tester', PROP, input);
-  expect(checked.code).toBe(1);
+  const checked = await cli(f.fx.repo, 'spec', input, ['check-report', 'tester', PROP, '--fresh', '--format', 'json']);
+  expect(checked.code, checked.stderr).toBe(1);
   expect(checkJson(checked).problems.join('\n')).toMatch(/(?:test.first|required red|pass.*rerun|rerun.*pass)/i);
   expect(checkJson(checked).problems.join('\n')).toContain('PRV-001/S4');
   expect(lines(checked)).not.toContain(notice(requiredRed));

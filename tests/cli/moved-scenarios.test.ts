@@ -44,8 +44,9 @@ async function split(prefix: string, lane: 'build' | null, more = false) {
     const own = moved === null ? [] : [{ title: MOVED, status: moved, ...(moved === 'failed' ? { failureDetails: [{ name: 'AssertionError' }], failureMessages: ['AssertionError: expected 1 to be 2'] } : {}) }];
     writeFileSync(join(scratch, name), JSON.stringify({ testResults: [{ assertionResults: [...names, ...own] }] }));
   };
-  const check = async (role: string, fields: string) => {
-    const out = await fx.spec(report(`role: ${role}\nticket: ${ID}\nresult: done\nsummary: Renamed the test\n${fields}`), 'check-report', role, ID, '--format', 'json');
+  const check = async (role: string, fields: string, fresh = false) => {
+    const out = await fx.spec(report(`role: ${role}\nticket: ${ID}\nresult: done\nsummary: Renamed the test\n${fields}`), 'check-report', role, ID, ...(fresh ? ['--fresh'] : []), '--format', 'json');
+    expect(out.code, out.stderr).not.toBe(2);
     return JSON.parse(out.stdout) as { ok: boolean; problems: string[] };
   };
   return { fx, ok, results, check };
@@ -82,7 +83,7 @@ describe('PIP-014/R9 a unit the branch moved', () => {
     ]);
     results('before.json', null);
     results('built.json', null);
-    const { problems } = await check(role, validTesterMutations('SET-003/S1'));
+    const { problems } = await check(role, validTesterMutations('SET-003/S1'), true);
     expect(problems).toContain('no test covers SET-003/S1; name it "SET-003/S1 <scenario title>"');
     expect(problems.join('\n')).not.toContain('SET-001/S3');
   }, 120_000);
