@@ -410,14 +410,15 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   if (build && ctx.newScenarios.length === 0) return { problems: [] };
   const context = stages?.context;
   if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
-  // PIP-041/R7: a selected stage run lends the proof its selection; a full one, the files its result shows are needed.
+  // PIP-041/R7: narrow the proof to the files the stage evidence needs, falling back to the stage selection.
   const staged = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
   const evidence = stages.full ?? stages.run;
   const required = [...(build ? ctx.newScenarios : []), ...claims.keys()];
-  const files = !staged && ws.config?.scenarioTestCommand !== undefined && context.selection
+  const needed = ws.config?.scenarioTestCommand !== undefined && context.selection
     ? proofFiles(ws.projectRoot, evidence, required) : null;
-  const scoped: StageSelection | undefined = staged ?? (files && context.selection
-    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : undefined);
+  const files = needed?.length ? needed : null;
+  const scoped: StageSelection | undefined = files && context.selection
+    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : staged;
   const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', proofSuitePaths: true,
     ...(scoped ? { scopedProof: true } : {}), ...(files ? { proofFiles: files } : {}) };
   let at = use.at;
