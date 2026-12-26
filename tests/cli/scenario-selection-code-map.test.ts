@@ -153,10 +153,11 @@ it('PIP-059/S3 Code-linked tests count toward the time limit', async () => {
     putMap(dir, 'pipeline.Brief');
     put(dir, RECOVERY_TEST, '// Historically linked to the brief.\n');
   } });
+  // The usual selection is at the default limit of 0.8; the code-linked file puts it over.
   f.results('full', [], { files: [
-    file(FIRST, f.rows, 50000),
+    file(FIRST, f.rows, 80000),
     file(RECOVERY_TEST, [passed('PIP-012/S2 Brief merge recovery')], 1),
-    file(OTHER, [passed('CNV-002/S1 Stop a reply')], 49999),
+    file(OTHER, [passed('CNV-002/S1 Stop a reply')], 19999),
   ] });
   await forkStage(f);
 
@@ -175,5 +176,5 @@ it('PIP-059/S3 Code-linked tests count toward the time limit', async () => {
   const invocations = callsSince(f, before, ['full'], []);
   expect.soft(invocations[0]?.base).toBe('');
   expect.soft(existsSync(usedBaseCommand)).toBe(true);
-  expect(out.stderr).toContain('tests: full run on stage tree: selection above half the file time');
+  expect(out.stderr).toContain('tests: full run on stage tree: selection above maxSelectedShare');
 }, TIMEOUT);

@@ -203,11 +203,14 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
       put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
       const red = f.all.map((title) => title === PRV ? failed(title) : passed(title));
       f.results('scenario', [], { files: [file(NEW_TEST, red)], code: 1 });
-      f.results('scenario-proof', [], { files: [file(NEW_TEST, red.filter(({ title }) => title !== SET))], code: 1 });
+      // Both the selected proof and its full fallback lack the documented test.
+      for (const mode of ['scenario-proof', 'proof'] as const) {
+        f.results(mode, [], { files: [file(NEW_TEST, red.filter(({ title }) => title !== SET))], code: 1 });
+      }
       const before = f.calls().length;
       const out = await check(f, 'tester', PROP, tester(PROP, 'PRV-001/S4', 'SET-001/S4'));
       expect.soft(checkJson(out).problems.join('\n')).toMatch(/SET-001\/S4.*(?:proof|pass)|(?:proof|pass).*SET-001\/S4/i);
-      const calls = callsSince(f, before, ['scenario', 'scenario-proof']);
+      const calls = callsSince(f, before, ['scenario', 'scenario-proof', 'proof']);
       if (calls[0] && calls[1]) expect.soft(calls[1].cwd).not.toBe(calls[0].cwd);
       expect.soft(calls[1]?.args).toEqual(calls[0]?.args);
       return;
@@ -232,8 +235,10 @@ it.each(['proof red', 'proof green', 'missing coverage', 'full fallback', 'teste
       );
     }
     if (variant === 'missing coverage') expect.soft(verdict.problems).toContain(missing('SET-001/S4'));
-    const calls = callsSince(f, before, variant === 'full fallback' ? ['scenario', 'full', 'proof'] :
+    const calls = callsSince(f, before, variant === 'full fallback' ? ['scenario', 'full', 'scenario-proof'] :
       variant === 'missing coverage' ? ['scenario', 'full'] : ['scenario', 'scenario-proof']);
+    // After a full stage result the proof runs the files that hold the tests its evidence needs.
+    if (variant === 'full fallback') expect.soft(calls[2]?.args).toEqual([NEW_TEST]);
     if (variant === 'proof red' || variant === 'proof green') {
       expect.soft(calls[0]?.args).toEqual([f.absentOnProof, PRV_TEST, SET_TEST, NEW_TEST]);
       expect.soft(calls[1]?.args).toEqual([PRV_TEST, SET_TEST, NEW_TEST]);

@@ -22,7 +22,7 @@ import { tmpdir, uptime } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PATTERNS } from '../core/ids';
 import type { TestLoadConfig } from '../core/schemas';
-import { slowFileNotices, testTimingLine, type FullRunReason, type TestRun } from '../core/test-report';
+import { slowFileNotices, terminalLine, testTimingLine, type FullRunReason, type TestRun } from '../core/test-report';
 import { commonDir } from './git';
 import { type ShellResult, runShellSync, TEST_TIMEOUT_MS, testRunFromOutput, testTimeoutReason } from './test-command';
 import { signalGroup, stopTimedOutTree } from './test-process-tree';
@@ -120,10 +120,19 @@ export interface TestRunTurnOptions {
 export interface FullStageInvocation {
   readonly tree: 'stage tree' | 'proof tree';
   readonly reason: FullRunReason;
+  /** The files a selection would have run, named once before the first invocation (PIP-026/R8). */
+  readonly wouldRun?: readonly string[];
 }
 
 export function fullRunNotice({ tree, reason }: FullStageInvocation): string {
   return `tests: full run on ${tree}: ${reason}\n`;
+}
+
+function wouldRunNotice(files: readonly string[] | undefined): string {
+  if (files === undefined) return '';
+  const more = files.length - 10;
+  return `tests: a selection would run ${files.length === 1 ? '1 file' : `${files.length} files`}: `
+    + `${files.slice(0, 10).map(terminalLine).join(', ')}${more > 0 ? `, and ${more} more` : ''}\n`;
 }
 
 export interface TestRunTurnResult {
@@ -958,6 +967,7 @@ export async function runTestCommandWithTurn(
     }
     let preLockLoadWaitSeconds = options.preLockLoadWaitSeconds ?? 0;
     let initialAcquisition = heldTurn !== null;
+    let wouldRun = wouldRunNotice(options.fullRun?.wouldRun);
     const invoke = async (retry?: TestRetry): Promise<{ run: TestRun; outcome?: ShellResult }> => {
       // A retry or rerun can carry over a turn acquired for a previous invocation.
       let freshTurn = initialAcquisition;
@@ -1015,7 +1025,10 @@ export async function runTestCommandWithTurn(
           if (heldTurn === null) return { run: makeTestRun('test run interrupted') };
           freshTurn = true;
         }
-        if (retry === undefined && options.fullRun) write(fullRunNotice(options.fullRun));
+        if (retry === undefined && options.fullRun) {
+          write(fullRunNotice(options.fullRun) + wouldRun);
+          wouldRun = '';
+        }
         const childProcess = process.getBuiltinModule('node:child_process');
         // Tests inject shell launch/timeout errors here; real runs use interruptible process groups.
         const outcome = !options.asyncRunner && selection === undefined && pattern === undefined && childProcess.spawnSync !== builtinSpawnSync
