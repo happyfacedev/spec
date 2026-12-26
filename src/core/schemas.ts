@@ -580,6 +580,8 @@ export const ConfigSchema = z.strictObject({
   }).optional(),
   alwaysRunTestGlobs: z.array(ProjectGlob).optional(),
   fullSuiteGlobs: z.array(ProjectGlob).optional(),
+  /** Share of the full suite's file seconds above which a scenario selection runs the full suite; defaults to 0.8. */
+  maxSelectedShare: z.number().gt(0).max(1).optional(),
   checkCache: z.enum(['tickets-excluded', 'strict']).optional(),
   /** Strings and protocol checks apply to testers and implementers. All-stage and selected intent checks apply to every role. */
   checkCommands: z.array(z.union([

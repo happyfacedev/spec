@@ -136,7 +136,8 @@ Project-relative globs of test files included in every scenario selection, read 
 
 #### format.Config.fullSuiteGlobs
 Project-relative globs of changed paths that force an unfiltered stage run. Stage selection reads them from the base revision's config (PIP-041/R1). Default: empty, which warns in lint when the config it checks sets format.Config.scenarioTestCommand (LNT-003/R14). Type: string[]?
-
+#### format.Config.maxSelectedShare
+The largest share of the full suite's file seconds a stage's selected test files may take before the full suite runs instead (PIP-041/R4): a number above 0, up to 1. At 1, cost never forces the full suite. Read from the base revision's config (PIP-041/R1). Default: 0.8. Type: number?
 #### format.Config.codeGlobs
 The files the implementer may change. Default: none. Type: string[]?
 

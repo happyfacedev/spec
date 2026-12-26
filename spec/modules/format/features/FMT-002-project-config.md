@@ -177,6 +177,13 @@ Then lint accepts the omission with an effective limit of 4, and both set comman
 But with format.Config.maxHandoffs set to 0, 11, 1.5, "4" as a JSON string, false or null, lint reports an "L001" config error naming maxHandoffs, exits 1 and uses no default (R20)
 And `spec config set maxHandoffs 11` exits 2 with a validation error and leaves the config unchanged (R20, CLI-008/R4)
 
+### S34: Set and validate the selected run's share limit
+Given an otherwise clean config that omits format.Config.maxSelectedShare
+When `spec lint` reads it
+Then lint accepts the omission, with an effective limit of 0.8 (R21)
+And it accepts 0.5 and 1 as JSON numbers (R21)
+But with 0, -0.5, 1.01, "0.8" as a JSON string, false or null, lint reports an "L001" config error naming maxSelectedShare, exits 1 and uses no default (R21)
+
 ### S35: A project can name its own test functions
 Given an otherwise clean format 3 config with nonempty format.Config.reviewRiskGlobs
 When `spec lint` runs with format.Config.testFunctions omitted, set to [] or set to ["testUi"]
@@ -185,6 +192,7 @@ But when the key is the string "testUi", or the list contains "", "test ui", "su
 
 ## Rules
 - R22: format.Config.testFunctions is an optional array of plain function names: letters, digits, "_" or "$", not starting with a digit, with no import prefix. An empty array is allowed and is the default. Set the key only after each checkout's pinned CLI recognises it (R13).
+- R21: format.Config.maxSelectedShare is optional and accepts a number above 0 and at most 1, with default 0.8 when omitted. Invalid values fail schema validation. Setting it alone does not enable selection (R18). Set the key only after each pinned CLI recognises it (R13).
 - R20: format.Config.maxHandoffs is optional and accepts whole numbers from 1 through 10 inclusive, with default 4 when omitted. Invalid values fail schema validation. The shared `config set` command accepts the key under CLI-008/R4. Set the key only after each pinned CLI recognises it (R13).
 - R19: format.Config.reviewRiskGlobs is an optional array of project-relative POSIX globs of the form in R8. An empty array is allowed and is the default. Lint warns under LNT-004/R4 when the effective list is empty. Stage checks read this key (PIP-043/R2) and R18's keys (PIP-041/R1) from the committed config at the revision resolved under PIP-046/R1 and PIP-046/R2. Set it after each checkout's pinned CLI recognises it.
 - R18: format.Config.scenarioTestCommand is optional. When present it is a non-blank shell command with one unquoted whole-word {testFiles} placeholder and a {report} placeholder. Substitute {testFiles} as separate literal arguments and {report} as in PIP-009/R2, including quoted or embedded uses of {report}. No other placeholder is allowed; shell parameter expansion is distinct (R13). format.Config.alwaysRunTestGlobs and format.Config.fullSuiteGlobs are optional arrays of project-relative POSIX globs of the R8 form; either array may be empty. Setting either list alone does not enable selection. Stage checks use these keys from the base revision under PIP-041/R1 and apply PIP-041/R5 before choosing a mode. Lint warns under LNT-003/R14 when the config it checks sets the scenario command and has no full-suite globs. Invalid values fail config validation. Older pinned CLIs refuse unknown keys as in R13.

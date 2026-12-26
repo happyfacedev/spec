@@ -13,7 +13,7 @@ import type { Ticket } from '../core/model';
 import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
-import { type FullRunReason, type TestCase, type TestRun, coversScenario, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
+import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { activeScopeGaps, ticketScope } from '../core/scope';
 import { buildIndex, isLive, statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
@@ -37,7 +37,7 @@ import { hasLoadThreshold } from '../io/test-load';
 import { localConfigDiagnostic } from '../io/local-config';
 import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
 import { type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
-import { selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
+import { proofFiles, selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { ADVANCE_COMMAND, startLockPath, tryLock, waitForLock, withLockDetails } from '../io/lock';
 import { loadWorkspace, reloadWorkspace, reloadWorkspaceSpec, type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
@@ -215,7 +215,7 @@ async function testsFor(
   let timeoutRetried = false;
   let timeoutRetryInputsChanged = false;
   const retained = context?.retainFull ? collectFullReport(root) : undefined;
-  const execute = async (selection?: StageSelection, reason?: FullRunReason) => {
+  const execute = async (selection?: StageSelection, reason?: FullRunReason, wouldRun?: readonly string[]) => {
     const scenario = selection?.scenario !== undefined;
     const retry = config.flakyRerun !== false && (role === 'implementer' || (testerPolicy !== undefined && (!selection || scenario)));
     const execution = await runTestGate(root, selection?.command ?? config.testCommand, {
@@ -227,7 +227,7 @@ async function testsFor(
       location: testRunLocation(root, ws.ticketGit.current),
       ...(selection ? { selection: { base: selection.base, files: selectionPaths(selection), ...(scenario ? { scenario: true as const } : {}) } } : retained?.options),
       ...(scenario ? { captureIdentity: 'selection' as const } : {}),
-      ...(reason === undefined ? {} : { fullRun: { tree: 'stage tree' as const, reason } }),
+      ...(reason === undefined ? {} : { fullRun: { tree: 'stage tree' as const, reason, wouldRun } }),
       ...stageTurnOptions(use),
       beforeTimeoutRetry: () => {
         timeoutRetried = true;
@@ -249,7 +249,7 @@ async function testsFor(
   const selection = context?.selection;
   if (skipFull && selection?.mode !== 'selected') return { skipped: true };
   const run = selection?.mode === 'selected' ? await execute(selection)
-    : await execute(undefined, context?.fullRunReason ?? 'unavailable evidence');
+    : await execute(undefined, context?.fullRunReason ?? 'unavailable evidence', context?.wouldRun);
   const fallback = context !== null && needsFullRun(context, run);
   if (fallback && skipFull) return { run, context, at, timeoutRetried, timeoutRetryInputsChanged, fullSkipped: true };
   const full = fallback ? await execute(undefined, 'unavailable evidence') : undefined;
@@ -311,7 +311,8 @@ interface ProofRunOptions {
   readonly testGlobs: readonly string[];
   readonly selection?: StageSelection;
   readonly namePattern?: string;
-  readonly fullRunReason?: FullRunReason;
+  /** Whether a finished selected run leaves required evidence that only the full command could give. */
+  readonly missed?: (selected: TestRun) => boolean;
   readonly reuse?: (mode: ProofMode) => TestRun | undefined;
   readonly setupPaths?: readonly string[];
 }
@@ -351,28 +352,48 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
     const scoped = selection && files.length ? selection : undefined;
     const reused = options.reuse?.(scoped ? 'selected' : 'full');
     if (reused) return reused;
-    const execution = await runTestCommandWithTurn(set.project, scoped?.command ?? config.testCommand, '', {
-      command: use.command,
-      testTimeoutSeconds: config.testTimeout,
-      ...testPolicy,
-      skipLoadWait: use.skipLoadWait,
-      ticket: testRunTicket(ws.ticketGit.current),
-      location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
-      repositoryRoot: ws.projectRoot,
-      captureIdentity: 'proof',
-      ...(namePattern === undefined ? {} : { namePattern }),
-      ...(scoped ? { selection: { base: scoped.base, files, scenario: true } } : {}),
-      ...(!scoped && namePattern === undefined
-        ? { fullRun: { tree: 'proof tree' as const, reason: options.fullRunReason ?? 'unavailable evidence' } } : {}),
-      ...stageTurnOptions(use),
-      beforeStart: () => { say(use, 'tests: running the proof run on the code before the build\n'); },
-      onEnd: (signal) => { if (signal !== null) remove(); },
-    });
-    if (!use.stderr) use.notices = `${use.notices ?? ''}${execution.stderr}`;
-    return options.source.captureSuitePaths(set.project, execution.run);
+    let announced = false;
+    const invoke = async (selected?: StageSelection): Promise<TestRun> => {
+      const execution = await runTestCommandWithTurn(set.project, selected?.command ?? config.testCommand, '', {
+        command: use.command,
+        testTimeoutSeconds: config.testTimeout,
+        ...testPolicy,
+        skipLoadWait: use.skipLoadWait,
+        ticket: testRunTicket(ws.ticketGit.current),
+        location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
+        repositoryRoot: ws.projectRoot,
+        captureIdentity: 'proof',
+        ...(namePattern === undefined ? {} : { namePattern }),
+        ...(selected ? { selection: { base: selected.base, files, scenario: true } } : {}),
+        ...(!selected && namePattern === undefined
+          ? { fullRun: { tree: 'proof tree' as const, reason: 'unavailable evidence' as const } } : {}),
+        ...stageTurnOptions(use),
+        beforeStart: () => {
+          if (!announced) say(use, 'tests: running the proof run on the code before the build\n');
+          announced = true;
+        },
+        onEnd: (signal) => { if (signal !== null) remove(); },
+      });
+      if (!use.stderr) use.notices = `${use.notices ?? ''}${execution.stderr}`;
+      return options.source.captureSuitePaths(set.project, execution.run);
+    };
+    const run = await invoke(scoped);
+    return scoped && run.error === null && options.missed?.(run) ? await invoke() : run;
   } finally {
     remove();
   }
+}
+
+/**
+ * PIP-041/R7: whether a selected proof holds no test of a required scenario, without marking a file that held its
+ * tests on the stage tree as failed. When it marks one, the refusal for that scenario stands.
+ */
+function proofMissed(proof: TestRun, stage: TestRun, required: readonly string[]): boolean {
+  const names = (identity: TestIdentity | undefined) => [identity?.path, identity?.name].filter((name) => !!name);
+  const failed = new Set(failedWhole(proof).flatMap(names));
+  const missing = required.filter((id) => !proof.tests.some((test) => coversScenario(test.name, id)));
+  return missing.length > 0 && !missing.some((id) => stage.tests.some((test) =>
+    coversScenario(test.name, id) && names(test.identity).some((name) => failed.has(name))));
 }
 
 /**
@@ -386,9 +407,16 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   if (build && ctx.newScenarios.length === 0) return { problems: [] };
   const context = stages?.context;
   if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
-  const scoped = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
+  // PIP-041/R7: a selected stage run lends the proof its selection; a full one, the files its result shows are needed.
+  const staged = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
+  const evidence = stages.full ?? stages.run;
+  const required = [...(build ? ctx.newScenarios : []), ...claims.keys()];
+  const files = !staged && ws.config?.scenarioTestCommand !== undefined && context.selection
+    ? proofFiles(ws.projectRoot, evidence, required) : null;
+  const scoped: StageSelection | undefined = staged ?? (files && context.selection
+    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : undefined);
   const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', proofSuitePaths: true,
-    ...(scoped ? { scopedProof: true } : {}) };
+    ...(scoped ? { scopedProof: true } : {}), ...(files ? { proofFiles: files } : {}) };
   let at = use.at;
   let proofMode: ProofMode | undefined;
   const reuse = (mode?: ProofMode) => {
@@ -398,13 +426,12 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     sayReuse(use, kept, true, mode === 'selected' ? undefined : kept.run);
     return kept.run;
   };
-  const stageReason = context.retainFull ? (stages.full ?? stages.run).fullRunReason : undefined;
   const tests = documentation?.source ?? proofTests(ws.projectRoot, base, context.checkedTree, ctx.testGlobs, policy?.config.testFunctions);
   const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, testPolicy, use, {
     source: tests,
     testGlobs: ctx.testGlobs,
     selection: scoped,
-    fullRunReason: scoped ? undefined : stageReason,
+    missed: (selected) => proofMissed(selected, evidence, required),
     setupPaths: documentation?.setupPaths,
     // Older scoped proof entries recorded the planned selection only. Check which files survived on the proof tree.
     reuse: scoped && kept && kept.context.proofMode === undefined ? reuse : undefined,

@@ -623,7 +623,11 @@ describe('PIP-020 spec stats', () => {
     expect(table.totals.at(-1)).toBe('findings: C2 1, C9 2, other 1, unclassified 2');
   }, 120_000);
 
-  it('PIP-020/S20 Lead time spans the first stage start to completion merge creation', async () => {
+  it.each([
+    ['ticket only', ''],
+    ['shared footer paragraph', '\nSigned-off-by: Alice'],
+    ['separate attribution paragraph', '\n\nSigned-off-by: Alice'],
+  ])('PIP-020/S20 Lead time spans the first stage start to completion merge creation (%s)', async (_layout, attribution) => {
     const fx = fixtureWith('stats-s20', [
       { id: 'PROP-201', type: 'proposal', status: 'done', history: historyOf('2026-12-17', [
         { role: 'spec-writer', at: '2026-12-17T00:10:00.500Z', duration_s: 1200, brief: { tokens: 900, budget: 700 } },
@@ -641,7 +645,7 @@ describe('PIP-020 spec stats', () => {
     const duplicate = datedCommit(fx, [subjectOnly, work], `${completion('PROP-201')}\nSpec-Ticket: PROP-201`, '2026-12-17T14:00:00Z');
     const sideMerge = datedCommit(fx, [filed, work], completion('PROP-201'), '2026-12-17T15:00:00Z');
     const beforeGate = datedCommit(fx, [duplicate, sideMerge], 'Merge a side branch', '2026-12-17T16:00:00Z');
-    const propMerge = datedCommit(fx, [beforeGate, work], completion('PROP-201'), '2026-12-18T00:10:00Z', '2026-12-17T23:59:00Z');
+    const propMerge = datedCommit(fx, [beforeGate, work], completion('PROP-201') + attribution, '2026-12-18T00:10:00Z', '2026-12-17T23:59:00Z');
     datedGit(fx.repo, '2026-12-17T16:00:00Z', ['update-ref', '--create-reflog', 'refs/heads/delivery', beforeGate]);
     datedGit(fx.repo, '2026-12-18T00:20:00Z', ['update-ref', '-m', 'publish PROP-201', 'refs/heads/delivery', propMerge, beforeGate]);
 
