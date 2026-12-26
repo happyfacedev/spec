@@ -9,7 +9,7 @@ import { parseSpec } from '../core/parse/spec';
 import { activeMergeFailures } from '../core/pipeline';
 import { inScopeScenarios } from '../core/report';
 import type { Config } from '../core/schemas';
-import { failedFileDiagnostic, scenarioOfTest, singleLineDiagnostic, type FullRunReason } from '../core/test-report';
+import { coversScenario, failedFileDiagnostic, failedWhole, scenarioOfTest, singleLineDiagnostic, type FullRunReason, type TestRun } from '../core/test-report';
 import { buildIndex, type UnitIndex } from '../core/units';
 import { realPath, toPosix } from './fs';
 import { catFiles, filesAt, git, gitProcessEnvironment, resolveCommit } from './git';
@@ -44,6 +44,7 @@ interface SelectionBase {
 }
 
 const unavailable = 'unavailable evidence';
+const DEFAULT_MAX_SELECTED_SHARE = 0.8;
 const codeMapPath = 'traceability/code-map.json';
 const CodeMap = z.object({ formatVersion: z.literal(1), contracts: z.record(z.string(), z.unknown()) });
 const CodeMapEntry = z.object({ symbol: z.string().trim().min(1), file: z.string().min(1) });
@@ -110,19 +111,29 @@ export function selectionContext(
   const selection = {
     command, base, paths: paths.toString('base64'), prefix, mode: 'full' as const,
   };
-  const full = (fullRunReason: FullRunReason) => ({ ...snapshot, selection, fullRunReason });
-  if (all.some((path) => path.equals(configPath))) return full('config edit');
+  const full = (fullRunReason: FullRunReason, wouldRun?: readonly string[]) =>
+    ({ ...snapshot, selection, fullRunReason, ...(wouldRun === undefined ? {} : { wouldRun }) });
+  const configEdit = all.some((path) => path.equals(configPath));
   if (scenarioCommand === undefined) {
+    if (configEdit) return full('config edit');
     return all.length === 0 || !all.every(inside) ? full(unavailable) : { ...snapshot, selection: { ...selection, mode: 'selected' } };
   }
   const changedPaths = all.filter(inside).map((path) => decodePath(path.subarray(prefixBytes.length)));
-  if (changedPaths.some((path) => path !== null && matchesAny(path, config.fullSuiteGlobs ?? []))) return full('fullSuiteGlobs match');
+  // These two force the full run whatever the selection holds, which is still worked out to name its files.
+  const forced: FullRunReason | undefined = configEdit ? 'config edit'
+    : changedPaths.some((path) => path !== null && matchesAny(path, config.fullSuiteGlobs ?? [])) ? 'fullSuiteGlobs match' : undefined;
   const ticketTip = resolveCommit(root, revision.ref);
   const retained = ticketTip === null ? null : latestFullReport(root, ticketTip);
-  if (!retained?.report) return full(retained?.foundEligible ? unavailable : 'no retained report');
-  if (changedPaths.length !== all.length || !changedPaths.every((path) => path !== null)) return full(unavailable);
+  if (!retained?.report) return full(forced ?? (retained?.foundEligible ? unavailable : 'no retained report'));
+  if (changedPaths.length !== all.length || !changedPaths.every((path) => path !== null)) return full(forced ?? unavailable);
   const scenario = scenarioFiles(ws, ticket, revision, config, snapshot.checkedTree, changedPaths, retained.report);
-  if (typeof scenario === 'string') return full(scenario);
+  if (scenario === null) return full(forced ?? unavailable);
+  const { times, total } = retained.report;
+  const seconds = scenario.files.reduce((sum, path) => sum + (times.get(path) ?? 0), 0);
+  const share = config.maxSelectedShare ?? DEFAULT_MAX_SELECTED_SHARE;
+  // A share of 1 never forces the full run, however the sums round.
+  const reason = forced ?? (share < 1 && seconds / total > share ? 'selection above maxSelectedShare' : undefined);
+  if (reason !== undefined) return full(reason, scenario.files);
   return {
     ...snapshot,
     fullRun: ticket.data.type === 'task' && all.length > 0 ? 'if-empty' : undefined,
@@ -134,15 +145,15 @@ function scenarioFiles(
   ws: Workspace, ticket: Ticket, revision: SelectionBase,
   config: Config, tree: string, changedPaths: readonly string[],
   report: NonNullable<ReturnType<typeof latestFullReport>['report']>,
-): NonNullable<StageSelection['scenario']> | FullRunReason {
+): NonNullable<StageSelection['scenario']> | null {
   const root = ws.projectRoot;
   const historic = diffPaths(revision.cwd, report.commit, tree);
   const before = filesAt(revision.cwd, revision.base, revision.spec);
-  if (!historic || !before) return unavailable;
+  if (!historic || !before) return null;
   const index = buildIndex(ws.spec);
   const delta = specDelta(revision.base, buildIndex(parseSpec(before)), index);
   const impact = computeImpact(ws.spec, index, ticket.id, ticket);
-  if (impact.mustChange.some((entry) => entry.scenarios.length === 0)) return unavailable;
+  if (impact.mustChange.some((entry) => entry.scenarios.length === 0)) return null;
   const scope = inScopeScenarios(ws.spec, ticket);
   const ids = new Set([...scope, ...deltaScenarios(delta), ...removedScenarios(delta),
     ...delta.reworded.filter((id) => classifyId(id) === 'scenario'), ...impact.mustChange.flatMap((entry) => entry.scenarios)]);
@@ -153,7 +164,7 @@ function scenarioFiles(
   const changed = new Set<string>();
   const prefix = Buffer.from(revision.prefix);
   const historicalPaths = projectPaths(historic, prefix);
-  if (!historicalPaths) return unavailable;
+  if (!historicalPaths) return null;
   for (const name of [...changedPaths, ...historicalPaths]) {
     if (!matchesAny(name, config.testGlobs)) continue;
     const file = currentFile(name);
@@ -188,23 +199,38 @@ function scenarioFiles(
     matchFailure(path, path, identity.name, ...(entry.messages ?? []).flatMap((message) =>
       [path, identity.name].map((name) => failedFileDiagnostic({ name, message }))));
   }
-  if ([...recovery].some((name) => !recovered.has(name)) || (changed.size === 0 && scope.some((id) => !mapped.has(id)))) return unavailable;
+  if ([...recovery].some((name) => !recovered.has(name)) || (changed.size === 0 && scope.some((id) => !mapped.has(id)))) return null;
   if (config.alwaysRunTestGlobs?.length) {
     // Include extant files explicitly covered by an always-run glob, even if ignored by Git.
     const current = gitPaths(revision.cwd, ['--literal-pathspecs', 'ls-files', '--cached', '--others', '-z', '--', revision.prefix || '.']);
-    if (!current) return unavailable;
+    if (!current) return null;
     const candidates = projectPaths(current, prefix);
-    if (!candidates) return unavailable;
+    if (!candidates) return null;
     for (const path of candidates) {
       if (!matchesAny(path, config.alwaysRunTestGlobs)) continue;
       const file = currentFile(path);
       if (file) files.add(file);
     }
   }
-  if (files.size === 0) return unavailable;
-  const seconds = [...files].reduce((sum, path) => sum + (report.times.get(path) ?? 0), 0);
-  if (seconds > report.total / 2) return 'selection above half the file time';
+  if (files.size === 0) return null;
   return { files: [...files].sort(), changed: [...changed].sort(), scope: [...scope].sort(), mapped: [...mapped].sort() };
+}
+
+/**
+ * PIP-041/R7: the files a proof needs from a full stage result: each file with a test of a scenario whose proof
+ * evidence is required, and each file marked failed as a whole. Null when one names no file of the stage tree inside
+ * the project root, such as a JUnit suite that gives only its own name.
+ */
+export function proofFiles(root: string, run: TestRun, scenarios: readonly string[]): string[] | null {
+  const extant = runnerPaths(root, true);
+  const files = new Set<string>();
+  const needed = run.tests.filter((test) => scenarios.some((id) => coversScenario(test.name, id)));
+  for (const identity of [...needed.map((test) => test.identity), ...failedWhole(run)]) {
+    const file = identity?.path && extant(identity.path).path;
+    if (!file) return null;
+    files.add(file);
+  }
+  return [...files].sort();
 }
 
 function readCodeMap(blob: Uint8Array | null): Record<string, unknown> {
