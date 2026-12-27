@@ -7,7 +7,7 @@ stage: null
 touches: [WSP-007, PIP-043, PIP-016, PIP-046]
 violates: []
 depends_on: []
-changed: []
+changed: [PIP-016/R1, PIP-016/S4, PIP-043/R1, PIP-043/S13, PIP-046/R5, PIP-046/S23, PIP-071, PIP-071/R1, PIP-071/R2, PIP-071/R3, PIP-071/R4, PIP-071/R5, PIP-071/S1, PIP-071/S2, PIP-071/S3, PIP-071/S4, PIP-071/S5, PIP-071/S6, PIP-071/S7, PIP-071/S8, WSP-007/R7, WSP-007/S31, workspace.PersonNeeded]
 questions: []
 ---
 Follow-up of PROP-312, from its two code reviews (27 December).

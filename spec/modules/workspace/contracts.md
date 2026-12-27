@@ -333,7 +333,7 @@ Merge refusal: `<ID> is <status>, not done`, with `in_progress` written `in prog
 
 ### workspace.PersonNeeded
 Kind: error · Status: active
-Merge refusal: `<ID> changes spec's machinery (<its touches, joined by ", ">); ask the person to run .spec/bin/spec merge <ID> from their own terminal`, when an agent asks to merge a task that names machinery (WSP-007/R7). The base branch does not move.
+Merge refusal: `<ID> changes spec's machinery (<its machinery, joined by ", ">); ask the person to run .spec/bin/spec merge <ID> from their own terminal`, when an agent asks to merge a ticket with machinery (PIP-071/R1, WSP-007/R7). The base branch does not move.
 
 ### workspace.NoTicketBranch
 Kind: error · Status: active

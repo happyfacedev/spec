@@ -180,6 +180,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-066 Reuse a kept test run at check-report
 - PIP-068 Keep a renamed test for a moved scenario
 - PIP-069 Keep shared units from widening a stage's test selection
+- PIP-071 Decide which machinery a ticket has
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.
