@@ -1,7 +1,8 @@
-import { deltaScenarios } from '../core/delta';
+import { branchMoves, deltaScenarios, stepsAfterMoves } from '../core/delta';
 import { classifyId, sortIds } from '../core/ids';
 import { scenariosShowing } from '../core/impact';
-import { coversScenario, terminalLine } from '../core/test-report';
+import { coversScenario, nameUnderId, terminalLine, type TestCase } from '../core/test-report';
+import type { proofTests } from '../io/proof-tests';
 import { readBaseCoverage } from '../io/test-run-store';
 import type { TicketComparison } from './ticket-comparison';
 
@@ -53,4 +54,33 @@ export function docsApproval(comparison: TicketComparison): ApprovalDecision {
     else if (!rows.some((test) => test.status === 'passed')) problems.push(`docs lane: ${scenario} has tests but none passed`);
   }
   return problems.length > 0 ? { problems } : { uncoveredScenarios };
+}
+
+/**
+ * PIP-068: the test among these passing, unchanged ones that the branch only renamed for the scenario it moved to `id`.
+ * Null when only the missing base report could show it, so that report is read last (R3).
+ */
+export function renamedTest(comparison: TicketComparison, proof: ReturnType<typeof proofTests>, id: string, unchanged: readonly TestCase[]): TestCase | null | undefined {
+  const { base, fork, tree, before, after, project, specPrefix, config, isTest } = comparison;
+  const moves = branchMoves(before.index, after.index);
+  const now = after.index.byId.get(id);
+  for (const [oldId, newId] of moves) {
+    const old = before.index.byId.get(oldId);
+    if (newId !== id || old?.type !== 'scenario' || now?.type !== 'scenario'
+      || stepsAfterMoves(old, moves) !== stepsAfterMoves(now, moves)) continue;
+    for (const test of unchanged) {
+      const name = nameUnderId(test.name, id, oldId);
+      const definition = proof.definitionOf(test, tree);
+      const held = proof.definitionsNamed(name, fork);
+      if (definition === null || held?.length !== 1 || held[0] !== definition
+        || proof.definitionsNamed(name, tree)?.length !== 0) continue;
+      const run = readBaseCoverage(project, specPrefix, base, config);
+      if (!run) return null;
+      const rows = proof.captureSuitePaths(project, run, base).tests.filter((row) => row.name === name);
+      // The base may have moved on since the merge base, so its pass must come from the same definition.
+      if (!rows.some((row) => row.status === 'failed') && rows.some((row) => row.status === 'passed'
+        && row.identity?.path && isTest(row.identity.path) && proof.definitionOf(row, base) === definition)) return test;
+    }
+  }
+  return undefined;
 }

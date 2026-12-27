@@ -11,7 +11,7 @@ import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
 import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
-import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
+import { type ProofTests, type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, displaySeconds, failedFileDiagnostic, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { failureExplainer, plainText } from '../io/failure-detail';
@@ -50,7 +50,7 @@ import { takenNumberProblems } from './lint-base';
 import { recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
 import { specFolder } from './committed-spec';
-import { docsApproval, docsTestPattern, NO_BASE_COVERAGE } from './docs-coverage';
+import { docsApproval, docsTestPattern, NO_BASE_COVERAGE, renamedTest } from './docs-coverage';
 import { reportBinding, type ReportBindingRefusal } from './report-binding';
 import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
@@ -826,12 +826,19 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   const withSuites = proof.captureSuitePaths(project, run);
   const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
   const problems = failedRunProblem(run);
+  const renamed = new Set<string>();
+  let missingBase = false;
   for (const id of uncovered) {
-    const hasPass = withSuites.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id)
-      && !!test.identity?.path && isTest(test.identity.path) && proof.match(test, true, unloaded).kind === 'qualified');
-    if (!hasPass) problems.push(`docs lane: ${id} needs a passing test that the branch added or changed`);
+    const passing = withSuites.tests.filter((test) => test.status === 'passed' && coversScenario(test.name, id)
+      && !!test.identity?.path && isTest(test.identity.path)).map((test) => ({ test, kind: proof.match(test, true, unloaded).kind }));
+    if (passing.some(({ kind }) => kind === 'qualified')) continue;
+    const rename = renamedTest(comparison, proof, id, passing.filter(({ kind }) => kind === 'unchanged').map(({ test }) => test));
+    if (rename) renamed.add(rename.name);
+    else if (rename === null) missingBase = true;
+    else problems.push(`docs lane: ${id} needs a passing test that the branch added or changed`);
   }
   if (problems.length > 0) result = refuseWith(result, 'tests', problems, true);
+  if (missingBase) result = refuseWith(result, 'unavailableEvidence', [NO_BASE_COVERAGE], true);
 
   const needsProof = deltaScenarios(delta).filter((id) => uncovered.includes(id));
   if (needsProof.length > 0 && result.ok) {
@@ -847,7 +854,10 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
       return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true));
     }
     const claims = new Map(needsProof.map((id) => [id, 'tester' as const]));
-    const proofProblemsFound = proofProblems([], claims, needsProof, prior, proof, false);
+    // A renamed test still has to pass and be unique on the proof tree; only its unchanged definition is excused (PIP-068/R1).
+    const withRenames: ProofTests = { ...proof, match: (test, changed, failedLoads) =>
+      proof.match(test, changed && !renamed.has(test.name), failedLoads) };
+    const proofProblemsFound = proofProblems([], claims, needsProof, prior, withRenames, false);
     if (proofProblemsFound.length > 0) result = refuseWith(result, 'proof', proofProblemsFound, true);
     else if (use) keepTestRun(project, ticket.id, proofContext, reused ? keptProof.at : use.at, prior, 'proof');
   }

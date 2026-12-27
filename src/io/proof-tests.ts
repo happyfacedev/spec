@@ -70,6 +70,7 @@ type Definition = {
   fingerprint: string | null;
   spellings: readonly string[];
   expectedFailure: boolean;
+  each: boolean;
   groupTitles: readonly GroupTitle[];
 };
 type GroupTitle = { title: ProofTitle | undefined; each: boolean };
@@ -177,7 +178,7 @@ function definitions(source: string, ext: string, testFunctions: readonly string
     testOpenings.add(call);
     const groupTitles = scopes.map((scope) => scope.group);
     if (end === undefined) {
-      if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure, groupTitles });
+      if (title !== undefined) found.push({ title, fingerprint: null, spellings: [], expectedFailure, each, groupTitles });
       continue;
     }
     // A computed title cannot match a proof result, but removing it still lets its base body
@@ -197,7 +198,7 @@ function definitions(source: string, ext: string, testFunctions: readonly string
       if (identifier.test(part) || punctuator.test(part)) spellings.add(part);
       return [part];
     });
-    found.push({ title, fingerprint: JSON.stringify([...callee, ...normal, ')']), spellings: [...spellings], expectedFailure, groupTitles });
+    found.push({ title, fingerprint: JSON.stringify([...callee, ...normal, ')']), spellings: [...spellings], expectedFailure, each, groupTitles });
   }
   const uncertain = unverifiable ? {
     text: source,
@@ -225,6 +226,20 @@ function literalNames({ title, groupTitles }: Definition): string[] {
   return [...(groupTitles.some((group) => group.each) ? [] : [title]), ...(withGroups === undefined ? [] : [withGroups])];
 }
 
+const parameterized = ({ each, groupTitles }: Definition) => each || groupTitles.some((group) => group.each);
+
+/** PIP-068/R1: a changed table can give the same name to a different case, so a parameterized test has no comparable definition. */
+const plainFingerprint = (definition: Definition) => parameterized(definition) ? null : definition.fingerprint;
+
+/** Unlike a search of the result's own file, one of a whole tree must tell "S1 X" in group "PRV-002" from "S1 X" in "PRV-004". */
+function holdsName(name: string, definition: Definition): boolean {
+  const [title, full = title] = parameterized(definition) ? [] : literalNames(definition);
+  return title === undefined ? titleMatches(name, matchTitle(definition)) > 0 : name === title || titleMatches(name, full) > 0;
+}
+
+const mayHoldName = (name: string, titles: readonly string[]) =>
+  titles.some((title) => titleMatches(name, title) || titleMatches(name, eachTitle(title)));
+
 function runtimeGroupCanCover(groupTitles: readonly GroupTitle[], scenario: string): boolean {
   const firstRuntime = groupTitles.findIndex((group) => group.title === undefined);
   if (firstRuntime < 0) return false;
@@ -250,7 +265,11 @@ interface ProofSource extends ProofTests {
   match(...args: Parameters<ProofTests['match']>): ProofMatch;
   readableTrees(): boolean;
   candidates(scenario: string, changed: boolean): ProofMatch[] | null;
-  captureSuitePaths(project: string, run: TestRun): TestRun;
+  captureSuitePaths(project: string, run: TestRun, revision?: string): TestRun;
+  /** The title-free definition of the one plain test that gave this result at a revision; null if none or uncertain. */
+  definitionOf(test: TestCase, revision: string): string | null;
+  /** The definitions a revision holds under this name, null for a parameterized one; null if a file leaves them uncertain. */
+  definitionsNamed(name: string, revision: string): (string | null)[] | null;
 }
 
 /** `testFunctions` are the base config's own test function names; they apply to both trees (PIP-048/R4). */
@@ -260,18 +279,15 @@ export function proofTests(
 ): ProofSource {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const parsed = new Map<string, SourceTests | null>();
-  let proof: Map<string, TestBlob> | null | undefined;
-  let previous: Map<string, TestBlob> | null | undefined;
-  const stage = () => {
-    if (proof === undefined) {
-      proof = testBlobs(root, tree, globs);
-      for (const path of omitted) proof?.delete(path);
+  const revisions = new Map<string, Map<string, TestBlob> | null>();
+  const blobsAt = (revision: string) => {
+    let files = revisions.get(revision);
+    if (files === undefined) {
+      files = testBlobs(root, revision, globs);
+      if (revision === tree) for (const path of omitted) files?.delete(path);
+      revisions.set(revision, files);
     }
-    return proof;
-  };
-  const baseBlobs = () => {
-    if (previous === undefined) previous = testBlobs(root, base, globs);
-    return previous;
+    return files;
   };
   const read = (files: Map<string, TestBlob>, paths: readonly string[]): (SourceTests | null)[] => {
     const rows = paths.flatMap((path) => {
@@ -298,9 +314,9 @@ export function proofTests(
       return parsed.get(key) ?? null;
     });
   };
-  const sources = (identity: TestIdentity | undefined) => {
+  const sources = (identity: TestIdentity | undefined, revision = tree) => {
     if (identity?.kind === 'file' && !testSourceExtension(identity.name)) return [];
-    const files = stage();
+    const files = blobsAt(revision);
     if (!files) return [{ path: '', source: null }];
     const path = identity?.path ? toPosix(identity.path) : '';
     const paths = identity?.kind !== 'file' ? [...files.keys()] : files.has(path)
@@ -308,9 +324,9 @@ export function proofTests(
     return read(files, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
   };
 
-  const captureSuitePaths = (project: string, run: TestRun): TestRun => {
+  const captureSuitePaths = (project: string, run: TestRun, revision = tree): TestRun => {
     const resolve = runnerPaths(project, true);
-    const files = stage();
+    const files = blobsAt(revision);
     const captured = new Map<string, readonly string[] | null>();
     const attach = (test: TestCase): TestCase => {
       const { identity } = test;
@@ -341,7 +357,7 @@ export function proofTests(
 
   let baseTests: { path: string; source: SourceTests | null }[] | undefined;
   const compareBase = (name: string | undefined, match: Definition, proofPath: string): ProofMatch => {
-    const files = baseBlobs();
+    const files = blobsAt(base);
     if (!files) return { kind: 'unverifiable-base', paths: [], unreadable: true };
     if (baseTests === undefined) {
       const paths = [...files.keys()];
@@ -358,7 +374,7 @@ export function proofTests(
       }
       if (file.uncertain) {
         const { text, titles } = file.uncertain;
-        if (path === proofPath || (name !== undefined && titles.some((title) => titleMatches(name, title) || titleMatches(name, eachTitle(title)))) ||
+        if (path === proofPath || (name !== undefined && mayHoldName(name, titles)) ||
           match.spellings.every((spelling) => text.includes(spelling))) blocking.add(path);
         continue;
       }
@@ -392,8 +408,21 @@ export function proofTests(
   let allSources: ReturnType<typeof sources> | undefined;
   const loaded = new Set<string>();
   return {
-    readableTrees: () => stage() !== null && baseBlobs() !== null,
+    readableTrees: () => blobsAt(tree) !== null && blobsAt(base) !== null,
     captureSuitePaths,
+    definitionOf(test, revision) {
+      const files = sources(test.identity, revision);
+      if (files.some(({ source }) => !source || source.uncertain)) return null;
+      const [match, ...others] = files.flatMap(({ source }) => source?.definitions ?? [])
+        .filter((definition) => titleMatches(test.name, matchTitle(definition)));
+      return match && others.length === 0 ? plainFingerprint(match) : null;
+    },
+    definitionsNamed(name, revision) {
+      const files = sources(undefined, revision);
+      if (files.some(({ source }) => !source || (source.uncertain && mayHoldName(name, source.uncertain.titles)))) return null;
+      return files.flatMap(({ source }) => source?.definitions ?? [])
+        .filter((definition) => holdsName(name, definition)).map(plainFingerprint);
+    },
     candidates(scenario, changed) {
       allSources ??= sources(undefined);
       const results: ProofMatch[] = [];
