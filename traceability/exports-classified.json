@@ -1528,10 +1528,6 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/core/pipeline.ts#hasSpecFinding": {
-      "class": "internal-helper",
-      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
-    },
     "src/core/pipeline.ts#implementerRan": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"

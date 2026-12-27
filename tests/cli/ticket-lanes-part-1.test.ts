@@ -1,9 +1,8 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { report } from '../helpers';
 import {
-  advance, build, type Built, changes, type Fx, implementation, lanesOf, nextOf, ordersOf, proposal, rec,
+  advance, build, type Built, type Fx, implementation, lanesOf, nextOf, proposal, rec,
   records, results, start, swReport, testerReport,
 } from './ticket-lanes-fixture';
 
@@ -86,56 +85,6 @@ describe('PIP-021/S5 A tests-lane tester is checked as any tester first, then ag
     // The tester runs again once the question is answered.
     expect((await fx.spec('', 'ticket', 'answer', 'PROP-211', 'Q1', 'fixed')).code).toBe(0);
     expect((await nextOf(fx, ['PROP-211']))['PROP-211']).toBe('tester');
-  }, 180_000);
-});
-
-describe('PIP-021/S7 A build review finding that needs an earlier stage takes the proposal to the full order', () => {
-  const light = [rec('spec-writer', { extra: ', lane: build' }), rec('spec-review'), rec('implementer', { extra: ', reviewRequired: true' })];
-  const findingYaml = (flag: 'tests' | 'spec' | null) => `[{ cites: [PRV-002/S1], text: "a finding", class: C9${flag === null ? '' : `, ${flag}: true`} }]`;
-  async function review(prefix: string, flag: 'tests' | 'spec' | null) {
-    const fx = build(prefix, { 'PROP-215': proposal('PROP-215', 'build', light) });
-    await start(fx, 'PROP-215', 'reviewer');
-    const message = report(`role: reviewer\nticket: PROP-215\nresult: done\nsummary: One thing to fix\nverdict: changes\nfindings: ${findingYaml(flag)}`);
-    return { fx, out: await advance(fx, 'PROP-215', message) };
-  }
-
-  it('PIP-021/S7 a finding marked tests moves the ticket to the full lane: tester, implementer, reviewer', async () => {
-    const { fx, out } = await review('lane-s7-tests', 'tests');
-    expect(out.problems).toEqual([]);
-    expect(lanesOf(fx, 'PROP-215')).toEqual(['build', undefined, undefined, 'full']);
-    expect(out.next).toBe('tester');
-    const rest = [...light, changes('tests', 'full')];
-    const orders = await ordersOf('lane-s7-tests-orders', {
-      'PROP-401': { lane: 'build', history: [...rest, rec('tester')] },
-      'PROP-402': { lane: 'build', history: [...rest, rec('tester'), rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'implementer', 'PROP-402': 'reviewer' });
-  }, 180_000);
-
-  it('PIP-021/S7 a finding marked spec moves the ticket to the full lane: spec-writer, then the full order', async () => {
-    const { fx, out } = await review('lane-s7-spec', 'spec');
-    expect(out.problems).toEqual([]);
-    expect(lanesOf(fx, 'PROP-215')).toEqual(['build', undefined, undefined, 'full']);
-    expect(out.next).toBe('spec-writer');
-    const rest = [...light, changes('spec', 'full'), rec('spec-writer')];
-    const orders = await ordersOf('lane-s7-spec-orders', {
-      'PROP-401': { lane: 'build', history: rest },
-      'PROP-402': { lane: 'build', history: [...rest, rec('spec-review')] },
-      'PROP-403': { lane: 'build', history: [...rest, rec('spec-review'), rec('tester')] },
-      'PROP-404': { lane: 'build', history: [...rest, rec('spec-review'), rec('tester'), rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'spec-review', 'PROP-402': 'tester', 'PROP-403': 'implementer', 'PROP-404': 'reviewer' });
-  }, 180_000);
-
-  it('PIP-021/S7 findings marked neither way: the implementer, then the reviewer, and the record has no lane', async () => {
-    const { fx, out } = await review('lane-s7-neither', null);
-    expect(out.problems).toEqual([]);
-    expect(out.next).toBe('implementer');
-    expect(lanesOf(fx, 'PROP-215')).toEqual(['build', undefined, undefined, undefined]);
-    const orders = await ordersOf('lane-s7-neither-orders', {
-      'PROP-401': { lane: 'build', history: [...light, changes(null, null), rec('implementer')] },
-    });
-    expect(orders).toEqual({ 'PROP-401': 'reviewer' });
   }, 180_000);
 });
 

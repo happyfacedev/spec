@@ -113,96 +113,60 @@ describe('PIP-001 stage order', () => {
     expect(out.stderr).toContain('TASK-103 has finished its pipeline');
   });
 
-  describe('a finding that names a gap in the spec', () => {
-    const gap = { cites: ['PRV-001/S3'], text: 'no scenario covers a second rate limit', spec: true };
-    const code = { cites: ['PRV-001/R1'], text: 'select.ts ignores the rule' };
-    const withFindings = (e: HistoryEntry, findings: unknown[]): HistoryEntry => ({ ...e, findings }) as HistoryEntry;
-    const changes = (findings: unknown[]) => withFindings(h('reviewer', 'done', 'changes'), findings);
-    const asReviewer = (ticket: string, findings: unknown[]) => report({ role: 'reviewer', ticket, verdict: 'changes', findings: findings as Report['findings'] });
+  describe('a review that asks for changes', () => {
+    const gap = { cites: ['PRV-001/S3'], text: 'no scenario covers a second rate limit', spec: true, class: 'C1' as const };
+    const weak = { cites: ['PRV-001/S3'], text: 'no test checks the second rate limit', tests: true, class: 'C7' as const };
+    const code = { cites: ['PRV-001/S2'], text: 'The retry delay is dropped.', class: 'C6' as const };
     const prop = [h('spec-writer'), h('tester'), h('implementer')];
 
-    it('PIP-001/S13 A finding that names a gap in the spec sends a proposal back to the spec-writer', async () => {
+    it('PIP-001/S13 One fix stage takes findings of every kind', async () => {
       const id = 'PROP-201';
-      const repo = gitFixture('spec-order-proposal-gap', { setup(dir) {
+      const repo = gitFixture('spec-order-fix-stage', { setup(dir) {
         const path = join(dir, 'tickets', `${id}.md`);
         writeFileSync(path, readFileSync(path, 'utf8').replace('history: []', `history:\n${prop.map((h) => entry(h.role, 'done')).join('\n')}`));
       } });
       try {
         const started = await repo.spec('', 'ticket', 'start', id, 'reviewer');
         expect(started.code, started.stderr).toBe(0);
-        const findings = [{ ...gap, class: 'C1' }, { cites: ['PRV-001/S2'], text: 'The retry delay is dropped.', class: 'C6' }];
+        const findings = [gap, weak, code];
         const submission = fencedReport(`role: reviewer\nticket: ${id}\nresult: done\nsummary: Review complete\nverdict: changes\nfindings: ${JSON.stringify(findings)}`);
         const advanced = await repo.spec(submission, 'ticket', 'advance', id, '--report', '-', '--format', 'json');
         expect(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
-        expect(JSON.parse(advanced.stdout)).toMatchObject({ next: 'spec-writer', status: 'open' });
-        expect(repo.ticket(id)?.history.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings });
-        const refused = await repo.spec('', 'ticket', 'start', id, 'implementer');
-        expect(refused.code).toBe(1);
-        expect(refused.stderr).toContain('the next stage of PROP-201 is spec-writer, not implementer');
-        const accepted = await repo.spec('', 'ticket', 'start', id, 'spec-writer');
-        expect(accepted.code, accepted.stderr).toBe(0);
+        expect.soft(JSON.parse(advanced.stdout)).toMatchObject({ next: 'implementer', status: 'open' });
+        expect.soft(repo.ticket(id)?.history.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings });
+        const refused = await repo.spec('', 'ticket', 'start', id, 'spec-writer');
+        expect.soft(refused.code).toBe(1);
+        expect.soft(refused.stderr).toContain('the next stage of PROP-201 is implementer, not spec-writer');
       } finally {
         repo.cleanup();
       }
+      // A finding that asks for a test sends a bug and a task to the implementer too.
+      for (const [ticket, history] of [['BUG-301', [h('tester'), h('implementer')]], ['TASK-101', [h('implementer')]]] as const) {
+        const asked = planAdvance(running(ticket, 'reviewer', [...history]), report({ role: 'reviewer', ticket, verdict: 'changes', findings: [weak] }), NOW);
+        expect.soft(asked.next, ticket).toBe('implementer');
+      }
     });
 
-    it('PIP-001/S14 After that, the pipeline goes on from the spec-writer', () => {
-      const back = [...prop, changes([gap, code])];
-      const approved = h(SPEC_REVIEW, 'done', 'approve');
-      expect(nextStage('proposal', [...back, h('spec-writer')])).toEqual({ stage: SPEC_REVIEW });
-      expect(nextStage('proposal', [...back, h('spec-writer'), approved])).toEqual({ stage: 'tester' });
-      expect(nextStage('proposal', [...back, h('spec-writer'), approved, h('tester')])).toEqual({ stage: 'implementer' });
-      expect(nextStage('proposal', [...back, h('spec-writer'), approved, h('tester'), h('implementer')])).toEqual({ stage: 'reviewer' });
-      // The earlier changes count toward the limit of R3, whatever the findings say.
-      const third = [h('implementer'), changes([code]), h('implementer'), changes([gap]), h('implementer')];
-      const p = planAdvance(running('PROP-201', 'reviewer', [h('spec-writer'), approved, h('tester'), ...third]), asReviewer('PROP-201', [gap]), NOW);
-      expect(p.status).toBe('blocked');
-      expect(p.next).toBeNull();
-    });
-
-    const legacyReview = entry('reviewer', 'done', 'changes')
-      .replace('assumed: [] }', `assumed: [], findings: [${JSON.stringify(gap)}] }`);
-
-    async function expectPlanned(id: string, stage: Role) {
-      const out = await fx.spec('', 'plan', id, '--format', 'json');
-      expect(out.code, out.stderr).toBe(0);
-      expect(JSON.parse(out.stdout)).toMatchObject({ now: [expect.objectContaining({ id, stage })] });
-    }
-
-    it('PIP-001/S15 A bug with an old spec finding in its history', async () => {
+    it('PIP-001/S15 A round recorded by an earlier version', async () => {
       const id = 'BUG-301';
-      const history = [entry('tester', 'done'), entry('implementer', 'done'), legacyReview];
-      try {
-        setHistory(id, 'open', history);
-        await expectPlanned(id, 'tester');
-        for (const [done, next] of [['tester', 'implementer'], ['implementer', 'reviewer']] as const) {
-          history.push(entry(done, 'done'));
+      const asked = entry('reviewer', 'done', 'changes').replace('assumed: [] }', `assumed: [], findings: [${JSON.stringify(gap)}] }`);
+      const round = [entry('tester', 'done'), entry('implementer', 'done'), asked];
+      for (const [history, stage] of [
+        [round, 'implementer'],
+        [[...round, entry('implementer', 'done')], 'reviewer'],
+        // The earlier version ran the tester after that review.
+        [[...round, entry('tester', 'done')], 'implementer'],
+        [[...round, entry('tester', 'done'), entry('implementer', 'done')], 'reviewer'],
+      ] as const) {
+        try {
+          setHistory(id, 'open', [...history]);
+          const out = await fx.spec('', 'plan', id, '--format', 'json');
+          expect(out.code, out.stderr).toBe(0);
+          expect.soft(JSON.parse(out.stdout)).toMatchObject({ now: [expect.objectContaining({ id, stage })] });
+        } finally {
           fx.git('checkout', '--', `tickets/${id}.md`);
-          setHistory(id, 'open', history);
-          await expectPlanned(id, next);
         }
-      } finally {
-        fx.git('checkout', '--', `tickets/${id}.md`);
       }
-    });
-
-    it('PIP-001/S16 A task with an old spec finding in its history', async () => {
-      const id = 'TASK-101';
-      setHistory(id, 'open', [entry('implementer', 'done'), legacyReview]);
-      try {
-        await expectPlanned(id, 'implementer');
-      } finally {
-        fx.git('checkout', '--', `tickets/${id}.md`);
-      }
-    });
-
-    it('PIP-001/S17 Findings about the code still go to the implementer', () => {
-      const none = planAdvance(running('PROP-201', 'reviewer', prop), asReviewer('PROP-201', [code, { ...code, cites: ['PRV-001/S1'] }]), NOW);
-      expect(none.next).toBe('implementer');
-      const off = planAdvance(running('PROP-201', 'reviewer', prop), asReviewer('PROP-201', [{ ...code, spec: false }]), NOW);
-      expect(off.next).toBe('implementer');
-      // Control: the same history with one finding marked as a gap does not.
-      expect(planAdvance(running('PROP-201', 'reviewer', prop), asReviewer('PROP-201', [code, gap]), NOW).next).toBe('spec-writer');
     });
   });
 
@@ -229,10 +193,9 @@ describe('PIP-001 stage order', () => {
       expect(nextStage('bug', [h('tester'), handoff()])).toEqual({ stage: 'tester' });
       expect(nextStage('bug', [h('tester'), handoff(), tester(true)])).toEqual({ stage: 'reviewer' });
       expect(nextStage('bug', [h('tester'), handoff(), tester(false)])).toEqual({ stage: 'implementer' });
-      // After a round of reviewer changes the hand-off still runs the tester, and a pass still reaches the reviewer.
+      // After a round of reviewer changes the hand-off still runs the tester, and the implementer follows it (PIP-008/R14).
       const round = [...prop, h('implementer'), h('reviewer', 'done', 'changes'), handoff()];
       expect(nextStage('proposal', round)).toEqual({ stage: 'tester' });
-      expect(nextStage('proposal', [...round, tester(true)])).toEqual({ stage: 'reviewer' });
       expect(nextStage('proposal', [...round, tester(false)])).toEqual({ stage: 'implementer' });
 
       // Through the CLI: start refuses the implementer, and accepts the tester.
@@ -294,21 +257,21 @@ describe('PIP-001 stage order', () => {
 
     it('PIP-001/S22 The spec review and the reviewer count their rounds apart', () => {
       const history = [sw, changes, sw, changes, sw, approve, h('tester'), h('implementer')];
-      const reviewer = planAdvance(running('PROP-201', 'reviewer', history), report({ role: 'reviewer', ticket: 'PROP-201', verdict: 'changes', findings: [{ cites: ['PRV-001/S1'], text: 'x' }] }), NOW);
+      const gap = { cites: ['PRV-001/S3'], text: 'no scenario covers a second rate limit', spec: true };
+      const reviewer = planAdvance(running('PROP-201', 'reviewer', history), report({ role: 'reviewer', ticket: 'PROP-201', verdict: 'changes', findings: [gap] }), NOW);
       expect(reviewer.next).toBe('implementer');
       expect(reviewer.status).toBe('open');
-      // A reviewer finding that names a gap sends it back; the spec review's earlier two rounds still count.
-      const gap = { cites: ['PRV-001/S3'], text: 'no scenario covers a second rate limit', spec: true };
-      const back = planAdvance(running('PROP-201', 'reviewer', history), report({ role: 'reviewer', ticket: 'PROP-201', verdict: 'changes', findings: [gap] }), NOW);
-      expect(back.next).toBe('spec-writer');
-      const again = [...history, reviewerChanges([gap]), sw];
+      // A scenario its fix stage adds sends it back to the spec-writer (PIP-061/R1); the spec review's earlier two rounds still count.
+      const reopened: HistoryEntry = { ...sw, result: 'reopened' };
+      expect(nextStage('proposal', [...history, reviewerChanges([gap]), h('implementer'), reopened])).toEqual({ stage: 'spec-writer' });
+      const again = [...history, reviewerChanges([gap]), h('implementer'), reopened, sw];
       expect(nextStage('proposal', again)).toEqual({ stage: SPEC_REVIEW });
       expect(nextStage('proposal', [...again, approve])).toEqual({ stage: 'tester' });
       const third = planAdvance(running('PROP-201', SPEC_REVIEW, again), asSpecReview('changes'), NOW);
       expect(third.status).toBe('blocked');
       expect(third.patch.questions?.at(-1)?.text).toBe('the spec-review asked for changes 3 times; a person must decide. How should PROP-201 proceed?');
       // The reviewer's rounds do not count toward the spec review's limit.
-      const twoReviewerRounds = [sw, approve, h('tester'), h('implementer'), reviewerChanges(), h('implementer'), reviewerChanges(), h('implementer'), reviewerChanges([gap]), sw];
+      const twoReviewerRounds = [sw, approve, h('tester'), h('implementer'), reviewerChanges(), h('implementer'), reviewerChanges(), h('implementer'), reopened, sw];
       const first = planAdvance(running('PROP-201', SPEC_REVIEW, twoReviewerRounds), asSpecReview('changes'), NOW);
       expect(first.next).toBe('spec-writer');
       expect(first.status).toBe('open');
@@ -326,7 +289,7 @@ describe('PIP-001 stage order', () => {
       expect(refused.stderr).toContain('the next stage of PROP-205 is spec-review, not tester');
     });
 
-    it('PIP-001/S24 Bugs and tasks that change no spec have no spec review', async () => {
+    it('PIP-001/S24 Bugs and tasks have no spec review', async () => {
       const bug = await fx.spec('', 'ticket', 'start', 'BUG-301', SPEC_REVIEW);
       expect(bug.code).toBe(1);
       expect(bug.stderr).toContain('spec-review is not a stage of a bug: tester → implementer → reviewer');

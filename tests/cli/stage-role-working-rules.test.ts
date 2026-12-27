@@ -3,6 +3,9 @@ import { appendFileSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { REPO, gitFixture } from '../helpers';
+import { delegate, next, replace, taskBrief } from './next-waits-fixture';
+import { group } from './reviewer-diff-helpers';
+import { FIX_CODE, FIX_RULE, FIX_SPEC, FIX_TEST, FIX_TEST_EDIT, fixFallbackCode, fixReviewFixture, strengthenFallbackTest } from './review-fix-fixture';
 
 type Fixture = ReturnType<typeof gitFixture>;
 type StageRole = 'spec-writer' | 'spec-review' | 'tester' | 'implementer' | 'reviewer';
@@ -107,6 +110,51 @@ function expectRule(prompt: string, label: string, ...parts: RegExp[]) {
   expect.soft(line, `${label}: ${parts.join(', ')}`).toBeDefined();
   return line ?? '';
 }
+
+it('PIP-061/S6 The brief and the prompts say what a fix may change (implementer)', async () => {
+  const fixing = fixReviewFixture('fix-stage-task', { shippedPrompts: true });
+  fixing.changes();
+  const implementer = delegate(await next(fixing.fx.repo, PROPOSAL), PROPOSAL, 'implementer');
+  const implTask = implementer.task ?? '';
+  const brief = '\n' + (taskBrief(implTask) ?? '');
+  for (const heading of ['Review findings', 'Path guidance']) {
+    const text = group(brief, heading);
+    expect.soft(text, heading).toContain(FIX_RULE);
+    expect.soft(text, heading).toMatch(/(?:may|can|allowed|permit)[^.\n]*(?:chang|edit)|(?:chang|edit)[^.\n]*(?:allowed|permit)/i);
+    expect.soft(text, heading).toMatch(/(?:other|outside|beyond)[^.\n]*spec-writer/i);
+  }
+  const guidance = group(brief, 'Path guidance');
+  expect.soft(guidance).toMatch(/spec root[^\n]*`spec\/?`/i);
+  expect.soft(guidance).not.toMatch(/implementer never changes spec files/i);
+
+  const prompt = implTask.split('\n## Working folder\n')[0] ?? '';
+  expectRule(prompt, 'repair a contradictory test', /\brepair\w*\b/i, /\btest\b/i, /\bcontradict\w*\b/i, /\bscenario\b/i);
+  expectRule(prompt, 'write or strengthen the test requested by a finding', /write|add|strengthen/i, /\btest\b/i, /tests:\s*true/i, /finding/i);
+  expectRule(prompt, 'do not weaken a test to pass', /\b(?:never|do not|must not)\b/i, /\bweaken\b/i, /\bpass\b/i);
+  expectRule(prompt, 'limit hand-offs to a test the implementer cannot repair or prove', /hand[- ]off/i, /\bonly\b/i,
+    /cannot|can't/i, /repair/i, /scenario/i, /prove/i);
+  const form = group('\n' + implTask, 'Report block');
+  expect.soft(form).toMatch(/^testEdits: \[\](?:[ \t]+#.*)?$/m);
+}, 120_000);
+
+it('PIP-061/S6 The brief and the prompts say what a fix may change (reviewer)', async () => {
+  const reviewing = fixReviewFixture('fix-stage-reviewer-task', { shippedPrompts: true });
+  reviewing.changes();
+  replace(reviewing.wt, FIX_SPEC, 'The fallback is used only when it is enabled in this workspace',
+    'Use the configured fallback only when it is enabled in this workspace');
+  fixFallbackCode(reviewing.wt);
+  strengthenFallbackTest(reviewing.wt);
+  reviewing.record('implementer', { reviewRequired: true, testEdits: [FIX_TEST_EDIT] }, FIX_SPEC, FIX_CODE, FIX_TEST);
+  const reviewer = delegate(await next(reviewing.fx.repo, PROPOSAL), PROPOSAL, 'reviewer');
+  const reviewPrompt = (reviewer.task ?? '').split('\n## Working folder\n')[0] ?? '';
+  expectRule(reviewPrompt, 'cite every unit whose text needs a spec edit', /spec:\s*true/i, /\bcite\w*\b/i, /\b(?:each|every|all)\b/i,
+    /\bunit\w*\b/i, /\btext\b/i, /\bchang\w*\b/i);
+  expectRule(reviewPrompt, 'cite the scenario of a missing or weak test', /tests:\s*true/i, /\bcite\w*\b/i, /\bscenario\b/i,
+    /\b(?:missing|no test)\b/i, /weak|does not check/i);
+  expectRule(reviewPrompt, 'judge each repaired test against its scenario', /\b(?:judge|check|review)\w*\b/i, /\b(?:each|every|all)\b/i,
+    /\btests?\b/i, /\bscenario\b/i,
+    /\bimplementer (?:has )?(?:changed|edited|repaired)\b|\b(?:changed|edited|repaired) by the implementer\b|\btestEdits\b/i);
+}, 120_000);
 
 function expectHandoffBrief(task: string) {
   const blockers = task.split("\n## Implementer's test blockers\n")[1]?.split('\n## ')[0] ?? '';

@@ -174,6 +174,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-057 Hand off lint and typecheck failures in tester-owned files
 - PIP-059 Select stage tests for changed product code
 - PIP-060 Resolve a clash with the base as a stage
+- PIP-061 Fix a review round in one stage
 - PIP-063 Test several scenarios in one run
 - PIP-064 Measure how long stages waited, and why
 - PIP-066 Reuse a kept test run at check-report

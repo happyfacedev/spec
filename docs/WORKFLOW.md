@@ -96,9 +96,14 @@ Everything below is what these commands do for you.
    is the spec-writer, goes to the spec review next. `roles/spec-review.md` holds its prompt; a
    project without `spec/roles/spec-review.md` uses the one this version ships, and
    `spec init --update-roles` installs it.
-   The tester's tests must fail before the code changes, and only the tester changes them. In a
-   compiled language the tester adds stubs that throw, marked `SPEC-STUB`, so its tests compile;
-   the implementer replaces every one.
+   The tester's tests must fail before the code changes. In a compiled language the tester adds
+   stubs that throw, marked `SPEC-STUB`, so its tests compile; the implementer replaces every one.
+   An implementer that finds a test contradicting its scenario repairs it and lists the file under
+   `testEdits`, so the reviewer can judge it.
+   When the reviewer asks for changes, one implementer stage fixes the code, the tests and the spec
+   text its findings cite, and the reviewer reads that fix next. A test written for a finding must
+   fail on the code before the implementation. Any other spec change in the fix sends the ticket
+   back to the spec-writer.
 4. **Record each stage from the main session.** Pass the delegate's final message to
    `spec ticket advance <ID> --report-file <path>`, using the CLI/worktree path returned by
    `next`. The report path is relative to the project root. Add `--transcript <path>` to record the

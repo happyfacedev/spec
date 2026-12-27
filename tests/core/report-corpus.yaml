@@ -668,7 +668,7 @@
     result: done
     summary: Added copy; deleted the flaky test as the ticket asked
     ```
-  expect: ["on a proposal the tests are the tester's", "protected files may not change: revert tests/SET-002.test.ts"]
+  expect: ["test files changed but not listed under testEdits: tests/SET-002.test.ts", "protected files may not change: revert tests/SET-002.test.ts"]
 
 - name: PIP-006/S4 A proposal's new behaviour starts red
   ticket: PROP-201
@@ -748,7 +748,7 @@
     ```
   expect: ['no test covers SET-001/S4; name it "SET-001/S4 <scenario title>"']
 
-- name: implementer on a proposal edits the tester's test
+- name: implementer on a proposal edits a test its report does not list
   ticket: PROP-201
   stage: implementer
   paths: [src/providers/config.ts, tests/PRV-001.test.ts]
@@ -760,7 +760,7 @@
     result: done
     summary: x
     ```
-  expect: [the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts]
+  expect: ["test files changed but not listed under testEdits: tests/PRV-001.test.ts"]
 
 - name: PIP-006/S11 A tester's stub marked SPEC-STUB is accepted
   ticket: PROP-205

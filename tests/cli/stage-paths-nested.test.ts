@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { uncommittedHunks } from '../../src/io/git';
 import { stageChanges, stashStage } from '../../src/io/stash';
-import { gitFixture, report, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { gitFixture, report, unlistedTests, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { testGitEnv } from '../git-environment';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -55,7 +55,7 @@ describe('a project below the git root', () => {
     writeFileSync(join(project, 'src/conversation/copy.ts'), 'export const copy = 1;\n');
     appendFileSync(join(project, 'tests/SET-002.test.ts'), '\n// touched\n');
     expect(await problemsOf(cli, 'implementer', 'PROP-205', '')).toEqual([
-      "on a proposal the tests are the tester's and the implementer changes code only; revert tests/SET-002.test.ts, or report a blocker that cites the scenario whose test is wrong",
+      unlistedTests('tests/SET-002.test.ts'),
       'protected files may not change: revert tests/SET-002.test.ts',
     ]);
   }, 60_000);

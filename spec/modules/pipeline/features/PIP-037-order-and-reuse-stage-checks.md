@@ -32,7 +32,7 @@ And it also runs again when the implementer repeats check-report with nothing ch
 And a fresh check that fails, ends early or changes its inputs leaves no success for advance to reuse (R2)
 
 ### S4: A problem of the stage's work is reported with the commands' results
-Given an implementer stage on a proposal has a valid changed-path selection under format.Config.stageTestCommand and a string check command, and the implementer changed a test file under format.Config.testGlobs, which belongs to the tester (PIP-005/R1)
+Given an implementer stage on a proposal has a valid changed-path selection under format.Config.stageTestCommand and a string check command, and the implementer changed a test file under format.Config.testGlobs that its report does not list under testEdits (PIP-005/R1)
 When check-report or ticket advance with "--report -" checks its first done report and both the check command and a selected test fail, with the test failure still unresolved after any rerun
 Then the check command runs first and its failure is printed on stderr before the selected test command starts (R1)
 And the work refusal exits 1 and lists the path problem, the check command failure and "tests fail" together, and ticket advance counts one attempt (R1, PIP-018/R3)

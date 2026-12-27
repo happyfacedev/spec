@@ -1,10 +1,10 @@
 // PIP-005: each role may change only its own files. BUG-002: a staged `git mv` of a protected
 // file reports only the new path to the role scope check; the removal of the old path must be
 // refused as well (S1).
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { REPO, gitFixture, report, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, gitFixture, report, testEdits, unlistedTests, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 const open: Fx[] = [];
@@ -24,11 +24,12 @@ const start = async (id: string, role: string): Promise<Fx> => {
   return fx;
 };
 /** A stage the pipeline order would not reach yet, running in the committed fixture. */
-const running = (id: string, role: string): Fx => {
+const running = (id: string, role: string, setup: (dir: string) => void = () => undefined): Fx => {
   const fx = gitFixture('spec-pip005', {
     setup: (dir) => {
       const file = join(dir, 'tickets', `${id}.md`);
       writeFileSync(file, readFileSync(file, 'utf8').replace(/^status: .*$/m, 'status: in_progress').replace(/^stage: .*$/m, `stage: ${role}`));
+      setup(dir);
     },
   });
   open.push(fx);
@@ -75,13 +76,17 @@ describe('PIP-005 role scope', () => {
     expect(problems).toContain('the tester changes test files only, and code only to add stubs marked SPEC-STUB; revert spec/modules/conversation/contracts.md');
   }, 60_000);
 
-  it("PIP-005/S5 On a proposal or a bug the tests are the tester's", async () => {
-    const fx = running('PROP-201', 'implementer');
-    touch(fx, 'src/providers/config.ts');
-    touch(fx, 'tests/PRV-001.test.ts');
-    const { problems } = await check(fx, 'implementer', 'PROP-201', '');
-    expect(problems).toEqual(['on a proposal the tests are the tester\'s and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong']);
-  }, 60_000);
+  it('PIP-005/S5 On a proposal or a bug the implementer lists the tests it changes', async () => {
+    for (const id of ['PROP-201', 'BUG-301']) {
+      const fx = running(id, 'implementer', (dir) => { writeFileSync(join(dir, 'tests/old.test.ts'), '// an old test\n'); });
+      touch(fx, 'src/providers/config.ts');
+      touch(fx, 'tests/PRV-001.test.ts');
+      rmSync(join(fx.repo, 'tests/old.test.ts'));
+      const { problems } = await check(fx, 'implementer', id, testEdits(['tests/PRV-001.test.ts', 'PRV-001/S1']));
+      // The bug's own scenario has no test here, which is another problem.
+      expect.soft(problems.filter((problem) => !problem.startsWith('no test covers ')), id).toEqual([unlistedTests('tests/old.test.ts')]);
+    }
+  }, 120_000);
 
   it('PIP-005/S6 On a task the implementer may move tests with the code', async () => {
     const fx = await start('TASK-101', 'implementer');
@@ -126,11 +131,10 @@ describe('PIP-005 role scope', () => {
     const fx = running('PROP-205', 'implementer');
     writeFileSync(join(fx.repo, 'src/conversation/copy.ts'), 'export const copy = 1;\n');
     touch(fx, 'tests/SET-002.test.ts');
-    const { problems } = await check(fx, 'implementer', 'PROP-205', '');
-    expect(problems).toEqual([
-      "on a proposal the tests are the tester's and the implementer changes code only; revert tests/SET-002.test.ts, or report a blocker that cites the scenario whose test is wrong",
-      'protected files may not change: revert tests/SET-002.test.ts',
-    ]);
+    const guarded = 'protected files may not change: revert tests/SET-002.test.ts';
+    expect.soft((await check(fx, 'implementer', 'PROP-205', '')).problems).toEqual([unlistedTests('tests/SET-002.test.ts'), guarded]);
+    // Listing the file does not open it.
+    expect.soft((await check(fx, 'implementer', 'PROP-205', testEdits(['tests/SET-002.test.ts', 'SET-002/S1']))).problems).toEqual([guarded]);
   }, 60_000);
 
   it("PIP-005/S11 Ticket files are not the role's changes", async () => {

@@ -54,7 +54,7 @@ And "spec stats --since yesterday" fails with cli.UsageError: stderr starts "--s
 And "spec stats --since 2026-02-30" fails the same way, as no such day exists (R6)
 
 ### S6: A review that ran again after approving counts every round
-Given "PROP-203" whose spec-review verdicts are "approve", "changes", "approve", because a reviewer finding marked spec sent it back through the spec-writer and spec review after its first approval (PIP-001/S14), and whose reviewer verdicts are "changes", "approve"
+Given "PROP-203" whose spec-review verdicts are "approve", "changes", "approve", because a scenario its fix stage added sent it back through the spec-writer and spec review after its first approval (PIP-001/S14), and whose reviewer verdicts are "changes", "approve"
 And "PROP-204" whose spec-review verdicts are "approve", "changes", now back with the spec-writer, and which has no reviewer verdict
 When the developer runs "spec stats PROP-203 PROP-204 --format json" through pipeline.Stats
 Then pipeline.StatsTotals.specReview is {"approved": 1, "meanRounds": 3, "firstRound": 0}: "PROP-203" took 3 rounds and not 1, and "PROP-204", whose latest verdict is "changes", is not approved (R5)

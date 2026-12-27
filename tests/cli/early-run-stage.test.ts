@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { clearSavedReport, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
-import { validTesterMutations, writeFixtureReport } from '../helpers';
+import { unlistedTests, validTesterMutations, writeFixtureReport } from '../helpers';
 import {
   advance, append, check, checkJson, cli, failed, message, missing, names, passed, pending, proposal, put,
   quote, selectionFixture, start, tester, PROP, PRV, SET, TIMEOUT,
@@ -131,7 +131,7 @@ it('PIP-022/S6 A report that ended early cannot establish test coverage', async 
     writeFileSync(file, readFileSync(file, 'utf8').replace(/^status: .*$/m, 'status: in_progress').replace(/^stage: .*$/m, 'stage: implementer'));
   } });
   put(mixed.fx.repo, 'src/conversation/copy.ts', 'export const copy = 1;\n');
-  append(mixed.fx.repo, 'tests/PRV-001.test.ts', '\n// The implementer cannot edit this\n');
+  append(mixed.fx.repo, 'tests/PRV-001.test.ts', '\n// The implementer does not list this edit\n');
   rawResult(mixed, 'full', DART_CLOSED, 1);
   const refused = await mixed.fx.spec(message('implementer', 'PROP-205'), 'ticket', 'advance', 'PROP-205', '--report', '-', '--format', 'json');
   expect(refused.code, refused.stdout + refused.stderr).toBe(1);
@@ -139,7 +139,7 @@ it('PIP-022/S6 A report that ended early cannot establish test coverage', async 
     attempt: 1,
     problems: [
       NO_RESULTS + DART_CLOSURE,
-      "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong",
+      unlistedTests('tests/PRV-001.test.ts'),
     ],
   });
   expect(loadReportRefusals(mixed.fx.repo, 'PROP-205', 'implementer')).toBe(1);

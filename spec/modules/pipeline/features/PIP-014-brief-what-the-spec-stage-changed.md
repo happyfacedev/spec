@@ -5,7 +5,7 @@ module: pipeline
 status: active
 ---
 ## Intent
-On a proposal, the tester, implementer and reviewer each work from what the spec stage changed, and no role should have to copy that list. Their briefs compute it, by comparing the spec on the ticket's branch with the spec where the branch left the base branch, and say what each role does about it: the tester writes failing tests first, the implementer makes them pass without touching tests (in the build lane it writes both), the reviewer checks the diff against each one. Removed scenarios are listed too, so their tests go with them.
+On a proposal, the tester, implementer and reviewer each work from what the spec stage changed, and no role should have to copy that list. Their briefs compute it, by comparing the spec on the ticket's branch with the spec where the branch left the base branch, and say what each role does about it: the tester writes failing tests first, the implementer makes them pass (in the build lane it writes both), the reviewer checks the diff against each one. Removed scenarios are listed too, so their tests go with them.
 
 ## Behaviour
 ### S1: The tester is told what is new
@@ -17,7 +17,7 @@ And the line "- PRV-001/S4 Streams from gemini (added)" (R1)
 ### S2: The implementer is told the tests are red
 Given the same branch after the tester's stage
 When `spec brief implementer PROP-201` runs through pipeline.Brief
-Then the group's text says "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB; do not change any test file." (R1)
+Then the group's text says "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB. Change a test file only when its test contradicts its scenario or a review finding asks for it, and list it under testEdits." (R1)
 
 ### S3: The reviewer is told what to check
 Given the same branch
@@ -56,14 +56,14 @@ And if the branch changed "SET-001/S4" instead of adding it, its documented line
 And in the docs lane with pipeline.StageRecord.uncoveredScenarios ["PRV-001/S4"] on the approval, the tester's "## New in the spec" lists both added scenarios without the ordinary scenario test instructions. "## Uncovered scenarios" comes immediately after it, before "## Features in scope", and lists only "PRV-001/S4" as in PIP-044/R3 (R4)
 
 ### S9: After the implementer, documented scenarios get no special line
-Given the "PROP-201" of S8, with a done "implementer" stage in its history and then a reviewer "changes" that sent it back to the "tester"
+Given the "PROP-201" of S8, with a done "implementer" stage in its history and then a "reopened" "tester" entry
 When `spec brief tester PROP-201` runs through pipeline.Brief
 Then the group holds the line "- SET-001/S4 Enable gemini (added)", without "documents current behaviour", and its text is not the "each must pass now" text of S8 (R4)
 
 ### S10: A build stage is told to write tests and code
 Given "PROP-215" is in the build lane with no done build stage, its spec-writer added "PRV-001/S4", titled "Streams from gemini", and "SET-001/S4", titled "Enable gemini", removed "SET-001/S3", and its done pipeline.StageRecord has pipeline.StageRecord.documents ["SET-001/S4"]
 When `spec brief implementer PROP-215` runs through pipeline.Brief
-Then the group's text says "Write a test for each and the code that makes it pass, in this stage. With only the test files on the code as it was before the build, each must have a test that fails on an assertion; then every test must pass." and does not say "do not change any test file" (R5)
+Then the group's text says "Write a test for each and the code that makes it pass, in this stage. With only the test files on the code as it was before the build, each must have a test that fails on an assertion; then every test must pass." and does not mention "testEdits" (R5)
 And it holds the lines "- PRV-001/S4 Streams from gemini (added)" and "- SET-001/S4 Enable gemini (added; documents current behaviour, so its test must pass on the code before the build)" (R5)
 And the group ends "Removed from the spec: SET-001/S3. Delete their tests: a test must name a scenario the spec has. Remove the behaviour they described, unless another scenario still needs it." (R5)
 And the brief of every later build stage says the same (R5)
@@ -103,7 +103,7 @@ And it ends as in S5, with "Removed from the spec: SET-001/S3." and that role's 
 ## Rules
 - R7: On a proposal whose latest done spec-writer stage lists no documents, the spec-review brief flags a changed scenario under "Token check: candidates for documents" when the ordered tokens for quoted values, IDs and numbers in its steps and their attachments match the base's. The token check misses changes to other unquoted text and steps added or removed without changing those tokens. This is a hint to check documents, not a declaration or a change to the test-first check (PIP-006/R3, PIP-006/R10). An unchanged set of steps with only a title change is reworded under R2, not a candidate.
 - R6: On a proposal's reviewer brief, list the IDs in pipeline.StageRecord.documents of the latest eligible done tester stage after the latest done spec-writer stage, if any (PIP-006/R11, PIP-033/R1), under the heading in S11. A later implementer stage does not hide the list.
-- R5: In a build stage (PIP-021/R9) the implementer's brief has the text of S10 in place of the one that leaves the tests alone, marks each scenario documented by the latest done spec-writer stage, and gives both lines about removed scenarios.
+- R5: In a build stage (PIP-021/R9) the implementer's brief has the text of S10 in place of S2's, marks each scenario documented by the latest done spec-writer stage, and gives both lines about removed scenarios.
 - R4: The docs tester's "## New in the spec" keeps the delta and removed-scenario instructions of R1. The test instructions for current scenarios go in "## Uncovered scenarios" under PIP-044/R3, immediately after "## New in the spec" and before "## Features in scope". Otherwise, in the tester's brief of a ticket with no "implementer" stage in its history, a scenario in pipeline.StageRecord.documents of the latest done spec-writer stage in the ticket's history (PIP-006/R10) keeps its "added" or "changed" label and adds "; documents current behaviour, so its test must pass now" inside the parentheses; when every listed unit is such a scenario, the group uses the lead text in S8 instead of asking for a test to fail. The marks are provisional, not proof (PIP-033/R1). Once the implementer has run (PIP-006/R9), the brief says nothing special for documented scenarios: they are listed and described like any other added or changed scenario, since their tests are held like any test (PIP-006/S37).
 - R1: Each later role's brief on a proposal lists what the branch added, changed or reworded, compared with the merge base of HEAD and the config's `baseBranch`, with the one line of what that role does about it, and the scenarios it removed with what to do about them.
 - R2: A scenario whose steps and their data are unchanged, or a screen whose states and copy are unchanged, is "reworded", never "changed".

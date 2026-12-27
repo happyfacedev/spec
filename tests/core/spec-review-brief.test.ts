@@ -18,6 +18,7 @@ const groupsOf = (text: string) => text.split('\n').filter((l) => l.startsWith('
 const group = (text: string, name: string) => new RegExp(`(?:^|\\n)## ${name}\\n([\\s\\S]*?)(?=\\n## |$)`).exec(text)?.[1] ?? '';
 
 const h = (role: HistoryEntry['role'], verdict: 'approve' | 'changes' | null = null, extra: object = {}): HistoryEntry => ({ at: 't', role, result: 'done', summary: '', verdict, assumed: [], ...extra });
+const addScenarioInFix = [h('implementer', null, { summary: 'Added a scenario for the missing case' }), h('spec-writer', null, { result: 'reopened' })];
 const SPEC_FINDINGS = [{ cites: ['PRV-001/S4', 'PRV-002'], text: 'no scenario covers PRV-002 when the key is missing' }];
 const LINE = '- PRV-001/S4, PRV-002: no scenario covers PRV-002 when the key is missing';
 
@@ -35,7 +36,7 @@ describe('PIP-012 the spec review findings ride in the briefs', () => {
     expect(review).toContain(`## Spec review findings\n${LINE}\n`);
     // The group sits after "Review findings" and before the groups that follow the assumptions
     // (PROP-201 has no open preference, so "Assume unless told otherwise" is absent).
-    const order = groupsOf(brief(SPEC_REVIEW, [h('spec-writer'), h('tester'), h('implementer'), h('reviewer', 'changes', { findings: [{ cites: ['PRV-001/S3'], text: 'gap', spec: true }] }), h('spec-writer'), h(SPEC_REVIEW, 'changes', { findings: SPEC_FINDINGS }), h('spec-writer')]));
+    const order = groupsOf(brief(SPEC_REVIEW, [h('spec-writer'), h('tester'), h('implementer'), h('reviewer', 'changes', { findings: [{ cites: ['PRV-001/S3'], text: 'gap', spec: true }] }), ...addScenarioInFix, h('spec-writer'), h(SPEC_REVIEW, 'changes', { findings: SPEC_FINDINGS }), h('spec-writer')]));
     expect(order.indexOf('Review findings')).toBeLessThan(order.indexOf('Spec review findings'));
     expect(order.indexOf('Spec review findings')).toBeGreaterThan(0);
     expect(order.indexOf('Spec review findings')).toBeLessThan(order.indexOf('Features in scope'));
@@ -57,10 +58,10 @@ describe('PIP-012 the spec review findings ride in the briefs', () => {
     expect(text.trim()).toBe('- PRV-002/S1: second round finding');
   });
 
-  it("PIP-012/S23 A reviewer's findings that sent the proposal to the spec-writer show in the spec review's brief (R8)", () => {
+  it("PIP-012/S23 A reviewer's findings still show after the fix stage reopens the spec-writer (R8)", () => {
     const gap = { cites: ['PRV-001/S3'], text: 'no scenario covers a second rate limit', spec: true };
     const code = { cites: ['PRV-001/R1'], text: 'select.ts ignores the rule' };
-    const sent = [h('spec-writer'), h(SPEC_REVIEW, 'approve'), h('tester'), h('implementer'), h('reviewer', 'changes', { findings: [gap, code] }), h('spec-writer')];
+    const sent = [h('spec-writer'), h(SPEC_REVIEW, 'approve'), h('tester'), h('implementer'), h('reviewer', 'changes', { findings: [gap, code] }), ...addScenarioInFix, h('spec-writer')];
     for (const role of ['spec-writer', SPEC_REVIEW]) {
       const text = brief(role, sent);
       expect(text, role).toContain('## Review findings\n- PRV-001/S3 (gap in the spec): no scenario covers a second rate limit\n- PRV-001/R1: select.ts ignores the rule');

@@ -6,10 +6,13 @@ import { type SpecDelta, memberOnlyContracts, specDelta } from '../core/delta';
 import { parseMarkdown, splitSections } from '../core/markdown';
 import type { Feature } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
+import { textOf } from '../core/source';
+import { isUnitFile, mergeUnits } from '../core/unit-merge';
 import { buildIndex, isLive, statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
 import { filesAt, isRepo, mergeBase } from '../io/git';
 import type { Workspace } from '../io/workspace';
+import type { committedSpec } from './committed-spec';
 
 export function ticketDelta(ws: Workspace, base: string): SpecDelta | null {
   return ticketSpecEdits(ws, base)?.delta ?? null;
@@ -55,4 +58,47 @@ export function recordedSpecUnits({ delta, before, after, memberOnly }: NonNulla
     if (now?.type === 'feature' && old?.type === 'feature') return featureOwnText(now) !== featureOwnText(old);
     return true;
   });
+}
+
+type CommittedSpec = NonNullable<ReturnType<typeof committedSpec>>;
+
+/** What a feature file holds that is not the feature's own text: its numbered units, their order and the keys that retire or move them. */
+const NUMBERED = /\/[RS]\d+$|^(?:order|retired|moved|Behaviour|Rules)$/;
+
+/** The file with the own text of its cited units cut out where each stands, as one comparable string (PIP-061/R1). */
+function outsideUnits(cited: ReadonlySet<string>, path: string, { index }: CommittedSpec, text: string): string {
+  const cuts = [...cited].flatMap((id) => {
+    const unit = index.byId.get(id);
+    if (unit?.file !== path) return [];
+    const own = unit.type === 'contract' ? unit.headText : unit.text;
+    const at = text.indexOf(own, text.split('\n').slice(0, unit.line - 1).join('\n').length);
+    // An invariant's parsed text runs on over a heading that groups the ones after it.
+    const group = unit.type === 'invariant' ? parseMarkdown(own).blocks.find((b) => b.type === 'heading' && b.depth < 3) : undefined;
+    return [{ id, at, end: at + (group?.start ?? own.length) }];
+  }).sort((a, b) => a.at - b.at);
+  const between = cuts.flatMap(({ id, at }, i) => [text.slice(cuts[i - 1]?.end ?? 0, at), id]);
+  return JSON.stringify([...between, text.slice(cuts.at(-1)?.end ?? 0)]);
+}
+
+/** Whether the file at `path`, relative to the spec root, differs only in the own text of `cited` units. */
+function editsOnlyCited(cited: ReadonlySet<string>, path: string, before: CommittedSpec, after: CommittedSpec): boolean {
+  const was = before.files.find((f) => f.path === path);
+  const now = after.files.find((f) => f.path === path);
+  if (!was || !now) return false;
+  if (isUnitFile(path)) {
+    const page = [...cited].some((id) => {
+      const unit = after.index.byId.get(id);
+      return unit?.file === path && (unit.type === 'feature' || unit.type === 'module' || unit.type === 'screen');
+    });
+    const text = textOf(was);
+    return mergeUnits(path, text, textOf(now), text)?.changed.every((name) => cited.has(name) || (page && !NUMBERED.test(name))) === true;
+  }
+  return outsideUnits(cited, path, before, textOf(was)) === outsideUnits(cited, path, after, textOf(now));
+}
+
+/** PIP-061/R1: whether the changed files, relative to the spec root, edit only the own text of `cited` units and add or remove none. */
+export function onlyEditsCited(cited: readonly string[], paths: readonly string[], before: CommittedSpec, after: CommittedSpec): boolean {
+  const live = ({ index: { byId } }: CommittedSpec) => [...byId.values()].filter((unit) => isLive(statusOf(unit, byId))).map((unit) => unit.id).sort().join(' ');
+  const units = new Set(cited);
+  return live(before) === live(after) && paths.every((path) => editsOnlyCited(units, path, before, after));
 }

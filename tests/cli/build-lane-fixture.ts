@@ -130,6 +130,8 @@ export interface Case {
   /** The next stage after each stage recorded by the setup. */
   nexts: string[];
   flag(name: string, on: boolean): void;
+  /** Adds a test to every run: its scenario's ID, then its title. */
+  addTest(name: string): void;
   /** What the proof tree's run reports (whole.json is always every test passing). */
   setProof(o?: ProofOptions): void;
   /** The runs the test command made, each with the files it found, newest last. */
@@ -163,6 +165,8 @@ export interface BuildOptions {
   execRunner?: boolean;
   /** Scenarios the spec-writer lists under documents. */
   documents?: string[];
+  /** The spec-writer also adds PRV-001/R1, which PRV-001/S4 cites. */
+  rule?: boolean;
   /** The spec-writer also removes SET-001/S3. */
   removeS3?: boolean;
   /** The claude-code role models in config.json. */
@@ -176,6 +180,9 @@ export interface BuildOptions {
 }
 
 export const DEFAULT_ID = 'PROP-215';
+export const FEATURE = 'spec/modules/providers/features/PRV-001-stream-a-reply.md';
+/** PRV-001/R1 as the spec-writer adds it with `rule`. */
+export const RULE = '- R1: Every provider streams its reply in chunks';
 
 /** PROP-215 in its first build stage: spec-writer and spec review done, the implementer's stage running with its changes in the tree. */
 export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<Case> {
@@ -218,10 +225,16 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
   // The spec-writer adds PRV-001/S4 and SET-001/S4 and rewords PRV-001/S1.
   await start('spec-writer');
   if (o.rewordOnly !== true) fx.apply('reference/PROP-201.spec-writer.patch');
-  const feature = join(fx.repo, 'spec/modules/providers/features/PRV-001-stream-a-reply.md');
+  const feature = join(fx.repo, FEATURE);
   const text = readFileSync(feature, 'utf8');
   expect(text).toContain('### S1: Streams tokens\n');
   writeFileSync(feature, text.replace('### S1: Streams tokens\n', '### S1: Streams tokens as they arrive\n'));
+  if (o.rule === true) {
+    const written = readFileSync(feature, 'utf8');
+    const ruled = written.replace('Message.content is "Hi"\n', 'Message.content is "Hi" (R1)\n').replace('## Rules\nNone\n', `## Rules\n${RULE}\n`);
+    expect(ruled).toContain(`(R1)\n\n## Rules\n${RULE}\n`);
+    writeFileSync(feature, ruled);
+  }
   if (o.removeS3 === true) {
     const settings = join(fx.repo, 'spec/modules/settings/features/SET-001-enable-providers.md');
     const before = readFileSync(settings, 'utf8');
@@ -246,6 +259,9 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
     expect(names).toContain(S4_SET);
   }
 
+  const writeWhole = () => {
+    writeFileSync(join(scratch, 'whole.json'), JSON.stringify({ testResults: [{ assertionResults: names.map((title) => ({ title, status: 'passed' })) }] }));
+  };
   const c: Case = {
     fx,
     id: ID,
@@ -256,6 +272,10 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
     flag(name, on) {
       if (on) writeFileSync(join(scratch, name), '');
       else rmSync(join(scratch, name), { force: true });
+    },
+    addTest(name) {
+      names.push(name);
+      writeWhole();
     },
     setProof(p = {}) {
       const failing = p.failing ?? [{ id: 'PRV-001/S4' }, { id: 'SET-001/S4' }];
@@ -320,7 +340,7 @@ export async function buildStage(prefix: string, o: BuildOptions = {}): Promise<
     },
   };
 
-  writeFileSync(join(scratch, 'whole.json'), JSON.stringify({ testResults: [{ assertionResults: names.map((title) => ({ title, status: 'passed' })) }] }));
+  writeWhole();
   c.setProof();
 
   if (o.stopBefore === 'spec-review') return c;

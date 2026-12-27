@@ -6,7 +6,7 @@ import type { Finding } from '../../src/core/findings';
 import { type StageContext, checkReport } from '../../src/core/report';
 import type { Role } from '../../src/core/schemas';
 import type { TestRun } from '../../src/core/test-report';
-import { gitFixture, loadFixture, report, SPEC_REVIEW, ticketOf, validSpecWriterChecklist } from '../helpers';
+import { gitFixture, loadFixture, report, SPEC_REVIEW, ticketOf, unlistedTests, validSpecWriterChecklist } from '../helpers';
 
 const fx = loadFixture();
 const names = fx.spec.features.flatMap((f) => f.scenarios.map((s) => `${s.id} ${s.title}`));
@@ -268,7 +268,7 @@ describe('check-report problems', () => {
     }  });
 });
 
-it('PIP-005/S15 Spec globs take precedence over code and test globs', () => {
+it('PIP-005/S15 Additional spec paths take precedence over test and code globs', () => {
   const intent = ['models/pipeline/order.invariants.ts', 'models/known-gaps.json'];
   const harness = 'models/pipeline/order.explore.ts';
   const config = {
@@ -288,6 +288,6 @@ it('PIP-005/S15 Spec globs take precedence over code and test globs', () => {
   expect(check('PROP-201', 'implementer', impl('', 'PROP-201'), config).problems.filter((p) => p.includes('revert')))
     .toEqual([
       `the implementer never changes spec files; revert ${intent.join(', ')}`,
-      `on a proposal the tests are the tester's and the implementer changes code only; revert ${harness}, or report a blocker that cites the scenario whose test is wrong`,
+      unlistedTests(harness),
     ]);
 });

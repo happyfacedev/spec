@@ -10,7 +10,7 @@ How a stage ended: its work is finished, or it stopped on something only a perso
 
 ### pipeline.Verdict
 Kind: type · Status: active
-The reviewer's or the spec review's decision. The reviewer's: the ticket is finished, or it goes back for changes: to the implementer, or to an earlier stage when a finding names a gap in the spec or asks only for tests (PIP-001). The spec review's: the tester starts, or the spec goes back to the spec-writer. Type: "approve" | "changes"
+The reviewer's or the spec review's decision. The reviewer's: the ticket is finished, or it goes back to the implementer for changes (PIP-061). The spec review's: the tester starts, or the spec goes back to the spec-writer. Type: "approve" | "changes"
 
 ### pipeline.Report
 Kind: entity · Status: active
@@ -58,6 +58,19 @@ Any role, done or blocked: "full" when the stage found that the ticket needs a s
 
 #### pipeline.Report.expectedModelFailures
 A done tester's list of verified failures for invariants or witnesses added by the branch before the first implementer stage (PIP-036/R6, PIP-036/R7). Each string is one failure ID from a protocol command. Omit the list when there are no expected failures. Type: string[]?
+
+#### pipeline.Report.testEdits
+Implementer only: the test files it changed, added or removed on a ticket whose pipeline has a tester stage (PIP-005/R1). Left out or empty when there are none. Type: pipeline.TestEdit[]?
+
+### pipeline.TestEdit
+Kind: type · Status: active
+A test file an implementer changed and a scenario it checks. A file that needs several scenarios has one entry for each. Any other key is refused.
+
+#### pipeline.TestEdit.path
+The file, relative to the project root. Type: string
+
+#### pipeline.TestEdit.scenario
+The scenario, as `<feature ID>/S<n>`; for a helper or fixture, one whose test uses it. Type: string
 
 ### pipeline.Mutation
 Kind: type · Status: active
@@ -144,10 +157,10 @@ The IDs it is about, at least one. Type: string[]?
 What is wrong. Type: string
 
 #### pipeline.ReviewFinding.spec
-True when the finding is a gap in the spec: a scenario, rule or invariant the diff needs is missing or wrong, so the code and tests cannot be fixed without the spec changing first. Left out, or false, when the finding is about the code. Only a verdict "changes" may carry it, and only on a proposal in a new reviewer or spec-review report (PIP-004/R13). Type: bool?
+True when the finding is a gap in the spec: a scenario, rule or invariant the diff needs is missing or wrong. The fix stage may change the text of the units it cites (PIP-061/R1). Left out, or false, when the finding is about the code. Only a verdict "changes" may carry it, and only on a proposal in a new reviewer or spec-review report (PIP-004/R13). Type: bool?
 
 #### pipeline.ReviewFinding.tests
-True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. The ticket then goes to the tester before the implementer (PIP-001). Left out, or false, otherwise. Only a verdict "changes" may carry it. Type: bool?
+True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. It cites that scenario (PIP-061/R5). The fix stage's test must then fail without the implementation (PIP-061/R2). Left out, or false, otherwise. Only a verdict "changes" may carry it. Type: bool?
 
 #### pipeline.ReviewFinding.class
 The class of case the finding is about, as the conventions define the finding classes. A reviewer's or spec review's report needs it on every finding (PIP-004); a finding recorded before classes existed has none. Type: pipeline.FindingClass?
@@ -168,7 +181,7 @@ When it was recorded, as an ISO timestamp. Type: string
 The role that ran the stage. Type: pipeline.Role
 
 #### pipeline.StageRecord.result
-How it ended, or "reopened" for an entry that makes this role's stage run again, by `spec ticket answer --back`, WSP-010 or a clash with the base (PIP-060/R1). Type: pipeline.Result | "reopened"
+How it ended, or "reopened" for an entry that makes this role's stage run again, by `spec ticket answer --back`, WSP-010, a clash with the base (PIP-060/R1) or a fix that needs the spec-writer (PIP-061/R1). Type: pipeline.Result | "reopened"
 
 #### pipeline.StageRecord.summary
 The report's summary on one line, or "invalid report". Type: string
@@ -204,6 +217,9 @@ Formerly proposed for detecting repeat merge failures; it is not written or used
 
 #### pipeline.StageRecord.mutations
 Done tester stages, and done build stages that stay in their lane (PIP-021/R9, R10), only: the report's mutations, kept whole, so the reviewer can check a test against the wrong implementation it names, and a later tester round need not name them again (PIP-019). Left out when the report has none. Type: pipeline.Mutation[]?
+
+#### pipeline.StageRecord.testEdits
+Done implementer stages and hand-offs only: the report's testEdits, for the reviewer to rule on (PIP-016/R7). Left out when the report has none. Type: pipeline.TestEdit[]?
 
 #### pipeline.StageRecord.blockers
 Implementer stages that handed their work to the tester only (PIP-008/R13): the report's blockers, kept whole, so the stage order and the tester's brief know it. An implementer record that holds it is a hand-off; any other record leaves it out. Type: pipeline.Blocker[]?

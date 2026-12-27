@@ -8,7 +8,7 @@ import type { ReportCheck } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
-import { REPO, gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, gitFixture, report, tempDir, unlistedTests, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { documentationStage, moveProviderTest, PRV, readCheck, SET, TICKET, unchangedSource } from './documents-fixture';
 import { append, cli, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 
@@ -296,7 +296,7 @@ describe('PIP-006: check commands', () => {
     gitOk(fx, 'switch', '-qc', 'ticket/PROP-205');
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
     const done = report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action');
-    const path = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
+    const path = unlistedTests('tests/PRV-001.test.ts');
     const argv = command === 'check-report'
       ? ['check-report', 'implementer', 'PROP-205', '--format', 'json']
       : ['ticket', 'advance', 'PROP-205', '--report', '-'];

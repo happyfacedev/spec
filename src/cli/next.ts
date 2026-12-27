@@ -222,8 +222,7 @@ function taskFor(ws: Workspace, role: StageRole, ticket: string, worktree: strin
   if (role === 'reviewer' && data !== undefined && data.type !== 'proposal') {
     // Remove the built-in proposal directions from the installed prompt before adding the bug/task rule.
     roleText = roleText
-      .replace(' Observable behaviour the diff adds that no scenario or rule states (a new lock, message, exit code, file or option) is a finding marked `spec: true`, even when the behaviour is right: the spec must say it before it merges.', '')
-      .replace('; a `spec: true` finding in the same review wins.', '.');
+      .replace(/ Observable behaviour the diff adds that no scenario or rule states \(a new lock, message, exit code, file or option\) is a finding marked `spec: true`[^\n]*/, '');
     roleText += `\n\nDo not set \`spec: true\` on a bug or task: ${SPEC_FINDING_FOLLOW_UP}.`;
   } else if (role === 'reviewer') {
     roleText = roleText.replace('is a finding marked `spec: true`, even when', 'is a finding marked `spec: true` with verdict `changes`, even when');

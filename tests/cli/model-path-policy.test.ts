@@ -2,7 +2,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { report } from '../helpers';
+import { report, unlistedTests } from '../helpers';
 import { safeJson } from './build-lane-fixture';
 import {
   FULL, approval, branch, editBase, inspect, record, routeFixture, selectResults, stageRecord, withCoverage, writer,
@@ -80,7 +80,8 @@ it('PIP-005/S21 The base branch decides who may edit model files', async () => {
     const checked = await inspect(f, FULL, role);
     const result = checkJson(checked);
     expect.soft(result.ok, label + '\n' + result.problems.join('\n')).toBe(allowed);
-    if (!allowed) expect.soft(result.problems.join('\n'), label).toContain(path);
+    if (role === 'implementer' && path === GATE) expect.soft(result.problems, label).toEqual([unlistedTests(GATE)]);
+    else if (!allowed) expect.soft(result.problems.join('\n'), label).toContain(path);
     const advanced = await record(f, FULL, role);
     expect.soft(advanced.code, label + '\n' + advanced.stdout + advanced.stderr).toBe(allowed ? 0 : 1);
     if (allowed) {

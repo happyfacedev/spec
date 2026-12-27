@@ -7,7 +7,7 @@ import { PATTERNS, classifyId, closestId, compareStrings, idsInText, refsMatch, 
 import { type ImpactItem, computeImpact } from './impact';
 import { isMachinery } from './glob';
 import { parseMarkdown } from './markdown';
-import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, openMerge, ordinaryHistory, pipelineOf, testerDocuments, testerOwnsTests, uncoveredForDocs, writerDocuments } from './pipeline';
+import { activeMergeFailures, fixableSpec, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, openMerge, ordinaryHistory, pipelineOf, testerDocuments, testerOwnsTests, uncoveredForDocs, writerDocuments } from './pipeline';
 import { singleLineDiagnostic } from './test-report';
 import { CONTRACT_LINKS, type Feature, type Spec, type Ticket, type TicketSet } from './model';
 import { buildQueue, renderQueue } from './queue';
@@ -36,8 +36,10 @@ export interface ReviewDiff {
   /** Spec delta only: the abbreviated approve commit a narrowed delta starts at (PIP-012/R15). */
   readonly since?: string;
   readonly comparisonCommand?: string;
-  /** What a merge review compares, in place of the branch against its base (PIP-060/R3). */
+  /** What a merge review (PIP-060/R3) or the review of a fix (PIP-016/R7) compares, in place of the branch against its base. */
   readonly scope?: string;
+  /** The patches shown under a heading of their own, before `text`, each with the lines that introduce it (PIP-016/R7). */
+  readonly groups?: readonly { readonly title: string; readonly lines: readonly string[]; readonly text: string }[];
   /** Reviewer only: settings and omissions for the committed comparison. */
   readonly budget?: number;
   readonly overBudget?: readonly ReviewOmission[];
@@ -460,7 +462,7 @@ const CONTRACT_ID = /\b[a-z][a-zA-Z0-9-]*\.[A-Z][A-Za-z0-9]*(?:\.[A-Za-z_][A-Za-
 /** What each later stage does with the units a proposal's spec stage added or changed. */
 const DELTA_LINE: Readonly<Record<'tester' | 'implementer' | 'reviewer', string>> = {
   tester: 'Write their tests before any code changes. They describe behaviour the code does not have yet, so at least one must fail now. Where a test would not compile, add a stub that throws, marked SPEC-STUB.',
-  implementer: "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB; do not change any test file.",
+  implementer: "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB. Change a test file only when its test contradicts its scenario or a review finding asks for it, and list it under testEdits.",
   reviewer: 'Check that the diff makes each of these true, and that the tests check what the steps say.',
 };
 
@@ -762,7 +764,8 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
       const merge = openMerge(history);
       const lastReview = (merge.length > 0 ? merge : ordinaryHistory(history)).findLast((h) => h.role === 'reviewer');
       if (!lastReview || lastReview.verdict !== 'changes' || !lastReview.findings?.length) return null;
-      return `## Review findings\n${lastReview.findings.map((f) => findingLine(f, `${f.spec === true ? ' (gap in the spec)' : ''}${f.tests === true ? ' (needs tests)' : ''}`)).join('\n')}`;
+      const open = role === 'implementer' && scope.ticket ? fixableLine(scope.ticket) : null;
+      return `## Review findings\n${lastReview.findings.map((f) => findingLine(f, `${f.spec === true ? ' (gap in the spec)' : ''}${f.tests === true ? ' (needs tests)' : ''}`)).join('\n')}${open === null ? '' : `\n\n${open}`}`;
     }
     case 'specFindings': {
       // PIP-012/R12: only until a spec-review stage runs again.
@@ -971,10 +974,13 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
       const scopeLine = diff.scope ?? `${copyableLiteral(`git diff ${diff.base}...HEAD`)} on ${diff.paths.join(', ') || 'no code or test paths'}`;
       if (diff.error !== null) return `## Diff\n${scopeLine}: unavailable${diff.error ? ` (${diff.error})` : ''}`;
       const listing = omissionListing(diff);
-      if (!diff.text && !listing) return `## Diff\n${scopeLine}: no changes`;
-      const parts = [`## Diff\n${scopeLine}`];
+      const groups = diff.groups ?? [];
+      const changes = groups.length > 0 || diff.text || listing;
+      const parts = [`## Diff\n${scopeLine}${changes ? '' : ': no changes'}`];
+      for (const { title, lines, text } of groups) parts.push([`### ${title}`, ...lines, ...(text ? [fenced('diff', text)] : [])].join('\n'));
       if (diff.text) parts.push(fenced('diff', diff.text));
       if (listing) parts.push('Review the whole change, including files listed below without patches.', listing);
+      if (diff.scope && diff.comparisonCommand) parts.push(`The whole branch: ${copyableLiteral(diff.comparisonCommand)}`);
       return parts.join('\n\n');
     }
     case 'models':
@@ -1062,6 +1068,13 @@ interface RenderedBrief {
   readonly measure?: BriefMeasure;
 }
 
+/** What a fix stage may change of the spec, or null while the spec is closed to it (PIP-061/R4). */
+function fixableLine(ticket: Ticket): string | null {
+  const units = fixableSpec(ticket.data);
+  return units.length === 0 ? null
+    : `This stage may change the spec text of ${units.join(', ')}. Any other spec change, such as a new or removed unit, sends the ticket back to the spec-writer.`;
+}
+
 function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefPathPolicy): string {
   const lines = ['## Path guidance'];
   const review = role === 'reviewer' || role === 'spec-review';
@@ -1096,10 +1109,11 @@ function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefP
   } else {
     lines.push(`- Code globs: ${list(codeGlobs)}. Other project files are eligible subject to the spec, test and protected path restrictions.`);
     if (!testerOwnsTests(type) || isBuildStage(ticket.data, role)) lines.push(`- Test globs: ${list(testGlobs)}.`);
-    else lines.push('- Test paths belong to the tester, even where a code glob also matches.');
+    else lines.push(`- Test globs: ${list(testGlobs)}, even where a code glob also matches. Change only files the report lists under testEdits, to repair a test that contradicts its scenario or to answer a review finding.`);
     if (config.generated?.command !== undefined) lines.push(`- Rebuild generated files from the project root for code changes with ${copyableLiteral(config.generated.command)}.`);
   }
-  lines.push(`- Spec paths are excluded even when a test or code glob matches. Spec root: ${specRoot}. Additional spec globs: ${list(specGlobs)}.`);
+  const open = role === 'implementer' ? fixableLine(ticket) : null;
+  lines.push(`- ${open ?? 'Spec paths are excluded even when a test or code glob matches.'} Spec root: ${specRoot}. Additional spec globs: ${list(specGlobs)}.`);
   lines.push(guarded);
   return lines.join('\n');
 }

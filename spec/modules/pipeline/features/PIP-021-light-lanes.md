@@ -4,7 +4,7 @@ title: Run a small proposal in a light lane
 module: pipeline
 status: active
 decisions: [ADR-076]
-retired: [S17, S18]
+retired: [S7, S17, S18]
 invariants: [INV-003, INV-004, INV-013]
 ---
 ## Intent
@@ -55,14 +55,6 @@ When its spec review's report with verdict "approve" and pipeline.Report.lane "f
 Then the new pipeline.StageRecord has pipeline.StageRecord.lane "full" and pipeline.Advanced.next is "tester" (R4)
 But a report with pipeline.Report.lane "docs", "tests" or "build", checked through pipeline.CheckReport, gives a problem that starts "report lane: " (R4, INV-013)
 And on a proposal in the full lane, a report with pipeline.Report.lane "full" changes no stage: the order goes on as PIP-001 says
-
-### S7: A build review finding that needs an earlier stage takes the proposal to the full order
-Given a build proposal "PROP-215" whose history is a done "spec-writer" with pipeline.StageRecord.lane "build", then "spec-review" approve, and a build implementer record with pipeline.StageRecord.reviewRequired true
-And its reviewer stage reports verdict "changes" with one pipeline.ReviewFinding with pipeline.ReviewFinding.tests true
-When it is recorded through pipeline.AdvanceTicket
-Then the new pipeline.StageRecord has pipeline.StageRecord.lane "full" and pipeline.Advanced.next is "tester", then "implementer", then "reviewer" (R8)
-And with a finding with pipeline.ReviewFinding.spec true instead, pipeline.Advanced.next is "spec-writer", and after it the full order: "spec-review", "tester", "implementer", "reviewer" (R8)
-But with no spec finding and no tests mark, pipeline.Advanced.next is "implementer", then "reviewer", and the record has no pipeline.StageRecord.lane (R8)
 
 ### S8: The lane is fixed once the first stage is recorded
 Given a proposal "PROP-212" with no tickets.Ticket.lane whose history is a done "spec-writer" that changed the spec, so its record has no pipeline.StageRecord.lane
@@ -124,11 +116,10 @@ Then each time the only problem is "the build lane has no tester stage: fix the 
 But once the ticket has left the lane, its "implementer" stage may hand a test to the tester as in PIP-008/S28 (R12)
 
 ### S15: A round of changes in the build lane
-Given the "PROP-215" of S9 whose build stage is recorded done and whose reviewer asked for changes with one pipeline.ReviewFinding marked neither spec nor tests
-When the next build stage, which changes "src/providers.ts" and "tests/prv_001.test.ts", is recorded through pipeline.AdvanceTicket with a done report that passes every check of PIP-024
-Then pipeline.Advanced.next is "reviewer", and the record has no pipeline.StageRecord.lane (R8, R9)
-But had the finding pipeline.ReviewFinding.tests true, the reviewer's record would have pipeline.StageRecord.lane "full" and pipeline.Advanced.next would be "tester", then "implementer", then "reviewer" (R8)
-And that tester, and the implementer after it, are held to the full lane's rules: the tester may leave every test passing, since a build stage is recorded done (PIP-006/R9), and the implementer may change no test file (PIP-005/R1, INV-003)
+Given the "PROP-215" of S9 whose build stage is recorded done and whose reviewer asked for changes with three pipeline.ReviewFinding, one with pipeline.ReviewFinding.spec true citing "PRV-001/R1", one with pipeline.ReviewFinding.tests true and one with neither mark
+When the next build stage, which changes "PRV-001/R1", "src/providers.ts" and "tests/prv_001.test.ts", is recorded through pipeline.AdvanceTicket with a done report that passes every check of PIP-024
+Then pipeline.Advanced.next is "reviewer", and neither the reviewer's record nor the new one has pipeline.StageRecord.lane (R8, R9, INV-013)
+But had the stage also added a scenario, pipeline.Advanced.next would be "spec-writer", then "spec-review", "implementer" and "reviewer", still in the build lane (R3, R8, PIP-061/R1)
 
 ### S16: A later build stage that leaves the lane keeps the earlier one's work
 Given the "PROP-215" of S15 in its second build stage, whose report has result "done" and pipeline.Report.lane "full"
@@ -143,12 +134,12 @@ And that tester may leave every test passing, as the first build stage's done re
 - R12: In the "build" lane a blocker marked pipeline.Blocker.tests is refused, whatever the report's lane (PIP-004/R9), so no hand-off (PIP-008/R13) happens in it.
 - R1: A "docs" proposal runs spec-writer → spec-review → tester when PIP-044 requires the tester. A "tests" proposal runs spec-writer → tester unless widened. A "build" proposal runs spec-writer → spec-review → implementer, with final review as PIP-043 decides. The "full" lane is PIP-001/R1. When there is no other next stage in the history and a role is outside the lane, pipeline.StartStage refuses it with "<role> is not a stage of a proposal in the <lane> lane: <its order>", showing the possible tester in the docs order and the possible reviewer in the build order.
 - R2: tickets.Ticket.lane is read only while the history is empty, so an edit of it before the first stage is recorded, even while that stage is running, is the lane the first record keeps. Recording the first stage keeps it in that record's pipeline.StageRecord.lane when it is "docs", "tests" or "build" (or "full" when that stage moves the ticket out, R3). From then on the lane is the first record's pipeline.StageRecord.lane, or "full" when it has none, and a later edit of tickets.Ticket.lane changes nothing.
-- R3: A ticket leaves its light lane for good when a later record holds pipeline.StageRecord.lane "full" (R4 to R8, R10); from that record on it runs the full order of its type, going on from the recorded role as PIP-001/R1, R3, R5 and R6 say, except after a build stage, which the tester follows (R10), and the implementer waits for a finished tester stage wherever the full order has one (PIP-001/R12).
+- R3: A ticket leaves its light lane for good when a later record holds pipeline.StageRecord.lane "full" (R4 to R8, R10); from that record on it runs the full order of its type, going on from the recorded role as PIP-001/R1, R3 and R5 say, except after a build stage, which the tester follows (R10), and the implementer waits for a finished tester stage wherever the full order has one (PIP-001/R12).
 - R4: A report's pipeline.Report.lane "full", from any role, done or blocked, moves the ticket to the full lane; no other value is accepted.
 - R5: In the "docs" lane, the accepted spec review approval decides whether the ticket finishes, needs a docs tester, or moves to the full lane (R8, PIP-044). No docs-lane spec-writer or approval check starts a test command, so neither PIP-041 scenario selection nor format.Config.stageTestCommand applies there (PIP-044/R2).
 - R6: In the "tests" lane, a done spec-writer stage that changes any file in the spec folder or a path matching format.Config.specGlobs (PIP-005/R5) moves the ticket to the full lane.
 - R7: In the "tests" lane, apply the normal tester checks (PIP-004, PIP-006). For an accepted done report, the ticket finishes if the authoritative run on the tester's tree passes after applying PIP-032 (PIP-026/R4, PIP-041/R6), every format.Config.checkCommands entry exits 0, and no added "SPEC-STUB" line remains. Otherwise the ticket widens to "full" and the implementer runs next.
-- R8: A reviewer "changes" with a spec finding under PIP-001/R5 or a finding marked pipeline.ReviewFinding.tests moves a reviewed light-lane ticket to the full lane. PIP-001/R5 and R6 name the next stage. With neither mark the build lane stays in effect, and the implementer and reviewer run again under PIP-001/R3. A spec-review approval that must widen a docs ticket under PIP-044/R5 records "full" on that approval and sends the ticket to the full-lane tester. When a report or review widens a ticket, PIP-001/R12 still requires a finished tester before the implementer in the full order.
+- R8: A reviewer "changes" keeps the ticket in its lane, whatever marks its findings carry: in the build lane the fix stage (PIP-061) is a build stage. A spec-review approval that must widen a docs ticket under PIP-044/R5 records "full" on that approval and sends the ticket to the full-lane tester. When a report or review widens a ticket, PIP-001/R12 still requires a finished tester before the implementer in the full order.
 
 ## Out of scope
 - The full order and its loops: PIP-001

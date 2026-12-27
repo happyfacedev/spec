@@ -200,7 +200,7 @@ But when "PROP-164" depends on "PROP-127" instead, or the earlier ticket is not 
 
 ### S25: A three-ticket wait loop does not hold a done ticket's merge
 Given "PROP-201" started before the done "PROP-203", and both have usable first-start evidence and recorded implementer stages that changed the same line of "src/app.ts" differently under format.Config.codeGlobs
-And "PROP-201" has tester next because its reviewer asked for test changes, and that code path is the only shared edit between "PROP-201" and "PROP-203"
+And "PROP-201" has implementer next because its reviewer asked for changes, and that code path is the only shared edit between "PROP-201" and "PROP-203"
 And the recorded spec diff of "PROP-201" edits "providers.ProviderId", and that of "PROP-203" edits "FMT-002/S12" and "FMT-002/S13"
 And the external ticket store now records a dependency from "PROP-201" to the idle proposal "PROP-202", which started between the two, has usable first-start evidence and has an approved spec review and tester next
 And the recorded spec diff of "PROP-202" adds "format.Config.testLoad" and edits the existing "FMT-002/S12", which it shares with "PROP-203"; "PROP-202" has no explicit dependency on "PROP-203"
