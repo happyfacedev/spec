@@ -1,26 +1,57 @@
-import { rmSync } from 'node:fs';
+import { realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
 import {
-  DOCS, FALLBACK, FALLBACK_TEST, MISSING_BASE_REPORT, MOVED_FEATURE, MUTATIONS, NEW_TITLE, OLD_ID,
+  DOCS, FALLBACK, FALLBACK_TEST, MISSING_BASE_REPORT, MOVED_FEATURE, MUTATIONS, NEW_TITLE, OLD_ID, OLD_TITLE,
   S2_ASSERTION, S2_BODY, S2_CHANGED_ASSERTION, S2_TEST, change, expectRefusedAsUnchanged, inspect, movedTester,
   output, record, renameS2Test, setBothTreeResults, splitS2,
 } from './docs-moved-fixture';
+import type { RouteFixture } from './short-route-fixture';
 import { append, gitOk, passed, put, TIMEOUT } from './stage-selection-fixture';
 
 const FENCE = String.fromCharCode(96).repeat(3);
 
+async function retainBaseReport(f: RouteFixture, body: string) {
+  // The fake runner's name filter reads Jest JSON. These reports already contain only the selected case.
+  rmSync(join(f.scratch, 'filter-names'));
+  gitOk(f.fx, 'switch', '-q', 'main');
+  f.sequence('full', { body, code: 0 });
+  const base = await f.fx.spec('', 'test');
+  expect(base.code, base.stdout + base.stderr).toBe(0);
+  gitOk(f.fx, 'switch', '-q', `ticket/${DOCS}`);
+}
+
+function reportOnBothTrees(f: RouteFixture, body: string) {
+  put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
+  f.sequence('full', { body, code: 0 });
+  f.sequence('proof', { body, code: 0 });
+}
+
+function dartReport(title: string, path: string) {
+  return [
+    { type: 'start', protocolVersion: '0.1.1' },
+    { type: 'suite', suite: { id: 0, path } },
+    { type: 'testStart', test: { id: 1, name: title, suiteID: 0 } },
+    { type: 'testDone', testID: 1, result: 'success', hidden: false, skipped: false },
+    { type: 'done', success: true },
+  ].map((event) => JSON.stringify(event)).join('\n');
+}
+
 it('PIP-068/S1 Renaming the test is enough for a moved scenario', async () => {
-  const f = await movedTester();
+  const junit = (title: string) =>
+    `<testsuites><testsuite name="${FALLBACK_TEST}"><testcase name="${title}"/></testsuite></testsuites>`;
+  const f = await movedTester({ baseRows: null });
+  await retainBaseReport(f, junit(OLD_TITLE));
   renameS2Test(f);
-  setBothTreeResults(f, [passed(NEW_TITLE)]);
+  reportOnBothTrees(f, junit(NEW_TITLE));
 
   const checked = await inspect(f, DOCS, 'tester', MUTATIONS);
   expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);
   expect.soft(output(checked)).toMatchObject({ ok: true, problems: [] });
   expect.soft(f.modes()).toContain('proof');
 
+  reportOnBothTrees(f, junit(NEW_TITLE));
   const advanced = await record(f, DOCS, 'tester', MUTATIONS);
   expect.soft(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
   expect.soft(output(advanced)).toMatchObject({ status: 'done', next: null });
@@ -48,13 +79,13 @@ it('PIP-068/S2 A renamed test can sit in a feature group and another file', asyn
       change(dir, FALLBACK_TEST, `\n${S2_TEST}\n`, '\n');
       put(dir, oldDart, dartFile('PRV-002', 'S2 Fallback disabled'));
     },
-    baseRows: [passed('PRV-002 S2 Fallback disabled')],
-    basePath: oldDart,
+    baseRows: null,
   });
+  await retainBaseReport(f, dartReport('PRV-002 S2 Fallback disabled', oldDart));
 
   rmSync(join(f.fx.repo, oldDart));
   put(f.fx.repo, newDart, dartFile('PRV-004', 'S1 Fallback disabled'));
-  setBothTreeResults(f, [passed('PRV-004 S1 Fallback disabled')], newDart);
+  reportOnBothTrees(f, dartReport('PRV-004 S1 Fallback disabled', newDart));
 
   const checked = await inspect(f, DOCS, 'tester', MUTATIONS);
   expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);

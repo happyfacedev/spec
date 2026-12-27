@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
@@ -6,7 +6,24 @@ import {
   S2_CHANGED_ASSERTION, S2_TEST, change, expectRefusedAsUnchanged, inspect, movedTester, output, renameS2Test,
   setBothTreeResults, splitS2,
 } from './docs-moved-fixture';
-import { append, failed, passed, pending, put, TIMEOUT } from './stage-selection-fixture';
+import { append, failed, passed, pending, put, TIMEOUT, type Row } from './stage-selection-fixture';
+import type { RouteFixture } from './short-route-fixture';
+
+const SUITE = 'tests/fallback-suite.ts';
+const IMPORTER = 'tests/fallback-import.test.ts';
+const IMPORT_SUITE = "import './fallback-suite';\n";
+
+function moveIntoSuite(dir: string, importer: string) {
+  renameSync(join(dir, FALLBACK_TEST), join(dir, SUITE));
+  put(dir, importer, IMPORT_SUITE);
+}
+
+function splitPasses(f: RouteFixture, stageFile: string, proofFile: string) {
+  const file = (name: string, row: Row) => ({ name, status: 'passed', message: '', assertionResults: [row] });
+  put(f.scratch, 'use-proof', realpathSync(f.fx.repo));
+  f.results('full', [], { files: [file(stageFile, passed(NEW_TITLE)), file(proofFile, pending(NEW_TITLE))] });
+  f.results('proof', [], { files: [file(stageFile, pending(NEW_TITLE)), file(proofFile, passed(NEW_TITLE))] });
+}
 
 it('PIP-068/S3 A title that changes beyond the ID is judged as before', async () => {
   const f = await movedTester();
@@ -130,6 +147,19 @@ it('PIP-068/S10 An uncertain old test is refused', async () => {
   put(unreadable.fx.repo, FALLBACK_TEST, cleanSource.replace(OLD_TITLE, NEW_TITLE));
   setBothTreeResults(unreadable, [passed(NEW_TITLE)]);
   expectRefusedAsUnchanged(await inspect(unreadable, DOCS, 'tester', MUTATIONS), 'unreadable old test file');
+
+  const fileless = await movedTester({ basePath: '' });
+  renameS2Test(fileless);
+  setBothTreeResults(fileless, [passed(NEW_TITLE)]);
+  expectRefusedAsUnchanged(await inspect(fileless, DOCS, 'tester', MUTATIONS), 'old pass reported without a test file');
+
+  const imported = await movedTester({
+    setup(dir) { moveIntoSuite(dir, IMPORTER); },
+    basePath: IMPORTER,
+  });
+  change(imported.fx.repo, SUITE, OLD_TITLE, NEW_TITLE);
+  setBothTreeResults(imported, [passed(NEW_TITLE)], SUITE);
+  expectRefusedAsUnchanged(await inspect(imported, DOCS, 'tester', MUTATIONS), 'old pass reported by an importing file');
 }, TIMEOUT);
 
 it('PIP-068/S13 A renamed parameterized test is judged as before', async () => {
@@ -166,4 +196,46 @@ it('PIP-068/S13 A renamed parameterized test is judged as before', async () => {
   const describeEachChanged = await inspect(describeEach, DOCS, 'tester', MUTATIONS);
   expect.soft(describeEachChanged.code, describeEachChanged.stdout + describeEachChanged.stderr).toBe(0);
   expect.soft(output(describeEachChanged), 'describe.each callback changed').toMatchObject({ ok: true, problems: [] });
+}, TIMEOUT);
+
+it('PIP-068/S14 Both passes must come from the same test', async () => {
+  const f = await movedTester();
+  const copy = 'tests/fallback-copy.test.ts';
+  renameS2Test(f);
+  const source = readFileSync(join(f.fx.repo, FALLBACK_TEST), 'utf8');
+  const setup = source.slice(0, source.indexOf('\nit('));
+  put(f.fx.repo, copy, `${setup}\n${S2_TEST.replace(OLD_TITLE, NEW_TITLE)}\n`);
+  splitPasses(f, FALLBACK_TEST, copy);
+
+  expectRefusedAsUnchanged(await inspect(f, DOCS, 'tester', MUTATIONS), 'same title and body in different declaring files');
+}, TIMEOUT);
+
+it('PIP-068/S15 An old test kept under a computed title is not a rename', async () => {
+  const f = await movedTester();
+  renameS2Test(f);
+  const computed = S2_TEST.replace(`'${OLD_TITLE}'`, 'oldTitle');
+  const retained = `const oldTitle = '${OLD_TITLE}';\n${computed}`;
+  append(f.fx.repo, FALLBACK_TEST, `\n${retained}\n`);
+  setBothTreeResults(f, [passed(NEW_TITLE)]);
+  expectRefusedAsUnchanged(await inspect(f, DOCS, 'tester', MUTATIONS), 'old test retained under a computed title');
+
+  change(f.fx.repo, FALLBACK_TEST, retained, [
+    "const otherTitle = 'Checks a retry delay';",
+    'it(otherTitle, () => {',
+    '  expect(500).toBeGreaterThan(0);',
+    '});',
+  ].join('\n'));
+  const accepted = await inspect(f, DOCS, 'tester', MUTATIONS);
+  expect.soft(accepted.code, accepted.stdout + accepted.stderr).toBe(0);
+  expect.soft(output(accepted), 'unrelated test with a computed title').toMatchObject({ ok: true, problems: [] });
+}, TIMEOUT);
+
+it('PIP-068/S16 Passes through different importing files are refused', async () => {
+  const f = await movedTester();
+  moveIntoSuite(f.fx.repo, FALLBACK_TEST);
+  change(f.fx.repo, SUITE, OLD_TITLE, NEW_TITLE);
+  put(f.fx.repo, IMPORTER, IMPORT_SUITE);
+  splitPasses(f, FALLBACK_TEST, IMPORTER);
+
+  expectRefusedAsUnchanged(await inspect(f, DOCS, 'tester', MUTATIONS), 'same declaration reported by different importing files');
 }, TIMEOUT);
