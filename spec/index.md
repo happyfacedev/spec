@@ -176,6 +176,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-060 Resolve a clash with the base as a stage
 - PIP-063 Test several scenarios in one run
 - PIP-066 Reuse a kept test run at check-report
+- PIP-068 Keep a renamed test for a moved scenario
 - PIP-069 Keep shared units from widening a stage's test selection
 
 ### tickets · TKT

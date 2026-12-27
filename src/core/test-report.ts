@@ -629,3 +629,14 @@ export function coversScenario(testName: string, scenarioId: string): boolean {
   const bare = testName.replace(/^(test_?|Test_?)/, '');
   return bare === ident || (bare.startsWith(ident) && !/[0-9]/.test(bare[ident.length] ?? ''));
 }
+
+/** The name of a test that covers `to`, with only that ID replaced by `from` in the same form (PIP-068/R1). */
+export function nameUnderId(testName: string, to: string, from: string): string {
+  for (const form of [(id: string) => id, (id: string) => id.replace('/', ' '), (id: string) => id.replace(/[-/]/g, '_')]) {
+    const at = testName.indexOf(form(to));
+    if (at >= 0 && /^(?:[Tt]est_?)?$/.test(testName.slice(0, at))) {
+      return testName.slice(0, at) + form(from) + testName.slice(at + form(to).length);
+    }
+  }
+  return testName;
+}
