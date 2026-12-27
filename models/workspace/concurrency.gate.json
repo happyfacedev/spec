@@ -17,12 +17,13 @@
   ],
   "known": {
     "inv_runningReportStrict": "by design (CLI-009/R1): a loser of a start race reports running before the winner marks the ticket",
-    "inv_noHalfStart": "C5: a kill between the running mark and the start record blocks overlapping work until --restart",
+    "inv_noHalfStart": "C5: a kill between the running mark and the start record leaves the killed ticket without first-start evidence until --restart",
     "inv_runningHasAgent": "C6: a kill after the running mark and before delegation leaves running with no subagent"
   },
   "witnesses": [
     { "name": "w_unitIntroductionHoldsDoneUnmerged", "step": "stepUnitIntroduction", "samples": 10, "steps": 600, "seed": "1" },
     { "name": "w_unitIntroductionLands", "step": "stepUnitIntroduction", "samples": 10, "steps": 600, "seed": "1" },
+    { "name": "w_olderYoungerOverlap", "step": "stepSafe", "samples": 3000, "steps": 200, "seed": "1" },
     { "name": "w_pendingRerun", "step": "step", "samples": 3000, "steps": 150, "seed": "1" },
     { "name": "w_movedSetupRetries", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },
     { "name": "w_recreatedSetupIgnored", "step": "stepSetup", "samples": 300, "steps": 100, "seed": "1" },

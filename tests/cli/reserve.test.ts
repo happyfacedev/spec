@@ -5,6 +5,7 @@ import * as locks from '../../src/io/lock';
 import { commit, g, invoke, read, ticket, ticketPath, treeState, write } from './next-waits-fixture';
 import { finishedHistory, head, history, overlapTicket, setState, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
+import { atHour } from './merge-order-fixture';
 import {
   ALP, INVARIANTS, LEFT, RIGHT, TIMEOUT, alp, alphaFeature, group, renumberTrailers, revise, rule1, scene,
 } from './sync-renumber-fixture';
@@ -358,14 +359,15 @@ it("PIP-052/S8 Fallback replacements avoid another writer's reservation", async 
   try {
     expect(await Promise.race([ready.promise.then(() => 'admission'), contender.then((out) => out.stderr || out.stdout)])).toBe('admission');
     expect(renumberTrailers(rollback.legacy)).toContain('Renumbered: ALP-002 -> ALP-004');
-    const winner = await start(rollback.owner, LEFT, 'tester');
-    expect(winner.code, winner.stderr).toBe(0);
+    setState(rollback.owner, LEFT, {
+      status: 'done', touches: ['ALP-001'], changed: ['ALP-001/R1'], history: atHour(LEFT, 14),
+    });
     admit.resolve();
     const blocked = await contender;
     expect(blocked.code, blocked.stderr).toBe(1);
-    expect(blocked.stderr).toContain(RIGHT + ' must wait for ' + LEFT);
+    expect(blocked.stderr).toContain(LEFT + ' is done; merge ticket/' + LEFT + ' first');
     expect(head(rollback.legacy)).toBe(rollback.tip);
-    expect(ticket(rollback.owner, LEFT)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+    expect(ticket(rollback.owner, LEFT)).toMatchObject({ status: 'done', stage: null });
   } finally {
     admit.resolve();
     await contender;

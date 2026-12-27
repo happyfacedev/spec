@@ -416,6 +416,11 @@ it('PIP-035/S4 The stage uses the renumbered work without claiming its edits', a
 
 it('PIP-035/S5 An admission refusal undoes both commits from the start', async () => {
   const s = collision('renumber-admission', { role: 'tester', overlap: true });
+  const scope = { touches: ['ALP-010'], changed: ['ALP-010/R1'] };
+  setState(s.other, LEFT, {
+    ...scope, status: 'in_progress', stage: 'reviewer', history: history(RIGHT, 'spec-writer', 'spec-review', 'tester', 'implementer')
+      .map((record, i) => ({ ...record, at: `2026-10-28T${String(14 + i)}:00:00.000Z` })),
+  });
   assertCleanMerge(s.fx.repo, s.baseTip, s.tip);
   assertCleanMerge(s.fx.repo, s.baseTip, head(s.other));
   const before = snapshot(s.wt);
@@ -437,17 +442,19 @@ it('PIP-035/S5 An admission refusal undoes both commits from the start', async (
     expect(await Promise.race([ready.promise.then(() => 'admission'), contender.then((out) => out.stderr || out.stdout)])).toBe('admission');
     expect.soft(g(s.wt, 'log', '-2', '--format=%s').split('\n')).toEqual([subject(), RIGHT + ': sync with main']);
     expect.soft(sorted(renumberTrailers(s.wt))).toEqual(sorted(mapping));
-    const winner = await start(s.other, LEFT, 'tester');
-    expect(winner.code, winner.stderr).toBe(0);
+    setState(s.other, LEFT, {
+      ...scope, status: 'done', history: finishedHistory(RIGHT)
+        .map((record, i) => ({ ...record, at: `2026-10-28T${String(14 + i)}:00:00.000Z` })),
+    });
     const winnerState = snapshot(s.other);
     admit.resolve();
     const out = await contender;
     expect(out.code, out.stderr).toBe(1);
-    expect(out.stderr).toContain(RIGHT + ' must wait for ' + LEFT);
+    expect(out.stderr).toContain(LEFT + ' is done; merge ticket/' + LEFT + ' first');
     expect(snapshot(s.wt)).toEqual(before);
     expect(existsSync(stageRecordPath(s.fx, RIGHT))).toBe(false);
     expect(snapshot(s.other)).toEqual(winnerState);
-    expect(ticket(s.other, LEFT)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+    expect(ticket(s.other, LEFT)).toMatchObject({ status: 'done', stage: null });
   } finally {
     admit.resolve();
     await contender;

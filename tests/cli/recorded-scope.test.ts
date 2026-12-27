@@ -34,14 +34,16 @@ function planned(tickets: Ticket[], diffs: Diffs) {
       const units = diffs[id];
       return units ? { units, added: new Set<string>() } : null;
     });
-  const rows = (entries: typeof plan.now) => entries.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }));
+  const rows = (entries: typeof plan.now) => entries.map(row);
   return { now: rows(plan.now), later: rows(plan.later), blocked: plan.blocked };
 }
 
 const free = (id: string, stage: string) => ({ id, stage, wave: 1, after: [] });
-const behind = (id: string, stage: string, earlier: string, reason: string) => ({ id, stage, wave: 2, after: [{ id: earlier, reason }] });
+const noted = (id: string, stage: string, earlier: string, reason: string) => ({ ...free(id, stage), notes: [{ id: earlier, reason }] });
+const row = ({ id, stage, wave, after, notes }: Pick<ReturnType<typeof buildPlan>['now'][number], 'id' | 'wave' | 'after'> & { stage: string | null; notes?: unknown }) =>
+  ({ id, stage, wave, after, ...(notes === undefined ? {} : { notes }) });
 
-it('PIP-031/S24 A unit the recorded diff left alone holds nobody back', async () => {
+it('PIP-031/S24 A unit the recorded diff left alone gives no note', async () => {
   const named = 'PROP-946';
   const task = 'TASK-946';
   const editor = 'PROP-947';
@@ -68,14 +70,14 @@ it('PIP-031/S24 A unit the recorded diff left alone holds nobody back', async ()
     now: [free(named, 'spec-writer'), free(task, 'implementer')], later: [], blocked: [],
   });
 
-  const waiting = (stage: string) => behind(task, 'implementer', named, stage);
+  const taskNote = noted(task, 'implementer', named, 'both name INV-001');
   const unrecorded = ticketOf(named, { touches: ['INV-001'] });
   expect.soft(planned([unrecorded, onInvariant], {}), 'no recorded spec stage').toEqual({
-    now: [free(named, 'spec-writer')], later: [waiting('both name INV-001')], blocked: [],
+    now: [free(named, 'spec-writer'), taskNote], later: [], blocked: [],
   });
   const unreadable = ticketOf(named, { touches: ['INV-001'], history: approved(named) });
   expect.soft(planned([unreadable, onInvariant], { [named]: null }), 'an unreadable diff').toEqual({
-    now: [free(named, 'tester')], later: [waiting('both name INV-001')], blocked: [],
+    now: [free(named, 'tester'), taskNote], later: [], blocked: [],
   });
 
   // The only spec-writer record is blocked, and the branch's committed spec diff is readable and empty.
@@ -87,11 +89,11 @@ it('PIP-031/S24 A unit the recorded diff left alone holds nobody back', async ()
   commit(dir, named + ': record the blocked spec stage', ticketPath(named));
   const { out, result } = await cliPlan(repo.repo, named, task);
   expect(out.code, out.stderr).toBe(0);
-  expect(result.now.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }))).toEqual([free(named, 'spec-writer')]);
-  expect(result.later.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }))).toEqual([waiting('both name INV-001')]);
+  expect(result.now.map(row)).toEqual([free(named, 'spec-writer'), taskNote]);
+  expect(result.later).toEqual([]);
 }, 60_000);
 
-it('PIP-031/S25 A screen holds a ticket back only when both branches edited it', async () => {
+it('PIP-031/S25 A screen gives a note only when both branches edited it', async () => {
   const screen = 'UI-001';
   const [first, second, task] = ['PROP-947', 'PROP-948', 'TASK-947'] as const;
   const tickets = (recorded: boolean) => [
@@ -104,12 +106,12 @@ it('PIP-031/S25 A screen holds a ticket back only when both branches edited it',
   expect.soft(planned(tickets(false), {}), 'before any of them starts').toEqual(allFree('spec-writer'));
   expect.soft(planned(tickets(true), { [first]: [screen], [second]: ['INV-002'] }), 'only PROP-947 edits the screen').toEqual(allFree('tester'));
 
-  const held = () => ({
-    now: [free(first, 'tester'), free(task, 'implementer')],
-    later: [behind(second, 'tester', first, 'both change ' + screen)],
+  const withNote = () => ({
+    now: [free(first, 'tester'), noted(second, 'tester', first, 'both change ' + screen), free(task, 'implementer')],
+    later: [],
     blocked: [],
   });
-  expect.soft(planned(tickets(true), { [first]: [screen], [second]: null }), 'the diff of PROP-948 is unreadable').toEqual(held());
+  expect.soft(planned(tickets(true), { [first]: [screen], [second]: null }), 'the diff of PROP-948 is unreadable').toEqual(withNote());
 
   // Both diffs edit the screen: its trial merge decides, so these are real branches.
   const repo = fixture('recorded-scope-screen', [], (dir) => {
@@ -126,11 +128,11 @@ it('PIP-031/S25 A screen holds a ticket back only when both branches edited it',
   const listed = async () => {
     const { out, result } = await cliPlan(repo.repo, first, second, task);
     expect(out.code, out.stderr).toBe(0);
-    const rows = (entries: typeof result.now) => entries.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }));
+    const rows = (entries: typeof result.now) => entries.map(row);
     return { now: rows(result.now), later: rows(result.later), blocked: result.blocked };
   };
   expect.soft(await listed(), 'separate parts of the screen').toEqual(allFree('tester'));
   replace(younger ?? '', file, 'directly above', 'below');
   commit(younger ?? '', second + ': change the same line', file);
-  expect.soft(await listed(), 'the same line of the screen').toEqual(held());
+  expect.soft(await listed(), 'the same line of the screen').toEqual(withNote());
 }, 60_000);

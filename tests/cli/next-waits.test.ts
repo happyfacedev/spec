@@ -12,7 +12,7 @@ import {
   config, fixture, g, historyEntry, hook, invoke, liveBrief, next, noStage, pinnedLayout, rebuiltRunning, replace,
   taskBrief, ticket, ticketPath, tree, treeState, wait, write,
 } from './next-waits-fixture';
-import { CONTRACT, DEP, history, overlapRepo, start, toReview } from './overlap-fixture';
+import { CONTRACT, DEP, finishedHistory, history, overlapRepo, start } from './overlap-fixture';
 import { raceAtAdmission } from './start-barrier';
 
 const TIMEOUT = 180_000;
@@ -56,17 +56,21 @@ it('CLI-009/S1 A dependency waits until its ticket is merged', async () => {
   stillPending(behind);
 }, TIMEOUT);
 
-it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
+it('CLI-009/S2 An overlap is a wait only while the other ticket is done and not merged', async () => {
   const { fx, younger: second } = overlapRepo('next-overlap', {
-    first: { status: 'in_progress', stage: 'tester', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review') },
+    secondEdits: true,
+    first: { status: 'done', changed: [CONTRACT], history: finishedHistory(SECOND) },
+    second: { history: history(PROP, 'spec-writer', 'spec-review') },
     dependency: true,
   });
+  const testerModel = { delegation: { 'claude-code': { tester: [{ model: 'opus' }, { model: 'haiku' }] } } };
+  writeLocal(fx, testerModel);
   write(second, 'src/collision.ts', 'ticket\n');
   commit(second, 'Ticket source', 'src/collision.ts');
   const expectOverlap = async () => {
     const result = wait(await next(fx.repo, SECOND, '--harness', 'claude-code'), SECOND, 'overlap');
     expect(result.reason).toEqual({ kind: 'overlap', tickets: [PROP] });
-    expect(result.blockers?.map((item) => item.text).join('\n')).toMatch(/PROP-201.*running/);
+    expect(result.blockers?.map((item) => item.text)).toContain('PROP-201 is done; merge ticket/PROP-201 first');
     noStage(second, SECOND);
   };
   await expectOverlap();
@@ -88,21 +92,21 @@ it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
   noStage(second, SECOND);
   g(second, 'restore', '--', ticketPath(SECOND));
 
-  writeLocal(fx, MARKS);
+  writeLocal(fx, { ...testerModel, ...MARKS });
   const modeled = () => next(fx.repo, SECOND, '--harness', 'claude-code');
   expect(wait(await modeled(), SECOND, 'models-unavailable').reason?.models).toEqual(['opus', 'haiku']);
   noStage(second, SECOND);
-  writeLocal(fx, {});
+  writeLocal(fx, testerModel);
   // Ordinary dirt, not a stopped Git operation or unmerged index, takes precedence over overlap.
   const dirty = 'src/collision.ts';
   write(second, dirty, 'uncommitted\n');
   expect(g(second, 'diff', '--name-only', '--diff-filter=U')).toBe('');
   expect(wait(await modeled(), SECOND, 'question').reason?.paths).toEqual([dirty]);
   noStage(second, SECOND);
-  writeLocal(fx, MARKS);
+  writeLocal(fx, { ...testerModel, ...MARKS });
   wait(await modeled(), SECOND, 'models-unavailable');
   noStage(second, SECOND);
-  writeLocal(fx, {});
+  writeLocal(fx, testerModel);
   g(second, 'restore', '--', dirty);
 
   write(fx.repo, 'src/collision.ts', 'base\n');
@@ -113,8 +117,11 @@ it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
   expect(ticket(second, SECOND)?.questions.some((q) => q.kind === 'blocker')).toBe(false);
 
   const behind = overlapRepo('next-overlap-before-base-only-id', {
-    first: { status: 'in_progress', stage: 'tester', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review') },
+    secondEdits: true,
+    first: { status: 'done', changed: [CONTRACT], history: finishedHistory(SECOND) },
+    second: { history: history(PROP, 'spec-writer', 'spec-review') },
   });
+  writeLocal(behind.fx, testerModel);
   const baseOnly = KEY_FEATURE.replace('SET-002-manage-api-keys', 'SET-009-base-only');
   replace(behind.younger, ticketPath(SECOND), /^touches: .*$/m, 'touches: [providers.ProviderId, SET-009]');
   const ticketTip = commit(behind.younger, 'Name the new base ID', ticketPath(SECOND));
@@ -123,30 +130,25 @@ it('CLI-009/S2 An overlap with an earlier ticket is a wait', async () => {
   const baseOnlyId = () => next(behind.fx.repo, SECOND, '--harness', 'claude-code');
   expect(wait(await baseOnlyId(), SECOND, 'overlap').reason?.tickets).toEqual([PROP]);
   expect(g(behind.younger, 'rev-parse', 'HEAD')).toBe(ticketTip);
-  writeLocal(behind.fx, MARKS);
+  writeLocal(behind.fx, { ...testerModel, ...MARKS });
   wait(await baseOnlyId(), SECOND, 'models-unavailable');
   expect(g(behind.younger, 'rev-parse', 'HEAD')).toBe(ticketTip);
   noStage(behind.younger, SECOND);
 
-  // PROP-202 started before PROP-201, even though its first stage was recorded after PROP-201's.
-  for (const [incoming, running] of [['spec-review', 'tester'], ['tester', 'spec-review'], ['tester', 'tester']] as const) {
-    const earlier = overlapRepo('next-overlap-earlier', {
-      secondEdits: true,
-      first:{
-        status: 'in_progress', stage: running, changed: [CONTRACT],
-        history: running === 'tester' ? history(SECOND, 'spec-writer', 'spec-review') : history(SECOND, 'spec-writer'),
-      },
-      second: {
-        history: incoming === 'spec-review' ? toReview(PROP, 'spec-review') : history(PROP, 'spec-writer', 'spec-review'),
-      },
-    });
-    const answer = await next(earlier.fx.repo, SECOND);
-    if (incoming === 'tester' && running === 'tester') {
-      expect(wait(answer, SECOND, 'overlap').reason?.tickets).toEqual([PROP]);
-      noStage(earlier.younger, SECOND);
-    } else {
-      delegate(answer, SECOND, incoming);
-      expect(ticket(earlier.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: incoming });
+  for (const status of ['in_progress', 'open'] as const) {
+    for (const [firstStart, secondStart] of [[PROP, SECOND], [SECOND, PROP]] as const) {
+      const pair = overlapRepo('next-overlap-active', {
+        secondEdits: true,
+        first: {
+          status, ...(status === 'in_progress' ? { stage: 'tester' } : {}),
+          changed: [CONTRACT], history: history(firstStart, 'spec-writer', 'spec-review'),
+        },
+        second: { history: history(secondStart, 'spec-writer', 'spec-review') },
+      });
+      const result = delegate(await next(pair.fx.repo, SECOND), SECOND, 'tester');
+      expect(result).toMatchObject({ notes: [{ id: PROP, reason: 'both change ' + CONTRACT }] });
+      expect(ticket(pair.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+      expect(ticket(pair.older, PROP)).toMatchObject({ status, stage: status === 'in_progress' ? 'tester' : null });
     }
   }
 }, TIMEOUT);

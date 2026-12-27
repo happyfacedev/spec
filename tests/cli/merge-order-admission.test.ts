@@ -14,7 +14,9 @@ it('PIP-027/S19 The PROP-148 tester waits for the done PROP-193 to merge', async
   setState(active.done, DONE, { ...active.doneState, status: 'in_progress', stage: 'implementer' });
   const { out, result } = await plan(active.repo, EARLIER, DONE);
   expect(out.code, out.stderr).toBe(0);
-  expect.soft(result.later.find(({ id }) => id === EARLIER)?.after).toEqual([{ id: DONE, reason: 'both change ' + CONFIG_MEMBER }]);
+  expect.soft(result.now.find(({ id }) => id === EARLIER)).toMatchObject({
+    after: [], notes: [{ id: DONE, reason: 'both change ' + CONFIG_MEMBER }],
+  });
 
   const r = configPair('whole-contract-waits-for-done');
   const base = head(r.repo);
@@ -151,17 +153,17 @@ it('PIP-027/S23 The plan shows which merge releases the waiting tester', async (
   setState(r.earlier, EARLIER, earlierState, RUN_FEATURE);
   const withReview = (await plan(r.repo)).result;
   expect.soft(withReview.running).toContainEqual(expect.objectContaining({ id: EARLIER_REVIEW, stage: 'reviewer', wave: 1 }));
-  const reviewReasons = [admittedAfter(DONE), expect.objectContaining({ id: EARLIER_REVIEW }) as unknown];
-  expect.soft(withReview.later).toContainEqual(expect.objectContaining({
-    id: EARLIER, wave: 2, after: expect.arrayContaining(reviewReasons) as unknown,
-  }));
+  const notes = [{ id: EARLIER_REVIEW, reason: 'both change PIP-009/S1' }];
+  expect.soft(withReview.later.find(({ id }) => id === EARLIER)).toMatchObject({
+    wave: 2, after: [admittedAfter(DONE)], notes,
+  });
   setState(r.checkout(first), first, { touches: ['ALP-001'] });
   setState(r.checkout(dependency), dependency, { touches: ['ALP-001'], dependsOn: [first] });
   setState(r.earlier, EARLIER, { ...earlierState, dependsOn: [dependency] });
   const weighted = (await plan(r.repo)).result;
   expect.soft(weighted.later).toContainEqual(expect.objectContaining({ id: dependency, wave: 2 }));
   expect.soft(weighted.later).toContainEqual(expect.objectContaining({
-    id: EARLIER, wave: 3, after: expect.arrayContaining([...reviewReasons, expect.objectContaining({ id: dependency })]) as unknown,
+    id: EARLIER, wave: 3, after: expect.arrayContaining([admittedAfter(DONE), expect.objectContaining({ id: dependency })]) as unknown, notes,
   }));
 
   if (await land(r.repo, DONE)) {
