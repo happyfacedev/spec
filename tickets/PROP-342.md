@@ -2,7 +2,7 @@
 id: PROP-342
 type: proposal
 title: A changed machinery path needs a review and a person's merge, declared or not
-status: open
+status: done
 stage: null
 touches: [WSP-007, PIP-043, PIP-016, PIP-046]
 violates: []
