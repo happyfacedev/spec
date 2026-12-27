@@ -2,7 +2,8 @@
 id: PROP-343
 type: proposal
 title: A passing full run counts again when only ticket files differ
-status: open
+status: absorbed
+resolved_by: ADR-085
 stage: null
 touches: [WSP-010, PIP-041]
 violates: []
