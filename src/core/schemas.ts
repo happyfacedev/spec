@@ -270,6 +270,8 @@ export const HistoryEntry = z.looseObject({
   blockers: z.array(z.looseObject({ text: z.string(), cites: z.array(z.string()).optional(), external: z.boolean().optional(), tests: z.boolean().optional() })).optional(),
   /** Done tester stages that follow a hand-off only: whether the combined tree passes every done-implementer check (PIP-008/R14). */
   passed: z.boolean().optional(),
+  /** Done implementer stages and hand-offs only: the report's test edits, for the reviewer to rule on (PIP-016/R7). */
+  testEdits: z.array(z.looseObject({ path: z.string(), scenario: z.string() })).optional(),
   reviewRequired: z.boolean().optional(),
   uncoveredScenarios: z.array(scenarioId).optional(),
   /** The first record holds the light lane the ticket started in; any record holds "full" when it moved the ticket out of one (PIP-021/R2, R3). */
@@ -344,6 +346,10 @@ export const MutationSchema = z.strictObject({
 });
 export type Mutation = z.infer<typeof MutationSchema>;
 
+/** A test file an implementer changed and a scenario it checks (PIP-061/R3). */
+export const TestEditSchema = z.strictObject({ path: z.string().min(1), scenario: scenarioId });
+export type TestEdit = z.infer<typeof TestEditSchema>;
+
 /** The one fenced `report` block a role ends its final message with. */
 export const ReportSchema = z.strictObject({
   role: z.enum(ROLES),
@@ -363,11 +369,13 @@ export const ReportSchema = z.strictObject({
   /** Tester only: a wrong implementation each changed scenario's test fails against (PIP-019). */
   mutations: list(MutationSchema),
   expectedModelFailures: z.array(z.string()).optional(),
+  /** Implementer only: the test files it changed on a ticket with a tester stage (PIP-005/R1). */
+  testEdits: list(TestEditSchema),
   /** Any role: "full" when the stage found the ticket needs a stage its light lane skips; no report can make a lane lighter (PIP-021/R4). */
   lane: z.literal('full').optional(),
 });
-/** `documents`, `checklist` and `mutations` are always set by the parser; a report built by hand may leave them out. */
-export type Report = Omit<z.infer<typeof ReportSchema>, 'documents' | 'checklist' | 'mutations'> & { documents?: string[]; checklist?: ChecklistItem[]; mutations?: Mutation[] };
+/** `documents`, `checklist`, `mutations` and `testEdits` are always set by the parser; a report built by hand may leave them out. */
+export type Report = Omit<z.infer<typeof ReportSchema>, 'documents' | 'checklist' | 'mutations' | 'testEdits'> & { documents?: string[]; checklist?: ChecklistItem[]; mutations?: Mutation[]; testEdits?: TestEdit[] };
 
 export const TICKET_TYPES = ['proposal', 'bug', 'task'] as const;
 export type TicketType = (typeof TICKET_TYPES)[number];

@@ -6,20 +6,20 @@ const fixtures = [
   {
     name: 'review limit blocks at two changes',
     file: 'src/core/pipeline.ts',
-    original: "rounds > MAX_REVIEW_ROUNDS + answeredRoundQuestions(questions, 'reviewer')",
-    replacement: "rounds >= MAX_REVIEW_ROUNDS + answeredRoundQuestions(questions, 'reviewer')",
+    original: 'rounds > most + answeredRoundQuestions(questions, who)',
+    replacement: 'rounds >= most + answeredRoundQuestions(questions, who)',
   },
   {
-    name: 'tests findings fall through to implementer',
+    name: 'tests findings go back to the tester',
     file: 'src/core/pipeline.ts',
-    original: "if (last.findings?.some((f) => f.tests === true) && pipeline.includes('tester')) return { stage: 'tester' };",
-    replacement: '',
+    original: "return roundLimit(history, questions, 'reviewer') ?? { stage: 'implementer' };",
+    replacement: "return roundLimit(history, questions, 'reviewer') ?? { stage: last.findings?.some((f) => f.tests === true) && pipeline.includes('tester') ? 'tester' : 'implementer' };",
   },
   {
-    name: 'marked findings leave a light lane in place',
+    name: 'marked findings leave the light lane',
     file: 'src/core/advance.ts',
-    original: "if (report.lane === 'full' || widen || marked) return 'full';",
-    replacement: "if (report.lane === 'full' || widen) return 'full';",
+    original: "if (report.lane === 'full' || widen) return 'full';",
+    replacement: "if (report.lane === 'full' || widen || report.findings.some((f) => f.spec === true || f.tests === true)) return 'full';",
   },
 ];
 

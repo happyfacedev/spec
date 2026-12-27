@@ -901,6 +901,10 @@
       "symbol": "TestCase",
       "file": "src/core/test-report.ts"
     },
+    "pipeline.TestEdit": {
+      "symbol": "TestEditSchema",
+      "file": "src/core/schemas.ts"
+    },
     "pipeline.TestFailureKind": {
       "symbol": "TestFailureKind",
       "file": "src/core/test-report.ts"

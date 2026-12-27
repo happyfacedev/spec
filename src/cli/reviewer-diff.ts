@@ -1,12 +1,15 @@
 import type { ReviewDiff, ReviewOmission } from '../core/brief';
-import { globToRegExp } from '../core/glob';
+import { globToRegExp, isSpecPath, matchesAny } from '../core/glob';
 import { PATTERNS, compareStrings } from '../core/ids';
+import { isHandoff, ordinaryHistory, sinceReview } from '../core/pipeline';
+import type { HistoryEntry } from '../core/schemas';
 import { realPath, relativeInside } from '../io/fs';
 import type { Ticket } from '../core/model';
 import { type GitResult, git, gitContext, projectRelative } from '../io/git';
-import { resolutionSteps } from '../io/merge-stage';
+import { resolutionSteps, stageCommits } from '../io/merge-stage';
 import type { Workspace } from '../io/workspace';
-import { isGenerated } from './generated';
+import { specFolder } from './committed-spec';
+import { isGenerated, specGenerated } from './generated';
 import { configAt, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 export const REVIEW_DIFF_FLAGS = ['--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
@@ -55,7 +58,25 @@ export function reviewReplay(root: string, from: string, tip: string): string {
   return `git -C ${quote(root)} --literal-pathspecs diff ${REVIEW_DIFF_FLAGS.join(' ')} ${from} ${tip}`;
 }
 
-export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy | TicketPolicyFailure): ReviewDiff {
+const REPAIRED = 'Tests the implementer changed';
+/** The groups of a fix, in the order they are shown (PIP-016/R7). */
+const FIX_GROUPS = ['Spec', REPAIRED, 'Tests the tester changed', 'Code'] as const;
+type FixGroup = (typeof FIX_GROUPS)[number];
+const FIX_SCOPE = 'What the stages since the last review changed, each commit against the one before it';
+
+/** What the reviewer is shown of the stages since the last review (PIP-016/R7): all of a fix, or only the tests the implementer listed. */
+function reviewedStages(history: readonly HistoryEntry[]): { fix: boolean; stages: readonly HistoryEntry[]; edits: readonly string[] } {
+  const since = sinceReview(history);
+  const fix = ordinaryHistory(history).findLast((h) => h.role === 'reviewer' && h.result === 'done')?.verdict === 'changes'
+    && !since.some((h) => h.role === 'spec-writer' && h.result !== 'reopened');
+  const recorded = since.filter((h) => (h.result === 'done' && (h.role === 'implementer' || h.role === 'tester')) || isHandoff(h));
+  return {
+    fix, stages: fix ? recorded : recorded.filter((h) => h.testEdits?.length),
+    edits: since.flatMap((h) => h.testEdits ?? []).map(({ path, scenario }) => `- ${path}: ${scenario}`),
+  };
+}
+
+export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy | TicketPolicyFailure, ticket?: Ticket): ReviewDiff {
   const explicit = typeof baseSelection === 'string';
   const policy = !explicit && 'config' in baseSelection ? baseSelection : null;
   const base = explicit ? baseSelection : baseSelection.baseBranch ?? 'base';
@@ -88,8 +109,32 @@ export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy |
 
   const prefix = project === '' ? '' : project + '/';
   const patterns = generated.map((glob) => new RegExp(globToRegExp(glob).source, 's'));
+  const isListed = (path: string) => patterns.some((pattern) => pattern.test(path.slice(prefix.length)));
+  const comparisonCommand = reviewReplay(root, from, tip);
+  const { fix, stages, edits } = policy && ticket ? reviewedStages(ticket.data.history) : { fix: false, stages: [], edits: [] };
+  const commits = stages.length > 0 && ticket ? stageCommits(projectRoot, ticket, baseTip) : null;
+  const groupOf = (stage: HistoryEntry, path: string): FixGroup | null => {
+    const local = path.slice(prefix.length);
+    if (!fix) return stage.testEdits?.some((edit) => edit.path === local) ? REPAIRED : null;
+    if (local.startsWith(`${ws.ticketsRel}/`) || specGenerated(ws).some((g) => local.startsWith(g))) return null;
+    if (isSpecPath(local, specFolder(ws), config?.specGlobs)) return 'Spec';
+    if (matchesAny(local, config?.testGlobs ?? [])) return stage.role === 'tester' ? 'Tests the tester changed' : REPAIRED;
+    return matchesAny(local, config?.codeGlobs ?? []) ? 'Code' : null;
+  };
+  const own: Patch[] = [];
+  for (const stage of stages) {
+    const commit = commits?.get(stage);
+    if (!commit) return unavailable(`git could not find the commit of a recorded ${stage.role} stage`, budget);
+    const read = readComparison(root, prefix, commit.from, commit.tip, (all) => ({
+      shown: all.filter((path) => !isListed(path) && groupOf(stage, path) !== null), listed: fix ? all.filter(isListed) : [],
+    }));
+    if ('error' in read) return unavailable(read.error, budget);
+    own.push(...read.map((patch) => ({ ...patch, group: groupOf(stage, patch.path) ?? undefined })));
+  }
+  if (fix) return { base, paths, scope: FIX_SCOPE, error: null, budget, comparisonCommand, ...withinBudget(own, diffBudget, edits) };
+
   const read = readComparison(root, prefix, from, tip, (all) => {
-    const generatedPaths = all.filter((path) => patterns.some((pattern) => pattern.test(path.slice(prefix.length))));
+    const generatedPaths = all.filter(isListed);
     if (paths.length === 0 || generatedPaths.length === all.length) return { shown: [], listed: generatedPaths };
     // Use Git glob semantics for ordinary review scope, then read the selected literal paths.
     const scoped = git(projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
@@ -99,7 +144,7 @@ export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy |
     return { shown: scoped.stdout.split('\0').filter((path) => known.has(path) && !generatedSet.has(path)), listed: generatedPaths };
   });
   if ('error' in read) return unavailable(read.error, budget);
-  return { base, paths, error: null, budget, comparisonCommand: reviewReplay(root, from, tip), ...withinBudget(read, diffBudget) };
+  return { base, paths, error: null, budget, comparisonCommand, ...withinBudget([...own, ...read], diffBudget, edits) };
 }
 
 const MERGE_SCOPE = "The committed resolution against Git's automatic merge of the same two commits, and each later correction against the commit before it";
@@ -135,6 +180,7 @@ interface Patch {
   readonly text: string | null;
   readonly counts: Counts | null;
   readonly comparison: string;
+  readonly group?: FixGroup | undefined;
 }
 
 /** The files under `prefix` that differ between two trees: `select` says which show their patch and which are only listed. */
@@ -181,7 +227,7 @@ function readComparison(root: string, prefix: string, from: string, tip: string,
 }
 
 /** The patches that fit the diff budget, and a listing of the files left out, the largest first to go. */
-function withinBudget(patches: readonly Patch[], diffBudget: number): Pick<ReviewDiff, 'overBudget' | 'generated' | 'more'> & { readonly text: string } {
+function withinBudget(patches: readonly Patch[], diffBudget: number, edits: readonly string[] = []): Pick<ReviewDiff, 'groups' | 'overBudget' | 'generated' | 'more'> & { readonly text: string } {
   const omitted = new Set<Patch>();
   const shown = patches.filter((patch) => patch.text !== null);
   const listed = patches.filter((patch) => patch.text === null);
@@ -204,8 +250,11 @@ function withinBudget(patches: readonly Patch[], diffBudget: number): Pick<Revie
   const overBudget = entries([...omitted], LISTING_LIMIT);
   const generated = entries(listed, LISTING_LIMIT - overBudget.length);
   const more = omitted.size + listed.length - overBudget.length - generated.length;
+  const textOf = (group?: FixGroup) => shown.filter((patch) => patch.group === group && !omitted.has(patch)).map((patch) => patch.text).join('');
   return {
-    text: shown.filter((patch) => !omitted.has(patch)).map((patch) => patch.text).join(''), overBudget, generated,
+    text: textOf(), overBudget, generated,
+    groups: FIX_GROUPS.map((title) => ({ title, lines: title === REPAIRED ? edits : [], text: textOf(title) }))
+      .filter(({ lines, text }) => lines.length > 0 || text !== ''),
     more: more > 0 ? { count: more, command: [...new Set(patches.map((patch) => patch.comparison))].join('\n') } : undefined,
   };
 }
