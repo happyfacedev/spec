@@ -2,7 +2,7 @@
 id: PROP-334
 type: proposal
 title: Overlap holds a stage only for a done, unmerged ticket
-status: open
+status: done
 stage: null
 touches: [PIP-002]
 violates: []
