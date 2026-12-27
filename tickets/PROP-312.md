@@ -2,7 +2,7 @@
 id: PROP-312
 type: proposal
 title: A ticket can carry a change to spec's own machinery
-status: open
+status: done
 stage: null
 touches: [TKT-001]
 violates: []
