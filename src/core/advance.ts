@@ -105,7 +105,7 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   if (report.role === 'tester' && report.result === 'done' && report.expectedModelFailures?.length) {
     entry.expectedModelFailures = [...report.expectedModelFailures];
   }
-  if (report.role === 'implementer' && (report.result === 'done' || handoff) && report.testEdits?.length) entry.testEdits = report.testEdits;
+  if (report.role === 'implementer' && ((report.result === 'done' && !(build && lane === 'full')) || handoff) && report.testEdits?.length) entry.testEdits = report.testEdits;
   const history: HistoryEntry[] = [...d.history, entry];
   if (options.reopenSpec === true) {
     history.push({ at, role: 'spec-writer', result: 'reopened', summary: 'the fix changed more of the spec than its findings cite', verdict: null, assumed: [] });

@@ -119,7 +119,7 @@ export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy |
     if (local.startsWith(`${ws.ticketsRel}/`) || specGenerated(ws).some((g) => local.startsWith(g))) return null;
     if (isSpecPath(local, specFolder(ws), config?.specGlobs)) return 'Spec';
     if (matchesAny(local, config?.testGlobs ?? [])) return stage.role === 'tester' ? 'Tests the tester changed' : REPAIRED;
-    return matchesAny(local, config?.codeGlobs ?? []) ? 'Code' : null;
+    return 'Code';
   };
   const own: Patch[] = [];
   for (const stage of stages) {

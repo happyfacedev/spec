@@ -328,6 +328,8 @@ interface ProofRunOptions {
   readonly missed?: (selected: TestRun) => boolean;
   readonly reuse?: (mode: ProofMode) => TestRun | undefined;
   readonly setupPaths?: readonly string[];
+  /** The paths Git could not merge into the base's code. */
+  readonly conflicts?: readonly string[] | undefined;
 }
 
 /** PIP-024/R2, R4: the project's tests on the proof tree, a folder of its own that is removed however the run ends. */
@@ -352,6 +354,7 @@ async function proofRun(ws: Workspace, ticket: Ticket, tree: string, base: strin
         specPrefix: toPosix(relative(ws.projectRoot, ws.specRoot)),
         ticketsPrefix: ws.ticketsRel,
         setupPaths: options.setupPaths ?? proofSetupPaths(ws.projectRoot, ticket.id),
+        conflicts: options.conflicts,
       });
       if ('error' in written || !config.worktreeSetup) return written;
       const s = await shell(written.project, config.worktreeSetup, { ...process.env, SPEC_MAIN_ROOT: mainProjectRoot(ws), SPEC_TICKET: ticket.id });
@@ -412,13 +415,15 @@ function proofMissed(proof: TestRun, stage: TestRun, required: readonly string[]
 /** What the proof run of a fix compares (PIP-061/R2). */
 interface FixProof {
   readonly scenarios: readonly string[];
-  /** The code before the implementation: the tester's stubs, on the base the branch holds now. */
+  /** The code before the implementation: the tester's stubs, on the base the branch holds now. In the build lane, the code before the build. */
   readonly base: string;
+  /** The paths where the two clash. */
+  readonly conflicts?: readonly string[];
   readonly review: string;
 }
 
 /** The proof a done implementer stage owes for the scenarios the unanswered review's tests findings cite, or null when it owes none (PIP-061/R2). */
-function fixProof(root: string, ticket: Ticket, newScenarios: readonly string[], policy: TicketPolicy): FixProof | { error: string } | null {
+function fixProof(root: string, ticket: Ticket, newScenarios: readonly string[], policy: TicketPolicy, build: boolean): FixProof | { error: string } | null {
   const { type, history, violates } = ticket.data;
   const review = unansweredReview(ticket.data);
   if (!review) return null;
@@ -431,10 +436,11 @@ function fixProof(root: string, ticket: Ticket, newScenarios: readonly string[],
   const first = implementerStages(type, history).map((h) => commits?.get(h)).find((commit) => commit !== undefined)?.from;
   const fork = mergeBase(root, policy.base, 'HEAD');
   const reviewed = commits?.get(review)?.tip;
-  const base = first === undefined || fork === null ? undefined
-    : mergeBase(root, policy.base, first) === fork ? first : automaticMerge(root, first, fork)?.tree;
-  return base === undefined || reviewed === undefined ? { error: 'git could not find the commits of the review and the first implementer stage' }
-    : { scenarios, base, review: reviewed };
+  const before = first === undefined || fork === null ? null
+    : build ? { tree: fork } : mergeBase(root, policy.base, first) === fork ? { tree: first } : automaticMerge(root, first, fork);
+  if (before === null || reviewed === undefined) return { error: 'git could not find the commits of the review and the first implementer stage' };
+  const { tree: base, ...clash } = before;
+  return { scenarios, base, ...clash, review: reviewed };
 }
 
 /**
@@ -443,8 +449,8 @@ function fixProof(root: string, ticket: Ticket, newScenarios: readonly string[],
  */
 async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims: ReturnType<typeof writerClaims>, build: boolean, stages: StageRun | null, kept: KeptRun | null, testPolicy: TestPolicy, use: TestRunUse, policy: TicketPolicy | null, documentation?: DocumentationProof, fix?: FixProof): Promise<{ problems: string[]; keep?: () => void }> {
   const branch = policy?.baseBranch ?? 'base';
-  const lead = fix ? BEFORE_IMPLEMENTATION : BEFORE_BUILD;
-  const scenarios = fix?.scenarios ?? (build ? ctx.newScenarios : []);
+  const lead = fix && !build ? BEFORE_IMPLEMENTATION : BEFORE_BUILD;
+  const scenarios = build ? ctx.newScenarios : fix?.scenarios ?? [];
   const base = fix?.base ?? documentation?.base ?? (policy === null ? null : stages?.context?.mergeBase ?? mergeBase(ws.projectRoot, policy.base, 'HEAD'));
   if (ctx.deltaUnknown === true || base === null) return { problems: [noResults(`${BEFORE_BUILD}the spec at the merge base of HEAD and ${branch} cannot be read`)] };
   if (build && ctx.newScenarios.length === 0) return { problems: [] };
@@ -470,13 +476,15 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     sayReuse(use, kept, true, mode === 'selected' ? undefined : kept.run);
     return kept.run;
   };
-  const tests = documentation?.source ?? proofTests(ws.projectRoot, fix?.review ?? base, context.checkedTree, ctx.testGlobs, policy?.config.testFunctions);
+  const testsSince = (revision: string) => proofTests(ws.projectRoot, revision, context.checkedTree, ctx.testGlobs, policy?.config.testFunctions);
+  const tests = documentation?.source ?? testsSince(base);
   const run = reuse(kept?.context.proofMode) ?? await proofRun(ws, ticket, context.checkedTree, base, testPolicy, use, {
     source: tests,
     testGlobs: ctx.testGlobs,
     selection: scoped,
     missed: (selected) => proofMissed(selected, evidence, required),
     setupPaths: documentation?.setupPaths,
+    conflicts: fix?.conflicts,
     // Older scoped proof entries recorded the planned selection only. Check which files survived on the proof tree.
     reuse: scoped && kept && kept.context.proofMode === undefined ? reuse : undefined,
   });
@@ -485,7 +493,7 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
     sayStageStartLoad(use, testPolicy, run);
     return { problems: [noResults(`${lead}${run.error.replace(/^the test command wrote no report to \{report\}/, 'the test command wrote no report')}`)] };
   }
-  const problems = proofProblems(scenarios, claims, ctx.changedScenarios ?? [], run, tests, build, documentation !== undefined, fix !== undefined);
+  const problems = proofProblems(scenarios, claims, ctx.changedScenarios ?? [], run, tests, build, documentation !== undefined, fix && { scenarios: fix.scenarios, tests: testsSince(fix.review) });
   if (problems.length > 0) {
     sayStageStartLoad(use, testPolicy, run);
     return { problems };
@@ -493,11 +501,27 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   return { problems, keep: () => { keepTestRun(ws.projectRoot, ticket.id, { ...now, proofMode }, at, run, 'proof'); } };
 }
 
+const UNREADABLE_RECORDS = 'could not read the stages committed before this one';
+
+/**
+ * The ticket with its recorded stages as committed, so no stage edits what its own review asked for (PIP-061/R1, R2). A reopening
+ * the CLI has not committed yet still counts. Null when they cannot be read.
+ */
+function committedTicket(ws: Workspace, ticket: Ticket): Ticket | null {
+  if (!ws.ticketsInRepo || ticket.data.history.length === 0 || !isRepo(ws.projectRoot)) return ticket;
+  const committed = ticketAt(ws.projectRoot, 'HEAD', ticket.file)?.data;
+  if (!committed) return null;
+  const { type, violates, history } = committed;
+  return { ...ticket, data: { ...ticket.data, type, violates, history: [...history, ...ticket.data.history.slice(history.length)] } };
+}
+
 /** Validates a stage's final message against the working tree, running the tests when needed. */
-export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, message: string, use?: TestRunUse): Promise<ReportCheck> {
+export async function checkStage(ws: Workspace, live: Ticket, role: Role, message: string, use?: TestRunUse): Promise<ReportCheck> {
   const extracted = extractReport(message);
   const parsed = extracted.report;
   if (!parsed) return refuseWith({ ok: false, problems: [], report: null }, 'unreadable', extracted.problems);
+  const ticket = committedTicket(ws, live);
+  if (!ticket) return refuseWith({ ok: false, problems: [], report: parsed }, 'unavailableEvidence', [UNREADABLE_RECORDS]);
   // A build stage that gives up its lane is checked as a blocked report is (PIP-021/R10).
   const done = parsed.result === 'done' && !givesUpBuild(ticket, role, parsed);
   const build = isBuildStage(ticket.data, role);
@@ -654,8 +678,8 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
       ? refuseWith(checked, 'unavailableEvidence', [noResults(documentationInputsChanged)], true)
       : refuseWith(checked, 'proof', sourceProblems, true);
   }
-  const fix = role === 'implementer' && !build && !merging && policy ? fixProof(stage.projectRoot, ticket, facts.newScenarios, policy) : null;
-  if (fix && 'error' in fix) return refuseWith(pure, 'unavailableEvidence', [noResults(BEFORE_IMPLEMENTATION + fix.error)], true);
+  const fix = role === 'implementer' && !merging && policy ? fixProof(stage.projectRoot, ticket, facts.newScenarios, policy, build) : null;
+  if (fix && 'error' in fix) return refuseWith(pure, 'unavailableEvidence', [noResults((build ? BEFORE_BUILD : BEFORE_IMPLEMENTATION) + fix.error)], true);
   const needsProof = build || claims.size > 0 || fix !== null;
   // Read before the stage-tree runs drop what an earlier check kept.
   const keptProof = needsProof ? keptTestRun(ws.projectRoot, ticket.id, use, 'proof') : null;
@@ -1555,11 +1579,10 @@ async function advanceStage(
   return recordStage(ws, args, ticket, role, c, intake, hasReportInput, now, use, widen);
 }
 
-/**
- * PIP-061/R1: whether the fix changed more of the spec than the text its spec findings cite. Read from the stage's changes and
- * from the findings as committed before it; null when either cannot be read.
- */
-function fixReopensSpec(ws: Workspace, ticket: Ticket, policy: TicketPolicy | undefined): boolean | null {
+/** PIP-061/R1: whether the fix changed more of the spec than the text its committed spec findings cite; null when either cannot be read. */
+function fixReopensSpec(ws: Workspace, live: Ticket, policy: TicketPolicy | undefined): boolean | null {
+  const ticket = committedTicket(ws, live);
+  if (!ticket) return null;
   // The path rules let no other stage change the spec.
   if (fixableSpec(ticket.data).length === 0) return false;
   const root = ws.projectRoot;
@@ -1567,12 +1590,11 @@ function fixReopensSpec(ws: Workspace, ticket: Ticket, policy: TicketPolicy | un
   const stage = policy === undefined ? ws : { ...ws, config: policy.config };
   const paths = stageChangedPaths(root, ticket.id).filter((path) => isSpecPath(path, folder, stage.config?.specGlobs) && !isGenerated(stage, path));
   if (paths.length === 0) return false;
-  const recorded = ws.ticketsInRepo ? ticketAt(root, 'HEAD', ticket.file) : ticket;
   const tree = treeKey(root);
   const before = committedSpec(root, folder, 'HEAD');
   const after = tree === null ? null : committedSpec(root, folder, tree);
-  if (!recorded || !before || !after) return null;
-  return !onlyEditsCited(fixableSpec(recorded.data), paths.map((path) => toPosix(relative(folder, path))), before, after);
+  if (!before || !after) return null;
+  return !onlyEditsCited(fixableSpec(ticket.data), paths.map((path) => toPosix(relative(folder, path))), before, after);
 }
 
 /** The checked stage's record, build and commit, under the ticket's start lock. */
@@ -1616,9 +1638,10 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   // fail a check a done implementer stage gets other than the tests; then it is an ordinary block.
   const notHanded = use.handoffProblems ?? [];
   const handoff = c.ok && use.handoffProblems !== undefined && notHanded.length === 0;
-  const reopenSpec = role === 'implementer' && c.ok && (handoff || c.report?.result === 'done') ? fixReopensSpec(ws, ticket, use.policy) : false;
+  const aside = setsStageWorkAside(ticket, role, c, use);
+  const reopenSpec = role === 'implementer' && !aside ? fixReopensSpec(ws, ticket, use.policy) : false;
   if (reopenSpec === null) return checkCouldNotRun(ticket, role, ["could not read the stage's spec changes and the findings committed before it"], args.format);
-  if (setsStageWorkAside(ticket, role, c, use)) {
+  if (aside) {
     const branch = ticketBranch(ticket.id);
     // A stage recorded in place without a ticket branch still sets aside work in this checkout.
     if (ws.ticketGit.branches.has(ticket.id) && currentBranch(ws.projectRoot) !== branch) {

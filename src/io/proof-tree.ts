@@ -20,6 +20,8 @@ export interface ProofTreeSource {
   readonly ticketsPrefix: string;
   /** Untracked paths the worktree's setup made, relative to the repository root. */
   readonly setupPaths: readonly string[];
+  /** The paths, relative to the repository root, that `base` could not merge: it holds no code to put back there. */
+  readonly conflicts?: readonly string[] | undefined;
 }
 
 /** An empty folder of its own, by its real path: a test runner names files by it. */
@@ -62,6 +64,7 @@ export function writeProofTree(dir: string, s: ProofTreeSource): { project: stri
       const m = /^:(\d+) \d+ ([0-9a-f]+) /.exec(parts[i] ?? '');
       if (!m) return { error: `git's comparison of the stage's tree with ${s.base} could not be read` };
       if (keeps(path)) continue;
+      if (s.conflicts?.includes(path)) return { error: `the branch's code clashes with the base's in ${path}` };
       if (m[1] === '000000') gone(path);
       else restored.push(`${m[1] ?? ''} ${m[2] ?? ''}\t${path}\0`);
     }

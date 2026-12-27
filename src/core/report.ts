@@ -755,13 +755,14 @@ function proofSourceProblem(scenario: string, changed: boolean, matches: readonl
 /**
  * PIP-024/R3: what a build stage's proof run, its test files on the code before the build, does not show: each scenario the
  * branch added or changed fails there, on an assertion alone, and each documented one passes. No other test's result counts.
- * `fix` is the proof PIP-061/R2 asks of a fix: "build" is then the implementation, the failing test is one `proof` finds added or
- * changed since the review, and the error of a tester's stub counts as an assertion.
+ * `fix` is the proof PIP-061/R2 asks of a fix: for its scenarios the failing test is one its `tests` finds added or changed since the
+ * review. Outside a build stage "build" is then the implementation, and the error of a tester's stub counts as an assertion.
  */
-export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, proof: ProofTests, build: boolean, prechecked = false, fix = false): string[] {
+export function proofProblems(newScenarios: readonly string[], claims: Claims, changedScenarios: readonly string[], run: TestRun, proof: ProofTests, build: boolean, prechecked = false, fix?: { readonly scenarios: readonly string[]; readonly tests: ProofTests }): string[] {
   const out: string[] = [];
-  const before = fix ? 'the code before the implementation' : 'the code before the build';
-  const orWiden = fix ? '' : ', or report with lane: full';
+  const implementation = fix !== undefined && !build;
+  const before = implementation ? 'the code before the implementation' : 'the code before the build';
+  const orWiden = implementation ? '' : ', or report with lane: full';
   const loadFailures = (run.entries ?? []).flatMap(({ identity, independent, messages }) =>
     identity?.kind === 'file' && independent ? [{ identity, messages: messages ?? [] }] : []);
   const unloaded = new Set(loadFailures.flatMap(({ identity }) => identity.path ? [identity.path] : []));
@@ -813,12 +814,14 @@ export function proofProblems(newScenarios: readonly string[], claims: Claims, c
       continue;
     }
     if (own.length === 0) out.push(missingBuildTest(s, where));
-    else if (!failed.some((test) => !proof.isExpectedFailure(test) && (!fix || changedSince(test, proof, unloaded)))) {
-      out.push(fix ? `no test of ${s} added or changed since the review fails on ${before}; write one that fails there on what it asserts, or hand the test to the tester`
-        : `no test of ${s} fails on ${before}; write one that fails there on what it asserts`);
+    else {
+      const since = fix?.scenarios.includes(s) ? fix.tests : undefined;
+      if (!failed.some((test) => !proof.isExpectedFailure(test) && (!since || changedSince(test, since, unloaded)))) {
+        out.push(`no test of ${s}${since ? ' added or changed since the review' : ''} fails on ${before}; write one that fails there on what it asserts${implementation ? ', or hand the test to the tester' : ''}`);
+      }
     }
     for (const t of failed) {
-      if (fix && t.failureKind === 'error' && (t.firstErrorLine ?? '').includes(STUB_MARKER)) continue;
+      if (implementation && t.failureKind === 'error' && (t.firstErrorLine ?? '').includes(STUB_MARKER)) continue;
       if (t.failureKind === 'error') {
         out.push(`on ${before}, the test "${t.name}" fails with an error, not an assertion: ${t.firstErrorLine ?? ''}; make it fail on what it asserts${orWiden}`);
       } else if (t.failureKind === undefined) {
