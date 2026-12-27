@@ -33,7 +33,7 @@ And the same holds if the only failure is a selected format.ProtocolCheckCommand
 Given the hand-off was made through S1, the implementer changed a return type and the tester has fixed the model harness to use the new type
 And the harness passes lint and typecheck with the kept code but fails both with the pre-hand-off code, the required stage-tree tests pass and every other required check succeeds
 When the done tester report is checked through pipeline.CheckReport and recorded through pipeline.AdvanceTicket
-Then pipeline.ReportCheck.ok is true and the recorded pipeline.StageRecord.passed is true (R2, PIP-008/R14)
+Then pipeline.ReportCheck.ok is true, and the recorded pipeline.StageRecord.passed is true when an ordinary implementer stage made the hand-off, but false, with pipeline.Advanced.next "implementer", when a fix stage made it (R2, PIP-008/R14)
 But if the harness still fails lint or typecheck with the kept code, pipeline.ReportCheck.ok is false and the problem names the harness (R2, PIP-006/R7)
 And a required full stage-tree run is skipped with the PIP-037/R1 notice, while required selected tests still run (R2, PIP-037/R1)
 

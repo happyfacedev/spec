@@ -9,7 +9,7 @@ import { compareIds } from '../../src/core/ids';
 import type { HistoryEntry, Lane, Role, TicketType } from '../../src/core/schemas';
 import type { Invariant, Probe, Witness } from '../explore';
 import { lane, last, next, ready, type Output } from './stage_order.explore';
-import { handoffLimit } from './stage_order.invariants';
+import { gaveUpBuild, handoffLimit } from './stage_order.invariants';
 import {
   codePath, docPath, longText, protectedPath, specPath, testPath, ticketPath, type Check,
 } from './stage_order.faults';
@@ -202,7 +202,7 @@ const isProtected = (p: string) => p.startsWith('protected/');
 const unlistedTests = (tests: readonly string[]) => `test files changed but not listed under testEdits: ${listed(tests)}; list each as { path, scenario }, or revert it`;
 /** Whether the running implementer stage is a fix stage that may change the spec (PIP-001/R3, R5, PIP-061/R1). */
 function mayFixSpec({ data: { type, history } }: State): boolean {
-  const index = history.findLastIndex((h) => h.result === 'done' && h.role !== 'tester' && !(h.role === 'implementer' && h.lane === 'full'));
+  const index = history.findLastIndex((h, i) => h.result === 'done' && h.role !== 'tester' && !gaveUpBuild(history, i));
   const review = history[index];
   if (type !== 'proposal' || review?.role !== 'reviewer' || review.verdict !== 'changes') return false;
   const documents = testerDocumented(history.slice(0, index));

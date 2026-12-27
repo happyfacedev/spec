@@ -8,12 +8,12 @@ One implementer stage answers a reviewer's "changes" in code, tests and the cite
 
 Accept the edits this makes to the stage-order model's checks. The digests come from `npm run --silent models -- --guard main --intent-only`.
 
-approves: 0ec3e49135bd2b138a5aec923eba62971585bf4587820336bd4c526bae94d129
+approves: 372586e2d3f76f2858ef3e3db914582d4d610e1c65a5466c115b4dd591b27d75
 approves: 0f20799316db4658e7bae64211df4b75c94258cdfe27d7b564636b3f875c7c31
-approves: 4efe9a470880e68402b797de672c0520593b195b8b401a8e6db389ad69386810
-approves: 248d12bafa5c3edb7499521971039f3c6f092cef3d2fe03663d5ebf799c38873
-approves: 73f6415c0c36375cf34c361c80959f96e1f9fa18e2b7dd86e8167255ee266bf7
-approves: 065bd5e0dd3bf8f1c0d20a7b4cf9db5389aab37f353aeaab325edce6c054d1bf
+approves: 878830ab1c10f1d490d9f80c9724952d736e47c6c834bbe5214f27c491470bb4
+approves: 5170fa21f547a5a26f57c0b89c8f11219deac99775cc2d037bc3b284307edbfd
+approves: 59641d89171a20a5a50e82d6b52d8f0f041c46be4b25943ad590008de7b7e768
+approves: 417545de48c04fc8e4b80f2490a8c960b8a7deffdb48c6ff841d4ad60c136419
 approves: b96b2ee0761832298cf6b561513f04a74b63ca24508feb7b7736ea895cb4fb65
 approves: c19284b864183382f995ee6ca9adddc36a016961b92b1375cd445697e9178afa
 approves: 36f6bd27cd995cd55f3801cf948c2c148075d484217e4149333ab2e0a2bb99eb
@@ -24,7 +24,7 @@ approves: 4e6635ab9ead4b311fd0ddd4578f14d84215eff02bb57360a29c1fd1bc97abf2
 approves: 07dca1e2cbcfd3d6f63cc7b0756bbccb14bb7f2f5aaec4c7dfc7ae785c9f94d9
 approves: c2736a5d8c183249bf64d91e8f99d3f71a6dc29b2c368fd70955736fc4f33448
 approves: 1ed75bb8583c81c346e8c1eda4059525692bfe55b8cefafa03304db780a37e05
-approves: 2d1332099e189fa74986340d55d4ad776847a0fd634e5789b1bde8f241653e46
+approves: 48cab1fdaa11981ba6525009fc0bd18af33567fa33e9f258bce48fccb6758c32
 
 ## Consequences
 - A round costs two stages, not up to five. A review's marks no longer widen a light lane (PIP-021/R8).

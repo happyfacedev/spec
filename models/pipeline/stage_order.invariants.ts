@@ -16,9 +16,12 @@ const nextIs = (state: State, role: Role) => {
 };
 const finalReview = (h: HistoryEntry | undefined) => h?.role === 'reviewer' && h.result === 'done' && h.verdict === 'approve';
 const handoff = (h: HistoryEntry | undefined) => h?.role === 'implementer' && h.result === 'blocked' && !!h.blockers?.length;
-/** Whether an implementer stage started on this history is a fix stage (PIP-001/R3). */
+/** Whether record `i` is a build stage's that gave up the build lane (PIP-021/R10). Any other implementer stage may record lane "full" and still finish (PIP-021/R4). */
+export const gaveUpBuild = (history: readonly HistoryEntry[], i: number) =>
+  history[i]?.role === 'implementer' && history[0]?.lane === 'build' && history.findIndex((h) => h.lane === 'full') === i;
+/** Whether no implementer stage has finished since a reviewer's "changes" (PIP-061/R2). */
 const fixing = (history: readonly HistoryEntry[]) => {
-  const done = history.findLast((h) => h.result === 'done' && h.role !== 'tester' && !(h.role === 'implementer' && h.lane === 'full'));
+  const done = history.findLast((h, i) => h.result === 'done' && (h.role === 'reviewer' || (h.role === 'implementer' && !gaveUpBuild(history, i))));
   return done?.role === 'reviewer' && done.verdict === 'changes';
 };
 // The input supplies committed base policy independently of the stage's report and tree.
@@ -203,7 +206,7 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
       const lastWork = before.data.history.findLast((h) => h.result !== 'reopened' && (h.role === 'implementer' || h.role === 'reviewer'));
       // Lint and typecheck use the combined tree (PIP-057/R2). The evidence also
       // includes the ordinary tester test verdict (PIP-006/R9, PIP-026, PIP-008/R14).
-      // After a fix stage's hand-off another fix stage proves the tests, so the tester never skips it (PIP-008/R14).
+      // Until an implementer stage proves the tests a review asked for, the tester never skips it (PIP-008/R14, PIP-061/R2).
       if (lastWork && handoff(lastWork)) {
         const fix = fixing(before.data.history.slice(0, before.data.history.lastIndexOf(lastWork)));
         return h?.passed === (!fix && evidence !== 'red' && evidence !== 'stub') && nextIs(after, h.passed ? 'reviewer' : 'implementer');
