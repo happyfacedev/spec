@@ -184,8 +184,15 @@ it('PIP-017/S24 Opted-in tester and implementer prompts ask for the ticket\'s te
       const prompt = await delegatedPrompt(role, variant);
       const workingInstruction = prompt.split('\n').find((line) => scoped.test(line)) ?? '';
       expect.soft(prompt).toContain(local);
-      expect.soft(workingInstruction).toMatch(filtered);
-      expect.soft(workingInstruction).toContain('`.claude/skills/chat-spec/scripts/spec test <scenario ID>`');
+      // One call after each meaningful edit, with the ticket ID or all the scenario IDs.
+      expect.soft(workingInstruction).toContain('`.claude/skills/chat-spec/scripts/spec test <ticket ID>`');
+      expect.soft(workingInstruction).toContain('`.claude/skills/chat-spec/scripts/spec test <scenario ID>...`');
+      expect.soft(workingInstruction).toMatch(/\bone (?:call|invocation)\b/i);
+      expect.soft(workingInstruction).toMatch(/meaningful edit/i);
+      expect.soft(prompt).not.toMatch(filtered);
+      // Running the same IDs again with nothing changed needs a stated reason.
+      expect.soft(prompt).toMatch(/\breason\b[^\n]*\b(?:again|rerun|re-run)|\b(?:again|rerun|re-run)[^\n]*\breason\b/i);
+      expect.soft(prompt).toMatch(/nothing (?:has )?changed|\bunchanged\b|without (?:a |any )?change/i);
       expect.soft(workingInstruction).not.toMatch(/\bor\b[^.\n]*(?:test files|vitest|test runner)|\b(?:directly|via)\b[^.\n]*(?:test files|vitest|test runner)/i);
       expect.soft(prompt).not.toMatch(/^\s*-\s*(?:run|execute|use)\b[^.\n]*(?:\bvitest\b|\btest files\b|\btest runner\b)/im);
       expect.soft(prompt).toMatch(role === 'tester' ? /(?:fail|red)[^\n]*before[^\n]*(?:implement|code)/i : /(?:tests?[^\n]*pass|pass[^\n]*tests?)/i);

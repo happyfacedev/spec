@@ -85,6 +85,7 @@ When "spec merge TASK-103" runs through workspace.Merge
 Then merging "TASK-103" fails with workspace.MergeConflict
 And stdout is "TASK-103: not merged, merging ticket/TASK-103 conflicts in src/export.ts; run spec next TASK-103" (R2, PIP-060/S11)
 And "main" is where it was before, with no merge in progress, and "ticket/TASK-103" and the ticket are unchanged (INV-002, R1)
+But when the only conflict is in a feature file that merges by unit, the ticket merges (R2, PIP-035/S19)
 
 ### S8: The merged ticket's worktree is removed
 Given ticket "TASK-101" has its worktree at "/work/app.worktrees/TASK-101" with nothing uncommitted
@@ -234,7 +235,7 @@ Then `.spec/bin/spec.cjs` is treated as generated, the branch copy is kept, and 
 
 ## Rules
 - R1: A merge refused before publication never writes its candidate to the base branch or leaves a merge in progress there; it keeps work made meanwhile, even at paths the candidate changes. An interrupted or unverified publication follows WSP-011/R3 (INV-002)
-- R2: Conflicts in `index.md` and under `_generated/` of the spec root, in the project-pinned `.spec/bin/` CLI, in the legacy skill bundle, and in the project's own generated files that format.Config.generated names (an old config's `generatedGlobs` among them, FMT-002/R9) are never merged by hand: the merge takes the branch's side, rebuilds the spec index and graph, rebuilds the project's own when format.GeneratedConfig.command is set, as WSP-009 says, and leaves other generated paths as the branch's copy. A conflict in any other file refuses the merge, changes nothing and points to `spec next <ID>`, which starts a stage to resolve it (PIP-060/R1)
+- R2: Conflicts in `index.md` and under `_generated/` of the spec root, in the project-pinned `.spec/bin/` CLI, in the legacy skill bundle, and in the project's own generated files that format.Config.generated names (an old config's `generatedGlobs` among them, FMT-002/R9) are never merged by hand: the merge takes the branch's side, rebuilds the spec index and graph, rebuilds the project's own when format.GeneratedConfig.command is set, as WSP-009 says, and leaves other generated paths as the branch's copy. A conflict in any other file, unless it merges by unit (PIP-035/R8), refuses the merge, changes nothing and points to `spec next <ID>`, which starts a stage to resolve it (PIP-060/R1)
 - R3: Tickets merge one at a time in the order given, each against the result of the merges before it, and a refusal does not stop the next ticket
 - R4: Before lint and the tests run, a generated-file conflict rebuilds the spec's index and graph from the merged source. The project-pinned CLI and generated files without a format.GeneratedConfig.command are not rebuilt by spec; format.Config.afterMerge can rebuild them after the merge
 - R7: One merge runs at a time in a repository, under the `spec/merge.lock` lock in its common Git directory (`.git/spec/merge.lock` when `.git` is that directory). A merge waits for the one before, then reads the base branch again. A lock whose process has ended is taken over atomically, as PIP-002/R7 says. See WSP-011 for waiting notices and status.

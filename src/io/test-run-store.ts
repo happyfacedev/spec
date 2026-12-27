@@ -37,6 +37,8 @@ export interface RunContext {
   readonly base?: string;
   readonly worktreeSetup?: string;
   readonly scopedProof?: true;
+  /** The files a selected proof takes from a full stage result; a selected stage run's are in `selection`. */
+  readonly proofFiles?: readonly string[];
   /** The proof run resolved direct suite imports before removing the proof tree. */
   readonly proofSuitePaths?: true;
   /** Actual mode of a scoped proof, which may have lost all of its selected files. */
@@ -54,6 +56,8 @@ interface TreeSnapshot {
 export type StageRunContext = RunContext & TreeSnapshot & {
   /** Diagnostic for a planned full stage run, outside the cache key. */
   readonly fullRunReason?: FullRunReason;
+  /** The files a selection would have run instead, named with that diagnostic. */
+  readonly wouldRun?: readonly string[];
 };
 
 /** The stage's whole-tree run, or a build stage's proof run. */
@@ -152,7 +156,7 @@ export function keepTestRun(cwd: string, ticket: string, context: RunContext | n
     || (kind === 'whole' && needsFullRun(context, run) !== (full !== undefined))) return;
   try {
     mkdirSync(join(file, '..'), { recursive: true });
-    const cachedContext = { ...context, fullRunReason: undefined };
+    const cachedContext = { ...context, fullRunReason: undefined, wouldRun: undefined };
     const kept: KeptRun = { finished: true, at, context: cachedContext, run, ...(full === undefined ? {} : { full }) };
     writeFileSync(file, JSON.stringify(kept));
   } catch {
@@ -253,6 +257,7 @@ export function sameRunContext(a: RunContext, b: RunContext): boolean {
     && a.namePattern === b.namePattern
     && a.base === b.base && a.worktreeSetup === b.worktreeSetup && a.scopedProof === b.scopedProof && a.fullRun === b.fullRun
     && a.retainFull === b.retainFull && a.proofSuitePaths === b.proofSuitePaths
+    && JSON.stringify(a.proofFiles) === JSON.stringify(b.proofFiles)
     && (x === undefined ? y === undefined : y !== undefined && x.command === y.command && x.base === y.base
       && x.paths === y.paths && x.prefix === y.prefix && x.mode === y.mode
       && JSON.stringify(x.scenario?.files) === JSON.stringify(y.scenario?.files));

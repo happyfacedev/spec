@@ -99,6 +99,7 @@ export class FileTicketStore implements TicketStore {
     readonly projectRoot: string,
     base?: string,
     format?: number,
+    readonly specFolder?: string,
   ) {
     const configFile = resolve(projectRoot, 'spec/config.json');
     const config = base === undefined && existsSync(configFile) ? parseConfig('spec/config.json', readFileSync(configFile, 'utf8')).config : null;
@@ -137,12 +138,12 @@ export class FileTicketStore implements TicketStore {
     }
     const active = [...files.values()].filter((f) => !archivedOnBase(f.path));
     for (const { path, reason } of skipped ?? []) if (!files.has(path) && !readErrors?.has(path)) readErrors?.set(path, reason);
-    const tickets = parseTickets(active);
+    const tickets = parseTickets(active, this.specFolder);
     let all: TicketSet | undefined;
     let lint: TicketSet | undefined;
     const withArchive = () => {
       if (archived.size === 0) return tickets;
-      all ??= parseTickets([...active, ...archiveFiles()]);
+      all ??= parseTickets([...active, ...archiveFiles()], this.specFolder);
       return all;
     };
     const archiveFiles = (only?: ReadonlySet<string>, definitionsOnly = false): SourceFile[] => {
@@ -192,7 +193,7 @@ export class FileTicketStore implements TicketStore {
           const { ticket, findings } = parseTicket(file.path, textOf(file));
           return !(ticket && ids.has(ticket.id)) && !findings.some((f) => f.id !== null && ids.has(f.id));
         });
-        lint = extra.length === 0 ? withArchive() : parseTickets([...active, ...archiveFiles(), ...extra]);
+        lint = extra.length === 0 ? withArchive() : parseTickets([...active, ...archiveFiles(), ...extra], this.specFolder);
         return lint;
       },
     };
@@ -349,6 +350,7 @@ export class CommandTicketStore implements TicketStore {
   constructor(
     readonly command: string,
     readonly projectRoot: string,
+    readonly specFolder?: string,
   ) {}
 
   private call(args: string, input = ''): { ok: true; stdout: string } | { ok: false; error: string } {
@@ -373,7 +375,7 @@ export class CommandTicketStore implements TicketStore {
       return Promise.resolve(fail('`list` did not print {"tickets":[{"id","text"}]}'));
     }
     // An entry whose ID is not a ticket ID is left out of the tickets and reported as a warning.
-    const set = parseTickets(reply.tickets.filter((t) => PATTERNS.ticket.test(t.id)).map((t) => sourceFromText(`${TRACKER_DIR}/${t.id}.md`, t.text)));
+    const set = parseTickets(reply.tickets.filter((t) => PATTERNS.ticket.test(t.id)).map((t) => sourceFromText(`${TRACKER_DIR}/${t.id}.md`, t.text)), this.specFolder);
     const skipped = reply.tickets
       .filter((t) => !PATTERNS.ticket.test(t.id))
       .map((t) => finding('L020', TRACKER_DIR, 1, null, `\`list\` listed "${t.id}", which is not a ticket ID`, FIX_TRACKER, 'warning'));

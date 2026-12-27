@@ -2,8 +2,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { deltaScenarios } from '../core/delta';
-import { mergeHoldText } from '../core/merge-order';
+import { mergeHoldText, type TicketReason } from '../core/merge-order';
 import { isBuildStage, nextStage, pipelineOf } from '../core/pipeline';
+import { inFlight, noteText } from '../core/plan';
 import { SPEC_FINDING_FOLLOW_UP, requiredMutations } from '../core/report';
 import { allMarkedUnavailable, missingDelegationModels, selectModel, type ModelSelection, type SkippedModel } from '../core/delegation';
 import { CASE_ITEMS, FINDING_CLASS_LABELS, STAGE_ROLES, type BriefMeasure, type Effort, type Role, type StageRole } from '../core/schemas';
@@ -16,7 +17,7 @@ import type { ShownNext } from '../core/show';
 import { realPath, replaceFileSync } from '../io/fs';
 import { currentBranch, git } from '../io/git';
 import { rebasingWorktree, ticketBranch, worktreeBranches } from '../io/ticket-git';
-import { loadStageStartRecord, rememberedModel, setupUnfinished } from '../io/ticket-state';
+import { loadStageStartRecord, rememberedModel, rememberStageWait, setupUnfinished } from '../io/ticket-state';
 import { busyCommand, lockOwner, startLockPath } from '../io/lock';
 import { loadWorkspace, projectUsesLegacyCli, type Workspace } from '../io/workspace';
 import { type Args, USAGE } from './args';
@@ -25,7 +26,7 @@ import { ticketSpecEdits } from './spec-delta';
 import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { type Out, json, ok, usageError } from './output';
 import { clashesWithBase, mergeGitState, mergeOrderFor } from './overlap';
-import { busyTicketStart, committedGateSpec, gateFor, manualSync, planFor, restartTicketStage, saveFinished, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
+import { busyTicketStart, committedGateSpec, depsOf, gateFor, manualSync, planFor, restartTicketStage, saveFinished, stageOverlap, stagePreflight, startLockTimeout, startTicket } from './tickets';
 import { describeWait, gateReason, syncReason, type NextReason, type SyncConflict } from './next-reason';
 import { addWorktree, repoOf, worktreeProjectPath } from './worktree';
 
@@ -48,6 +49,8 @@ export interface NextEntry extends Partial<DelegateEntry> {
   readonly reason?: NextReason;
   readonly questions?: readonly { id: string; text: string }[];
   readonly blockers?: readonly { kind?: string; id?: string; text: string }[];
+  /** The conflicting tickets in flight that a "delegate" entry does not wait for (PIP-002/R9). */
+  readonly notes?: readonly TicketReason[];
 }
 interface NextSummary {
   readonly ticket: string;
@@ -56,6 +59,7 @@ interface NextSummary {
   readonly worktree?: string;
   readonly model: string | null;
   readonly reason?: NextReason;
+  readonly notes?: readonly TicketReason[];
 }
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
@@ -342,7 +346,7 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
       const live = ws.tickets.tickets.find(({ id }) => id === ticket);
       if (live !== undefined) {
         const overlap = stageOverlap(ws, live, role);
-        if (overlap !== null) {
+        if (!overlap.ok) {
           return overlap.reason === undefined ? fail(overlap.error) : waitEntry(ticket, overlap.reason, [{ text: overlap.error }]);
         }
       }
@@ -394,10 +398,18 @@ async function startEntry(ws: Workspace, ticket: string, role: StageRole, harnes
       return started.reason === undefined ? fail(started.error) : waitEntry(ticket, started.reason, [{ text: started.error }]);
     }
     if (started.warning !== undefined) warnings.push(started.warning);
-    return { ...started.entry, ticket, action: 'delegate' };
+    return { ...started.entry, ticket, action: 'delegate', ...withNotes(started.notes) };
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   }
+}
+
+const withNotes = (notes: readonly TicketReason[] = []): Pick<NextEntry, 'notes'> => (notes.length === 0 ? {} : { notes });
+
+/** Remembers why a start was refused, or that it began with overlap notes (PIP-064/R1). */
+function rememberAnswer(ws: Workspace, entry: NextEntry, now: () => string): void {
+  const reason = entry.notes === undefined ? entry.reason?.kind : 'noted';
+  if (reason !== undefined && reason !== 'running' && reason !== 'busy') rememberStageWait(ws.projectRoot, entry.ticket, now(), reason);
 }
 
 /** The ticket's start lock is held by a remove, a close or an advance that has recorded the stage: nothing is running or starting (CLI-009/S22). */
@@ -478,10 +490,12 @@ function renderEntry(entry: NextEntry, planned = false): string {
   return `${entry.ticket}: waiting${details.length > 0 ? `\n${details.join('\n')}` : ''}\n${current}`;
 }
 
+const noteLines = ({ notes = [] }: NextEntry): string => notes.map((note) => `${noteText(note)}\n`).join('');
+
 function renderHandoff(entry: NextEntry, planned = false): string {
   const model = entry.model ?? (entry.action === 'waiting' ? '(none recorded)' : `(not set — choose one for ${entry.role})`);
   const location = planned ? `${entry.worktree} (planned; created only with --start)` : entry.worktree;
-  return `ticket: ${entry.ticket}  role: ${entry.role}  worktree: ${location}  model: ${model}${entry.effort ? `  effort: ${entry.effort}` : ''}\nadvance: \`${entry.advance}\`\n\n${entry.task}\n`;
+  return `ticket: ${entry.ticket}  role: ${entry.role}  worktree: ${location}  model: ${model}${entry.effort ? `  effort: ${entry.effort}` : ''}\n${noteLines(entry)}advance: \`${entry.advance}\`\n\n${entry.task}\n`;
 }
 
 function summarizeEntry(entry: NextEntry): NextSummary {
@@ -492,6 +506,7 @@ function summarizeEntry(entry: NextEntry): NextSummary {
     ...(entry.worktree ? { worktree: entry.worktree } : {}),
     model: entry.model ?? null,
     ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+    ...withNotes(entry.notes),
   };
 }
 
@@ -502,7 +517,7 @@ function renderSummary(entry: NextEntry): string {
     `role: ${entry.role ?? '—'}`,
     `worktree: ${entry.worktree ?? '—'}`,
     `model: ${entry.model ?? '—'}`,
-  ].join('  ') + '\n' + (entry.reason === undefined ? '' : describeWait(entry.reason, entry.blockers?.[0]?.text).join('\n') + '\n');
+  ].join('  ') + '\n' + noteLines(entry) + (entry.reason === undefined ? '' : describeWait(entry.reason, entry.blockers?.[0]?.text).join('\n') + '\n');
 }
 
 function asOut(entries: readonly NextEntry[], args: Args, singular: boolean, code = 0, planned = false, summary = false): Out {
@@ -597,7 +612,7 @@ async function decideNext(ws: Workspace, ticket: Ticket, harness: string | null,
         }
       }
       const overlap = stageOverlap(target, ticket, role, policy);
-      if (overlap !== null) {
+      if (!overlap.ok) {
         return overlap.reason === undefined ? { failure: overlap.error, code: 1 }
           : { entry: { ...waitEntry(id, overlap.reason, [{ text: overlap.error }]), role }, code: 1 };
       }
@@ -616,9 +631,13 @@ async function nextOne(ws: Workspace, id: string, harness: string | null, now: (
     return { failure: `Unknown ${id}.`, code: 2 };
   }
   const decision = await decideNext(ws, ticket, harness, mode);
-  if (!('models' in decision)) return decision;
-  const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout, decision.deferScope, decision.finished);
-  return 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: entry.action === 'waiting' ? 1 : 0 };
+  let one: OneNext;
+  if ('models' in decision) {
+    const entry = await startEntry(ws, id, decision.role, harness, decision.models, now, gate, warnings, mode, timeout, decision.deferScope, decision.finished);
+    one = 'code' in entry ? { failure: entry.stderr.trim(), code: entry.code } : { entry, code: entry.action === 'waiting' ? 1 : 0 };
+  } else one = decision;
+  if ('entry' in one && mode !== 'restart' && ticket.data.status !== 'done') rememberAnswer(ws, one.entry, now);
+  return one;
 }
 
 export async function previewNext(ws: Workspace, ticket: Ticket, env: Readonly<Record<string, string | undefined>>): Promise<ShownNext> {
@@ -671,6 +690,9 @@ export async function cmdNext(ws: Workspace, args: Args, env: Readonly<Record<st
   const cap = ws.config?.maxParallel ?? null;
   const nowPlan = cap === null ? plan.now : plan.now.slice(0, cap);
   const candidates = nowPlan.filter((item) => item.stage !== null);
+  // A plan also notes conflicts with tickets not in flight yet; a stage start does not (PIP-002/R9).
+  const { unmerged } = depsOf(ws, mergeGitState(ws));
+  const idle = new Set(ws.tickets.tickets.filter((ticket) => !inFlight(ticket, unmerged)).map((ticket) => ticket.id));
   const entries: NextEntry[] = [];
   let code = 0;
   let startWorkspace = ws;
@@ -691,11 +713,12 @@ export async function cmdNext(ws: Workspace, args: Args, env: Readonly<Record<st
         const result = delegateEntry(existing, candidate.id, stage, project, harness, models, args.summary ? null : gate, true);
         entry = 'code' in result
           ? waitEntry(candidate.id, { kind: 'question' }, [{ text: result.stderr.trim() }])
-          : { ...result.entry, ticket: candidate.id, action: 'delegate' };
+          : { ...result.entry, ticket: candidate.id, action: 'delegate', ...withNotes(candidate.notes?.filter((note) => !idle.has(note.id))) };
       } catch (err) {
         entry = waitEntry(candidate.id, { kind: 'question' }, [{ text: err instanceof Error ? err.message : String(err) }]);
       }
     }
+    if (args.start) rememberAnswer(ws, entry, now);
     entries.push(entry);
     if (entry.action === 'waiting') code = 1;
   }

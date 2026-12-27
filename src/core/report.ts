@@ -3,7 +3,7 @@
 import { parse as parseYaml } from 'yaml';
 import { type Finding, countErrors } from './findings';
 import { scopeQuestions } from './gate';
-import { isSpecPath, matchesAny } from './glob';
+import { isSpecPath, matchesAny, coversPath } from './glob';
 import type { Spec, Ticket } from './model';
 import { parseMarkdown } from './markdown';
 import { DEFAULT_MAX_HANDOFFS, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
@@ -107,6 +107,8 @@ export interface StageContext {
   readonly codeGlobs: readonly string[];
   readonly testGlobs: readonly string[];
   readonly protectedGlobs: readonly string[];
+  /** Implementer stages: the machinery the ticket names at the base tip; its paths are then the only ones the stage may change (PIP-005/R10). */
+  readonly machinery?: readonly string[];
   /** The caller could not establish the committed role globs. */
   readonly pathPolicyUnavailable?: boolean;
   /** Lint findings on the working tree (spec and tickets). */
@@ -415,18 +417,29 @@ export function checkReportEvidence(check: ReportCheck, ctx: StageContext): Repo
   return { ok: found.length === 0, problems: found.map((x) => x.text), found, report };
 }
 
-/** The paths of a done implementer stage that break PIP-005's rules: spec files, tests on a ticket with a tester, and a SPEC-STUB left in code. */
+/** The paths of a done implementer stage that break PIP-005's rules, and a SPEC-STUB left in code. */
 function implementerPathProblems(ctx: StageContext, changed: readonly string[]): string[] {
+  const paths = changed.filter((x) => !ctx.merge?.conflicts.includes(x));
+  const out = ctx.machinery?.length ? beyondMachinery(ctx.ticket.id, ctx.machinery, paths) : ownershipProblems(ctx, paths);
+  if (ctx.stubsLeft.length > 0) out.push(`${STUB_MARKER} is still in ${ctx.stubsLeft.join(', ')}; replace every stub with the real code`);
+  return out;
+}
+
+function beyondMachinery(id: string, named: readonly string[], paths: readonly string[]): string[] {
+  const beyond = paths.filter((path) => !coversPath(named, path)).sort();
+  return beyond.length === 0 ? [] : [`${id} changes only the machinery it names (${named.join(', ')}); revert ${beyond.join(', ')}`];
+}
+
+/** Spec files, and tests on a ticket with a tester, are not the implementer's. */
+function ownershipProblems(ctx: StageContext, paths: readonly string[]): string[] {
   const out: string[] = [];
   const { type, lane, history } = ctx.ticket.data;
-  const paths = changed.filter((x) => !ctx.merge?.conflicts.includes(x));
   const spec = paths.filter((path) => isStageSpecPath(ctx, path));
   const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
   if (spec.length > 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
   if (testerOwnsTests(type) && laneOf(type, lane, history) !== 'build' && tests.length > 0) {
     out.push(`on a ${type} the tests are the tester's and the implementer changes code only; revert ${tests.join(', ')}, or report a blocker that cites the scenario whose test is wrong`);
   }
-  if (ctx.stubsLeft.length > 0) out.push(`${STUB_MARKER} is still in ${ctx.stubsLeft.join(', ')}; replace every stub with the real code`);
   return out;
 }
 

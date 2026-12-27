@@ -84,8 +84,8 @@ it('PIP-041/S1 The selected files cover the ticket and its test changes', async 
   const before = f.calls().length;
   const out = await check(f);
   callsSince(f, before, ['scenario'], [
-    'tests/always.test.ts', 'tests/conv.test.ts', 'tests/edited.test.ts', 'tests/from-base.test.ts',
-    'tests/s1.test.ts', 'tests/s2.test.ts', 'tests/s3.test.ts', 'tests/s4.test.ts', 'tests/settings.test.ts',
+    'tests/always.test.ts', 'tests/edited.test.ts', 'tests/from-base.test.ts',
+    'tests/s1.test.ts', 'tests/s2.test.ts', 'tests/s3.test.ts', 'tests/s4.test.ts',
     'tests/staged.test.ts', 'tests/untracked.test.ts', ...extraScope.map(({ name }) => name),
   ].sort());
   expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
@@ -119,13 +119,14 @@ it('PIP-041/S2 A finished full report must describe a commit in the branch', asy
   commit(f.fx, 'Second ancestor');
   const olderTree = join(f.scratch, 'older');
   gitOk(f.fx, 'worktree', 'add', '--detach', '-q', olderTree, earlier);
-  f.results('full', [], { files: inventory(f.rows, 60000, 40000) });
+  // 90% is over the default limit of 0.8 and 70% is within it.
+  f.results('full', [], { files: inventory(f.rows, 90000, 10000) });
   await seed(f, f.fx.repo, '2026-10-27T12:00:00.001Z');
-  f.results('full', [], { files: inventory(f.rows, 1000, 99000) });
+  f.results('full', [], { files: inventory(f.rows, 70000, 30000) });
   await seed(f, olderTree, '2026-10-27T12:00:00.002Z');
   editCode(olderTree);
   commit(f.fx, 'Sibling commit', olderTree);
-  f.results('full', [], { files: inventory(f.rows, 60000, 40000) });
+  f.results('full', [], { files: inventory(f.rows, 90000, 10000) });
   await seed(f, olderTree, '2026-10-27T12:00:00.003Z');
   await start(f, 'implementer');
   const before = f.calls().length;
@@ -249,15 +250,22 @@ it.each([
     callsSince(f, before, variant === 'unchanged missing' ? ['full'] : ['scenario', 'full']);
   }, TIMEOUT);
 
-it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timing', 'missing failed suite timing', 'zero total'] as const)(
-  'PIP-041/S5 Compare the selected file seconds with half the full total (%s)', async (variant) => {
+it.each([
+  'at the limit', 'empty and skipped timed', 'over the limit', 'tip limit reached', 'tip limit passed', 'limit of one',
+  'missing executed timing', 'missing failed suite timing', 'zero total',
+] as const)(
+  'PIP-041/S5 Compare the selected file seconds with the limit (%s)', async (variant) => {
     const empty = 'tests/empty.test.ts';
     const skipped = 'tests/skipped.test.ts';
     const f = scenarioFixture({
       setup(dir) { for (const path of [empty, skipped]) put(dir, path, '// No executed tests.\n'); },
-      configure(cfg) { cfg.alwaysRunTestGlobs = [empty, skipped]; },
+      configure(cfg) {
+        cfg.alwaysRunTestGlobs = [empty, skipped];
+        if (variant === 'limit of one') cfg.maxSelectedShare = 1;
+      },
     });
-    const selectedTime = variant === 'zero total' ? 0 : variant === 'over half' ? 50001 : 50000;
+    const times = { 'zero total': 0, 'over the limit': 80001, 'tip limit reached': 50000, 'tip limit passed': 55000, 'limit of one': 100000 };
+    const selectedTime = variant in times ? times[variant as keyof typeof times] : 80000;
     const otherTime = variant === 'zero total' ? 0 : 100000 - selectedTime;
     const noExecutionTime = variant === 'empty and skipped timed' ? 90000 : undefined;
     const history = [
@@ -272,12 +280,19 @@ it.each(['half', 'empty and skipped timed', 'over half', 'missing executed timin
       expect.soft((await f.fx.spec('', 'test')).code).toBe(1);
     } else await seed(f);
     await start(f, 'implementer');
+    if (variant === 'tip limit reached' || variant === 'tip limit passed') {
+      // Only the base tip sets the limit, after the ticket diverged.
+      const base = join(f.scratch, 'base');
+      gitOk(f.fx, 'worktree', 'add', '-q', base, 'main');
+      config(base, (cfg) => { cfg.maxSelectedShare = 0.5; });
+      commit(f.fx, 'Lower the limit at the base tip', base);
+    }
     const newTest = 'tests/new.test.ts';
     put(f.fx.repo, newTest, '// No historical time.\n');
     const before = f.calls().length;
     f.results('full', [], { files: inventory(f.rows) });
     expect.soft(checkJson(await check(f)).ok).toBe(true);
-    const selected = variant === 'half' || variant === 'empty and skipped timed';
+    const selected = ['at the limit', 'empty and skipped timed', 'tip limit reached', 'limit of one'].includes(variant);
     callsSince(f, before, [selected ? 'scenario' : 'full'], selected ? [FIRST, empty, newTest, skipped] : []);
   }, TIMEOUT);
 
@@ -362,7 +377,8 @@ it.each(['literal paths', 'escaped path'] as const)('PIP-041/S10 Selected argume
   symlinkSync(f.fx.repo, alias, 'dir');
   const before = f.calls().length;
   for (let run = 0; run < 2; run++) {
-    const out = await cli(alias, join(alias, 'spec'), message('implementer'), ['check-report', 'implementer', TASK, '--format', 'json']);
+    const out = await cli(alias, join(alias, 'spec'), message('implementer'), ['check-report', 'implementer', TASK, ...(run > 0 ? ['--fresh'] : []), '--format', 'json']);
+    expect(out.code, out.stderr).not.toBe(2);
     expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
     const modes = variant === 'literal paths' ? ['scenario'] as const : ['full'] as const;
     const [call] = callsSince(f, before + run, [...modes], variant === 'literal paths' ? ['./' + dash, mixed, tricky] : []);
@@ -402,18 +418,98 @@ it('PIP-041/S17 Tests synced from the base branch are selected', async () => {
   callsSince(f, before, ['scenario'], [FIRST, second]);
 }, TIMEOUT);
 
-it('PIP-041/S18 A must-change entry without scenarios requires a full run', async () => {
-  const f = scenarioFixture({ setup(dir) {
-    setTicket(dir, TASK, (t) => t.replace('touches: [PRV-002]', 'touches: [PRV-002, ADR-002]'));
-  } });
+it.each(['screen', 'invariant', 'decision'] as const)(
+  'PIP-041/S34 A shared screen does not select every feature that cites it (%s)', async (kind) => {
+    const setFeature = 'spec/modules/settings/features/SET-001-enable-providers.md';
+    const setFile = 'tests/SET-001.test.ts';
+    const cnvFile = 'tests/CNV-001.test.ts';
+    const uiFile = 'spec/ui/UI-001-fallback-notice.md';
+    const invFile = 'spec/core/invariants.md';
+    const adrFile = 'spec/decisions/ADR-002-fallback-opt-in.md';
+    const prvContracts = 'spec/modules/providers/contracts.md';
+    const sharedId = kind === 'screen' ? 'UI-001' : kind === 'invariant' ? 'INV-001' : 'ADR-002';
+    const f = scenarioFixture({
+      setup(dir) {
+        setTicket(dir, TASK, (t) => t.replace('touches: [PRV-002]', `touches: [PRV-002, ${sharedId}]`));
+        if (kind === 'screen') {
+          const set = readFileSync(join(dir, setFeature), 'utf8');
+          put(dir, setFeature, set
+            .replace('invariants: [INV-001]\n', 'invariants: [INV-001]\nui: [UI-001]\n')
+            .replace('Then providers.ProviderConfig lists "gpt" as enabled', 'Then providers.ProviderConfig lists "gpt" as enabled\nAnd UI-001 is shown'));
+        } else if (kind === 'decision') {
+          const set = readFileSync(join(dir, setFeature), 'utf8');
+          put(dir, setFeature, set.replace('invariants: [INV-001]\n', 'invariants: [INV-001]\ndecisions: [ADR-002]\n'));
+          const contracts = readFileSync(join(dir, prvContracts), 'utf8');
+          put(dir, prvContracts, contracts.replace('Decisions: ADR-002\n', ''));
+        }
+      },
+    });
+    const repo = f.fx.repo;
+    f.results('full', [], { files: [
+      file(FIRST, f.rows, 1000),
+      file(setFile, names(repo, ['SET-001']).map(passed), 1000),
+      file(cnvFile, names(repo, ['CNV-001']).map(passed), 1000),
+      file(OTHER, [passed('unrelated smoke')], 97000),
+    ] });
+    await seed(f);
+    await start(f, 'implementer');
+    const impact = await f.fx.spec('', 'impact', TASK, '--format', 'json');
+    const reach = safeJson<{ mustChange: { id: string; scenarios: string[] }[] }>(impact.stdout)?.mustChange;
+    expect(reach?.find(({ id }) => id === 'SET-001')?.scenarios.length ?? 0, impact.stdout + impact.stderr).toBeGreaterThan(0);
+
+    const beforeUnedited = f.calls().length;
+    const unedited = await check(f);
+    expect.soft(checkJson(unedited).ok, unedited.stdout + unedited.stderr).toBe(true);
+    callsSince(f, beforeUnedited, ['scenario'], [FIRST]);
+
+    if (kind === 'screen') {
+      put(repo, uiFile, readFileSync(join(repo, uiFile), 'utf8').replace('Switched to {fallback}', 'Moved to {fallback}'));
+      put(repo, PRV_FEATURE, readFileSync(join(repo, PRV_FEATURE), 'utf8').replace('Switched to gpt', 'Moved to gpt'));
+      gitOk(f.fx, 'commit', '-qm', 'Edit UI-001 copy and PRV-002/S1', '--', uiFile, PRV_FEATURE);
+    } else if (kind === 'invariant') {
+      put(repo, invFile, readFileSync(join(repo, invFile), 'utf8').replace('This holds for the active provider and for the fallback.', 'This holds for both active and fallback providers.'));
+      put(repo, PRV_FEATURE, readFileSync(join(repo, PRV_FEATURE), 'utf8').replace('And "gpt" is never called (INV-001, R1)', 'And "gpt" receives no request (INV-001, R1)'));
+      gitOk(f.fx, 'commit', '-qm', 'Edit INV-001 and PRV-002/S4', '--', invFile, PRV_FEATURE);
+    } else {
+      put(repo, adrFile, readFileSync(join(repo, adrFile), 'utf8').replace('The app never picks a fallback on its own.', 'The workspace never picks a fallback on its own.'));
+      put(repo, PRV_FEATURE, readFileSync(join(repo, PRV_FEATURE), 'utf8').replace('Then "gpt" is called with the same messages as "claude"', 'Then "gpt" receives the same messages as "claude"'));
+      gitOk(f.fx, 'commit', '-qm', 'Edit ADR-002 and PRV-002/S1', '--', adrFile, PRV_FEATURE);
+    }
+
+    const beforeEdited = f.calls().length;
+    const edited = await check(f);
+    expect.soft(checkJson(edited).ok, edited.stdout + edited.stderr).toBe(true);
+    callsSince(f, beforeEdited, ['scenario'], [FIRST]);
+  }, TIMEOUT);
+
+it('PIP-041/S34 A shared screen does not select every feature that cites it (touches only UI-001)', async () => {
+  const setFeature = 'spec/modules/settings/features/SET-001-enable-providers.md';
+  const setFile = 'tests/SET-001.test.ts';
+  const f = scenarioFixture({
+    setup(dir) {
+      const set = readFileSync(join(dir, setFeature), 'utf8');
+      put(dir, setFeature, set
+        .replace('invariants: [INV-001]\n', 'invariants: [INV-001]\nui: [UI-001]\n')
+        .replace('Then providers.ProviderConfig lists "gpt" as enabled', 'Then providers.ProviderConfig lists "gpt" as enabled\nAnd UI-001 is shown'));
+      setTicket(dir, TASK, (t) => t.replace('touches: [PRV-002]', 'touches: [UI-001]'));
+    },
+  });
+  const repo = f.fx.repo;
+  f.results('full', [], { files: [
+    file(FIRST, f.rows, 1000),
+    file(setFile, names(repo, ['SET-001']).map(passed), 1000),
+    file(OTHER, [passed('unrelated smoke')], 98000),
+  ] });
   await seed(f);
   await start(f, 'implementer');
-  editCode(f.fx.repo);
   const impact = await f.fx.spec('', 'impact', TASK, '--format', 'json');
   const reach = safeJson<{ mustChange: { id: string; scenarios: string[] }[] }>(impact.stdout)?.mustChange;
-  expect.soft(reach?.find(({ id }) => id === 'providers.ProviderConfig')?.scenarios, impact.stdout + impact.stderr).toEqual([]);
+  expect(reach?.find(({ id }) => id === 'PRV-002')?.scenarios.length ?? 0, impact.stdout + impact.stderr).toBeGreaterThan(0);
+  expect(reach?.find(({ id }) => id === 'SET-001')?.scenarios.length ?? 0, impact.stdout + impact.stderr).toBeGreaterThan(0);
+  editCode(repo);
   const before = f.calls().length;
-  expect.soft(checkJson(await check(f)).ok).toBe(true);
+  const out = await check(f);
+  expect.soft(checkJson(out).ok, out.stdout + out.stderr).toBe(true);
   callsSince(f, before, ['full'], []);
 }, TIMEOUT);
 

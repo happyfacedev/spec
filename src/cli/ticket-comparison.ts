@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { specDelta } from '../core/delta';
-import { isSpecPath, matchesAny } from '../core/glob';
+import { isSpecPath, matchesAny, isMachinery } from '../core/glob';
 import type { Ticket } from '../core/model';
 import { parseConfig } from '../core/parse/tickets';
 import { routingBase } from '../core/pipeline';
@@ -11,7 +11,7 @@ import { statusOf } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFileBatch, checkedOutLocalBranch, currentBranch, git, isRepo, mergeBase, projectRelative, resolveBaseRef, resolveCommit } from '../io/git';
 import { resolveProjectRoot } from '../io/root';
-import type { TicketGitState } from '../io/ticket-git';
+import { ticketAt, type TicketGitState } from '../io/ticket-git';
 import { loadSetupPaths, loadStageStartRecord, readStageRouting } from '../io/ticket-state';
 import { treeKey } from '../io/test-run-store';
 import type { Workspace } from '../io/workspace';
@@ -216,9 +216,20 @@ export interface TicketComparison extends TicketPolicy {
   readonly editedDefinitions: readonly string[];
 }
 
+/**
+ * PIP-005/R10: the machinery a ticket names in its file at the base tip, so its own branch cannot change the answer. With a
+ * command store the live ticket names it. No readable file at the base tip names none.
+ */
+export function machineryAtBase(ticket: Ticket, { base, config, project, specPrefix }: Pick<TicketPolicy, 'base' | 'config' | 'project' | 'specPrefix'>): string[] {
+  const { tickets } = config;
+  const filed = tickets.adapter === 'command' ? ticket
+    : ticketAt(project, base, toPosix(relative(project, resolve(project, tickets.dir, `${ticket.id}.md`))));
+  return (filed?.data.touches ?? []).filter((entry) => isMachinery(entry, specPrefix));
+}
+
 export function requiresFinalReview(ticket: Ticket, comparison: TicketComparison): boolean {
   const { configChanged, config, codePaths, delta, editedDefinitions } = comparison;
-  if (configChanged) return true;
+  if (configChanged || machineryAtBase(ticket, comparison).length > 0) return true;
   if (codePaths.length === 0) return false;
   if (editedDefinitions.length > 0 || codePaths.some((path) => matchesAny(path, config.reviewRiskGlobs))) return true;
   const features = new Set([...delta.added, ...delta.changed, ...delta.removed, ...delta.reworded,

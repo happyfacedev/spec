@@ -245,6 +245,9 @@ The defaults the stage applied, for the main session to report. Type: pipeline.A
 #### pipeline.StageRecord.duration_s
 Whole seconds elapsed from the stage's start to its recording, waiting for a test-run turn (PIP-009) included and not subtracted, never below 0 (PIP-008/R8). Data only (INV-017). Type: int
 
+#### pipeline.StageRecord.waits
+How long the start of this stage was refused before it began, in whole seconds per reason: a cli.NextReason.kind other than "running" and "busy", or "noted" with 0 for a start with an overlap note. Left out when there was none (PIP-064). Data only (INV-017). Type: map<string, int>?
+
 #### pipeline.StageRecord.model
 The model that ran the stage: the one the role's transcript reports, else the one `spec next` remembered for this stage (CLI-007/R17); left out when neither is known. 1 to 100 printable ASCII characters, U+0020 to U+007E (PIP-025/R1, R3). Data only (INV-017). Type: string?
 
@@ -311,7 +314,7 @@ Type: "in_progress"
 ### pipeline.CheckReport
 Kind: operation · Status: active
 Decisions: ADR-036, ADR-042
-`spec check-report <role> <TICKET> [--report-file <path>]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It does not record or refuse the stage; it may update the kept-run file (PIP-008/R12).
+`spec check-report <role> <TICKET> [--report-file <path>] [--fresh]`: validates a finished stage's final message, read from the file or else on stdin, against the ticket, the working tree, lint and, when needed, the tests. It does not record or refuse the stage; it may update the kept-run file (PIP-008/R12).
 Output: pipeline.ReportCheck | pipeline.UnknownRole | pipeline.UnknownTicket | pipeline.UnreadableReportFile
 
 #### pipeline.CheckReport.role
@@ -325,6 +328,9 @@ The role's final message: the content of pipeline.CheckReport.reportFile when th
 
 #### pipeline.CheckReport.reportFile
 `--report-file <path>`: the file that holds the final message, with the same meaning as on `ticket advance` (PIP-018/R1): a relative path is read from the project root. Left out, the message is read from stdin. Type: string?
+
+#### pipeline.CheckReport.fresh
+`--fresh`: run the required tests again instead of reusing kept results (PIP-066/R2). Type: bool
 
 ### pipeline.UnreadableReportFile
 Kind: error · Status: active
@@ -392,131 +398,6 @@ Why the report was refused or the check could not run; empty when it was recorde
 #### pipeline.Advanced.stash
 A blocked stage, or a build stage that gives up its lane, only: the git stash that holds its uncommitted changes, "<ID> <role>: blocked", or "<ID> build: blocked" for a build stage (PIP-021/R11). Left out when the stage left none. Type: string?
 
-### pipeline.RunTests
-Kind: operation · Status: active
-Decisions: ADR-035, ADR-038
-`spec test [<scenario ID>]`: runs the project's `testCommand` and reads its report, one line per test. Test runs share turns across the main checkout and every worktree of the repository (PIP-009/R3). A run that needs to wait reports the wait on stderr (PIP-009/R4). Eligible waiting merge runs take precedence over other eligible runs, with requests within each priority served in their recorded order (PIP-039/R1). A run that discovers it lost its own turn at the last ownership check takes a new turn before starting (PIP-039/R2).
-Output: pipeline.TestRun | pipeline.InvalidScenarioFilter | pipeline.NoTestResults | pipeline.MissingTestCommand
-
-#### pipeline.RunTests.scenario
-The scenario whose tests to run, put in place of `{filter}`; left out, `{filter}` is empty and every test runs. Type: string?
-
-### pipeline.TestRunSettings
-Kind: type · Status: active
-Settings passed on to the test command and every process it starts. For the settings read from the caller, use a value only when it is plain decimal digits (no sign, spaces, point, exponent or prefix) for a whole number of 1 or more below the applicable base limit or default interval; otherwise ignore it. No setting skips a wait, raises a limit or interval, or makes a run pass (INV-016).
-
-#### pipeline.TestRunSettings.SPEC_TEST_RUN_TIMEOUT_MS
-A caller-supplied ceiling in milliseconds for one invocation of the test command. It can lower the base from format.Config.testTimeout or format.Config.mergeTestTimeout, as applicable (PIP-034/R1). Type: string?
-
-#### pipeline.TestRunSettings.SPEC_TEST_TIMEOUT_MS
-The effective limit in milliseconds, set by spec for the test command as decimal digits, replacing any value inherited from the caller. A runner can use it for its own cutoff; spec does not read it as an override. Type: string
-
-#### pipeline.TestRunSettings.SPEC_TEST_MAX_WORKERS
-The local worker ceiling as decimal digits, set by spec for the test command when format.LocalConfig.maxWorkers is present. Spec passes the same ceiling as VITEST_MAX_WORKERS and does not read either value from the caller as an override (PIP-054/R2). Type: string?
-
-#### pipeline.TestRunSettings.SPEC_TEST_RUN_NOTICE_INTERVAL_MS
-How often, in milliseconds, a waiting run repeats its waiting line. Default: 60000. Type: string?
-
-#### pipeline.TestRunSettings.SPEC_TEST_RUN_POLL_INTERVAL_MS
-How often, in milliseconds, a waiting run looks again for a free turn. Default: 100. Type: string?
-
-#### pipeline.TestRunSettings.SPEC_TEST_LOAD_POLL_INTERVAL_MS
-Caller-supplied interval in milliseconds between load checks while waiting for load. Default: 15000. Can only lower that interval (PIP-009/R6). Type: string?
-
-#### pipeline.TestRunSettings.SPEC_TEST_LOAD_NOTICE_INTERVAL_MS
-Caller-supplied interval in milliseconds between notices while waiting for load. Default: 60000. Can only lower that interval (PIP-009/R6). Type: string?
-
-### pipeline.TestRunTurn
-Kind: type · Status: active
-A test turn's state in the repository's common Git directory after resolving symlinks. A waiting request is "<git folder>/spec-test-requests/<pid>". It becomes visible whole and stays there while it waits (PIP-039/R1). A request that a merge has passed is marked by "<git folder>/spec-test-requests/<pid>.passed", which holds that request's pipeline.TestRunTurn.requestId (PIP-039/R3). A held turn's JSON record is "<git folder>/spec-test-runs/<pid>". An ordering-aware CLI writes exactly `pid`, `command`, `ticket`, `startedAt` and `location` in this record, the shape accepted by the pinned CLI at `c91e3647`. Holders are ordered by those records' modification times. A held-turn file that is unreadable, invalid or names a pid other than its file name leaves that turn free (PIP-009/R3).
-
-#### pipeline.TestRunTurn.pid
-The requesting or holding process number, equal to the decimal file name. A held turn's file is under `spec-test-runs` in the repository's Git directory; when that directory is `.git`, the path is `.git/spec-test-runs/<pid>`. Type: int
-
-#### pipeline.TestRunTurn.command
-The command that requested or holds the turn. A request requires one of the five commands in PIP-009/R3. A held turn with any other text is shown as an unknown run. Type: string
-
-#### pipeline.TestRunTurn.ticket
-The ticket whose worktree the run is in, or null. Type: string | null
-
-#### pipeline.TestRunTurn.startedAt
-When the turn was taken, an ISO 8601 time. Held turns include it. Waiting requests omit it. Type: string?
-
-#### pipeline.TestRunTurn.location
-Where the run is: "ticket" (with a ticket), "main" (the main checkout) or "worktree" (a worktree without a ticket). Required in a request. A held turn with this member omitted is shown as an unknown run. Type: ("ticket" | "main" | "worktree")?
-
-#### pipeline.TestRunTurn.requestedAt
-The whole millisecond on the machine's shared monotonic clock when the waiting request becomes visible. It stays fixed for that request. Required for requests and omitted for held turns. Type: int?
-
-#### pipeline.TestRunTurn.maxTestRuns
-The requesting run's effective turn limit (PIP-054/R2). Required for requests and omitted for held turns. Type: int?
-
-#### pipeline.TestRunTurn.requestId
-A fresh identifier for each request, including when the same process asks again. Required for requests and omitted for held turns. Type: string?
-
-#### pipeline.TestRunTurn.acquisitionId
-A fresh identifier assigned each time an ordering-aware run takes a turn. It is stored as text in the sibling file "<git folder>/spec-test-runs/<pid>.acquisition", which the run publishes with the held record (PIP-039/R2). The held record and waiting request both omit this member. A valid held record without the acquisition file counts toward capacity as a pre-PIP-039 holder (PIP-039/R1). An ordering-aware run recognizes its own held turn by its pid and matching acquisition ID, and still requires a valid held record under PIP-009/R3. Changing only the held record's modification time within the current boot preserves ownership. Type: string?
-
-### pipeline.TestStatus
-Kind: type · Status: active
-Type: "passed" | "failed" | "skipped"
-
-### pipeline.TestFailureKind
-Kind: type · Status: active
-Decisions: ADR-042
-Type: "assertion" | "error"
-
-### pipeline.TestCase
-Kind: type · Status: active
-Decisions: ADR-035
-One test from the report.
-
-#### pipeline.TestCase.name
-The test's name as the report gives it. Type: string
-
-#### pipeline.TestCase.status
-Type: pipeline.TestStatus
-
-#### pipeline.TestCase.failureKind
-Failed tests only: "assertion" when the report says the test failed on a check, "error" when it says the test failed by an error raised, for example a type error or a missing function. Left out when the test did not fail or the report does not tell the two apart. Type: pipeline.TestFailureKind?
-
-#### pipeline.TestCase.firstErrorLine
-Failed tests only: the first non-blank line of the failure's message, when the report gives one. Type: string?
-
-### pipeline.TestRun
-Kind: type · Status: active
-What one run of the test command gave, as `spec test --format json` prints it.
-
-#### pipeline.TestRun.exitCode
-The test command's exit code when it returned one (including a signal-style exit status), or null when it could not run or was killed without an exit code. Type: int | null
-
-#### pipeline.TestRun.tests
-Every test the finished report holds, in report order; empty when the run gave no results. Type: pipeline.TestCase[]
-
-#### pipeline.TestRun.error
-Why there are no results, including what ended an early run, or null for a finished run. Type: string | null
-
-#### pipeline.TestRun.elapsedSeconds
-Nonnegative wall-clock seconds from the attempt to start the test command until it ends or fails to start. Excludes waiting for a turn or for load, report reading and other invocations (PIP-034/R3, PIP-009/R6). Type: number
-
-#### pipeline.TestRun.limitSeconds
-Effective time limit for this invocation in seconds, including any lowering by the caller. Type: number
-
-#### pipeline.TestRun.fileDurations
-Seconds by reported test file path, when the finished report gives usable timing (PIP-034/R4). Left out when no file has usable timing. Type: map<string, number>?
-
-#### pipeline.TestRun.startLoad
-Exactly two numbers, the machine's 1-minute and 5-minute load averages in that order, sampled at the attempt to start the test command after any waits. Null if unavailable; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: (number[] | null)?
-
-#### pipeline.TestRun.endLoad
-The same pair sampled when the test command ends or fails to start. Null if unavailable; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: (number[] | null)?
-
-#### pipeline.TestRun.loadWaitSeconds
-Nonnegative seconds spent waiting for load for this invocation, excluding waits for a turn or merge lock. At merge, attribute any pre-lock load wait only to the first test invocation for that ticket (WSP-011/R8). Zero if there was no load wait; may be absent on a result recorded by an older CLI (PIP-034/R5). Type: number?
-
-#### pipeline.TestRun.fullRunReason
-The reason an unfiltered stage-tree or proof run was required (PIP-026/R7). Present on each such result in a new kept stage check. May be absent from older kept runs. Omitted on selected runs, standalone test results and merge runs. Type: ("config edit" | "fullSuiteGlobs match" | "no retained report" | "selection above half the file time" | "unavailable evidence")?
-
 ### pipeline.Brief
 Kind: operation · Status: active
 Decisions: ADR-032, ADR-033, ADR-066
@@ -574,11 +455,11 @@ The stage could not be recorded: the project is not a git repository, the ticket
 
 ### pipeline.InvalidScenarioFilter
 Kind: error · Status: active
-`spec test` was given something other than a scenario ID. stderr: "Unknown <arg>. spec test takes a scenario ID, or nothing for every test." and the usage text; exit 2.
+`spec test` was given something other than scenario IDs and IDs of existing tickets. stderr: "Unknown <arg>. spec test takes scenario IDs, ticket IDs, or nothing for every test.", naming the first such argument, and the usage text; exit 2.
 
 ### pipeline.NoTestResults
 Kind: error · Status: active
-The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). The same error applies when a run never starts the test command because three newly taken turns fail its launch ownership check (PIP-039/R2). In text mode, `spec test` prints "spec test: <reason>" on stderr and exits 1. For three rejected turns the reason is "could not verify the test turn after 3 attempts". In that case `spec test --format json` exits 1 and stdout parses to an object with exactly these members: `exitCode` null, `tests` an empty array, `error` the reason above, `elapsedSeconds` 0, `limitSeconds` the effective test limit in seconds, `startLoad` and `endLoad` null, and `loadWaitSeconds` the seconds already spent waiting for load for this invocation. Time waiting for a turn or backing off never contributes to `elapsedSeconds` or `loadWaitSeconds`.
+The test command gave no results: it failed to start, timed out, wrote no report, wrote one in no known format, or ended early (PIP-022/R2, PIP-010/R5). The same error applies when `spec test` is given IDs and finds nothing to run (PIP-063/R3, PIP-063/R4), and when a run never starts the test command because three newly taken turns fail its launch ownership check (PIP-039/R2). In text mode, `spec test` prints "spec test: <reason>" on stderr and exits 1. For three rejected turns the reason is "could not verify the test turn after 3 attempts". In that case `spec test --format json` exits 1 and stdout parses to an object with exactly these members: `exitCode` null, `tests` an empty array, `error` the reason above, `elapsedSeconds` 0, `limitSeconds` the effective test limit in seconds, `startLoad` and `endLoad` null, and `loadWaitSeconds` the seconds already spent waiting for load for this invocation. Time waiting for a turn or backing off never contributes to `elapsedSeconds` or `loadWaitSeconds`.
 
 ### pipeline.MissingTestCommand
 Kind: error · Status: active

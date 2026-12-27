@@ -15,6 +15,8 @@ import { buildIndex } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFiles, filesAt, git, gitContext, mergeBase, resolveCommit } from '../io/git';
 import { hasStash, mergeStashName } from '../io/stash';
+import { stageMerges } from '../io/merge-stage';
+import { unitClashes } from './unit-sync';
 import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
 import { committedSpec } from './committed-spec';
@@ -23,7 +25,7 @@ import { type Out, ok } from './output';
 import { REVIEW_DIFF_FLAGS, mergeReviewDiff, reviewDiff, reviewReplay } from './reviewer-diff';
 import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
-import { projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { machineryAtBase, projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { depsOf } from './tickets';
 import { idsInFlight } from './ids-in-flight';
 import { memberOnlyFor } from './overlap';
@@ -136,7 +138,8 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const policy = selected !== null && 'config' in selected ? selected : null;
   const baseWorkspace = policy === null ? ws : { ...ws, projectRoot: policy.project, config: policy.config };
   const pathPolicy = selected === null || !ticketRole ? undefined : {
-    baseBranch: selected.baseBranch ?? projectBaseBranch(ws), policy,
+    baseBranch: selected.baseBranch ?? projectBaseBranch(ws),
+    policy: policy && r === 'implementer' ? { ...policy, machinery: machineryAtBase(ticket, policy) } : policy,
   };
   const editingProposal = ticket?.data.type === 'proposal' && (r === 'spec-writer' || r === 'tester' || r === 'implementer');
   const sharedConfigPath = editingProposal
@@ -168,6 +171,8 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
     reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query,
     deltaMemberOnly: edits?.memberOnly, pathPolicy, sharedConfigPath, reviewComparisonCommand,
     mergeStash: merging && r === 'implementer' && hasStash(ws.projectRoot, mergeStashName(ticket.id)) ? mergeStashName(ticket.id) : null,
+    mergeClashes: merging && r === 'implementer'
+      ? unitClashes(baseWorkspace, stageMerges(ws.projectRoot, ticket, policy?.base ?? projectBaseBranch(ws))) : undefined,
   });
 }
 

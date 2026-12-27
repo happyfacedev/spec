@@ -124,17 +124,17 @@ export const witnesses = [
       && chain.dependencyWaitBefore && chain.dependencyWaitAfter,
   },
   {
-    name: 'unavailable evidence after a start crash refuses the operation',
-    rule: 'PIP-027/S8',
+    name: 'unavailable evidence after a start crash refuses no other start',
+    rule: 'PIP-002/R2, PIP-027/S8',
     reached: (start: { readonly crashedBeforeRecording: boolean; readonly evidenceRefused: boolean }) =>
-      start.crashedBeforeRecording && start.evidenceRefused,
+      start.crashedBeforeRecording && !start.evidenceRefused,
   },
   {
-    name: 'an unreadable running branch holds a file-changing start until evidence is readable',
+    name: 'an unreadable done branch holds a file-changing start until evidence is readable',
     rule: 'PIP-045/S1',
-    reached: ({ baseMissing, plan, admission, contenderRunning, evidenceRestored, overlapWaitAfter }: PathAdmission
-      & { readonly contenderRunning: boolean; readonly evidenceRestored: boolean; readonly overlapWaitAfter: boolean }) =>
-      contenderRunning && !baseMissing && !admission.unitOverlapHolds
+    reached: ({ baseMissing, plan, admission, contenderDone, evidenceRestored, overlapWaitAfter }: PathAdmission
+      & { readonly contenderDone: boolean; readonly evidenceRestored: boolean; readonly overlapWaitAfter: boolean }) =>
+      contenderDone && !baseMissing && !admission.unitOverlapHolds
       && admission.pathComparisonRequired && admission.pathEvidence === 'unavailable'
       && plan.outcome === 'refused-for-paths' && admission.outcome === 'refused-for-paths'
       && evidenceRestored && overlapWaitAfter,

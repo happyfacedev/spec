@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Finding } from '../../src/core/findings';
@@ -20,6 +20,49 @@ const steps = (output: string) => output.split('\n').flatMap((line) => {
 });
 const assertGate = (output: string, names: string[]) => { expect(steps(output).map((step) => step.step)).toEqual(names); };
 const remember = (output: string) => output.match(/after merging ticket\/TASK-101 tests fail/);
+
+const signOffLayouts = [
+  ['shared footer paragraph', ''],
+  ['separate attribution paragraph', '\n'],
+] as const;
+
+async function mergeWithHookSignOff(separator: string) {
+  const f = project({ configure(cfg) { cfg.checkCommands = ['sh check.sh']; } });
+  f.write('check.sh', f.command('check') + '\n');
+  g(f.repo, 'add', '--', 'check.sh');
+  g(f.repo, 'commit', '-qm', 'Configure checks');
+  const ticket = finish(f);
+  const base = otherCommit(f, 'base only\n');
+  const message = join(f.scratch, 'signed-message');
+  const signOff = separator + 'Signed-off-by: Alice\n';
+  g(f.repo, 'config', 'core.hooksPath', f.scratch);
+  writeFileSync(join(f.scratch, 'commit-msg'),
+    `#!/bin/sh\nset -e\nprintf '%s' ${quote(signOff)} >> "$1"\ncp "$1" ${quote(message)}\n`, { mode: 0o755 });
+
+  const out = await merge(f);
+
+  expect(existsSync(message), 'the candidate commit-message hook ran').toBe(true);
+  expect(readFileSync(message, 'utf8')).toContain(`Spec-Ticket: ${FIRST}\n${signOff}`);
+  return { f, out, base, ticket };
+}
+
+it.each(signOffLayouts)('INS-026/S7 A merge candidate\'s one-trailer check covers its whole selected footer (%s)', async (_layout, separator) => {
+  const { out } = await mergeWithHookSignOff(separator);
+
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect.soft(out.stdout).toBe(`${FIRST}: not merged, git could not commit the merge\n`);
+}, LIMIT);
+
+it.each(signOffLayouts)('WSP-011/S27 An extra merge candidate trailer stops the gate (%s)', async (_layout, separator) => {
+  const { f, out, base, ticket } = await mergeWithHookSignOff(separator);
+
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect.soft(steps(out.stderr)).toEqual([]);
+  expect.soft(f.events()).toEqual([]);
+  expect.soft(main(f)).toBe(base);
+  expect.soft(g(f.repo, 'rev-parse', branch())).toBe(ticket);
+  noCandidate(f);
+}, LIMIT);
 
 it('WSP-011/S1 Only the tested commit lands', async () => {
   const f = project({ configure(cfg) {

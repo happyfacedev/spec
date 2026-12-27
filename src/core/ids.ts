@@ -11,6 +11,7 @@ export const PATTERNS = {
   contract: /^[a-z][a-z0-9-]*\.[A-Z][A-Za-z0-9]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/,
   invariant: /^INV-\d{3,4}$/,
   decision: /^ADR-\d{3,4}$/,
+  bypassLog: /^BYPASS-[0-9a-f]{32}$/,
   objectId: /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i,
   screen: /^UI-\d{3,4}$/,
   /** A retired scenario or rule number, as listed in a feature's `retired`. */

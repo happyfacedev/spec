@@ -524,6 +524,24 @@ describe('PIP-002/S24 the sync without a command', () => {
     expect(fx.git('status', '--porcelain').stdout).toBe(' M tickets/TASK-101.md\n');
   }, 60_000);
 
+  it('PIP-002/S24 Generated files that conflict in the sync are rebuilt: a feature file that merges by unit conflicts too', async () => {
+    const FEATURE = 'spec/modules/settings/features/SET-002-manage-api-keys.md';
+    const add = (fx: Fx, n: number) => {
+      write(fx, FEATURE, read(fx, FEATURE).replace('## Rules', `### S${String(n)}: Key case ${String(n)}\nGiven a key\nWhen it is used\nThen case ${String(n)} holds\n\n## Rules`));
+    };
+    for (const [prefix, config] of [['spec-pip2-s24-units', noCommand], ['spec-pip2-s24-units-old', legacyGlobs]] as const) {
+      const fx = project(prefix, { config });
+      diverged(fx, (f) => { branchEdit(f); add(f, 3); }, (f) => { mainEdit(f); add(f, 4); });
+      const out = await fx.spec('', 'ticket', 'start', 'TASK-101', 'implementer');
+      expect(out.code, out.stderr).toBe(0);
+      expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('TASK-101: sync with main');
+      expect(fx.git('show', `HEAD:${ASSETS}`).stdout).toBe("export const assets = 'main';\n");
+      const merged = fx.git('show', `HEAD:${FEATURE}`).stdout;
+      expect(merged).toContain('### S3: Key case 3');
+      expect(merged).toContain('### S4: Key case 4');
+    }
+  }, 120_000);
+
   it('PIP-002/S24 a conflict only under generatedGlobs does not run the generated command', async () => {
     const gen = generator();
     const fx = project('spec-pip2-s24-both', { config: bothKeys(gen.command) });

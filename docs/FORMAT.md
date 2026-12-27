@@ -55,6 +55,13 @@ is ignored by `spec/.gitignore`, and neither the project delegation map nor this
 These paths appear in the spec-review diff and take precedence over `codeGlobs` and `testGlobs`.
 They use the same path rules as `generated.globs`.
 
+`testFunctions` optionally names the project's own functions that declare a test, for example
+`["testUi"]`, so a documentation claim finds a test written through a wrapper. Give plain names with
+no import prefix. List a function only if it registers one test under its first argument, unchanged,
+and that test passes only when its body does. Claims read the names from the base revision's config,
+and each still needs a passing proof under exactly that title. Upgrade the pinned CLI before adding
+the key.
+
 `checkCommands` accepts shell strings for done tester and implementer stages and
 `{ "command": "...", "stages": "all" }` for checks that must pass in every done stage.
 All-stage entries also receive `SPEC_CHECK_BASE`, the ticket's merge base with `baseBranch` or the

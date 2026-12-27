@@ -6,7 +6,7 @@ import { replaceFileSync } from './fs';
 import { git } from './git';
 
 export const BYPASS_LOG = '.spec/bypasses.jsonl';
-export const LOG_BYPASS_ID = /^BYPASS-[0-9a-f]{32}$/;
+export const LOG_BYPASS_ID = PATTERNS.bypassLog;
 
 const RecordSchema = z.strictObject({
   id: z.string().regex(LOG_BYPASS_ID),

@@ -58,6 +58,22 @@ it('INS-021/S1 A resolution trailer proves only an exact close with prior eviden
   }
 }, 60_000);
 
+it('INS-026/S5 Only the renumber commit can carry mapping trailers (resolved close commit)', async () => {
+  const fx = fixture({ id: ID, files: decision });
+  const since = head(fx.repo);
+  commit(fx.repo, { [PATH]: resolved(ADR) }, message);
+  await expectHistoryClean(fx, since);
+
+  const mapping = 'Renumbered: ALP-001/S2 -> ALP-001/S5';
+  git(fx.repo, '-c', 'core.hooksPath=/dev/null', 'commit', '--amend', '-qm', `${message}\n${mapping}`);
+  const offender = `- ${head(fx.repo).slice(0, 12)} ${ID}: close as resolved by ${ADR}: `;
+  const out = await fx.spec('verify-history', '--since', since);
+  const row = out.stdout.split('\n').find((line) => line.startsWith(offender)) ?? '';
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect.soft(row, out.stdout).toContain(mapping);
+  expect.soft(row, out.stdout).toContain('unknown trailer');
+});
+
 it('INS-021/S2 A close cannot manufacture its own resolution', async () => {
   for (const kind of ['decision', 'blob', 'unreachable commit']) {
     const fx = fixture({ id: ID });

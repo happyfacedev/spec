@@ -54,6 +54,21 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     expect(head(fx)).toBe(before);
     expect(existsSync(join(fx.repo, '.git/MERGE_HEAD'))).toBe(false);
     expect(clean(fx)).toBe('');
+
+    // But when the only conflict is in a feature file that merges by unit, the ticket merges.
+    const units = project();
+    const FEATURE = 'spec/modules/conversation/features/CNV-003-export-to-markdown.md';
+    const add = (n: number) => () => {
+      replaceIn(units, FEATURE, '## Rules', `### S${String(n)}: Export case ${String(n)}\nGiven a conversation\nWhen it is exported\nThen case ${String(n)} holds\n\n## Rules`);
+    };
+    finish(units, 'TASK-103', add(8));
+    onMain(units, add(9));
+    const merged = await units.spec('', 'merge', 'TASK-103');
+    expect(merged.stdout.startsWith('TASK-103: merged ('), merged.stdout).toBe(true);
+    expect(merged.code).toBe(0);
+    const text = units.git('show', `HEAD:${FEATURE}`).stdout;
+    expect(text.indexOf('### S8: Export case 8')).toBeGreaterThan(0);
+    expect(text.indexOf('### S9: Export case 9')).toBeGreaterThan(text.indexOf('### S8: Export case 8'));
   }, 120_000);
 
   it('WSP-006/S9 A worktree with uncommitted changes stays', async () => {

@@ -231,6 +231,8 @@ export async function proposal(role: Role, opts: {
   documents?: string[]; lane?: string; history?: object[];
   setup?: Parameters<typeof selectionFixture>[0];
   handoffCode?: boolean;
+  /** A further edit the spec-writer's commit holds, made before the stage starts. */
+  writerEdit?: (repo: string) => void;
 } = {}) {
   const writer = entry('spec-writer', {
     routingBase: 'main',
@@ -252,6 +254,7 @@ export async function proposal(role: Role, opts: {
     stage: 'spec-writer', started: NOW, routingBase: 'main',
   }));
   f.fx.apply('reference/PROP-201.spec-writer.patch');
+  opts.writerEdit?.(f.fx.repo);
   commit(f.fx, 'Spec approved');
   if (opts.handoffCode) {
     append(f.fx.repo, 'src/app.ts', '\n// Code changed by the implementer before hand-off\n');

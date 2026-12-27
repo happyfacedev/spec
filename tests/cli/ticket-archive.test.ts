@@ -139,6 +139,27 @@ it('TKT-014/S8 The result names the archived tickets', async () => {
   }
 });
 
+it('INS-026/S5 Only the renumber commit can carry mapping trailers (archive commit)', async () => {
+  const project = storageProject({ git: true, files: finishedFiles });
+  const since = project.head();
+  const archived = await project.spec('ticket', 'archive', '--all-done');
+  expect(archived.code, archived.stderr).toBe(0);
+  const clean = await project.spec('verify-history', '--since', since);
+  expect(clean.code, clean.stdout + clean.stderr).toBe(0);
+  expect(clean.stdout).toMatch(/^history clean \(1 first-parent commit/);
+  const message = project.git('log', '-1', '--format=%B');
+  expect(message.split('\n')).toContain('Spec-Archive: tickets');
+
+  const mapping = 'Renumbered: ALP-001/S2 -> ALP-001/S5';
+  project.git('-c', 'core.hooksPath=/dev/null', 'commit', '--amend', '-qm', `${message}\n${mapping}`);
+  const offender = `- ${project.head().slice(0, 12)} ${project.git('log', '-1', '--format=%s')}: `;
+  const out = await project.spec('verify-history', '--since', since);
+  const row = out.stdout.split('\n').find((line) => line.startsWith(offender)) ?? '';
+  expect.soft(out.code, out.stdout + out.stderr).toBe(1);
+  expect.soft(row, out.stdout).toContain(mapping);
+  expect.soft(row, out.stdout).toContain('unknown trailer');
+});
+
 it('TKT-014/S9 An invalid active ticket file stops the archive', async () => {
   for (const [path, content, message] of [
     [DEFINITION, 'junk', 'tickets/TASK-101.md: ticket has no YAML frontmatter'],

@@ -145,7 +145,9 @@ in its own worktree in the background. As each finishes, pass its final message 
 - Every tree sees every ticket's live state, so `spec queue` and `spec plan` are right from
   anywhere.
 - Each stage starts on the current base: when the base branch has moved, `spec next` merges it into
-  the ticket branch first (`<ID>: sync with <base>`). When that conflicts outside generated files,
+  the ticket branch first (`<ID>: sync with <base>`). A spec file the two sides edited in
+  different units (scenarios, rules, frontmatter keys, sections) is merged by spec itself, and the
+  sync commit names the units. When anything else conflicts outside generated files,
   `spec next` starts a merge stage in place of the next one: an implementer resolves only the
   conflict, with the merge in progress in the worktree, and spec commits it. A reviewer then reads
   only the resolution, and the ticket goes on with the stage it was about to start. A person decides

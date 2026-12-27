@@ -26,10 +26,10 @@ Then the selected command receives exactly the usual selection and the mapped fe
 But when both maps are missing or unreadable, the same stage uses exactly the usual selection (R1)
 
 ### S3: Code-linked tests count toward the time limit
-Given the usual scenario selection is at most half the usable full report's file seconds and no other full fallback applies
-And adding the files from changed mapped code, counting each file once, puts the selection over half
+Given the usual scenario selection is within the limit of PIP-041/R4 and no other full fallback applies
+And adding the files from changed mapped code, counting each file once, puts the selection over that limit
 When pipeline.CheckReport or pipeline.AdvanceTicket checks the stage
-Then only the base revision's unfiltered format.Config.testCommand runs, with the selection-above-half reason of PIP-026/R7 (R2, PIP-041/R5)
+Then only the base revision's unfiltered format.Config.testCommand runs, with the reason "selection above maxSelectedShare" (R2, PIP-041/R5, PIP-026/R7)
 
 ## Rules
 - R1: For a stage using PIP-041 scenario selection, take project-relative changed paths from PIP-026/R2 that match format.Config.codeGlobs at the resolved base revision (PIP-046/R2), including deletions and both names of a rename. Read the project's "traceability/code-map.json" at the merge base and on the checked tree. Each usable contract or member mapping identifies a symbol and its source file. For each changed path that matches a mapped source file on either tree, take every non-removed feature whose current spec provides, calls, reads, writes, consumes or emits the mapped contract or member (FMT-008/R4). Add the extant in-project files from the same usable report that match any current scenario of those features under PIP-011 to the PIP-041/R3 union. A missing or unreadable map, unusable entry or unmatched path contributes no files.

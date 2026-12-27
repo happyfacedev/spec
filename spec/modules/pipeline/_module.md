@@ -11,7 +11,7 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - `spec brief [<role>] [<ID>] [--base <ref>] [--query <text>]`
 - `spec next <TICKET>`: the started stage's self-contained delegation task
 - `spec ticket start`, `spec check-report`, `spec ticket advance` (including report intake)
-- `spec test [<scenario ID>]` and reading the test report of any stack
+- `spec test [<scenario ID|TICKET>...]` and reading the test report of any stack
 
 ## Non-goals
 - Whether a ticket may start: tickets (`gate`)

@@ -21,6 +21,7 @@ import { loadStageStart } from '../io/ticket-state';
 import type { Workspace } from '../io/workspace';
 import { isGenerated } from './generated';
 import { resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { mergesByUnit } from './unit-sync';
 
 const timestamp = z.iso.datetime({ offset: true, local: true });
 const millis = (value: string | null): number =>
@@ -221,14 +222,19 @@ function trialMerge(top: string, base: string, a: string, b: string): ReturnType
   }
 }
 
-/** Whether merging the base into a finished ticket's branch clashes outside generated files; null when Git cannot say (PIP-060/R1). */
+/**
+ * Whether merging the base into a finished ticket's branch clashes outside generated files, a merge by unit aside; null when Git
+ * cannot say (PIP-060/R1).
+ */
 export function clashesWithBase(ws: Workspace, ticket: Ticket): boolean | null {
   const policy = resolveTicketPolicy(ws, ticket);
   const tip = resolveCommit(ws.projectRoot, `refs/heads/ticket/${ticket.id}`);
   const top = git(ws.projectRoot, ['rev-parse', '--show-toplevel']);
   if ('error' in policy || tip === null || top.code !== 0) return false;
   const paths = trialMerge(top.stdout.replace(/\n$/, ''), policy.base, tip, policy.base);
-  return paths && projectRelative(ws.projectRoot, [...paths]).some((path) => !isGenerated({ ...ws, config: policy.config }, path));
+  const based = { ...ws, config: policy.config };
+  return paths && projectRelative(ws.projectRoot, [...paths]).some((path) => !isGenerated(based, path))
+    && !mergesByUnit(based, tip, policy.base);
 }
 
 function basePathPolicy(ws: Workspace, base: string, folder: string, prefix: string, config: Config) {
