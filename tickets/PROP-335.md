@@ -14,6 +14,13 @@ questions:
     text: 'spec/modules/pipeline/contracts.md merged cleanly but is 609 lines (593 on main, 585 on the ticket), over the 600-line limit, so spec lint fails with L011. It did not conflict, so this stage may not edit it. It must be shortened or split by at least 9 lines outside this stage, then the merge stage started again. Its changes are kept in git stash "PROP-335 merge: blocked"; the next merge stage can read them, and no stage applies them.'
     default: null
     cites: [PIP-060/R2, INV-003, LNT-015/R2]
+    answer: Move the group pipeline.TestEdit (10 lines) out of spec/modules/pipeline/contracts.md into a new file spec/modules/pipeline/contracts/test-edits.md, word for word, as contracts/stats.md does for spec stats. Change nothing else. The merged file is then 599 lines and the merge stage can start again.
+    raised_by: implementer
+  - id: Q2
+    kind: blocker
+    text: 'This merge stage joins main at 3434e56e, where the merged spec/modules/pipeline/contracts.md is 609 lines, over the 600-line limit (L011). Main has since moved the test run contracts out (PROP-345, d6faec62), but a restart keeps the old base. The merge stage must start again from the current main. Its changes are kept in git stash "PROP-335 merge: blocked"; the next merge stage can read them, and no stage applies them.'
+    default: null
+    cites: [PIP-060/R2, INV-003, LNT-015/R2]
     answer: null
     raised_by: implementer
 ---
