@@ -11,12 +11,12 @@ A change to the files that tell spec and the agents how to work gets a final rev
 ## Behaviour
 ### S1: Machinery a branch changed is reviewed, though the ticket names none
 Given "TASK-101" touches only "PRV-001", and the base has an empty format.Config.reviewRiskGlobs and lists no generated paths
-When its done implementer report is accepted through pipeline.AdvanceTicket, in separate cases with only "AGENTS.md" edited, only ".claude/settings.json" deleted and only ".spec/bin/spec.cjs" edited
+When its done implementer report is accepted through pipeline.AdvanceTicket, in separate cases with only "AGENTS.md" edited, only ".gitignore" edited, only ".claude/settings.json" deleted and only ".spec/bin/spec.cjs" edited
 Then each time pipeline.StageRecord.reviewRequired is true and pipeline.Advanced.next is "reviewer" (R1, PIP-043/R1, INV-031)
 But with only "docs/AGENTS.md" edited, it is false and pipeline.Advanced.status is "done" (R1)
 
 ### S2: Only a person merges machinery a branch changed
-Given the done proposal "PROP-201" touches only "PRV-001", and its branch changed "spec/roles/tester.md", "spec/config.json" and "src/a.ts"
+Given the done proposal "PROP-201" touches only "PRV-001", and its branch changed "spec/roles/tester.md", "spec/config.json", which the base lists as generated, and "src/a.ts"
 When an agent (INS-025/R4) runs "spec merge PROP-201" through workspace.Merge
 Then it fails with workspace.PersonNeeded, which names "(spec/config.json, spec/roles/tester.md)", and no gate runs (R1, WSP-007/R7, INV-002)
 And for a done task that names ".spec/bin" and changed ".spec/bin/spec.cjs", it names "(.spec/bin)" (R1)
@@ -29,11 +29,11 @@ Then merging "TASK-101" fails with workspace.PersonNeeded, and "main" stays at t
 
 ### S4: The machinery of every spec root counts
 Given a repository with the spec roots "spec" and "apps/shop/spec", and "fixtures/mini/spec/config.json", which the base's format.Config.testGlobs matches
-When the done implementer report of a task of "spec" that touches one unit is accepted through pipeline.AdvanceTicket, in separate cases with only "apps/shop/spec/config.json" and only "apps/shop/AGENTS.md" changed
+When the done implementer report of a task of "spec" that touches one unit is accepted through pipeline.AdvanceTicket, in separate cases with only "apps/shop/spec/config.json" changed, only "apps/shop/AGENTS.md" changed and only "apps/new/spec/config.json" added
 Then each time pipeline.StageRecord.reviewRequired is true (R1, R3)
 But with only "fixtures/mini/spec/config.json" or "fixtures/mini/AGENTS.md" changed, it is false (R3)
 
-### S5: Changed generated files and spec units are not machinery
+### S5: A rebuilt CLI and spec units are not machinery
 Given the base's format.Config.generated matches ".spec/bin/**", and the spec root is ".claude/skills/chat-spec"
 And the done, unmerged "PROP-202" names no machinery, and its branch changed only "src/a.ts", ".spec/bin/spec.cjs" and ".claude/skills/chat-spec/modules/providers/contracts.md"
 When an agent runs "spec merge PROP-202" through workspace.Merge and the merge gate passes
@@ -55,9 +55,9 @@ When `spec next` prepares its implementer stage
 Then the prompt says never to change spec files, with the machinery a task names among the exceptions (R5)
 
 ## Rules
-- R1: A ticket's machinery is the entries its touches name (PIP-005/R10), in their order, then, in path order, each path its branch changed that is machinery under TKT-001/R15 and that no entry covers. Paths are written relative to the project root. The changed paths are those of the net ticket diff in PIP-043/R1. A path that is generated under the base policy of PIP-043/R2 counts only when an entry names it, since it follows from its source.
-- R2: A merge reads the machinery again for each candidate, a replacement under WSP-011/R9 included, from the base tip it would be published on. When Git cannot read the changed paths, an agent's merge is refused with workspace.PublishRefused before a gate runs. A review decision that cannot read them follows PIP-043/R2.
-- R3: Read TKT-001/R15 for each spec root in the repository: the ticket's own, and every folder named `spec` with a committed `config.json` on either side of the diff, unless the base's format.Config.testGlobs matches that file, which makes it test data. Under a spec root only its `config.json` and `roles` count, also when the root is inside `.claude`.
+- R1: A ticket's machinery is the entries its touches name (PIP-005/R10), in their order, then, in path order, each path its branch changed that is machinery under TKT-001/R15 and that no entry covers. Paths are written relative to the project root. The changed paths are those of the net ticket diff in PIP-043/R1, the stage being accepted included. The touches come from the selected ticket store (TKT-003/R1), read as PIP-005/R10 says. A changed `.spec/bin` path that is generated under the base policy of PIP-043/R2 counts only when an entry names it, since it follows from its source.
+- R2: A merge reads the machinery before its first candidate, and again for each candidate, a replacement under WSP-011/R9 included. The candidate's first parent then gives the policy and the touches, and the changed paths are those between that parent and the candidate. When Git cannot read the changed paths, an agent's merge is refused with workspace.PublishRefused before a gate runs. A review decision that cannot read them follows PIP-043/R2.
+- R3: Read TKT-001/R15 for each spec root in the repository: the ticket's own, and every folder named `spec` with a `config.json` on either side of the diff, unless the base's format.Config.testGlobs matches that file, which makes it test data. Under a spec root only its `config.json` and `roles` count, also when the root is inside `.claude`.
 - R4: A docs-lane approval of a ticket with machinery widens to the full lane, as PIP-044/R5 says for the shared config.
 - R5: This version's implementer prompt gives the machinery a task names as an exception to its rule against changing spec files.
 
