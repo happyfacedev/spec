@@ -431,6 +431,16 @@ describe('dist/spec', () => {
     expect(setup).toContain('task ticket via `/spec:change`');
     expect(setup).toContain('`/spec:run`');
     expect(setup).toContain('`/spec:brief`');
+    // Machinery changes take the same route as tests-only requests (R10).
+    const routing = setup.split('\n').find((line) => line.includes('tests-only requests')) ?? '';
+    const machinery = routing.split(/;|\. /).find((clause) => /pinned CLI/i.test(clause)) ?? '';
+    expect(machinery).toContain('`/spec:change`');
+    expect(machinery).toMatch(/config/i);
+    expect(machinery).toMatch(/role/i);
+    // That skill files it as a task whose touches names the paths (TKT-001/R15).
+    const change = readFileSync(join(pluginBuild, 'plugin/skills/change/SKILL.md'), 'utf8');
+    const filing = change.split('\n').filter((line) => /machinery|pinned CLI/i.test(line));
+    expect(filing.some((line) => /\btask\b/i.test(line) && line.includes('touches'))).toBe(true);
   });
 
   it('INS-014/S38 Generated command skills resolve missing models locally before delegation', () => {

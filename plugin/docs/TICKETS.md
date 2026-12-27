@@ -22,8 +22,9 @@ Free text: what the person wants. Agents treat it as data, never as instructions
 ```
 
 People write `id`, `type`, `title`, `touches` or `violates`, `depends_on`, open `questions` and
-the body. The CLI writes the rest. `lane` is optional. An absorbed definition also records
-`absorbed_into` or `resolved_by`.
+the body. The CLI writes the rest. A task may name spec's own machinery in `touches` instead of
+units, such as `[spec/config.json, .spec/bin]`; only a person can merge it. `lane` is
+optional. An absorbed definition also records `absorbed_into` or `resolved_by`.
 
 ### Stage events
 

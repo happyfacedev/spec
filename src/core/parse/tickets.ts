@@ -1,7 +1,8 @@
 import { LineCounter, Parser, isAlias, isScalar, parseDocument, visit } from 'yaml';
 import { type Finding, finding } from '../findings';
-import { parseFrontmatter } from '../frontmatter';
+import { type ParsedFrontmatter, invalidIdFix, invalidIdMessage, parseFrontmatter } from '../frontmatter';
 import { compareIds } from '../ids';
+import { isMachinery } from '../glob';
 import { parseMarkdown } from '../markdown';
 import type { Ticket, TicketSet } from '../model';
 import { ConfigSchema, LocalConfigSchema, type Config, type Delegation, type TestLoadConfig, TicketFrontmatter, TicketQuestionSchema, unknownTicketKeys } from '../schemas';
@@ -70,19 +71,27 @@ function withoutUnreadableTiming(raw: unknown) {
   return result.success ? result.data : null;
 }
 
-export function parseTicket(file: string, text: string, events?: string): { ticket: Ticket | null; findings: Finding[]; unreadableTiming?: Ticket } {
+/** TKT-001/R15: the schema does not know the spec root, so a config or role path of another folder is refused here. */
+function outsideSpecRoot(file: string, fm: ParsedFrontmatter<TicketFrontmatter>, specFolder: string): Finding[] {
+  return (fm.data?.touches ?? []).flatMap((entry, i) => !isMachinery(entry) || isMachinery(entry, specFolder) ? []
+    : [finding('L020', file, fm.lineOf(['touches', i]), fm.data?.id ?? null, invalidIdMessage(fm.raw, ['touches', i], 'unit'), invalidIdFix('unit'))]);
+}
+
+/** `specFolder`, the spec root relative to the project root, makes the check of machinery paths exact. */
+export function parseTicket(file: string, text: string, events?: string, specFolder?: string): { ticket: Ticket | null; findings: Finding[]; unreadableTiming?: Ticket } {
   const doc = parseMarkdown(text);
   if (doc.frontmatter) {
     const yamlFindings = yamlFeatureFindings(file, doc.frontmatter);
     if (yamlFindings.length > 0) return { ticket: null, findings: yamlFindings };
   }
   const fm = parseFrontmatter(file, doc, TicketFrontmatter, 'ticket');
-  const findings = fm.findings.map(asTicketRule);
+  const outside = specFolder === undefined ? [] : outsideSpecRoot(file, fm, specFolder);
+  const findings = [...fm.findings.map(asTicketRule), ...outside];
   const unknown = unknownTicketKeys(fm.raw === null ? null : parseDocument(doc.frontmatter?.raw ?? '').contents);
   let d = fm.data ?? withoutUnreadableTiming(fm.raw);
   const eventUnknown: string[] = [];
   let firstUnknownEvent: number | undefined;
-  let valid = fm.data !== null;
+  let valid = fm.data !== null && outside.length === 0;
   let recoveredTiming = fm.data === null;
   if (d && events !== undefined) {
     const { values, issues, unknown: unknownKeys } = readStageLines(events);
@@ -139,7 +148,7 @@ export function parseTicket(file: string, text: string, events?: string): { tick
 }
 
 /** Every `.md` file in the store. `path` is relative to the project root. */
-export function parseTickets(files: readonly SourceFile[]): TicketSet {
+export function parseTickets(files: readonly SourceFile[], specFolder?: string): TicketSet {
   const tickets: Ticket[] = [];
   const unreadableTiming: Ticket[] = [];
   const findings: Finding[] = [];
@@ -147,7 +156,7 @@ export function parseTickets(files: readonly SourceFile[]): TicketSet {
   for (const f of files) {
     if (!f.path.endsWith('.md')) continue;
     const events = byPath.get(eventPath(f.path));
-    const r = parseTicket(f.path, textOf(f), events && textOf(events));
+    const r = parseTicket(f.path, textOf(f), events && textOf(events), specFolder);
     findings.push(...r.findings);
     if (r.ticket) tickets.push(r.ticket);
     if (r.unreadableTiming) unreadableTiming.push(r.unreadableTiming);

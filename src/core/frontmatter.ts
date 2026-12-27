@@ -42,6 +42,10 @@ function getIn(value: unknown, path: Path): unknown {
 const show = (v: unknown): string => (typeof v === 'string' ? `"${v}"` : v === undefined ? 'nothing' : JSON.stringify(v));
 const pathText = (p: Path): string => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i === 0 ? String(k) : `.${String(k)}`)).join('');
 export const invalidIdMessage = (raw: unknown, path: Path, kind: string): string => `${pathText(path)}: ${show(getIn(raw, path))} is not a valid ${kind} ID`;
+export function invalidIdFix(kind: string): string {
+  const example = ID_EXAMPLES[kind];
+  return example ? `write it like ${example}` : `write a valid ${kind} ID`;
+}
 
 function isUnclosedFlowError(error: YAMLParseError): boolean {
   return (error.code === 'BAD_INDENT' || error.code === 'MISSING_CHAR')
@@ -165,8 +169,7 @@ export function parseFrontmatter<S extends z.ZodType>(
     const value = getIn(raw, path);
     if (issue.message.startsWith(ID_FORMAT)) {
       const kind = issue.message.slice(ID_FORMAT.length);
-      const example = ID_EXAMPLES[kind];
-      findings.push(finding('L002', file, lineOf(path), unitId, invalidIdMessage(raw, path, kind), example ? `write it like ${example}` : `write a valid ${kind} ID`));
+      findings.push(finding('L002', file, lineOf(path), unitId, invalidIdMessage(raw, path, kind), invalidIdFix(kind)));
       continue;
     }
     if (value === undefined) {

@@ -1249,6 +1249,10 @@
       "symbol": "removeLocked",
       "file": "src/cli/worktree.ts"
     },
+    "workspace.PersonNeeded": {
+      "symbol": "personNeeded",
+      "file": "src/cli/merge.ts"
+    },
     "workspace.PublishRefused": {
       "symbol": "publishError",
       "file": "src/cli/merge-publish.ts"
