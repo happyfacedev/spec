@@ -10,6 +10,7 @@ const describe = partitionedDescribe(3);
 import { git } from '../../src/io/git';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { gitFixture, report, tempDir } from '../helpers';
+import { asPerson } from '../person-terminal-helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 const made: Fx[] = [];
@@ -363,12 +364,12 @@ describe('WSP-009 regressions found in review', () => {
     expect(fx.git('status', '--porcelain').stdout).toBe(' M tickets/TASK-101.md\n');
   }, 60_000);
 
-  it('WSP-009/R1 a merge runs the command the incoming side configures', async () => {
+  it("WSP-009/S1 A merge rebuilds the project's generated files that conflict (incoming command)", async () => {
     const oldGen = generator();
     const newGen = generator();
     const fx = project('spec-wsp9-r1-cmd-merge', { generated: oldGen, tests: tests() });
     finish(fx, (f) => { branchEdit(f); setGenerated(f, { globs: GLOBS, command: newGen.command }); }, mainEdit);
-    const out = await fx.spec('', 'merge', 'TASK-101');
+    const out = await asPerson(() => fx.spec('', 'merge', 'TASK-101'));
     expect(out.stdout).toBe(`TASK-101: merged (${short(fx)}, generated files rebuilt)\n`);
     expect(newGen.runs()).toBe(1);
     expect(oldGen.runs()).toBe(0);
@@ -387,12 +388,12 @@ describe('WSP-009 regressions found in review', () => {
     expect(fx.git('show', `HEAD:${ASSETS}`).stdout).toBe(built(MERGED_TEMPLATE));
   }, 60_000);
 
-  it('WSP-009/R1 a merge that removes generated no longer resolves the conflict', async () => {
+  it("WSP-009/S1 A merge rebuilds the project's generated files that conflict (incoming config removes generation)", async () => {
     const gen = generator();
     const fx = project('spec-wsp9-r1-removed-merge', { generated: gen, tests: tests() });
     finish(fx, (f) => { branchEdit(f); setGenerated(f, undefined); }, mainEdit);
     const before = head(fx);
-    const out = await fx.spec('', 'merge', 'TASK-101');
+    const out = await asPerson(() => fx.spec('', 'merge', 'TASK-101'));
     expect(out.stdout).toBe(`TASK-101: not merged, merging ticket/TASK-101 conflicts in ${ASSETS}; run spec next TASK-101\n`);
     expect(out.code).toBe(1);
     expect(gen.runs()).toBe(0);

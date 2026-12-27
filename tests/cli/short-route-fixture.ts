@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
+import { clearStageStart } from '../../src/io/ticket-state';
 import { loadFixture, report, validSpecWriterChecklist } from '../helpers';
 import { commit, entry, gitOk, passed, put, selectionFixture, type Row } from './stage-selection-fixture';
 
@@ -56,6 +57,15 @@ export type RouteFixture = ReturnType<typeof routeFixture>;
 
 export function branch(f: RouteFixture, id: string) {
   gitOk(f.fx, 'switch', '-qc', `ticket/${id}`);
+}
+
+/** Reset a fixture ticket to its untouched base before exercising another independent edit. */
+export async function freshImplementation(f: RouteFixture, id: string) {
+  clearStageStart(f.fx.repo, id, true);
+  gitOk(f.fx, 'switch', '-qC', `ticket/${id}`, 'main');
+  gitOk(f.fx, 'switch', '-q', 'main');
+  await begin(f, id, 'implementer');
+  selectResults(f, withCoverage());
 }
 
 export function change(dir: string, file: string, original: string, replacement: string) {

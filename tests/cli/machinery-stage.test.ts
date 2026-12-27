@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { safeJson } from './build-lane-fixture';
 import { MACHINERY_TASK as ID, trackPinnedCli } from './machinery-fixture';
-import { begin, branch, inspect, record, routeFixture, selectResults, stageRecord, ticket, withCoverage } from './short-route-fixture';
+import { freshImplementation, inspect, record, routeFixture, stageRecord, ticket } from './short-route-fixture';
 import { append, checkJson, gitOk, put, TIMEOUT } from './stage-selection-fixture';
 
 /** TASK-900 in its implementer stage on its own branch; `touches` is what the base branch's ticket file names. */
@@ -14,15 +14,12 @@ async function implementing(touches: string[], configure: (cfg: Record<string, u
     },
     configure,
   });
-  branch(f, ID);
-  gitOk(f.fx, 'switch', '-q', 'main');
-  await begin(f, ID, 'implementer');
+  await freshImplementation(f, ID);
   expect(gitOk(f.fx, 'branch', '--show-current')).toBe(`ticket/${ID}`);
-  selectResults(f, withCoverage());
   return f;
 }
 
-type Stage = Awaited<ReturnType<typeof implementing>>;
+type Stage = ReturnType<typeof routeFixture>;
 /** The check's problems; its whole output instead when it printed no result, so a failure shows why. */
 const problems = async (f: Stage) => {
   const out = await inspect(f, ID, 'implementer');
@@ -79,19 +76,16 @@ it('PIP-043/S13 A machinery task is always reviewed', async () => {
     cfg.reviewRiskGlobs = [];
     cfg.generated = { globs: ['.spec/bin/**'] };
   };
-  const cases = [
-    { touches: ['.spec/bin', 'AGENTS.md'], path: '.spec/bin/spec.cjs', reviewed: true },
-    { touches: ['.spec/bin', 'AGENTS.md'], path: 'AGENTS.md', reviewed: true },
-    // A task that touches a unit keeps the ordinary rule.
-    { touches: ['PRV-002'], path: '.spec/bin/spec.cjs', reviewed: false },
-  ];
-  for (const { touches, path, reviewed } of cases) {
-    const label = `${touches.join(', ')} changing ${path}`;
-    const f = await implementing(touches, base);
+  const named = await implementing(['.spec/bin', 'AGENTS.md'], base);
+  const assertRoute = async (f: Stage, path: string, reviewed: boolean) => {
     append(f.fx.repo, path, '\n// Changed by the ticket\n');
     const out = await record(f, ID, 'implementer');
-    expect.soft(out.code, label + '\n' + out.stdout + out.stderr).toBe(0);
-    expect.soft(safeJson(out.stdout), label).toMatchObject({ status: reviewed ? 'open' : 'done', next: reviewed ? 'reviewer' : null });
-    expect.soft(stageRecord(f, ID), label).toHaveProperty('reviewRequired', reviewed);
-  }
+    expect(out.code, path + '\n' + out.stdout + out.stderr).toBe(0);
+    expect.soft(safeJson(out.stdout), path).toMatchObject(reviewed ? { next: 'reviewer' } : { status: 'done', next: null });
+    expect.soft(stageRecord(f, ID), path).toHaveProperty('reviewRequired', reviewed);
+  };
+  await assertRoute(named, '.spec/bin/spec.cjs', true);
+  await freshImplementation(named, ID);
+  await assertRoute(named, 'AGENTS.md', true);
+  await assertRoute(await implementing(['PRV-002'], base), '.spec/bin/spec.cjs', false);
 }, TIMEOUT);

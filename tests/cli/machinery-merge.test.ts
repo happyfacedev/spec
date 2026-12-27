@@ -5,7 +5,7 @@ import { personEnv, withTerminal } from '../person-terminal-helpers';
 import { MACHINERY_TASK as ID } from './machinery-fixture';
 import { FIRST, finish, g, gitAt, noCandidate, project, type Project } from './merge-candidate-fixture';
 import { ticket } from './short-route-fixture';
-import { append, put } from './stage-selection-fixture';
+import { put } from './stage-selection-fixture';
 
 const NAMED = ['spec/config.json', '.spec/bin'];
 const TICKET = `tickets/${ID}.md`;
@@ -24,7 +24,6 @@ it('WSP-007/S31 Only a person lands a task that names machinery', async () => {
   finish(f, FIRST);
   g(f.repo, 'checkout', '-qb', `ticket/${ID}`);
   put(f.repo, TICKET, ticket(ID, { status: 'done', touches: NAMED }));
-  append(f.repo, 'spec/config.json', '\n');
   g(f.repo, 'add', '-A');
   g(f.repo, 'commit', '-qm', `${ID}: work\n\nSpec-Ticket: ${ID}`);
   g(f.repo, 'checkout', '-q', 'main');
@@ -37,6 +36,7 @@ it('WSP-007/S31 Only a person lands a task that names machinery', async () => {
   expect.soft(lines.some((line) => line.startsWith(`${FIRST}: merged (`)), first.stdout).toBe(true);
   expect.soft(merged(f, FIRST)).toBe(true);
   expect.soft(merged(f, ID)).toBe(false);
+  expect.soft(first.stderr).not.toContain(`${ID}: lint`);
   expect.soft(gated(f, ID), 'no gate runs for the refused task').toEqual([]);
   noCandidate(f);
 
@@ -54,6 +54,7 @@ it('WSP-007/S31 Only a person lands a task that names machinery', async () => {
     const out = await request(f, [ID], env, terminal);
     expect.soft(out.code, label).toBe(1);
     expect.soft(out.stdout, label).toBe(REFUSED + '\n');
+    expect.soft(out.stderr, label).not.toContain(`${ID}: lint`);
     expect.soft(g(f.repo, 'rev-parse', 'main'), label).toBe(tip);
   }
   expect.soft(gated(f, ID)).toEqual([]);

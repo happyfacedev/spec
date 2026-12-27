@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { tempDir } from '../helpers';
 import {
-  GENERATED, OVER_BUDGET, REVIEW_ALL, commit, config, diffGroup, expectListing, expectPatches, gitPatch,
+  GENERATED, OVER_BUDGET, REVIEW_ALL, cli, commit, config, diffGroup, expectListing, expectPatches, gitPatch,
   gitText, listing, makeRepo, onTicket, patches, put, replay, rev, reviewer, reviewerBudgets, rows, setBaseBudget, tokens,
 } from './reviewer-diff-helpers';
 
@@ -12,9 +12,21 @@ it('PIP-016/S4 Nothing changed', async () => {
   const base = rev(repo, 'main');
   onTicket(repo);
   put(repo, 'NOTES.md', 'Outside the review scope\n');
-  commit(repo, 'notes only');
+  const notes = commit(repo, 'notes only');
   expect(diffGroup(await reviewer(repo))).toBe('`git diff main...HEAD` on src/**, tests/**: no changes');
 
+  put(repo, 'AGENTS.md', 'Review the project rules.\n');
+  config(repo, { reviewRiskGlobs: ['src/critical/**'] });
+  commit(repo, 'change only machinery');
+  for (const baseArgs of [[], ['--base', 'main']]) {
+    const out = await cli(repo, ['brief', 'reviewer', 'TASK-101', ...baseArgs]);
+    const diff = diffGroup(out.stdout);
+    expect.soft(out.code, out.stderr).toBe(0);
+    expect.soft(patches(diff), baseArgs.join(' ') || 'default base').toContain('+Review the project rules.');
+    expect.soft(patches(diff), baseArgs.join(' ') || 'default base').toContain('+    "src/critical/**"');
+  }
+
+  gitText(repo, 'reset', '--hard', notes);
   const built = '.spec/bin/spec.cjs';
   put(repo, built, 'one generated line\n');
   const tip = commit(repo, 'only a built-in generated file', built);
@@ -31,7 +43,7 @@ it('PIP-016/S4 Nothing changed', async () => {
   const baseScopeDiff = diffGroup(await reviewer(repo));
   expect(baseScopeDiff.split('\n')[0]).toBe('`git diff main...HEAD` on src/**, tests/**');
   expectListing(baseScopeDiff, GENERATED, repo, base, changedScopeTip, [[built, '+1 / -0']]);
-  expectPatches(baseScopeDiff, gitPatch(repo, base, changedScopeTip, source));
+  expectPatches(baseScopeDiff, gitPatch(repo, base, changedScopeTip, source, 'spec/config.json'));
 });
 
 it('PIP-016/S7 Generated files are listed even outside the code and test globs', async () => {
