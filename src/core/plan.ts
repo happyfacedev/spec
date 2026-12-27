@@ -1,5 +1,5 @@
-// `spec plan`: which tickets can run at the same time. Dependencies and direct
-// conflicts in spec units or clashing code or test paths determine the waves.
+// `spec plan`: which tickets can run at the same time. Dependencies and waits for done
+// tickets determine the waves; other conflicts in spec units or paths are only noted.
 import { type Dependencies, dependencyBlockers, gateTicket, introductionWaits } from './gate';
 import { classifyId, compareIds, compareStrings, parseContractRef, refsMatch } from './ids';
 import { computeImpact } from './impact';
@@ -158,18 +158,24 @@ function compareOverlap(a: Footprint, b: Footprint): Overlap | null {
   return path === undefined ? null : { reason: `both change ${path}`, unit: false };
 }
 
-/** A known conflict; unavailable path evidence establishes none. */
-export function conflict(a: Footprint, b: Footprint): string | null {
-  const dependency = dependencyConflict(a, b);
-  if (dependency !== null) return dependency;
+/** A known overlap; unavailable path evidence establishes none. */
+function overlapReason(a: Footprint, b: Footprint): string | null {
   const overlap = compareOverlap(a, b);
   return overlap !== null && 'reason' in overlap ? overlap.reason : null;
 }
 
+export const conflict = (a: Footprint, b: Footprint): string | null => dependencyConflict(a, b) ?? overlapReason(a, b);
+
+/** Running, or its branch holds a recorded stage not merged into the base (PIP-002/R9, TKT-011/R8). */
+export const inFlight = ({ id, data }: Ticket, unmerged: ReadonlySet<string>): boolean =>
+  data.status === 'in_progress' || (data.status !== 'absorbed' && data.history.length > 0 && unmerged.has(id));
+
 type StartOf = (ticket: Ticket) => number | null;
-type StageOverlap = KnownOverlap & { kind: 'writer' | 'review' | 'done' };
 interface StageOverlaps {
-  readonly waits: ReadonlyMap<string, StageOverlap>;
+  /** The done tickets that must land first (PIP-002/R2). */
+  readonly waits: ReadonlyMap<string, KnownOverlap>;
+  /** The other conflicting tickets in flight, in ID order (PIP-002/R9). */
+  readonly notes: readonly TicketReason[];
   readonly error?: string;
   readonly unavailable?: PathFailure;
 }
@@ -188,9 +194,8 @@ export function stageOverlaps(
   tickets: readonly Ticket[], startOf: StartOf, print: (ticket: Ticket) => Footprint, deps: Dependencies,
   baseError?: string,
 ) {
-  const contenders = tickets.filter((t) => t.data.status === 'in_progress' || (
-    t.data.status === 'done' && t.data.history.length > 0 && deps.unmerged.has(t.id) && dependencyBlockers(t, deps).length === 0
-  ));
+  const contenders = tickets.filter((t) => inFlight(t, deps.unmerged));
+  const canLand = new Set(contenders.filter((t) => t.data.status === 'done' && dependencyBlockers(t, deps).length === 0));
   const starts = new Map<Ticket, number | null>();
   const started = (ticket: Ticket) => {
     const saved = starts.get(ticket);
@@ -200,45 +205,44 @@ export function stageOverlaps(
     return time;
   };
   return (ticket: Ticket, role: Role): StageOverlaps => {
-    const waits = new Map<string, StageOverlap>();
-    if (!changesFiles(role)) return { waits };
-    if (baseError !== undefined) return { waits, error: baseError };
+    const waits = new Map<string, KnownOverlap>();
+    const notes: TicketReason[] = [];
+    if (!changesFiles(role)) return { waits, notes };
+    if (baseError !== undefined) return { waits, notes, error: baseError };
+    // A finished ticket's merge stage never waits for a done ticket, whose merge waits for it (PIP-060/R1).
+    const mayWait = ticket.data.history.length > 0 && !hasFinished(ticket.data);
     let mine: Footprint | undefined;
     let error: string | undefined;
     let unavailable: PathFailure | undefined;
     for (const other of contenders) {
-      const done = other.data.status === 'done';
-      // A finished ticket's merge stage never waits for a done ticket, whose merge waits for it (PIP-060/R1).
-      if (other.id === ticket.id || (done && (ticket.data.history.length === 0 || hasFinished(ticket.data)))) continue;
-      const myStart = started(ticket);
-      const theirStart = started(other);
-      const order = myStart === null || theirStart === null ? null : compareStarts(theirStart, other.id, myStart, ticket.id);
-      const kind = done ? 'done' : changesFiles(other.data.stage) ? 'writer' : 'review';
-      if (order !== null && ((kind === 'done' && order <= 0) || (kind === 'review' && order >= 0))) continue;
+      if (other.id === ticket.id) continue;
       mine ??= print(ticket);
-      const otherPrint = print(other);
-      const dependency = dependencyConflict(mine, otherPrint);
-      const overlap = dependency === null ? compareOverlap(mine, otherPrint) : { reason: dependency, unit: false };
+      const theirs = print(other);
+      const holder = mayWait && canLand.has(other);
+      const myStart = holder ? started(ticket) : null;
+      const theirStart = holder ? started(other) : null;
+      const order = myStart === null || theirStart === null ? null : compareStarts(theirStart, other.id, myStart, ticket.id);
+      if (!holder || (order !== null && order <= 0)) {
+        const reason = overlapReason(mine, theirs);
+        if (reason !== null) notes.push({ id: other.id, reason });
+        continue;
+      }
+      const overlap = dependencyConflict(mine, theirs) === null ? compareOverlap(mine, theirs) : { unit: false };
       if (overlap === null) continue;
-      if ('unavailable' in overlap) {
-        unavailable = firstUnavailable(ticket.id, overlap, unavailable);
-        continue;
-      }
-      if (order === null) {
-        error ??= missingStartEvidence(theirStart === null ? other.id : ticket.id);
-        continue;
-      }
-      const reason = kind === 'done' ? mergeDependencyReason(other.id) : overlap.reason;
-      waits.set(other.id, { ...overlap, kind, reason });
+      if ('unavailable' in overlap) unavailable = firstUnavailable(ticket.id, overlap, unavailable);
+      else if (order === null) error ??= missingStartEvidence(theirStart === null ? other.id : ticket.id);
+      else waits.set(other.id, { unit: overlap.unit, reason: mergeDependencyReason(other.id) });
     }
-    return { waits, ...(error === undefined ? {} : { error }), ...(unavailable === undefined ? {} : { unavailable }) };
+    notes.sort((a, b) => compareIds(a.id, b.id));
+    return { waits, notes, ...(error === undefined ? {} : { error }), ...(unavailable === undefined ? {} : { unavailable }) };
   };
 }
 
-export function admissionError({ waits, error, unavailable }: StageOverlaps): string | undefined {
-  if (error !== undefined) return error;
-  if (unavailable !== undefined && ![...waits.values()].some((wait) => wait.unit)) return pathError(unavailable);
-  return undefined;
+export const admissionError = (overlaps: StageOverlaps): string | undefined => overlaps.error ?? pathRefusal(overlaps);
+
+/** An established unit overlap keeps its wait whatever paths cannot be read (PIP-045/R1). */
+function pathRefusal({ waits, unavailable }: StageOverlaps): string | undefined {
+  return unavailable === undefined || [...waits.values()].some((wait) => wait.unit) ? undefined : pathError(unavailable);
 }
 
 export function admissionOverlap({ waits, unavailable }: StageOverlaps) {
@@ -258,6 +262,8 @@ export interface PlanEntry {
   readonly wave: number | null;
   /** The tickets it waits for, each with the reason. */
   readonly after: readonly TicketReason[];
+  /** The conflicting tickets it does not wait for but will merge with; left out when there are none. */
+  readonly notes?: readonly TicketReason[];
 }
 
 export interface Plan {
@@ -465,51 +471,29 @@ export function buildPlan(
     }
   }
 
-  // In flight (R8): a branch holding a recorded stage not merged into the base branch, whatever the
-  // status. One that is not a candidate (blocked, or not asked for) still holds its place in wave 1.
-  const inFlight = (t: Ticket): boolean => t.data.status !== 'done' && t.data.status !== 'absorbed' && t.data.status !== 'in_progress' && t.data.history.length > 0 && deps.unmerged.has(t.id);
-  const held = set.tickets.filter((t) => inFlight(t) && !candidates.includes(t));
+  // A started ticket that is no candidate (blocked, or not asked for) takes wave 1 for the tickets that depend on it.
+  const held = set.tickets.filter((t) => (t.data.status === 'open' || t.data.status === 'blocked')
+    && inFlight(t, deps.unmerged) && !candidates.includes(t));
   const heldIds = new Set(held.map((t) => t.id));
-  const idleOutsidePlan = new Set(held.filter((t) => !requested.has(t.id)
-    && !gateFor(t).blockers.some((b) => b.kind !== 'dependency')
-    && !('blocked' in nextFor(t))).map((t) => t.id));
 
-  // Order: running first, then dependencies before their dependents, then tickets in
-  // flight, then as asked.
+  // Every ticket comes after the ones it waits for.
   const order: Ticket[] = [...running];
   const heldMerges = set.tickets.filter((t) => mergeWaits.has(t.id));
-  const pending = [...held, ...candidates.filter(inFlight), ...heldMerges, ...candidates.filter((t) => !inFlight(t))];
+  const pending = [...held, ...heldMerges, ...candidates];
   while (pending.length > 0) {
     const waitsFor = (t: Ticket) => [...dependsOn(t).keys(), ...(mergeWaits.get(t.id) ?? []).map(({ id }) => id),
-      ...[...(liveOverlaps.get(t.id)?.waits ?? [])].filter(([, wait]) => wait.kind === 'done').map(([id]) => id)];
+      ...(liveOverlaps.get(t.id)?.waits.keys() ?? [])];
     const i = pending.findIndex((t) => waitsFor(t).every((d) => !pending.some((p) => p.id === d)));
     // A dependency cycle: lint reports it; the plan keeps the asked order.
     const [t] = pending.splice(i < 0 ? 0 : i, 1);
     if (t) order.push(t);
   }
 
-  // First fit, in priority order: each ticket takes the earliest wave in which nothing it conflicts
-  // with runs, and comes after every ticket it depends on. Independent work starts at
-  // once; when two tickets conflict, the one asked first (or with the lower ID) goes first.
-  const waitFor = (t: Ticket, other: Ticket): Overlap | null => {
-    const dependencies = dependsOn(t);
-    if (dependencies.has(other.id) && !deps.landed.has(other.id)) {
-      return { reason: dependencies.get(other.id) ?? `${t.id} depends on ${other.id}`, unit: false };
-    }
-    if (other.data.status === 'done' || !changesFiles(stageOf.get(t.id) ?? t.data.stage)) return null;
-    if (other.data.status === 'in_progress') {
-      return liveOverlaps.get(t.id)?.waits.get(other.id) ?? null;
-    }
-    if (t.data.history.length > 0 && idleOutsidePlan.has(other.id)) return null;
-    return dependsOn(other).has(t.id) ? null : compareOverlap(print(t), print(other));
-  };
-  const wave = new Map<string, number | null>();
-  const hidden = new Map<string, number>();
+  // Each ticket takes the earliest wave its dependencies and its waits for done tickets allow (R5).
+  const wave = new Map<string, number>();
   const planned = new Set(order.map((ticket) => ticket.id));
-  const outside = new Map<string, { id: string; reason: string }[]>();
+  const after = new Map<string, readonly TicketReason[]>();
   const blockedIds = new Set(blocked.map((b) => b.id));
-  /** Tickets that wait for a person through a dependency (R7). */
-  const viaDependency = new Set<string>();
   for (const t of order) {
     if (t.data.status === 'in_progress' || heldIds.has(t.id)) {
       wave.set(t.id, 1);
@@ -518,126 +502,43 @@ export function buildPlan(
     const predecessors = mergeWaits.get(t.id);
     if (predecessors) {
       // A held merge occupies a later wave but is never a stage candidate.
-      const listed = predecessors.map(({ id }) => wave.get(id) ?? hidden.get(id) ?? 1).filter(Number.isFinite);
+      const listed = predecessors.map(({ id }) => wave.get(id) ?? 1).filter(Number.isFinite);
       wave.set(t.id, Math.max(2, ...listed.map((w) => w + 1)));
-      outside.set(t.id, [...predecessors]);
+      after.set(t.id, predecessors);
       continue;
     }
     let min = 1;
-    const ext: { id: string; reason: string }[] = [];
-    const indefinite: { id: string; reason: string }[] = [];
+    const reasons = new Map<string, string>();
     for (const [dep, citationWait] of dependsOn(t)) {
       if (deps.landed.has(dep)) continue;
       const placed = wave.get(dep);
       const st = byId.get(dep)?.data.status;
       if (blockedIds.has(dep) || (placed === undefined && st === 'blocked')) {
-        // An in-flight ticket can hold a wave for overlaps even though its dependencies still wait.
         blocked.push({ id: t.id, reason: `waits for ${dep}, which needs a person` });
-        viaDependency.add(t.id);
         min = Number.POSITIVE_INFINITY;
-      } else if (placed === null) {
-        indefinite.push({ id: dep, reason: citationWait ?? `${t.id} depends on ${dep}` });
-        min = Math.max(min, (hidden.get(dep) ?? 1) + 1);
       } else if (placed !== undefined) {
-        if (!Number.isFinite(placed)) {
-          blocked.push({ id: t.id, reason: `waits for ${dep}, which waits for a person` });
-          viaDependency.add(t.id);
-        }
+        if (!Number.isFinite(placed)) blocked.push({ id: t.id, reason: `waits for ${dep}, which waits for a person` });
+        reasons.set(dep, citationWait ?? `${t.id} depends on ${dep}`);
         min = Math.max(min, placed + 1);
       } else if (st !== undefined) {
-        const reason = citationWait ?? (st === 'done' ? mergeDependencyReason(dep)
+        reasons.set(dep, citationWait ?? (st === 'done' ? mergeDependencyReason(dep)
           : planned.has(dep) ? `${t.id} depends on ${dep}`
-            : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})`);
-        ext.push({ id: dep, reason });
+            : `${t.id} depends on ${dep}, which is not in this plan (${st.replace('_', ' ')})`));
         min = Math.max(min, 2);
       }
     }
     const live = liveOverlaps.get(t.id);
-    for (const [id, wait] of live?.waits ?? []) {
-      if (wait.kind !== 'done') continue;
-      if (!dependsOn(t).get(id)) ext.push({ id, reason: wait.reason });
-      min = Math.max(min, (wave.get(id) ?? hidden.get(id) ?? 1) + 1);
+    for (const [id, { reason }] of live?.waits ?? []) {
+      if (!dependsOn(t).get(id)) reasons.set(id, reason);
+      min = Math.max(min, (wave.get(id) ?? 1) + 1);
     }
-    const mine: (KnownOverlap & { id: string })[] = [];
-    const unavailablePeers: (PathFailure & { id: string })[] = [];
-    for (const other of order) {
-      if (other.id === t.id || !wave.has(other.id)) continue;
-      if (blockedIds.has(other.id) && !inFlight(other)) continue;
-      const why = waitFor(t, other);
-      if (why === null) continue;
-      if ('unavailable' in why) {
-        unavailablePeers.push({ id: other.id, ...why });
-        continue;
-      }
-      const wait = { id: other.id, reason: why.reason };
-      mine.push({ ...wait, unit: why.unit });
-      const liveWait = live?.waits.get(other.id);
-      if (liveWait?.kind === 'review' || (wave.get(other.id) === null && inFlight(other))) indefinite.push(wait);
-      if (liveWait?.kind === 'review' || liveWait?.kind === 'writer' || wave.get(other.id) === null) {
-        min = Math.max(min, (wave.get(other.id) ?? hidden.get(other.id) ?? 1) + 1);
-      }
+    const refusal = Number.isFinite(min) && live !== undefined ? pathRefusal(live) : undefined;
+    if (refusal !== undefined) {
+      blocked.push({ id: t.id, reason: refusal });
+      blockedIds.add(t.id);
     }
-    // R8: a ticket with no recorded stage takes a wave later than a conflicting ticket in flight, even
-    // when a running ticket or a dependency holds that one back from wave 1; a dependency of the one in
-    // flight is exempt, and so are running tickets and tickets in flight, which keep the R5 order.
-    if (t.data.history.length === 0) {
-      for (const c of mine) {
-        const other = byId.get(c.id);
-        const placed = wave.get(c.id);
-        if (!other || placed == null || !Number.isFinite(placed) || !inFlight(other) || dependsOn(other).has(t.id)) continue;
-        min = Math.max(min, placed + 1);
-      }
-    }
-    let w = min;
-    while (Number.isFinite(w) && mine.some((c) => wave.get(c.id) === w)) w++;
-    // R7: a conflict with a ticket ahead that waits for a person through a dependency holds it too.
-    const stuck = mine.find((c) => viaDependency.has(c.id));
-    if (stuck && Number.isFinite(w)) {
-      blocked.push({ id: t.id, reason: `waits for ${stuck.id}, which waits for a person` });
-      w = Number.POSITIVE_INFINITY;
-    }
-    if (Number.isFinite(w)) {
-      const couldHoldWave = ({ id }: { id: string }) => {
-        const placed = wave.get(id);
-        const other = byId.get(id);
-        return placed === null || (placed !== undefined && placed <= w) || viaDependency.has(id)
-          || (t.data.history.length === 0 && other !== undefined && inFlight(other));
-      };
-      const unitWait = [...(live?.waits.values() ?? [])].some((wait) => wait.unit)
-        || mine.some((wait) => wait.unit && couldHoldWave(wait));
-      let unavailable = live?.unavailable;
-      if (!unitWait) {
-        for (const peer of unavailablePeers.filter(couldHoldWave)) {
-          unavailable = firstUnavailable(t.id, peer, unavailable);
-        }
-        if (unavailable !== undefined) {
-          blocked.push({ id: t.id, reason: pathError(unavailable) });
-          blockedIds.add(t.id);
-          wave.set(t.id, inFlight(t) ? 1 : Number.POSITIVE_INFINITY);
-          continue;
-        }
-      }
-    }
-    const waits = new Set([...ext, ...mine, ...indefinite].map(({ id }) => id));
-    const hide = Number.isFinite(w) && indefinite.length > 0 && waits.size === 1;
-    if (hide) hidden.set(t.id, w);
-    wave.set(t.id, hide ? null : w);
-    outside.set(t.id, [...new Map([...ext, ...indefinite].map((item) => [item.id, item])).values()]);
-  }
-  // Each ticket waits for what it conflicts with in an earlier wave, whichever was placed first.
-  const after = new Map<string, { id: string; reason: string }[]>();
-  for (const t of order) {
-    const ext = outside.get(t.id) ?? [];
-    if (mergeWaits.has(t.id)) {
-      after.set(t.id, ext);
-      continue;
-    }
-    const w = wave.get(t.id) ?? Number.POSITIVE_INFINITY;
-    const earlier = order.filter((o) => o.id !== t.id && (wave.get(o.id) ?? Number.POSITIVE_INFINITY) < w).flatMap((o) => {
-      const why = waitFor(t, o);
-      return why === null || 'unavailable' in why ? [] : [{ id: o.id, reason: why.reason }];
-    });
-    after.set(t.id, [...ext, ...earlier.filter((item) => !ext.some((e) => e.id === item.id))]);
+    wave.set(t.id, min);
+    after.set(t.id, [...reasons].map(([id, reason]) => ({ id, reason })));
   }
 
   const cycles = new Map<string, boolean>();
@@ -649,17 +550,33 @@ export function buildPlan(
     cycles.set(id, cycle);
     return cycle;
   };
-  const entry = (t: Ticket): PlanEntry => ({
-    id: t.id,
-    type: t.data.type,
-    title: t.data.title,
-    stage: t.data.status === 'in_progress' ? t.data.stage : (stageOf.get(t.id) ?? null),
-    wave: wave.get(t.id) === null || cyclic(t.id) ? null : (wave.get(t.id) ?? 1),
-    after: after.get(t.id) ?? [],
-  });
+  const waiting = candidates.filter((t) => !blockedIds.has(t.id) && wave.get(t.id) !== Number.POSITIVE_INFINITY);
+  // Tickets in flight come before the others, and the live overlaps already name every conflicting one (R5).
+  const notStarted = waiting.filter((t) => !inFlight(t, deps.unmerged));
+  const notesFor = (t: Ticket): readonly TicketReason[] => {
+    if (!changesFiles(stageOf.get(t.id) ?? null)) return [];
+    const waits = new Set(after.get(t.id)?.map(({ id }) => id));
+    const before = notStarted.slice(0, Math.max(0, notStarted.indexOf(t))).flatMap((other) => {
+      const reason = overlapReason(print(t), print(other));
+      return reason === null ? [] : [{ id: other.id, reason }];
+    });
+    return [...(liveOverlaps.get(t.id)?.notes ?? []), ...before].filter(({ id }) => !waits.has(id))
+      .sort((a, b) => compareIds(a.id, b.id));
+  };
+  const entry = (t: Ticket): PlanEntry => {
+    const notes = notesFor(t);
+    return {
+      id: t.id,
+      type: t.data.type,
+      title: t.data.title,
+      stage: t.data.status === 'in_progress' ? t.data.stage : (stageOf.get(t.id) ?? null),
+      wave: cyclic(t.id) ? null : (wave.get(t.id) ?? 1),
+      after: after.get(t.id) ?? [],
+      ...(notes.length === 0 ? {} : { notes }),
+    };
+  };
   const byWave = (a: PlanEntry, b: PlanEntry) =>
     (a.wave ?? Number.POSITIVE_INFINITY) - (b.wave ?? Number.POSITIVE_INFINITY) || compareIds(a.id, b.id);
-  const waiting = candidates.filter((t) => !blockedIds.has(t.id) && wave.get(t.id) !== Number.POSITIVE_INFINITY);
   const unstarted = waiting.filter((t) => t.data.status === 'open' && t.data.history.length === 0);
   const together = groupTogether(spec, index, unstarted, new Map(unstarted.map((t) => [t.id, print(t)])));
   return {
@@ -673,8 +590,12 @@ export function buildPlan(
   };
 }
 
+export const noteText = ({ id, reason }: TicketReason): string => `will merge with ${id}: ${reason}`;
+
 export function renderPlan(p: Plan): string {
-  const line = (e: PlanEntry, what: string) => `- ${e.id} ${e.type} · ${what} · ${e.title}`;
+  const line = (e: PlanEntry, what: string) => [`- ${e.id} ${e.type} · ${what} · ${e.title}`,
+    ...(p.later.includes(e) ? e.after.map((a) => `  after ${a.id}: ${a.reason}`) : []),
+    ...(e.notes ?? []).map((note) => `  ${noteText(note)}`)].join('\n');
   const out = [`# Plan · ${p.spec}`, ''];
   out.push(`## Running (${p.running.length})`, ...(p.running.length === 0 ? ['None'] : p.running.map((e) => line(e, `stage ${e.stage ?? '?'}`))), '');
   out.push(`## Start now, in parallel (${p.now.length})`, ...(p.now.length === 0 ? ['None'] : p.now.map((e) => line(e, `next ${e.stage ?? '?'}`))), '');
@@ -683,7 +604,6 @@ export function renderPlan(p: Plan): string {
   for (const e of p.later) {
     const when = e.wave === null ? 'waiting' : `wave ${e.wave}`;
     out.push(line(e, e.stage === null ? when : `${when}, next ${e.stage}`));
-    for (const a of e.after) out.push(`  after ${a.id}: ${a.reason}`);
   }
   if (p.mergeNotes !== undefined) out.push('', '## Merge order', ...p.mergeNotes.map(({ reason }) => `- ${reason}`));
   out.push('', `## Could run together (${p.together.length})`);

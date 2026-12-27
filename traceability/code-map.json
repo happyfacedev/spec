@@ -841,6 +841,10 @@
       "symbol": "HistoryEntry.uncoveredScenarios",
       "file": "src/core/schemas.ts"
     },
+    "pipeline.StageRecord.waits": {
+      "symbol": "HistoryEntry.waits",
+      "file": "src/core/schemas.ts"
+    },
     "pipeline.StageRefused": {
       "symbol": "startTicket",
       "file": "src/cli/tickets.ts"
@@ -883,6 +887,10 @@
     },
     "pipeline.StatsResult.mergesByDay": {
       "symbol": "StatsResult.mergesByDay",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.StatsResult.waits": {
+      "symbol": "StatsResult.waits",
       "file": "src/core/stats.ts"
     },
     "pipeline.StatsTotals": {
@@ -944,6 +952,22 @@
     "pipeline.Verdict": {
       "symbol": "ReportSchema",
       "file": "src/core/schemas.ts"
+    },
+    "pipeline.WaitStats": {
+      "symbol": "WaitStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.WaitStats.duration_s": {
+      "symbol": "WaitStats.duration_s",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.WaitStats.reason": {
+      "symbol": "WaitStats.reason",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.WaitStats.stages": {
+      "symbol": "WaitStats.stages",
+      "file": "src/core/stats.ts"
     },
     "tickets.AbsorbedTicket": {
       "symbol": "AbsorbedTicket",

@@ -16,6 +16,7 @@ import { parseTicket } from '../core/parse/tickets';
 import { type CloseReason, type CloseResult, type KeptStash, checkClose, closeCleanup, closedTicketText, renderClose } from '../core/ticket-close';
 import { combineProblems, planCombine, renderCombine } from '../core/ticket-combine';
 import { nextTicketId, prepareNewTicket } from '../core/ticket-new';
+import type { TicketReason } from '../core/merge-order';
 import type { Ticket } from '../core/model';
 import { type BriefMeasure, type HistoryEntry, ROLES, type Role } from '../core/schemas';
 import { type TicketPatch, patchTicketText } from '../core/ticket-edit';
@@ -29,7 +30,7 @@ import { CLOSE_COMMAND as CLOSE_LOCK_COMMAND, lockPath, startLockPath, tryLock, 
 import { blockedStashName, closeStashName, restoreCloseStash, restoreStash, restoreStashAdvice, stageChanges, stashForClose, stashStage } from '../io/stash';
 import { branchMoved, rebasingWorktree, ticketAt, ticketBranch, ticketGitState, withTicketTrailer, worktreeBranches } from '../io/ticket-git';
 import { beginReportRefusals, clearReportRefusals, clearSavedReport } from '../io/report-store';
-import { clearStageStart, ensureStageRoutingMarker, loadStageStartRecord, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
+import { clearStageStart, ensureStageRoutingMarker, loadStageStartRecord, rememberStageWait, saveStageStart, type StageStartRecord, writeStageStartRecord } from '../io/ticket-state';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, CLOSE_COMMAND, USAGE } from './args';
 import { committedSpec, specFolder } from './committed-spec';
@@ -227,8 +228,8 @@ type StartRefusal = {
   readonly noClash?: true;
 };
 
-/** `synced`: the start merged the base first (PIP-002/R6). `warning`: a successful start's stderr (WSP-009/R6). */
-export type StartResult = { ok: true; branch: string; created: boolean; base: string; synced: boolean; warning?: string; entry?: DelegateEntry } | StartRefusal;
+/** `synced`: the start merged the base first (PIP-002/R6). `notes`: overlaps it did not wait for (PIP-002/R9). `warning`: a successful start's stderr (WSP-009/R6). */
+export type StartResult = { ok: true; branch: string; created: boolean; base: string; synced: boolean; notes: readonly TicketReason[]; warning?: string; entry?: DelegateEntry } | StartRefusal;
 
 interface PreparedStage {
   readonly entry: DelegateEntry;
@@ -329,7 +330,7 @@ export async function startTicket(ws: Workspace, id: string, role: Role, now: ()
       } else if (policy.start?.routingBase !== undefined) {
         ensureStageRoutingMarker(root, id, entries);
       }
-      return { ok: true, branch: ticketBranch(id), created: false, base: policy.baseBranch, synced: false };
+      return { ok: true, branch: ticketBranch(id), created: false, base: policy.baseBranch, synced: false, notes: [] };
     }
     const policy = resolveTicketPolicy(current, live, options === undefined ? 'direct' : 'start');
     if ('error' in policy && policy.provisional === undefined) return no(policy.error, policy.directTicketSwitch ? { unchecked: true } : {});
@@ -441,20 +442,15 @@ function liveStageOverlaps(ws: Workspace, ticket: Ticket, role: Role, policy: Ti
   return overlaps(ticket, role);
 }
 
-export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?: TicketPolicy, state?: ReturnType<typeof mergeGitState>): StartRefusal | null {
-  if (!changesFiles(role)) return null;
-  const { id } = ticket;
+export function stageOverlap(ws: Workspace, ticket: Ticket, role: Role, policy?: TicketPolicy, state?: ReturnType<typeof mergeGitState>): StartRefusal | { ok: true; notes: readonly TicketReason[] } {
+  if (!changesFiles(role)) return { ok: true, notes: [] };
   const overlaps = liveStageOverlaps(ws, ticket, role, policy ?? resolveTicketPolicy(ws, ticket), state);
   const error = admissionError(overlaps);
   if (error !== undefined) return no(error);
   const hold = admissionOverlap(overlaps);
-  if (hold === undefined) return null;
-  const [other, wait] = hold;
-  const reason = wait.kind === 'done' ? wait.reason
-    : `${id} must wait for ${other}, which is running: ${wait.reason}. Start ${id} once ${other} is done and merged.`;
-  return no(reason, {
-    reason: { kind: 'overlap', tickets: [other] },
-  });
+  if (hold === undefined) return { ok: true, notes: overlaps.notes };
+  const [other, { reason }] = hold;
+  return no(reason, { reason: { kind: 'overlap', tickets: [other] } });
 }
 
 /** Detect an in-progress Git operation before any stage changes are set aside. */
@@ -516,7 +512,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
   }
 
   const overlap = 'error' in policy ? null : stageOverlap(ws, ticket, role, policy);
-  if (overlap) return overlap;
+  if (overlap?.ok === false) return overlap;
 
   if (options === undefined) {
     const dirty = checkDirty();
@@ -550,7 +546,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
   if (options?.finished && clash === undefined) return refuseAfterSync(no(`${id} has no stage left`, { noClash: true }));
   if (clash !== undefined && !changesFiles(role)) {
     const held = stageOverlap(ws, ticket, 'implementer', policy);
-    if (held) return refuseAfterSync(held);
+    if (!held.ok) return refuseAfterSync(held);
   }
   // A clash starts a merge stage in place of the stage that was next (PIP-060/R1).
   const stage = clash === undefined ? role : 'implementer';
@@ -592,6 +588,7 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
     return refuseAfterSync(no(error instanceof Error ? error.message : String(error)));
   }
   let warning: string | null = null;
+  let notes: readonly TicketReason[] = [];
   if (!already) {
     const admission = await markRunning(fresh, id, branch, policy, stage, now, timeout, task, merge);
     if (!admission.ok) return refuseAfterSync(admission);
@@ -600,8 +597,9 @@ async function startLocked(ws: Workspace, ticket: Ticket, role: Role, now: () =>
       : await restoreAdmittedStage({ ...fresh, config: policy.config }, admission.ticket, role, branch, admission.previous, admission.previousStart, admission.newRouting);
     if (!restored.ok) return restored;
     warning = restored.warning;
+    notes = admission.notes;
   }
-  return { ok: true, branch, created, base, synced: sync.synced, ...(warning === null ? {} : { warning }), ...(task === undefined ? {} : { entry: task.entry }) };
+  return { ok: true, branch, created, base, synced: sync.synced, notes, ...(warning === null ? {} : { warning }), ...(task === undefined ? {} : { entry: task.entry }) };
 }
 
 type StageMark = Pick<Ticket['data'], 'status' | 'stage'>;
@@ -653,7 +651,7 @@ interface MergeStart {
 }
 
 /** The caller already holds the ticket's start lock. */
-async function markRunning(ws: Workspace, id: string, branch: string, policy: TicketPolicy, role: Role, now: () => string, timeout: number, task: PreparedStage | undefined, merge: MergeStart | undefined): Promise<{ ok: true; ticket: Ticket; previous: StageMark; previousStart: StageStartRecord | null; newRouting: boolean } | StartRefusal> {
+async function markRunning(ws: Workspace, id: string, branch: string, policy: TicketPolicy, role: Role, now: () => string, timeout: number, task: PreparedStage | undefined, merge: MergeStart | undefined): Promise<{ ok: true; ticket: Ticket; notes: readonly TicketReason[]; previous: StageMark; previousStart: StageStartRecord | null; newRouting: boolean } | StartRefusal> {
   const root = ws.projectRoot;
   const path = lockPath(realPath(root), 'start.lock');
   if (path === null) return no(`${root} is not a git repository`);
@@ -675,8 +673,8 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
     if (!current) {
       return no(`${base} moved before admission; run it again`, { restoreCheckout: true });
     }
-    const refusal = stageOverlap({ ...ws, tickets, ticketGit }, live, role, policy, ticketGit);
-    if (refusal) return refusal;
+    const overlap = stageOverlap({ ...ws, tickets, ticketGit }, live, role, policy, ticketGit);
+    if (!overlap.ok) return overlap;
     const review = role === 'reviewer' || role === 'spec-review';
     const ticketTip = review ? resolveCommit(root, `refs/heads/${branch}`) : null;
     if (review && ticketTip === null) return no(`cannot resolve the tip of ${branch} before marking its stage running`);
@@ -699,7 +697,8 @@ async function markRunning(ws: Workspace, id: string, branch: string, policy: Ti
     if (!updated.ok) return no(updated.error);
     marked = true;
     saveStageStart(root, id, role, started, task?.entry.model, entries, route, task?.brief, ticketTip ?? undefined, merge?.tip);
-    return { ...updated, previous: { status: live.data.status, stage: live.data.stage }, previousStart, newRouting };
+    if (live.data.status !== 'in_progress') rememberStageWait(root, id, started); // A restart ends no wait (PIP-064/R1).
+    return { ...updated, notes: overlap.notes, previous: { status: live.data.status, stage: live.data.stage }, previousStart, newRouting };
   } catch (error) {
     // Admission has already published the running ticket. A start record error cannot undo its sync.
     if (marked) throw error;

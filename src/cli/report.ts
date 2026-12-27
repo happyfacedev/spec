@@ -30,7 +30,7 @@ import { mergeStageWork, mergingTip, resolutionSteps, setMergeAside, unfinishedM
 import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
-import { forgetStageStartMeasures, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel, rememberRecordedRouting } from '../io/ticket-state';
+import { forgetStageStartMeasures, forgetStageWaits, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel, rememberedWaits, rememberRecordedRouting } from '../io/ticket-state';
 import { runCheckCommands } from '../io/check-commands';
 import { blockedStashName, closeStashName, findStash, restoreStashAdvice, stageExcludes, stashStage } from '../io/stash';
 import { isGenerated, projectGlobs, rebuildProjectGenerated, specGenerated, stageGeneratedProblem } from './generated';
@@ -1544,11 +1544,13 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   const usage = readTranscriptUsage(transcript);
   const model = isRecordedModel(usage.model) ? usage.model : rememberedModel(ticket, role, stageStart);
   const brief = rememberedBrief(ticket, role, stageStart);
+  const waits = rememberedWaits(ws.projectRoot, ticket.id);
   const measured: Measured = {
     duration_s: secondsBetween(stageStart?.stage === role ? stageStart.started : null, at),
     ...(model === undefined ? {} : { model }),
     ...(isRecordedCost(usage.cost_usd) ? { cost_usd: usage.cost_usd } : {}),
     ...(brief === undefined ? {} : { brief }),
+    ...(waits === undefined ? {} : { waits }),
     ...(refusals > 0 ? { refusals } : {}),
   };
   // A blocked stage's work is kept for the next run of that stage, never reverted (H1): the CLI
@@ -1591,6 +1593,7 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
   }
   const updated = await ws.store.update(ticket.id, plan.patch, plan.commitMessage || `${ticket.id} ${role}: invalid report`);
   if (!updated.ok) return fail(updated.error);
+  forgetStageWaits(ws.projectRoot, ticket.id);
   if (routingBase !== undefined && ticket.data.history.length === 0) rememberRecordedRouting(ws.projectRoot, ticket.id);
   const result = { ticket: ticket.id, next: plan.next, status: plan.status, problems: c.problems, ...(stash === null ? {} : { stash }), ...(intake?.attempt === null || intake?.attempt === undefined ? {} : { attempt: intake.attempt }) };
   const stashLine = stash === null ? '' : `stash: ${stash}\n`;

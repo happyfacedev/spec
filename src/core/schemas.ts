@@ -228,6 +228,20 @@ export function readBriefMeasure(value: unknown): BriefMeasure | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+export const WaitReason = z.enum(['question', 'depends_on', 'overlap', 'sync-conflict', 'models-unavailable', 'noted']);
+export type WaitReason = z.infer<typeof WaitReason>;
+/** Whole seconds per reason. */
+export type StageWaits = Readonly<Partial<Record<WaitReason, number>>>;
+
+/** The known reasons that hold a whole number, 0 or more. Waits are optional data: anything else is ignored (PIP-064/R3). */
+export function readStageWaits(value: unknown): [WaitReason, number][] {
+  const waits = z.record(z.string(), z.unknown()).safeParse(value).data ?? {};
+  return WaitReason.options.flatMap((reason): [WaitReason, number][] => {
+    const time = z.number().int().nonnegative().safeParse(waits[reason]);
+    return time.success ? [[reason, time.data]] : [];
+  });
+}
+
 export const HistoryEntry = z.looseObject({
   at: scalarText,
   role: z.enum(ROLES),
@@ -272,6 +286,8 @@ export const HistoryEntry = z.looseObject({
   cost_usd: z.number().refine(isRecordedCost, { error: 'must be finite, nonnegative and below 1000000' }).optional(),
   /** Stats ignores malformed measurements and keeps the rest of the history usable. */
   brief: z.unknown().optional(),
+  /** Seconds the start was refused, per reason. Stats ignores malformed values (PIP-064/R3). */
+  waits: z.unknown().optional(),
   /** How many of the stage's reports were refused at intake, the refusal that blocked it included; left out when none was. */
   refusals: z.number().int().nonnegative().optional(),
 });

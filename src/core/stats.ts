@@ -1,10 +1,10 @@
 // `spec stats` (PIP-020): ticket history, questions and running-stage refusal counts.
 import { MAX_BOUNCES } from './finish-report';
-import { compareIds } from './ids';
+import { compareIds, compareStrings } from './ids';
 import type { Ticket } from './model';
 import { laneOf, ordinaryHistory, uncoveredForDocs } from './pipeline';
 import { terminalLine } from './test-report';
-import { FINDING_CLASSES, readBriefMeasure, ROLES, type Role, type TicketType } from './schemas';
+import { FINDING_CLASSES, readBriefMeasure, readStageWaits, ROLES, type Role, type TicketType } from './schemas';
 
 type Verdict = 'approve' | 'changes';
 
@@ -78,12 +78,19 @@ export interface BriefStats {
   readonly overByRole: Readonly<Partial<Record<Role, number>>>;
 }
 
+export interface WaitStats {
+  readonly reason: string;
+  readonly stages: number;
+  readonly duration_s: number;
+}
+
 export interface StatsResult {
   readonly spec: string;
   readonly tickets: readonly TicketStats[];
   readonly totals: StatsTotals;
   readonly roles: readonly RoleStats[];
   readonly briefs?: BriefStats;
+  readonly waits?: readonly WaitStats[];
   readonly mergesByDay: Readonly<Record<string, number>>;
   readonly flakyTests: Readonly<Record<string, number>>;
 }
@@ -247,6 +254,19 @@ function briefStatsOf(tickets: readonly Ticket[]): BriefStats | undefined {
   return { stages, overByTicket, overByRole };
 }
 
+/** PIP-064/R4: one row per reason, longest time first, then by name. */
+function waitStatsOf(tickets: readonly Ticket[]): WaitStats[] {
+  const rows = new Map<string, WaitStats>();
+  for (const { result, waits } of tickets.flatMap((ticket) => ticket.data.history)) {
+    if (result === 'reopened') continue;
+    for (const [reason, time] of readStageWaits(waits)) {
+      const row = rows.get(reason);
+      rows.set(reason, { reason, stages: (row?.stages ?? 0) + 1, duration_s: (row?.duration_s ?? 0) + time });
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.duration_s - a.duration_s || compareStrings(a.reason, b.reason));
+}
+
 /**
  * The tickets to measure: `ids` (even with an empty history), else every ticket with history or a running stage;
  * then, with `since`, only those whose first entry's `at` it accepts (the caller reads the clock-free
@@ -273,8 +293,9 @@ export function buildStats(
     return ticketStats(ticket, pending, merge?.leadTime);
   });
   const briefs = briefStatsOf(orderedTickets);
+  const waits = waitStatsOf(orderedTickets);
   return { spec, tickets: rows, totals: totalsOf(rows), roles: roleStatsOf(orderedTickets),
-    ...(briefs === undefined ? {} : { briefs }), mergesByDay: Object.fromEntries(mergesByDay), flakyTests: Object.fromEntries(flaky) };
+    ...(briefs === undefined ? {} : { briefs }), ...(waits.length === 0 ? {} : { waits }), mergesByDay: Object.fromEntries(mergesByDay), flakyTests: Object.fromEntries(flaky) };
 }
 
 const cell = (n: number) => String(n);
@@ -295,6 +316,8 @@ const ROLE_COLUMNS = ['role', 'stages', 'time', 'median', 'timed', 'cost', 'cost
 const ROLE_NUMERIC = new Set(['stages', 'timed', 'costed', 'cost']);
 const BRIEF_COLUMNS = ['ticket', 'entry', 'role', 'tokens', 'budget'] as const;
 const BRIEF_NUMERIC = new Set(['entry', 'tokens', 'budget']);
+const WAIT_COLUMNS = ['reason', 'stages', 'time'] as const;
+const WAIT_NUMERIC = new Set(['stages']);
 
 function durationText(seconds: number | null): string {
   if (seconds === null) return '-';
@@ -360,6 +383,9 @@ function renderBriefStats({ stages, overByTicket, overByRole }: BriefStats): str
   return `\nbriefs:\n${renderTable(BRIEF_COLUMNS, rows, BRIEF_NUMERIC)}\nover budget by ticket: ${byTicket}\nover budget by role: ${byRole}\n`;
 }
 
+const renderWaitStats = (waits: readonly WaitStats[]): string => `\nwaits:\n${renderTable(WAIT_COLUMNS,
+  waits.map(({ reason, stages, duration_s }) => [reason, cell(stages), durationText(duration_s)]), WAIT_NUMERIC)}\n`;
+
 function runningText(running: RunningStageStats | null): string {
   return running === null ? '-' : `${running.role} ${running.attempts ?? '?'}/${running.limit}`;
 }
@@ -395,6 +421,7 @@ export function renderStats(result: StatsResult): string {
   const mergeDays = Object.keys(result.mergesByDay).sort();
   return `${table}\n\n${totals.join('\n')}${result.roles.length === 0 ? '' : `\n\n${roleRows(result.roles)}`}\n`
     + (result.briefs === undefined ? '' : renderBriefStats(result.briefs))
+    + (result.waits === undefined ? '' : renderWaitStats(result.waits))
     + (mergeDays.length === 0 ? '' : '\nmerges per day:\n' + mergeDays.map((day) => `${day} ${result.mergesByDay[day]}\n`).join(''))
     + (flakes.length === 0 ? '' : '\nflaky tests:\n' + flakes.map(([name, count]) => `${count} ${terminalLine(name)}\n`).join(''));
 }
