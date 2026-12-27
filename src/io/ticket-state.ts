@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Ticket } from '../core/model';
-import { type BriefMeasure, readBriefMeasure, type Role } from '../core/schemas';
+import { type BriefMeasure, readBriefMeasure, type Role, type StageWaits, WaitReason } from '../core/schemas';
 import { isRecordedModel } from '../core/transcript';
 import { realPath, replaceFileSync } from './fs';
 import { commonDir, git } from './git';
@@ -285,6 +285,60 @@ export function forgetStageStartMeasures(cwd: string, ticket: string, record: St
       JSON.stringify(loadStageStartRecord(cwd, ticket)) === expected ? null : 'stage start changed');
   } catch {
     // The consumed history entry keeps stale start measures from being used again.
+  }
+}
+
+const waitsFile = (cwd: string, ticket: string): string | null => {
+  const dir = stateDir(cwd, 'stages');
+  return dir === null ? null : join(dir, `${ticket}.waits`);
+};
+
+/** Ended waits in milliseconds, and the wait that has not ended. */
+const WaitsFile = z.object({
+  ended: z.partialRecord(WaitReason, z.number().nonnegative()),
+  open: z.object({ reason: WaitReason, at: z.number() }).optional(),
+});
+
+/** What the ticket's wait file holds; nothing when it is missing or cannot be read (PIP-064/R3). */
+function readWaitsFile(file: string): z.infer<typeof WaitsFile> {
+  try {
+    return WaitsFile.parse(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    return { ended: {} };
+  }
+}
+
+/** Ends the ticket's open wait at `at`, then remembers `reason` when one is given (PIP-064/R1). */
+export function rememberStageWait(cwd: string, ticket: string, at: string, reason?: WaitReason): void {
+  const file = waitsFile(cwd, ticket);
+  if (file === null) return;
+  const { ended, open } = readWaitsFile(file);
+  if (open === undefined && reason === undefined) return;
+  const time = Date.parse(at);
+  if (open !== undefined) ended[open.reason] = (ended[open.reason] ?? 0) + Math.max(0, time - open.at);
+  if (reason === 'noted') ended.noted = 0;
+  try {
+    mkdirSync(join(file, '..'), { recursive: true });
+    replaceFileSync(file, `${JSON.stringify({ ended, ...(reason === undefined || reason === 'noted' ? {} : { open: { reason, at: time } }) })}\n`);
+  } catch {
+    // A wait that cannot be written is lost and changes no answer or start (PIP-064/R3).
+  }
+}
+
+/** The ticket's ended waits in whole seconds, or undefined when there are none (PIP-064/R2). */
+export function rememberedWaits(cwd: string, ticket: string): StageWaits | undefined {
+  const file = waitsFile(cwd, ticket);
+  const ended = file === null ? [] : Object.entries(readWaitsFile(file).ended);
+  return ended.length === 0 ? undefined : Object.fromEntries(ended.map(([reason, ms]) => [reason, Math.floor(ms / 1000)]));
+}
+
+/** Forgets waits that the history now holds, so each is recorded once (PIP-064/R2). */
+export function forgetStageWaits(cwd: string, ticket: string): void {
+  const file = waitsFile(cwd, ticket);
+  try {
+    if (file !== null) rmSync(file, { force: true });
+  } catch {
+    // Waits that cannot be removed do not stop the recording (PIP-064/R3).
   }
 }
 

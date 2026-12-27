@@ -68,6 +68,21 @@ it('PIP-027/S8 Missing or unreadable first-start evidence refuses the operation'
     expect.soft(result.blockers?.map((b) => b.text).join('\n').trim(), detail).toBe(evidenceError);
   };
 
+  const unreadable = finishedHistory(PROP).map((record, i) =>
+    i === 0 ? { ...record, at: 'not a recorded time' } : record);
+  const ready = overlapRepo('unreadable-done-contender', {
+    secondEdits: true,
+    first: { status: 'done', history: unreadable, changed: [CONTRACT] },
+    second: { history: earlierSecond.slice(0, 2), changed: [CONTRACT] },
+  });
+  const unstarted = stateOf(ready);
+  const refused = await start(ready.younger, SECOND, 'tester');
+  expect.soft(refused.code, refused.stderr).toBe(1);
+  expect.soft(refused.stderr.trim()).toBe(evidenceError);
+  await assertRefusedNext(ready.fx.repo, 'done contender');
+  expect(stateOf(ready)).toEqual(unstarted);
+  expect(existsSync(stageRecordPath(ready.fx, SECOND))).toBe(false);
+
   for (const evidence of ['missing', 'unreadable', 'unreadable-history-time']) {
     for (const done of [false, true]) {
       const badHistory = evidence === 'unreadable-history-time';
@@ -103,14 +118,11 @@ it('PIP-027/S8 Missing or unreadable first-start evidence refuses the operation'
         expect.soft(head(r.older), detail).toBe(olderTip);
         continue;
       }
-      const before = stateOf(r);
-      const refused = await start(r.younger, SECOND, 'tester');
-      expect.soft(refused.code, refused.stderr || refused.stdout).toBe(1);
-      expect.soft(refused.stderr.trim(), detail).toBe(evidenceError);
-      expect(stateOf(r)).toEqual(before);
-      await assertRefusedNext(r.fx.repo, detail);
-      expect(stateOf(r)).toEqual(before);
-      expect(existsSync(stageRecordPath(r.fx, SECOND))).toBe(false);
+      const running = stateOf(r).older;
+      const started = await start(r.younger, SECOND, 'tester');
+      expect.soft(started.code, detail + ': ' + (started.stderr || started.stdout)).toBe(0);
+      expect.soft(ticket(r.younger, SECOND), detail).toMatchObject({ status: 'in_progress', stage: 'tester' });
+      expect(stateOf(r).older).toEqual(running);
     }
   }
 

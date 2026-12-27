@@ -12,8 +12,8 @@ import { loadDir } from '../../src/io/fs';
 import { LINT_BASE, fixtureWith, gitFixture, loadFixture, syntheticTicket, tempDir } from '../helpers';
 import { feature, scenario } from '../cli/member-overlap-fixture';
 import { DONE, EARLIER, admittedAfter, configPair } from '../cli/merge-order-fixture';
-import { commit, g, invoke, replace, ticketPath, tree } from '../cli/next-waits-fixture';
-import { PROVIDER_CONTRACTS, changeProviderId, history, plan as cliPlan } from '../cli/overlap-fixture';
+import { commit, fixture, g, invoke, replace, ticketPath, tree, write } from '../cli/next-waits-fixture';
+import { PROVIDER_CONTRACTS, changeProviderId, history, overlapTicket, plan as cliPlan } from '../cli/overlap-fixture';
 import { expectedChatMiniPlan } from './expected-chat-mini-plan';
 import { fixtureStartOf } from './plan-start-evidence';
 
@@ -181,32 +181,37 @@ describe('spec plan scenarios', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'PROP-205', 'BUG-301').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205']);
   });
 
-  it('TKT-011/S6 Two tickets name the same shared unit', () => {
-    const prop = syntheticTicket('id: PROP-946\ntype: proposal\ntitle: Change the invariant\nstatus: open\ntouches: [INV-001]');
-    const task = syntheticTicket('id: TASK-946\ntype: task\ntitle: Work on it\nstatus: open\ntouches: [INV-001, PRV-001]');
-    const p = plan(withTickets(prop, task), 'PROP-946', 'TASK-946');
-    expect(waits(p.later.find((e) => e.id === 'TASK-946'))).toEqual([['PROP-946', 'both name INV-001']]);
+  it('TKT-011/S6 Two tickets name the same shared unit', async () => {
+    const ids = ['PROP-946', 'TASK-946'];
+    const f = fixture('plan-shared-invariant', [], (dir) => {
+      write(dir, ticketPath('PROP-946'), overlapTicket('PROP-946', { touches: ['INV-001'] }));
+      write(dir, ticketPath('TASK-946'), overlapTicket('TASK-946', { touches: ['INV-001', 'PRV-001'] }));
+    });
+    const { out, result } = await cliPlan(f.repo, ...ids);
+    expect(out.code, out.stderr).toBe(0);
+    expect(result.now.map(({ id, wave, after }) => [id, wave, after])).toEqual([['PROP-946', 1, []], ['TASK-946', 1, []]]);
+    expect(result.now[0]).not.toHaveProperty('notes');
+    expect(result.now[1]).toHaveProperty('notes', [{ id: 'PROP-946', reason: 'both name INV-001' }]);
+    const text = await invoke(f.repo, ['plan', ...ids]);
+    expect(text.code, text.stderr).toBe(0);
+    expect(text.stdout).toMatch(/^- TASK-946\b.*\n {2}will merge with PROP-946: both name INV-001$/m);
   });
 
-  it('TKT-011/S19 A ticket in conflict with one that waits for a person', () => {
-    const bug = syntheticTicket('id: BUG-950\ntype: bug\ntitle: Waits\nstatus: open\ntouches: [INV-001]\nviolates: [PRV-002/S3]\ndepends_on: [PROP-206]');
-    const task = syntheticTicket('id: TASK-961\ntype: task\ntitle: After PROP-201\nstatus: open\ntouches: [CNV-003]\ndepends_on: [PROP-201]');
-    const set = addTouches({ tickets: [bug, task, ...fx.tickets.tickets], findings: [] }, { 'PROP-201': ['INV-001'] });
-    const p = plan(set);
-    expect(p.blocked).toContainEqual({ id: 'BUG-950', reason: 'waits for PROP-206, which needs a person' });
-    expect(p.blocked).toContainEqual({ id: 'PROP-201', reason: 'waits for BUG-950, which waits for a person' });
-    expect(p.blocked).toContainEqual({ id: 'TASK-961', reason: 'waits for PROP-201, which waits for a person' });
-    const listed = [...p.now, ...p.later].map((e) => e.id);
-    for (const id of ['PROP-201', 'TASK-961']) {
-      expect(listed).not.toContain(id);
-      expect(p.blocked.filter((e) => e.id === id)).toHaveLength(1);
-      const sections = renderPlan(p).split(/^## /m).filter((part) => part.includes('- ' + id + ':'));
-      expect(sections).toHaveLength(1);
-      expect(sections[0]).toMatch(/^Needs a person/);
-    }
-    // None of these is in flight (no unmerged stage), so R7's in-flight exception (S23) does not apply.
-    const named = [...p.running, ...p.now, ...p.later].flatMap((e) => e.after.map((a) => a.id));
-    for (const id of ['PROP-201', 'TASK-961', 'BUG-950']) expect(named).not.toContain(id);
+  it('TKT-011/S19 A ticket in conflict with one that waits for a person', async () => {
+    const f = fixture('plan-person-and-overlap', ['PROP-201', 'PROP-206'], (dir) => {
+      write(dir, ticketPath('BUG-950'), overlapTicket('BUG-950', { touches: ['INV-001'], violates: ['PRV-002/S3'], dependsOn: ['PROP-206'] }));
+      write(dir, ticketPath('TASK-961'), overlapTicket('TASK-961', { touches: ['CNV-003'], dependsOn: ['PROP-201'] }));
+      replace(dir, ticketPath('PROP-201'), /^touches: .*$/m, 'touches: [INV-001]');
+    });
+    const { out, result } = await cliPlan(f.repo);
+    expect(out.code, out.stderr).toBe(0);
+    expect(result.blocked).toContainEqual({ id: 'BUG-950', reason: 'waits for PROP-206, which needs a person' });
+    const ready = result.now.find(({ id }) => id === 'PROP-201');
+    expect(ready).toMatchObject({ wave: 1 });
+    expect(ready).not.toHaveProperty('notes');
+    expect(result.later.find(({ id }) => id === 'TASK-961')).toMatchObject({
+      wave: 2, after: [{ id: 'PROP-201', reason: 'TASK-961 depends on PROP-201' }],
+    });
   });
 
   it('TKT-011/S7 depends_on always orders two tickets', () => {
@@ -219,13 +224,16 @@ describe('spec plan scenarios', () => {
     expect(waits(e)).toEqual([['TASK-902', 'TASK-901 depends on TASK-902']]);
   });
 
-  it('TKT-011/S8 The order asked decides who goes first', () => {
+  it('TKT-011/S8 The order asked decides which unstarted ticket gets the note', () => {
     const set = addTouches(fx.tickets, { 'PROP-201': ['INV-001'], 'BUG-301': ['INV-001'] });
     for (const [first, second] of [['PROP-201', 'BUG-301'], ['BUG-301', 'PROP-201']] as const) {
       const p = plan(set, first, second);
-      expect.soft(p.now.map(({ id, wave }) => [id, wave]), `first requested: ${first}`).toEqual([[first, 1]]);
-      expect.soft(p.later.map(({ id, wave }) => [id, wave]), `second requested: ${second}`).toEqual([[second, 2]]);
-      expect.soft(waits(p.later[0]), `wait after ${first}`).toEqual([[first, 'both name INV-001']]);
+      expect.soft(p.now.map(({ id, wave, after }) => [id, wave, after]), `first requested: ${first}`).toEqual([
+        ['BUG-301', 1, []], ['PROP-201', 1, []],
+      ]);
+      expect.soft(p.later).toEqual([]);
+      expect.soft(p.now.find(({ id }) => id === first) ?? {}).not.toHaveProperty('notes');
+      expect.soft(p.now.find(({ id }) => id === second)).toMatchObject({ notes: [{ id: first, reason: 'both name INV-001' }] });
     }
   });
 
@@ -233,7 +241,7 @@ describe('spec plan scenarios', () => {
     expect(plan(specced(fx.tickets, 'PROP-205'), 'BUG-301', 'PROP-205', 'TASK-103').now.map((e) => e.id)).toEqual(['BUG-301', 'PROP-205', 'TASK-103']);
   });
 
-  it('TKT-011/S10 A running ticket holds its place', async () => {
+  it('TKT-011/S10 A running ticket gives notes and holds nothing', async () => {
     const repo = gitFixture('plan-running-whole-features');
     const prop = tree(repo, 'PROP-201', join(tempDir('plan-running-whole-features-trees-'), 'PROP-201'));
     const features = [
@@ -251,30 +259,14 @@ describe('spec plan scenarios', () => {
     expect(out.code, out.stderr).toBe(0);
     expect(p.blocked).toEqual([]);
     expect(p.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['PROP-201', 'tester', 1]]);
-    expect(p.now).toEqual([]);
-    expect(p.later.map(({ id, stage, wave, after }) => ({ id, stage, wave, after }))).toEqual([
-      { id: 'BUG-301', stage: 'tester', wave: 2, after: [{ id: 'PROP-201', reason: 'both change PRV-002' }] },
-      { id: 'PROP-205', stage: 'spec-writer', wave: 2, after: [{ id: 'PROP-201', reason: 'both change CNV-001' }] },
+    expect(p.later).toEqual([]);
+    expect(p.now).toMatchObject([
+      { id: 'BUG-301', stage: 'tester', wave: 1, after: [], notes: [{ id: 'PROP-201', reason: 'both change PRV-002' }] },
+      { id: 'PROP-205', stage: 'spec-writer', wave: 1, after: [], notes: [{ id: 'PROP-201', reason: 'both change CNV-001' }] },
     ]);
   }, 30_000);
 
-  it('TKT-011/S11 First fit', () => {
-    // Neither proposal has a recorded stage, so neither is in flight.
-    const touches = {
-      'PROP-201': ['INV-001', 'providers.ProviderId', 'INV-002'],
-      'BUG-301': ['INV-001'],
-      'PROP-205': ['providers.ProviderId'],
-      'TASK-103': ['INV-002'],
-    };
-    const set = setStatus(addTouches(fx.tickets, touches), 'BUG-301', 'in_progress', 'tester');
-    const p = buildPlan(fx.spec, fx.index, set, noDeps(set), ['PROP-201', 'PROP-205', 'TASK-103'], fixtureStartOf);
-    expect(p.now.map(({ id, stage, wave }) => [id, stage, wave])).toEqual([['PROP-205', 'spec-writer', 1], ['TASK-103', 'implementer', 1]]);
-    expect(p.later.map(({ id, stage, wave, after }) => [id, stage, wave, after.map((entry) => entry.id)])).toEqual([
-      ['PROP-201', 'spec-writer', 2, ['BUG-301', 'PROP-205', 'TASK-103']],
-    ]);
-  });
-
-  it('TKT-011/S27 A ticket held in flight keeps its place ahead of tickets with no recorded stage', async () => {
+  it('TKT-011/S27 A ticket in flight comes before tickets with no recorded stage', async () => {
     const repo = gitFixture('plan-held-in-flight', {
       setup(dir) {
         replace(dir, ticketPath('BUG-301'), 'touches: []', 'touches: [INV-001]');
@@ -297,12 +289,12 @@ describe('spec plan scenarios', () => {
     expect(initial.out.code).toBe(0);
     const p = initial.result;
     expect(p.running.map((e) => [e.id, e.stage, e.wave])).toEqual([['BUG-301', 'tester', 1]]);
-    expect(p.now).toEqual([]);
-    expect(p.later.map((e) => [e.id, e.wave, e.after.map((a) => a.id)])).toEqual([
-      ['PROP-201', 2, ['BUG-301']],
-      ['TASK-102', 3, ['PROP-201']],
+    expect(p.later).toEqual([]);
+    expect(p.now.map(({ id, wave, after }) => [id, wave, after])).toEqual([
+      ['PROP-201', 1, []], ['TASK-102', 1, []],
     ]);
-    expect(p.later.find((e) => e.id === 'PROP-201')?.after.map((a) => a.id)).not.toContain('TASK-102');
+    expect(p.now.find(({ id }) => id === 'PROP-201')).toHaveProperty('notes', [{ id: 'BUG-301', reason: 'both change INV-001' }]);
+    expect(p.now.find(({ id }) => id === 'TASK-102')).toHaveProperty('notes', [{ id: 'PROP-201', reason: 'both change INV-002' }]);
 
     g(repo.repo, 'merge', '-q', 'ticket/PROP-201');
     const afterMerge = await planFlight();
@@ -313,9 +305,10 @@ describe('spec plan scenarios', () => {
       { id: 'PROP-201', wave: 1, after: [] }, { id: 'TASK-102', wave: 1, after: [] },
     ]);
     expect(afterMerge.result.later).toEqual([]);
+    for (const row of afterMerge.result.now) expect(row).not.toHaveProperty('notes');
   }, 60_000);
 
-  it('TKT-011/S28 Running tickets, dependencies and other tickets in flight keep their order', () => {
+  it('TKT-011/S28 A dependency orders two tickets where an overlap in flight does not', () => {
     const dep = syntheticTicket('id: TASK-901\ntype: task\ntitle: Before PROP-201\nstatus: open\ntouches: [CNV-003]');
     const set = testerReady(withTickets(dep), 'PROP-201', 'PROP-202');
     const wired: TicketSet = { ...set, tickets: set.tickets.map((x) => (x.id === 'PROP-201' ? { ...x, data: { ...x.data, depends_on: ['TASK-901'] } } : x)) };
@@ -327,9 +320,10 @@ describe('spec plan scenarios', () => {
     const late = p.later.find((e) => e.id === 'PROP-201');
     expect(late?.wave).toBe(2);
     expect(waits(late)).toEqual([
-      ['PROP-202', 'both change SET-001'],
       ['TASK-901', 'PROP-201 depends on TASK-901'],
     ]);
+    expect(p.now.find(({ id }) => id === 'PROP-202')).toHaveProperty('notes', [{ id: 'PROP-201', reason: 'both change SET-001' }]);
+    expect(late).toHaveProperty('notes', [{ id: 'PROP-202', reason: 'both change SET-001' }]);
   });
 
   it('TKT-011/S12 A dependency outside the plan', () => {

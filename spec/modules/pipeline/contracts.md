@@ -229,6 +229,9 @@ The defaults the stage applied, for the main session to report. Type: pipeline.A
 #### pipeline.StageRecord.duration_s
 Whole seconds elapsed from the stage's start to its recording, waiting for a test-run turn (PIP-009) included and not subtracted, never below 0 (PIP-008/R8). Data only (INV-017). Type: int
 
+#### pipeline.StageRecord.waits
+How long the start of this stage was refused before it began, in whole seconds per reason: a cli.NextReason.kind other than "running" and "busy", or "noted" with 0 for a start with an overlap note. Left out when there was none (PIP-064). Data only (INV-017). Type: map<string, int>?
+
 #### pipeline.StageRecord.model
 The model that ran the stage: the one the role's transcript reports, else the one `spec next` remembered for this stage (CLI-007/R17); left out when neither is known. 1 to 100 printable ASCII characters, U+0020 to U+007E (PIP-025/R1, R3). Data only (INV-017). Type: string?
 

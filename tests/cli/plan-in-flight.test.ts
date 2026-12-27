@@ -1,10 +1,10 @@
 // spec plan: a ticket whose branch holds a recorded stage not merged into main is in flight,
-// whatever its status, and a ticket that conflicts with it waits after it.
+// whether it is open or blocked.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { gitFixture } from '../helpers';
-import { entry, fixture, g, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
+import { entry, fixture, g, next, read, replace, ticket, ticketPath, tree, write } from './next-waits-fixture';
 import { CONTRACT, PROVIDER_CONTRACTS, changeProviderId, finishedHistory, history, overlapTicket, plan as planOutput, setState, wave } from './overlap-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -72,34 +72,34 @@ describe('spec plan with tickets in flight', () => {
     }
   }, 60_000);
 
-  it('TKT-011/S20 An open ticket with an unmerged stage holds its place', async () => {
+  it('TKT-011/S20 An open ticket with an unmerged stage gives a note', async () => {
     const f = gitFixture('spec-plan-flight-open');
     fixtures.push(f);
     const before = await plan(f, 'PROP-202', 'PROP-201');
     expect(before.now.map((e) => e.id)).toContain('PROP-202');
     holdStage(f, 'open');
     const p = await plan(f, 'PROP-202', 'PROP-201');
-    expect(p.now.map((e) => e.id)).toContain('PROP-201');
-    expect(p.now.map((e) => e.id)).not.toContain('PROP-202');
-    const held = p.later.find((e) => e.id === 'PROP-202');
-    expect(held?.wave).toBe(2);
-    expect(held?.after).toEqual([{ id: 'PROP-201', reason: 'both change SET-001' }]);
+    expect(p.now.map(({ id }) => id)).toEqual(['PROP-201', 'PROP-202']);
+    expect(p.now.find(({ id }) => id === 'PROP-201')).not.toHaveProperty('notes');
+    expect(p.now.find(({ id }) => id === 'PROP-202')).toMatchObject({
+      wave: 1, after: [], notes: [{ id: 'PROP-201', reason: 'both change SET-001' }],
+    });
   }, 60_000);
 
-  it('TKT-011/S21 A blocked ticket with an unmerged stage holds its place until it is merged', async () => {
+  it('TKT-011/S21 A blocked ticket with an unmerged stage gives a note until it is merged', async () => {
     const f = gitFixture('spec-plan-flight-blocked');
     fixtures.push(f);
     holdStage(f, 'blocked');
     const p = await plan(f, 'BUG-301');
-    expect(p.now).toEqual([]);
-    const held = p.later.find((e) => e.id === 'BUG-301');
-    expect(held).toMatchObject({ stage: 'tester', wave: 2 });
-    expect(held?.after.map((a) => a.id)).toEqual(['PROP-201']);
+    expect(p.now).toMatchObject([{
+      id: 'BUG-301', stage: 'tester', wave: 1, after: [], notes: [{ id: 'PROP-201', reason: 'both change PRV-002' }],
+    }]);
 
     const merged = f.git('merge', '-q', 'ticket/PROP-201');
     expect(merged.code, merged.stderr).toBe(0);
     const after = await plan(f, 'BUG-301');
     expect(after.now.map((e) => [e.id, e.stage])).toEqual([['BUG-301', 'tester']]);
+    expect(after.now[0]).not.toHaveProperty('notes');
   }, 60_000);
 
   it("TKT-011/S22 Before its spec stage, a proposal's footprint is what it touches", async () => {
@@ -149,6 +149,7 @@ describe('spec plan with tickets in flight', () => {
     const after = await plan(f, earlier, task, sibling);
     expect.soft(after.now.map(({ id, wave, after }) => [id, wave, after])).toEqual([[earlier, 1, []], [sibling, 1, []], [task, 1, []]]);
     expect.soft(after.later).toEqual([]);
+    for (const row of after.now) expect.soft(row).not.toHaveProperty('notes');
     const reached = await plan(f, earlier, twin);
     expect.soft(reached.now.map(({ id, wave }) => [id, wave])).toEqual([[earlier, 1], [twin, 1]]);
     expect.soft(reached.later).toEqual([]);
@@ -160,13 +161,14 @@ describe('spec plan with tickets in flight', () => {
     setState(f.repo, earlier, { touches, history: history(earlier, 'spec-writer', 'spec-review') }, intent);
     g(f.repo, 'checkout', '-q', 'main');
     const edited = await plan(f, earlier, task, sibling);
-    expect.soft(edited.now.map(({ id, wave }) => [id, wave])).toEqual([[earlier, 1], [sibling, 1]]);
-    expect.soft(edited.later).toMatchObject([{ id: task, wave: 2, after: [{ id: earlier, reason: 'both change CNV-001' }] }]);
+    expect.soft(edited.now.map(({ id, wave }) => [id, wave])).toEqual([[earlier, 1], [sibling, 1], [task, 1]]);
+    expect.soft(edited.now.find(({ id }) => id === task)).toMatchObject({ notes: [{ id: earlier, reason: 'both change CNV-001' }] });
+    expect.soft(edited.now.find(({ id }) => id === sibling) ?? {}).not.toHaveProperty('notes');
     g(f.repo, 'merge', '-q', 'ticket/' + earlier);
     await checkFirstWave();
   }, 60_000);
 
-  it('TKT-011/S28 Running tickets, dependencies and other tickets in flight keep their order when Git cannot find a merge base', async () => {
+  it('TKT-011/S28 A dependency orders two tickets where an overlap in flight does not', async () => {
     const earlier = 'PROP-201';
     const later = 'PROP-202';
     const task = 'TASK-901';
@@ -191,11 +193,10 @@ describe('spec plan with tickets in flight', () => {
     const p = await plan(f, later, earlier, task);
     expect(p.now.map((e) => [e.id, e.stage, e.wave]), JSON.stringify(p)).toEqual([[later, 'tester', 1], [task, 'implementer', 1]]);
     expect(p.later.find((e) => e.id === earlier)).toMatchObject({
-      stage: 'tester', wave: 2, after: [
-        { id: later, reason: 'both change SET-001' },
-        { id: task, reason: earlier + ' depends on ' + task },
-      ],
+      stage: 'tester', wave: 2, after: [{ id: task, reason: earlier + ' depends on ' + task }],
+      notes: [{ id: later, reason: 'both change SET-001' }],
     });
+    expect(p.now.find(({ id }) => id === later)).toHaveProperty('notes', [{ id: earlier, reason: 'both change SET-001' }]);
   }, 60_000);
 
   it("TKT-011/S22 Before its spec stage, a proposal's footprint is what it touches — plan uses the live branch afterward", async () => {
@@ -225,15 +226,11 @@ describe('spec plan with tickets in flight', () => {
     expect(g(f.repo, 'show-ref')).toBe(before);
     expect(g(f.repo, 'status', '--porcelain')).toBe('');
 
-    const next = wait(await f.spec('', 'next', later, '--format', 'json'), later, 'overlap');
-    expect(next.reason?.tickets).toEqual([earlier]);
-    const held = listing.result.later.find((e) => e.id === later);
-    expect(held?.wave).toBe(2);
-    expect(held?.after.map((e) => e.id)).toEqual([earlier]);
-    const reason = held?.after[0]?.reason;
-    expect(reason).toBe('both change ' + CONTRACT);
-    expect(next.blockers?.map((b) => b.text).join('\n')).toContain(reason);
-    expect(listing.result.now.map((e) => e.id)).not.toContain(later);
+    const notes = [{ id: earlier, reason: 'both change ' + CONTRACT }];
+    expect(listing.result.now.find(({ id }) => id === later)).toMatchObject({ wave: 1, after: [], notes });
+    const answer = await next(f.repo, later);
+    expect(answer.code, answer.stderr).toBe(0);
+    expect(entry(answer)).toMatchObject({ action: 'delegate', notes });
   }, 60_000);
 
   it("TKT-011/S22 Before its spec stage, a proposal's footprint is what it touches — plan and next use the base for landed work", async () => {
@@ -263,14 +260,8 @@ describe('spec plan with tickets in flight', () => {
     const before = g(caller, 'rev-parse', 'HEAD');
     const listing = await planOutput(caller, later, earlier);
     expect(listing.out.code, listing.out.stderr).toBe(0);
-    const after = listing.result.later.find((row) => row.id === later)?.after;
-    expect(after?.map((row) => row.id)).toEqual([earlier]);
-    const nextOut = await next(caller, later);
-    const nextEntry = entry(nextOut);
-    expect(nextEntry.action).toBe('waiting');
-    expect(nextOut.code).toBe(1);
-    expect(nextEntry.reason).toMatchObject({ kind: 'overlap', tickets: [earlier] });
-    expect(nextEntry.blockers?.map((blocker) => blocker.text).join('\n')).toContain(after?.[0]?.reason);
+    const notes = [{ id: earlier, reason: 'both change ' + CONTRACT }];
+    expect(listing.result.now.find(({ id }) => id === later)).toMatchObject({ wave: 1, after: [], notes });
     expect(g(caller, 'rev-parse', 'HEAD')).toBe(before);
     expect(g(caller, 'status', '--porcelain')).toBe('');
 
@@ -281,7 +272,9 @@ describe('spec plan with tickets in flight', () => {
     const landed = await planOutput(caller, earlier, later);
     expect(landed.out.code, landed.out.stderr).toBe(0);
     expect(landed.result.running.map((row) => row.id)).not.toContain(earlier);
-    expect(landed.result.now.find((row) => row.id === later)?.after).toEqual([]);
+    const startable = landed.result.now.find((row) => row.id === later);
+    expect(startable?.after).toEqual([]);
+    expect(startable).not.toHaveProperty('notes');
     const done = await next(caller, earlier);
     expect(done.code).toBe(0);
     expect(entry(done)).toMatchObject({ ticket: earlier, action: 'done' });
@@ -297,12 +290,9 @@ describe('spec plan with tickets in flight', () => {
     expect(out.code, out.stderr).toBe(0);
     const question = result.blocked.find(({ id }) => id === 'PROP-201');
     expect(question?.reason).toBe('question PROP-201#Q1: Which providers?');
-    expect(result.now).toEqual([]);
-    expect(result.later.map(({ id }) => id)).not.toContain('PROP-201');
-    const held = result.later.find(({ id }) => id === 'BUG-301');
-    expect(held).toMatchObject({ stage: 'tester', wave: 2 });
-    expect(held?.after).toHaveLength(1);
-    expect(held?.after[0]?.id).toBe('PROP-201');
-    expect(held?.after[0]?.reason).toBe('both change PRV-002');
+    expect([...result.now, ...result.later].map(({ id }) => id)).not.toContain('PROP-201');
+    expect(result.now.find(({ id }) => id === 'BUG-301')).toMatchObject({
+      stage: 'tester', wave: 1, after: [], notes: [{ id: 'PROP-201', reason: 'both change PRV-002' }],
+    });
   }, 60_000);
 });

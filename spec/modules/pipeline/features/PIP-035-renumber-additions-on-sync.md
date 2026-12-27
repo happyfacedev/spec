@@ -43,10 +43,10 @@ And the stage's path check sees only the tester's edits, not the committed renum
 But if the base gains a colliding ID while the tester is running, advance still does not sync or renumber; the next sync handles the collision (R4)
 
 ### S5: An admission refusal undoes both commits from the start
-Given a clean ticket branch can sync and renumber its collision with the base, and another ticket also edits an existing rule that this ticket edits
-When the start has synced and committed the renumbering and the overlapping ticket starts its tester in another worktree before this start checks admission
+Given a clean ticket branch can sync and renumber its collision with the base, and another ticket, which started later, also edits an existing rule that this ticket edits
+When the start has synced and committed the renumbering and the overlapping ticket is recorded done in another worktree before this start checks admission
 Then the overlap refuses the start and the ticket branch and working files return to their state before the sync, so neither the sync commit nor the renumber commit stays on that branch (R3, PIP-002/R6)
-And the other ticket's branch and running stage are unchanged (R3)
+And the other ticket's branch and state are unchanged (R3)
 
 ### S6: A second merge uses the numbers the first actually landed
 Given two done proposals whose branches independently added the same scenario and feature IDs since they parted from the base, with both adding at the same place in one existing feature and neither having any other overlap or explicit dependency

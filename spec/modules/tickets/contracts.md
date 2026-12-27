@@ -503,6 +503,9 @@ Running: the stage in progress. Otherwise the next stage. Type: pipeline.Role | 
 #### tickets.PlanEntry.after
 The tickets it waits for, each with why. Type: tickets.TicketReason[]
 
+#### tickets.PlanEntry.notes
+The conflicting tickets it does not wait for but will merge with, each with the overlap reason (TKT-011/R5). Left out when there are none. Type: tickets.TicketReason[]?
+
 ### tickets.TicketReason
 Kind: type · Status: active
 A ticket and a reason.

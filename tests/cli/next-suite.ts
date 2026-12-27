@@ -16,9 +16,9 @@ import { bumpReportRefusal, loadReport, saveReport } from '../../src/io/report-s
 import { writeLocal } from './model-lists-helpers';
 import {
   MARKS, PROP, SECOND, TASK, blocker, commit, config, delegate, entries, fixture, g, historyEntry, next, noStage,
-  liveBrief, overlap, pinnedLayout, rebuiltRunning, replace, startOverlap, taskBrief, ticket, ticketPath, tree, treeState, wait, write,
+  liveBrief, pinnedLayout, rebuiltRunning, replace, taskBrief, ticket, ticketPath, tree, treeState, wait, write,
 } from './next-waits-fixture';
-import { plan as planOutput } from './overlap-fixture';
+import { CONTRACT, finishedHistory, history as overlapHistory, overlapRepo, plan as planOutput, setState } from './overlap-fixture';
 import { gapText } from './deferred-gate-fixture';
 
 const fixtures: ReturnType<typeof gitFixture>[] = [];
@@ -1218,13 +1218,21 @@ describe('spec next', () => {
       write(dir, contracts, existing.trimEnd() + `\n\n### ${shared}\nKind: type · Status: active\nThe picker display order. Type: string\n`);
       for (const id of [PROP, SECOND]) replace(dir, ticketPath(id), /^touches: .*$/m, `touches: [${shared}]`);
     });
-    const conflictTree = tree(fx, PROP);
-    const gate = await fx.spec('', 'gate', PROP, '--format', 'json');
-    expect(gate.code, gate.stdout || gate.stderr).toBe(0);
-    await startOverlap(conflictTree);
+    const contracts = 'spec/modules/settings/contracts.md';
+    for (const id of [PROP, SECOND]) {
+      const dir = tree(fx, id);
+      replace(dir, contracts, 'The picker display order.', 'The display order of the picker.');
+      setState(dir, id, {
+        ...(id === PROP ? { status: 'done' as const } : {}),
+        touches: [shared], changed: [shared],
+        history: id === PROP ? finishedHistory(SECOND) : overlapHistory(PROP, 'spec-writer', 'spec-review'),
+      }, contracts);
+    }
     const { out: planOut, result: planned } = await planOutput(fx.repo, SECOND);
     expect(planOut.code, planOut.stderr).toBe(0);
-    expect(planned.later.find(({ id }) => id === SECOND)?.after).toEqual([{ id: PROP, reason: 'both name ' + shared }]);
+    expect(planned.later.find(({ id }) => id === SECOND)?.after).toEqual([
+      { id: PROP, reason: PROP + ' is done; merge ticket/' + PROP + ' first' },
+    ]);
     const before = g(fx.repo, 'worktree', 'list', '--porcelain');
     const listing = (...args: string[]) => fx.spec('', 'next', '--harness', 'claude-code', '--format', 'json', ...args);
     for (const flags of [[], ['--summary']]) {
@@ -1265,7 +1273,7 @@ describe('spec next', () => {
       expect(wt).toBe(realpathSync(join(fx.repo + '.worktrees', id)));
       expect(ticket(wt, id)).toMatchObject({ status: 'in_progress', stage: role });
     }
-    expect(g(fx.repo, 'worktree', 'list', '--porcelain')).not.toMatch(/TASK-102|PROP-202|PROP-206/);
+    expect(g(fx.repo, 'worktree', 'list', '--porcelain')).not.toMatch(/TASK-102|PROP-206/);
   }, 180_000);
 
   it('CLI-007/S9 The configured wave cap limits a listing and its starts', async () => {
@@ -1651,12 +1659,15 @@ describe('spec next', () => {
     expect(failedResult).not.toHaveProperty('reason');
     expect(refusedResult).not.toHaveProperty('reason');
 
-    const shared = overlap('spec-next-error-versus-overlap');
-    await startOverlap(shared.first);
+    const shared = overlapRepo('spec-next-error-versus-overlap', {
+      secondEdits: true,
+      first: { status: 'done', changed: [CONTRACT], history: finishedHistory(SECOND) },
+      second: { history: overlapHistory(PROP, 'spec-writer', 'spec-review') },
+    });
     const held = wait(await next(shared.fx.repo, SECOND), SECOND, 'overlap');
     expect(held.reason?.tickets).toEqual([PROP]);
-    expect(held.blockers?.map(({ text }) => text).join('\n')).toContain('both name providers.ProviderId');
-    noStage(shared.second, SECOND);
+    expect(held.blockers).toContainEqual(expect.objectContaining({ text: PROP + ' is done; merge ticket/' + PROP + ' first' }));
+    noStage(shared.younger, SECOND);
   }, 120_000);
 
   it('CLI-007/S10 and INS-014/S18 run consumes compact summaries and started tasks', async () => {

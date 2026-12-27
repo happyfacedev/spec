@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as locks from '../../src/io/lock';
 import { ALP, RIGHT, LEFT, collision, mapping, renumberTrailers, subject } from './sync-renumber-fixture';
-import { head, start } from './overlap-fixture';
+import { head, setState, start } from './overlap-fixture';
+import { atHour } from './merge-order-fixture';
 import { barrier } from './start-barrier';
 import { g, read as readTree, ticketPath } from './next-waits-fixture';
 import { atRepoLock, deferredGate, stillPending } from './deferred-gate-fixture';
@@ -121,12 +122,13 @@ describe('ticket start syncs the branch with the base', () => {
     try {
       expect(await Promise.race([paused.promise.then(() => 'paused'), running.then(() => 'finished')])).toBe('paused');
       expect.soft(renumberTrailers(blocked.wt).toSorted()).toEqual(mapping.toSorted());
-      const winner = await start(blocked.other, LEFT, 'tester');
-      expect(winner.code, winner.stderr).toBe(0);
+      setState(blocked.other, LEFT, {
+        status: 'done', touches: ['ALP-010'], changed: ['ALP-010/R1'], history: atHour(LEFT, 14),
+      });
       resume.resolve();
       const refused = await running;
       expect(refused.code, refused.stderr).toBe(1);
-      expect(refused.stderr).toContain(RIGHT + ' must wait for ' + LEFT);
+      expect(refused.stderr).toContain(LEFT + ' is done; merge ticket/' + LEFT + ' first');
       expect(head(blocked.wt)).toBe(blocked.tip);
       expect(treeState(blocked.wt, dirtyPaths)).toEqual(before);
     } finally {

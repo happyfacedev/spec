@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../../src/cli/run';
 import { gitFixture } from '../helpers';
-import { PROP, SECOND, commit, invoke, next, noStage, replace, ticket, ticketPath, wait, write } from './next-waits-fixture';
+import { PROP, SECOND, commit, delegate, invoke, next, replace, ticket, ticketPath, write } from './next-waits-fixture';
 import { CONTRACT, PROVIDER_CONTRACTS, changeProviderId, history, overlapRepo } from './overlap-fixture';
 import { TICKET_USAGE } from './ticket-usage-fixture';
 
@@ -208,28 +208,27 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     );
   });
 
-  it('PIP-002/S15 A conflicting ticket is running elsewhere', async () => {
-    const { fx, younger } = overlapRepo('start-rules-overlap', {
+  it('PIP-002/S15 A conflicting running ticket gives a note, not a refusal', async () => {
+    const setup = () => overlapRepo('start-rules-overlap', {
       first: {
         status: 'in_progress', stage: 'tester', history: history(PROP, 'spec-writer', 'spec-review'),
         touches: ['PRV-001'], changed: [CONTRACT],
       },
       second: { touches: [CONTRACT] },
     });
-    const out = await invoke(younger, ['ticket', 'start', SECOND, 'spec-writer']);
-    expect(out.code).toBe(1);
-    expect(out.stderr).toMatch(/^PROP-202 must wait for PROP-201, which is running: /);
-    const reason = 'both change ' + CONTRACT;
-    expect(out.stderr).toContain(reason);
-    expect(out.stderr.trimEnd().endsWith('Start PROP-202 once PROP-201 is done and merged.')).toBe(true);
+    const direct = setup();
+    const out = await invoke(direct.younger, ['ticket', 'start', SECOND, 'spec-writer', '--format', 'json']);
+    expect.soft(out.code, out.stderr).toBe(0);
+    if (out.code === 0) expect(JSON.parse(out.stdout)).toMatchObject({ ticket: SECOND, stage: 'spec-writer' });
+    expect(ticket(direct.older, PROP)).toMatchObject({ status: 'in_progress', stage: 'tester' });
 
-    const text = await invoke(fx.repo, ['next', SECOND]);
-    expect(text.code).toBe(1);
-    expect(text.stdout + text.stderr).toContain(reason);
-    const result = wait(await next(fx.repo, SECOND), SECOND, 'overlap');
-    expect(result.reason?.tickets).toEqual([PROP]);
-    expect(result.blockers?.map((b) => b.text)).toContain(out.stderr.trimEnd());
-    noStage(younger, SECOND);
+    const named = setup();
+    const note = { id: PROP, reason: 'both change ' + CONTRACT };
+    expect(delegate(await next(named.fx.repo, SECOND), SECOND, 'spec-writer')).toMatchObject({ notes: [note] });
+    const human = setup();
+    const text = await invoke(human.fx.repo, ['next', SECOND]);
+    expect(text.code, text.stderr).toBe(0);
+    expect(text.stdout.split('\n').map((line) => line.trim())).toContain('will merge with ' + PROP + ': ' + note.reason);
   }, 120_000);
 
   /** A history entry with its measured duration, so the stage's own start is known: `at` minus `seconds`. */
@@ -245,7 +244,7 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     mkdirSync(`${realpathSync(f.repo)}.worktrees`, { recursive: true });
     expect((await f.spec('', 'worktree', 'add', id)).code).toBe(0);
   };
-  it('PIP-002/S32 A review starts, but a conflicting file-changing stage still waits', async () => {
+  it('PIP-002/S32 A review and a conflicting file-changing stage run side by side', async () => {
     const task = 'TASK-101';
     const f = fresh(prepare(task, [timed('implementer', '2026-10-28T08:00:00.000Z', 60)], (text) =>
       text.replace('touches: [PRV-001, PRV-002]', 'touches: [providers.ProviderId, PRV-001, PRV-002]')));
@@ -271,11 +270,9 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     changeProviderId(propTree);
     commit(propTree, 'Record the spec change and approval', ticketPath(PROP), PROVIDER_CONTRACTS);
     write(f.repo, `.git/spec/stages/${PROP}.routing`, 'recorded\n');
-    const refused = await inTree(f, PROP, '2026-10-28T10:11:00.000Z', 'ticket', 'start', PROP, 'tester');
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toMatch(/^PROP-201 must wait for TASK-101, which is running: /);
-    expect(refused.stderr).toContain('both change ' + CONTRACT);
-    noStage(propTree, PROP);
+    const tester = await inTree(f, PROP, '2026-10-28T10:11:00.000Z', 'ticket', 'start', PROP, 'tester', '--format', 'json');
+    expect(tester.code, tester.stderr).toBe(0);
+    expect(JSON.parse(tester.stdout)).toMatchObject({ ticket: PROP, stage: 'tester' });
     expect(ticket(wt(f, task), task)).toMatchObject({ status: 'in_progress', stage: 'reviewer' });
   }, 120_000);
 
@@ -293,9 +290,7 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     await addTree(g, 'TASK-102');
     expect((await inTree(g, 'TASK-102', '2026-10-28T08:00:00.000Z', 'ticket', 'start', 'TASK-102', 'implementer')).code).toBe(0);
     const next = await g.spec('', 'next', 'PROP-205', '--format', 'json');
-    expect(next.stderr).not.toContain('PROP-205 must wait for TASK-102');
-    expect(next.stdout).not.toContain('PROP-205 must wait for TASK-102');
-    expect(next.code, next.stderr).toBe(0);
+    expect(delegate(next, 'PROP-205', 'spec-writer')).not.toHaveProperty('notes');
 
     for (const command of ['start', 'next']) {
       const h = fresh((dir) => {

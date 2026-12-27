@@ -5,7 +5,7 @@ import * as locks from '../../src/io/lock';
 import { FileTicketStore } from '../../src/io/ticket-store';
 import * as workspace from '../../src/io/workspace';
 import { stageRecordPath } from './model-lists-helpers';
-import { delegate, entry, g, invoke, next, noStage, ticket, wait } from './next-waits-fixture';
+import { delegate, entry, invoke, next, ticket, wait } from './next-waits-fixture';
 import { CONTRACT, PROP, SECOND, history, overlapRepo, reviewRepo, stateOf } from './overlap-fixture';
 import { barrier, raceAtAdmission } from './start-barrier';
 
@@ -63,7 +63,7 @@ it('PIP-027/S5 Two calls cannot start the same review', async () => {
   }
 }, TIMEOUT);
 
-it('PIP-027/S7 Exactly one of two concurrent conflicting writers starts', async () => {
+it('PIP-027/S7 Two concurrent conflicting writers start one after the other', async () => {
   for (const stale of [false, true]) {
     const r = overlapRepo('conflicting-start-race', {
       secondEdits: true,
@@ -104,22 +104,17 @@ it('PIP-027/S7 Exactly one of two concurrent conflicting writers starts', async 
       if (stale) writeFileSync(repoLock, deadOwner);
       go.resolve();
       const outs = await Promise.all(pending);
-      const actions = outs.map((out) => entry(out).action);
-      expect(actions.sort()).toEqual(['delegate', 'waiting']);
-      const winner = outs.find((out) => entry(out).action === 'delegate');
-      const loser = outs.find((out) => entry(out).action === 'waiting');
-      if (!winner || !loser) throw new Error('expected exactly one delegate and one wait');
-      const won = entry(winner).ticket;
-      const lost = entry(loser).ticket;
-      delegate(winner, won, 'tester');
-      expect(wait(loser, lost, 'overlap').reason?.tickets).toEqual([won]);
-      const wonTree = won === PROP ? r.older : r.younger;
-      const lostTree = lost === PROP ? r.older : r.younger;
-      expect(ticket(wonTree, won)).toMatchObject({ status: 'in_progress', stage: 'tester' });
-      noStage(lostTree, lost);
-      expect(g(lostTree, 'rev-parse', 'HEAD')).toBe(lost === PROP ? before.older.tip : before.younger.tip);
-      expect(existsSync(stageRecordPath(r.fx, lost))).toBe(false);
-      expect(marks).toEqual([{ id: won, repositoryLockHeld: true }]);
+      for (const [out, id, other, dir] of [
+        [outs[0], PROP, SECOND, r.older], [outs[1], SECOND, PROP, r.younger],
+      ] as const) {
+        if (!out) throw new Error('missing response for ' + id);
+        expect(delegate(out, id, 'tester')).toMatchObject({ notes: [{ id: other, reason: 'both change ' + CONTRACT }] });
+        expect(ticket(dir, id)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+        expect(existsSync(stageRecordPath(r.fx, id))).toBe(true);
+      }
+      expect(marks.toSorted((a, b) => a.id.localeCompare(b.id))).toEqual([
+        { id: PROP, repositoryLockHeld: true }, { id: SECOND, repositoryLockHeld: true },
+      ]);
       expect(existsSync(repoLock)).toBe(false);
     } finally {
       go.resolve();

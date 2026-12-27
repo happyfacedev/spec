@@ -3,7 +3,7 @@
 import { compareIds } from './ids';
 import type { Ticket } from './model';
 import { hasSpecFinding, isBuildStage, isMergeStage, laneOf, nextStage } from './pipeline';
-import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
+import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, StageWaits, TicketFrontmatter } from './schemas';
 import type { TicketPatch } from './ticket-edit';
 import { type UnitIndex, isLive, statusOf } from './units';
 
@@ -20,6 +20,7 @@ export interface Measured {
   readonly model?: string;
   readonly cost_usd?: number;
   readonly brief?: BriefMeasure;
+  readonly waits?: StageWaits;
   /** How many of the stage's reports were refused at intake; left out when none was (PIP-018/R7). */
   readonly refusals?: number;
 }

@@ -6,7 +6,7 @@ import * as stash from '../../src/io/stash';
 import { tempDir } from '../helpers';
 import { stageRecordPath } from './model-lists-helpers';
 import { commit, fixture, g, next, read, replace, ticket, ticketPath, tree, wait, write } from './next-waits-fixture';
-import { CONTRACT, PROP, SECOND, TASK, YOUNGER_SOURCE, head, history, overlapRepo, setState, start } from './overlap-fixture';
+import { CONTRACT, PROP, SECOND, TASK, YOUNGER_SOURCE, finishedHistory, head, history, overlapRepo, setState, start } from './overlap-fixture';
 import { barrier } from './start-barrier';
 
 const APP = 'src/app.ts';
@@ -16,6 +16,7 @@ const UNRELATED = YOUNGER_SOURCE;
 const TIMEOUT = 120_000;
 const kept = (dir: string) => g(dir, 'stash', 'list', '--format=%H %gs');
 const repoLock = (repo: string) => join(realpathSync(repo), '.git/spec/start.lock');
+const mergeFirst = `${PROP} is done; merge ticket/${PROP} first`;
 const undoDiagnostic = `Could not undo the sync of ticket/${SECOND}; its work was kept.`;
 const answered = (dir: string, id: string, role: string) => {
   replace(dir, ticketPath(id), 'questions: []',
@@ -27,8 +28,8 @@ it('PIP-027/S12 Losing admission after a sync preserves work', async () => {
   for (const variant of ['clean', 'next', 'unrelated', 'synced-file-edited', 'switched']) {
     const r = overlapRepo('admission-undo-' + variant, {
       secondEdits: true,
-      first:{ history: history(PROP, 'spec-writer', 'spec-review'), changed: [CONTRACT] },
-      second: { history: [...history(SECOND, 'spec-writer', 'spec-review'),
+      first: { status: 'in_progress', stage: 'reviewer', history: history(SECOND, 'spec-writer', 'spec-review', 'tester', 'implementer'), changed: [CONTRACT] },
+      second: { history: [...history(PROP, 'spec-writer', 'spec-review'),
         ...history(SECOND, 'tester').map((record) => ({ ...record, at: '2026-10-28T13:00:00.000Z', result: 'blocked' as const }))] },
     });
     answered(r.younger, SECOND, 'tester');
@@ -69,19 +70,20 @@ it('PIP-027/S12 Losing admission after a sync preserves work', async () => {
       if (variant === 'unrelated') write(r.younger, UNRELATED, local);
       if (variant === 'switched') g(r.younger, 'switch', '--detach', syncTip);
 
-      const winner = await start(r.older, PROP, 'tester');
-      expect(winner.code, winner.stderr).toBe(0);
-      expect(ticket(r.older, PROP)).toMatchObject({ status: 'in_progress', stage: 'tester' });
+      setState(r.older, PROP, { status: 'done', history: finishedHistory(SECOND), changed: [CONTRACT] });
+      expect(ticket(r.older, PROP)).toMatchObject({ status: 'done', stage: null });
       admit.resolve();
       const refused = await contender;
       if (variant === 'next') {
-        expect(wait(refused, SECOND, 'overlap').reason?.tickets).toEqual([PROP]);
+        const result = wait(refused, SECOND, 'overlap');
+        expect(result.reason?.tickets).toEqual([PROP]);
+        expect(result.blockers).toContainEqual(expect.objectContaining({ text: mergeFirst }));
       } else {
         expect(refused.code, refused.stderr).toBe(1);
         if (variant === 'switched') {
           expect(refused.stderr).toMatch(/^ticket\/PROP-202 is no longer checked out in this tree; try again/);
         } else {
-          expect(refused.stderr).toContain(SECOND + ' must wait for ' + PROP);
+          expect(refused.stderr).toContain(mergeFirst);
         }
         if (variant === 'switched' || variant === 'synced-file-edited') {
           expect(refused.stderr.trimEnd().endsWith(undoDiagnostic)).toBe(true);
