@@ -2,7 +2,7 @@
 id: PROP-345
 type: proposal
 title: The test run contracts have a file of their own
-status: open
+status: done
 stage: null
 touches: [PIP-009, PIP-026, PIP-039, PIP-063, pipeline.RunTests, pipeline.TestRunSettings, pipeline.TestRunTurn, pipeline.TestStatus, pipeline.TestFailureKind, pipeline.TestCase, pipeline.TestRun]
 violates: []
