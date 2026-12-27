@@ -2,7 +2,7 @@
 id: PROP-339
 type: proposal
 title: A test retitled for a moved scenario ID covers the new ID without a change to its body
-status: open
+status: done
 stage: null
 touches: [PIP-033, PIP-044]
 violates: []
