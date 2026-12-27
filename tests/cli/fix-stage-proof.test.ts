@@ -1,6 +1,7 @@
 // PIP-061/S2, S4, S5 and S7: the test a finding asked for is proved on the code before the implementation, by the first
 // implementer stage that ends done after the review and by no other.
 import { expect, it } from 'vitest';
+import { eventPath } from '../../src/core/ticket-events';
 import { git } from '../../src/io/git';
 import { testEdits, validTesterMutations } from '../helpers';
 import {
@@ -70,6 +71,14 @@ it('PIP-061/S4 A failure of the tester\'s stub counts as the test failing', asyn
 it('PIP-061/S4 The committed finding still asks for the proof when the stage unmarks it in the ticket file', async () => {
   const s = await fixStage('proof-s4-unmarked');
   replace(s.wt, ticketPath(PROP), ',"tests":true', '');
+  await refusedThenProved(s);
+}, TIMEOUT);
+
+it('PIP-061/S4 A test written for a tests finding must fail without the implementation even when the working event log is empty', async () => {
+  const s = reviewRound('proof-s4-empty-events', { splitHistory: true });
+  await s.start();
+  s.code();
+  write(s.wt, eventPath(ticketPath(PROP)), '');
   await refusedThenProved(s);
 }, TIMEOUT);
 

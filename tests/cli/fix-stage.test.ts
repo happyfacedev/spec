@@ -1,7 +1,8 @@
 // PIP-061/S1 to S3 and PIP-001/S14: what one fix stage may change, and the stage its record leads to.
-import { rmSync } from 'node:fs';
+import { appendFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { eventPath, stageLines } from '../../src/core/ticket-events';
 import { report, testEdits, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import {
   BUG, CHAIN_TEST, CODE, DELAY, FALLBACK, FINDINGS, LISTED, NOTES, PROP, R1, R2, S3_DELAY, S4, STOPPED, TEST, TIMEOUT, PROOF,
@@ -143,6 +144,18 @@ it('PIP-061/S3 Without a spec finding the spec stays closed, also when the stage
   await s.start();
   s.code();
   replace(s.wt, ticketPath(PROP), '"cites":["PRV-002/R1"]', '"cites":["PRV-002/R1"],"spec":true');
+  replace(s.wt, CONTRACTS, 'Names one fake provider.', 'Names a fake provider.');
+  expect((await s.check(s.done())).problems).toEqual([`the implementer never changes spec files; revert ${CONTRACTS}`]);
+}, TIMEOUT);
+
+it('PIP-061/S3 Without a spec finding the spec stays closed when the working log alone has a spec finding', async () => {
+  const s = reviewRound('fix-s3-appended-review', { splitHistory: true, findings: [{ cites: ['PRV-002/R1'] }] });
+  await s.start();
+  s.code();
+  appendFileSync(join(s.wt, eventPath(ticketPath(PROP))), stageLines([{
+    at: '2026-10-28T10:10:00.000Z', role: 'reviewer', result: 'done', summary: 'Change the fallback rule',
+    verdict: 'changes', assumed: [], findings: [{ cites: ['PRV-002/R1'], spec: true, class: 'C9', text: 'Change the rule' }],
+  }]));
   replace(s.wt, CONTRACTS, 'Names one fake provider.', 'Names a fake provider.');
   expect((await s.check(s.done())).problems).toEqual([`the implementer never changes spec files; revert ${CONTRACTS}`]);
 }, TIMEOUT);

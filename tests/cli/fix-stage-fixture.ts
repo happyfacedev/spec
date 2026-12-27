@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from 'vitest';
+import { eventPath, splitInlineHistory } from '../../src/core/ticket-events';
 import { report, tempDir, testEdits, validTesterMutations } from '../helpers';
 import { accepted, advance, records, startStage, worktree } from './merge-stage-fixture';
 import { JSON_ARGS, commit, config, fixture, g, invoke, pinnedLayout, read, replace, ticketPath, write } from './next-waits-fixture';
@@ -76,6 +77,8 @@ export interface Options {
   stub?: boolean;
   secondTest?: boolean;
   scenarioCommand?: boolean;
+  /** Store stage records in the ticket's separate event log. */
+  splitHistory?: boolean;
   /** Files main holds before the ticket starts. */
   files?: Record<string, string>;
   /** Files the first implementer stage changes besides the fallback. */
@@ -116,9 +119,18 @@ export function reviewRound(prefix: string, options: Options = {}) {
   /** Records a stage as pipeline.AdvanceTicket does: one commit of the ticket file and the stage's files. */
   const record = (role: string, extra: object = {}, files: Record<string, string> = {}) => {
     history.push({ at: `2026-10-28T10:${String(history.length).padStart(2, '0')}:00.000Z`, role, result: 'done', summary: 'Recorded stage', verdict: null, assumed: [], ...extra });
-    write(wt, ticketPath(id), ticket(id, { ...about, history }));
+    const file = ticketPath(id);
+    const definition = ticket(id, { ...about, history });
+    const split = options.splitHistory ? splitInlineHistory(definition) : null;
+    write(wt, file, split?.definition ?? definition);
+    const paths = [file, ...Object.keys(files)];
+    if (split) {
+      const log = eventPath(file);
+      write(wt, log, split.events);
+      paths.push(log);
+    }
     for (const [path, text] of Object.entries(files)) write(wt, path, text);
-    return commit(wt, `${id} ${role}: Recorded stage`, ticketPath(id), ...Object.keys(files));
+    return commit(wt, `${id} ${role}: Recorded stage`, ...paths);
   };
 
   const title = proposal ? S4_TITLE : SET_TITLE;
