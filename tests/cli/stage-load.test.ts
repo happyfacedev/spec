@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { loadReportRefusals } from '../../src/io/report-store';
+import { asPerson } from '../person-terminal-helpers';
 import { writeLocalConfig } from './config-set-helpers';
 import { FIRST, DRAFT, finish, main, merge, project } from './merge-candidate-fixture';
 import {
@@ -185,7 +186,8 @@ it('PIP-034/S16 A refusal or a check that could not run shows the starting load'
     f.state('result-2', DRAFT);
     const restore = virtualLoad(() => [3, 4, 99]);
     try {
-      const out = await merge(f);
+      // The branch changes the config, which only a person merges (PIP-071/R1).
+      const out = await asPerson(() => merge(f));
       expect(out.code).toBe(1);
       expect(out.stdout.includes(`after merging ticket/${FIRST} tests fail (${DRAFT})`), out.stdout + out.stderr).toBe(true);
       expect(main(f)).toBe(before);

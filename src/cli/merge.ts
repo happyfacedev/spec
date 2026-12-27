@@ -9,7 +9,7 @@ import { archiveTickets } from './ticket-storage';
 import { flakyNotices, singleLineDiagnostic, testRunPassed, testStartLoadLine, type TestRun } from '../core/test-report';
 import { realPath, replaceFileSync, toPosix } from '../io/fs';
 import { collectFullReport } from '../io/full-test-reports';
-import { changedPaths, checkedOutLocalBranch, currentBranch, ignoresCase, resolveLocalBase } from '../io/git';
+import { changedPaths, checkedOutLocalBranch, currentBranch, ignoresCase, projectRelative, resolveLocalBase } from '../io/git';
 import { lockPath, startLockPath, tryLock, waitForLock } from '../io/lock';
 import { branchMoved, rebasingWorktree, ticketBranch, ticketGitState, worktreeBranches } from '../io/ticket-git';
 import { clearSetupMarkers } from '../io/ticket-state';
@@ -25,7 +25,7 @@ import { cmdLint } from './commands';
 import { activeLandingBypass, agentHarness, cmdVerifyHistory, commitWithToken } from './enforcement';
 import { landingGeneratedProblem } from './generated';
 import { holdLandingTickets, landingPreflight, stageLanding } from './land';
-import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
+import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitDetail, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
 import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
 import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError } from './merge-publish';
 import { type Out, json, ok, usageError } from './output';
@@ -37,7 +37,8 @@ import { prepareRenumber } from './sync-renumber';
 import { mergeOrderFor } from './overlap';
 import { syncWithBase } from './tickets';
 import { mergesByUnit } from './unit-sync';
-import { machineryAtBase, projectBaseBranch } from './ticket-comparison';
+import { projectBaseBranch } from './ticket-comparison';
+import { ticketMachinery } from './ticket-machinery';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' | 'spec-writer' };
 
@@ -252,10 +253,15 @@ function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   return { base, baseRef, before, config };
 }
 
-/** WSP-007/R7: only a person lands a ticket that names machinery, as its file at the base tip has it. */
-function personNeeded(ws: Workspace, ticket: Ticket, { before, config }: MergeBase): string | null {
-  const named = machineryAtBase(ticket, { base: before, config, project: ws.projectRoot, specPrefix: specFolder(ws) });
-  return named.length === 0 ? null : mergeLine(`${ticket.id} changes spec's machinery (${named.join(', ')}); `
+/** WSP-007/R7: only a person lands a ticket with machinery. An agent's merge also stops when the changes cannot be read (PIP-071/R2). */
+function personNeeded(ws: Workspace, ticket: Ticket, { before, config }: MergeBase, from: string, to: string): string | null {
+  const root = ws.projectRoot;
+  const diff = mergeGit(root, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', from, to]);
+  if (diff.code !== 0) return publishError(gitDetail(diff));
+  const changed = projectRelative(root, diff.stdout.split('\0').filter(Boolean));
+  const machinery = ticketMachinery(ws, ticket, { base: before, config, project: root, specPrefix: specFolder(ws) }, changed, to);
+  if ('error' in machinery) return publishError(machinery.error);
+  return machinery.length === 0 ? null : mergeLine(`${ticket.id} changes spec's machinery (${machinery.join(', ')}); `
     + `ask the person to run .spec/bin/spec merge ${ticket.id} from their own terminal`);
 }
 
@@ -266,9 +272,9 @@ function mergePreflight(ws: Workspace, id: string, mergeBase: MergeBase, byAgent
   const checkout = pathsInCheckout(root);
   const branch = ticketBranch(id);
   const tip = gitTip(root, `refs/heads/${branch}`);
+  const fork = tip === null ? null : mergeGit(root, ['merge-base', before, tip]);
   try {
     const { tracked, untracked } = checkout.read();
-    const fork = tip === null ? null : mergeGit(root, ['merge-base', before, tip]);
     const added = fork?.code === 0 ? addedPaths(root, `${fork.stdout.trim()}..${tip}`) : [];
     const blocking = [...tracked, ...checkout.added(untracked, added), ...checkout.generated(ws, untracked)];
     if (blocking.length > 0) return { error: dirtyMessage(base, blocking) } as const;
@@ -279,7 +285,7 @@ function mergePreflight(ws: Workspace, id: string, mergeBase: MergeBase, byAgent
   const ticket = ws.tickets.tickets.find((t) => t.id === id);
   if (!ticket) return { error: `unknown ticket ${id}` } as const;
   if (ticket.data.status !== 'done') return { error: `${id} is ${ticket.data.status.replace('_', ' ')}, not done` } as const;
-  if (!tip) return { error: `${branch} does not exist` } as const;
+  if (!tip || !fork) return { error: `${branch} does not exist` } as const;
   if (mergeGit(root, ['merge-base', '--is-ancestor', tip, before]).code === 0) return { merged: branch } as const;
   const order = mergeOrderFor(ws)(ticket);
   if ('error' in order) return { error: order.error } as const;
@@ -289,8 +295,10 @@ function mergePreflight(ws: Workspace, id: string, mergeBase: MergeBase, byAgent
   if (earlier !== undefined) return { error: mergeHoldText(earlier) } as const;
   const renumber = prepareRenumber(ws, id, tip, before);
   if (renumber && 'error' in renumber) return { error: renumber.error } as const;
-  const person = byAgent ? personNeeded(ws, ticket, mergeBase) : null;
-  if (person !== null) return { error: person } as const;
+  if (byAgent) {
+    const refused = fork.code === 0 ? personNeeded(ws, ticket, mergeBase, fork.stdout.trim(), tip) : publishError(gitDetail(fork));
+    if (refused !== null) return { error: refused } as const;
+  }
   // PIP-035/R5: the ticket branch is synced first for colliding IDs, and for a clash that merges by unit.
   const sync = renumber !== null || mergesByUnit(ws, tip, before);
   return { checkout, branch, tip, ticket, sync };
@@ -450,7 +458,14 @@ async function mergeAttempt(
     ticket = synced.ticket;
     rebuiltOnSync = synced.rebuilt;
   }
-  const tested = await prepareCandidate(ws, candidate, { config, ticket, branch, before, tip }, life.shell, checkGenerated(ws, base, candidate));
+  // Every candidate of this merge is prepared here, so none is gated or published before the check of its machinery.
+  const prepare = async (parentTip: string) => {
+    const made = await prepareCandidate(ws, candidate, { config, ticket, branch, before: parentTip, tip }, life.shell, checkGenerated(ws, base, candidate));
+    if ('error' in made || !byAgent) return made;
+    const refused = personNeeded(ws, ticket, { ...baseConfig, before: parentTip }, parentTip, made.commit);
+    return refused === null ? made : { error: refused, final: true };
+  };
+  const tested = await prepare(before);
   if ('error' in tested) return no(tested.error);
   const gate = await mergeGate(root, candidate, tested.commit, tested.workspace, baseConfig, checkout.top, branch, life, life.policy);
   if ('error' in gate) {
@@ -510,10 +525,11 @@ async function mergeAttempt(
       life.track(candidate);
       let updated;
       try {
-        updated = await prepareCandidate(ws, candidate, { config, ticket, branch, before: next, tip }, life.shell, checkGenerated(ws, base, candidate));
+        updated = await prepare(next);
       } catch {
         return 'moved';
       }
+      if ('final' in updated) return no(updated.error);
       if ('error' in updated || !changesOnlyInTickets(root, tested.commit, updated.commit, directory, false)) return 'moved';
       const checkError = await mergeChecks(candidate, updated.commit, updated.workspace, { ...baseConfig, before: next }, branch, life, false);
       if (checkError !== null) return no(checkError);

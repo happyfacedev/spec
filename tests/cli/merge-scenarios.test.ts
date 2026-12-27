@@ -6,6 +6,7 @@ import { git } from '../../src/io/git';
 import * as locks from '../../src/io/lock';
 import { testGitEnv } from '../git-environment';
 import { REPO, trackChild } from '../helpers';
+import { asPerson } from '../person-terminal-helpers';
 import {
   afterMergeScript, clean, editingTests, EXPORT, failedMark, finish, type Fx, head, holdTicketLock,
   lockProbe, mergeJson, mergeLock, nextRunNumber, onMain, project, read, recordFile, replaceIn, runs, scratch, short, text,
@@ -94,16 +95,16 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     onMain(fx, () => { roleLine(fx, 'tester', 'TESTER-MARK'); });
   };
 
-  it('role prompt changes merge without writing compiled agents', async () => {
+  it('WSP-006/S1 A done ticket merges (role prompt changes without compiling agents)', async () => {
     const fx = project({ tickets: [['TASK-107', 'Reword two roles']] });
     rolesDiverge(fx);
-    const out = await fx.spec('', 'merge', 'TASK-107');
+    const out = await asPerson(() => fx.spec('', 'merge', 'TASK-107'));
     expect(out.stdout).toBe(`TASK-107: merged (${short(fx)})\n`);
     expect(clean(fx)).toBe('');
     expect(fx.git('ls-tree', '-r', '--name-only', 'HEAD').stdout).not.toContain('.claude/agents/');
     const json = project({ tickets: [['TASK-107', 'Reword two roles']] });
     rolesDiverge(json);
-    const result = (await mergeJson(json, 'TASK-107'))[0];
+    const result = (await asPerson(() => mergeJson(json, 'TASK-107')))[0];
     expect(result).toMatchObject({ ok: true, rebuilt: false });
     expect(result).not.toHaveProperty('agentsCompiled');
   }, 240_000);
@@ -170,13 +171,13 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     const fx = project({ setup: withBundle, tickets: [['TASK-109', 'Refresh the generated files']] });
     bothChangeGenerated(fx);
     const before = head(fx);
-    const out = await fx.spec('', 'merge', 'TASK-109');
+    const out = await asPerson(() => fx.spec('', 'merge', 'TASK-109'));
     expect(out.stdout).toBe('TASK-109: not merged, merging ticket/TASK-109 conflicts in .claude/agents/reviewer.md; run spec next TASK-109\n');
     expect(head(fx)).toBe(before);
     expect(clean(fx)).toBe('');
     const json = project({ setup: withBundle, tickets: [['TASK-109', 'Refresh the generated files']] });
     bothChangeGenerated(json);
-    const result = (await mergeJson(json, 'TASK-109'))[0];
+    const result = (await asPerson(() => mergeJson(json, 'TASK-109')))[0];
     expect(result?.ok).toBe(false);
     expect(String(result?.error)).toContain('.claude/agents/reviewer.md');
   }, 240_000);
@@ -230,7 +231,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     fx.git('commit', '-q', '-m', 'pin the CLI');
     finish(fx, 'TASK-103', () => { write(fx, bundle, 'ticket bundle\n'); });
     onMain(fx, () => { write(fx, bundle, 'main bundle\n'); });
-    const out = await fx.spec('', 'merge', 'TASK-103');
+    const out = await asPerson(() => fx.spec('', 'merge', 'TASK-103'));
     expect(out.code, out.stdout + out.stderr).toBe(0);
     expect(out.stdout).toContain('TASK-103: merged (');
     expect(out.stdout).toContain('generated files rebuilt');

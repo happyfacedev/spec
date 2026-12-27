@@ -1,5 +1,5 @@
 import type { ReviewDiff, ReviewOmission } from '../core/brief';
-import { globToRegExp, isSpecPath, matchesAny } from '../core/glob';
+import { coversPath, globToRegExp, isSpecPath, matchesAny } from '../core/glob';
 import { PATTERNS, compareStrings } from '../core/ids';
 import { isHandoff, ordinaryHistory, sinceReview } from '../core/pipeline';
 import type { HistoryEntry } from '../core/schemas';
@@ -11,6 +11,7 @@ import type { Workspace } from '../io/workspace';
 import { specFolder } from './committed-spec';
 import { isGenerated, specGenerated } from './generated';
 import { configAt, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { ticketMachinery } from './ticket-machinery';
 
 export const REVIEW_DIFF_FLAGS = ['--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
 const DEFAULT_DIFF_BUDGET = 22_500;
@@ -134,14 +135,17 @@ export function reviewDiff(ws: Workspace, baseSelection: string | TicketPolicy |
   if (fix) return { base, paths, scope: FIX_SCOPE, error: null, budget, comparisonCommand, ...withinBudget(own, diffBudget, edits) };
 
   const read = readComparison(root, prefix, from, tip, (all) => {
-    const generatedPaths = all.filter(isListed);
-    if (paths.length === 0 || generatedPaths.length === all.length) return { shown: [], listed: generatedPaths };
+    const listed = all.filter(isListed);
+    if (listed.length === all.length) return { shown: [], listed };
     // Use Git glob semantics for ordinary review scope, then read the selected literal paths.
-    const scoped = git(projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
-    if (scoped.code !== 0) return { error: firstError(scoped) };
-    const known = new Set(all);
-    const generatedSet = new Set(generatedPaths);
-    return { shown: scoped.stdout.split('\0').filter((path) => known.has(path) && !generatedSet.has(path)), listed: generatedPaths };
+    const scoped = paths.length === 0 ? null
+      : git(projectRoot, ['diff', ...REVIEW_DIFF_FLAGS, '--name-only', '-z', '--no-relative', from, tip, '--', ...paths.map((glob) => `:(glob)${glob}`)]);
+    if (scoped !== null && scoped.code !== 0) return { error: firstError(scoped) };
+    const inScope = new Set(scoped?.stdout.split('\0'));
+    const local = (path: string) => path.slice(prefix.length);
+    const machinery = ticketMachinery(ws, ticket, { base: baseTip, project: projectRoot, specPrefix: policy?.specPrefix ?? specFolder(ws), config }, all.map(local), tip);
+    if ('error' in machinery) return machinery;
+    return { shown: all.filter((path) => !isListed(path) && (inScope.has(path) || coversPath(machinery, local(path)))), listed };
   });
   if ('error' in read) return unavailable(read.error, budget);
   return { base, paths, error: null, budget, comparisonCommand, ...withinBudget([...own, ...read], diffBudget, edits) };

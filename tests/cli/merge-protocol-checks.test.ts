@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { asPerson } from '../person-terminal-helpers';
 import { FIRST, LIMIT, finish, g, main, merge, noCandidate, project, read } from './merge-candidate-fixture';
 import { evidence, protocol } from './protocol-check-fixture';
 import { config, quote } from './stage-selection-fixture';
@@ -23,7 +24,8 @@ it.each(['failure', 'success', 'removes entry', 'replaces command'] as const)(
       if (kind === 'replaces command') config(f.root, (cfg) => { cfg.checkCommands = [configured('exit 44')]; });
     });
     const base = main(f);
-    const out = await merge(f);
+    const request = () => merge(f);
+    const out = await (kind === 'removes entry' || kind === 'replaces command' ? asPerson(request) : request());
     expect.soft(out.code, out.stdout + out.stderr).toBe(kind === 'failure' ? 1 : 0);
     const events = f.events();
     expect.soft(events.map(({ label }) => label), out.stdout + out.stderr)

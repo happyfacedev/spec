@@ -1,6 +1,7 @@
 import { cpSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { asPerson } from '../person-terminal-helpers';
 import { rawResult } from './early-run-fixture';
 import {
   advance, append, check, checkJson, cli, commit, config, failed, gitOk, implemented, message, passed,
@@ -249,7 +250,7 @@ Keep provider selection working.
 it('PIP-041/S15 Full runs on committed trees seed the shared store (published merge)', async () => {
   const f = mergeFixture('publish');
   const old = gitOk(f.fx, 'rev-parse', 'HEAD');
-  const merged = await f.fx.spec('', 'merge', f.id);
+  const merged = await asPerson(() => f.fx.spec('', 'merge', f.id));
   expect.soft(merged.code, merged.stdout + merged.stderr).toBe(0);
   const [call] = callsSince(f, 0, ['full'], []);
   expect.soft(call?.base).toBe('');
@@ -280,7 +281,7 @@ it('PIP-041/S12 Partial results supply no verdict, and merge still runs the suit
   commit(f.fx, 'Completed ticket even with a different branch test command');
   gitOk(f.fx, 'switch', '-q', 'main');
   const after = f.calls().length;
-  const merged = await f.fx.spec('', 'merge', TASK);
+  const merged = await asPerson(() => f.fx.spec('', 'merge', TASK));
   expect.soft(merged.code, merged.stdout + merged.stderr).toBe(0);
   const [call] = callsSince(f, after, ['full'], []);
   expect.soft(call?.base).toBe('');
@@ -291,7 +292,7 @@ it.each(['filtered', 'staged', 'unstaged', 'untracked', 'cut off', 'runner edits
   'PIP-041/S16 Ineligible runs leave the store empty (%s)', async (variant) => {
     if (variant === 'discarded merge') {
       const f = mergeFixture('discard');
-      const out = await f.fx.spec('', 'merge', f.id);
+      const out = await asPerson(() => f.fx.spec('', 'merge', f.id));
       expect.soft(out.code, out.stdout + out.stderr).toBe(1);
       expect.soft(out.stdout + out.stderr).toContain(DRAFT);
       callsSince(f, 0, ['full', 'full']);

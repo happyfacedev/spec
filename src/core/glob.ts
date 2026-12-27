@@ -59,6 +59,24 @@ export function isMachinery(path: string, specFolder?: string): boolean {
   return path.startsWith(prefix) && IN_SPEC_ROOT.test(path.slice(prefix.length));
 }
 
+/** A spec root and the project it describes, both relative to the ticket's project. */
+export interface SpecRoot {
+  readonly folder: string;
+  readonly project: string;
+}
+
+const pathBelow = (folder: string, path: string): string | null =>
+  folder === '' || folder === '.' ? path : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : null;
+
+/** PIP-071/R3: whether a changed path is machinery of one of these spec roots. Inside a root only its config and roles count. */
+export function isRootMachinery(path: string, roots: readonly SpecRoot[]): boolean {
+  const inRoots = roots.map(({ folder }) => pathBelow(folder, path)).filter((rest) => rest !== null);
+  if (inRoots.some((rest) => IN_SPEC_ROOT.test(rest))) return true;
+  // A spec root that is the whole project (its folder is ".") still holds the project's own files.
+  if (inRoots.some((rest) => rest !== path)) return false;
+  return roots.some(({ project }) => IN_PROJECT.test(pathBelow(project, path) ?? ''));
+}
+
 /** An entry covers itself and, for a folder, everything in it. */
 export const coversPath = (entries: readonly string[], path: string): boolean =>
   entries.some((entry) => path === entry || path.startsWith(`${entry}/`));

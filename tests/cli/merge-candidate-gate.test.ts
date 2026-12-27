@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import type { Finding } from '../../src/core/findings';
 import { cli, config, quote } from './stage-selection-fixture';
 import { report } from '../helpers';
+import { asPerson } from '../person-terminal-helpers';
 import { writeLocalConfig } from './config-set-helpers';
 import { DART_PARTIAL, withRunLimit } from './early-run-fixture';
 import { protocol } from './protocol-check-fixture';
@@ -222,7 +223,7 @@ it('WSP-011/S2 A ticket cannot remove a configured command from its own gate', a
     f.write('check-a.sh', 'printf "check broke\\n"\nexit 1\n');
   });
   const b = main(f);
-  reject(f, await merge(f), 'check failed: sh check-a.sh (check broke); ticket/TASK-101 stays unmerged', b);
+  reject(f, await asPerson(() => merge(f)), 'check failed: sh check-a.sh (check broke); ticket/TASK-101 stays unmerged', b);
   expect(f.events()).toEqual([]);
   expect(g(f.repo, 'reflog', 'show', '--format=%gs', 'main')).not.toContain('Merge ticket/');
 }, LIMIT);
@@ -431,7 +432,7 @@ it('WSP-011/S7 Worktree setup and checks use the temporary project root', async 
     const alias = join(f.scratch, 'project-link');
     symlinkSync(f.root, alias);
     const specRoot = mode === 'relative' ? 'spec' : join(mode === 'symlink' ? alias : f.root, 'spec');
-    const run = () => f.spec(['merge', FIRST], { specRoot });
+    const run = () => asPerson(() => f.spec(['merge', FIRST], { specRoot }));
     const out = await (mode === 'timeout' ? withRunLimit('2000', run) : run());
     if (mode === 'failed') {
       expect(out.code, out.stdout + out.stderr).toBe(1);

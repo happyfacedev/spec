@@ -2,6 +2,7 @@ import { rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { tempDir } from '../helpers';
+import { asPerson } from '../person-terminal-helpers';
 import { commit, config, entry, g, invoke, next, read, replace, ticketPath, write } from './next-waits-fixture';
 import { PROP, PROVIDER_CONTRACTS, SECOND, changeProviderId, mergeEntries, plan, setState } from './overlap-fixture';
 import { CONFIG_FEATURE, atHour, committedFile, land, merge, offerMerge, orderProject } from './merge-order-fixture';
@@ -85,7 +86,7 @@ it('PIP-027/S21 Only shared spec units and eligible code or test paths hold a me
   config(r.done, { codeGlobs: ['src/**', 'tickets/**', 'governed/**', '.spec/bin/**', 'spec/**', LOCK] });
   commit(r.done, 'Widen code globs on the done branch', 'spec/config.json');
   await offerMerge(r.repo, SECOND);
-  await land(r.repo, SECOND);
+  await asPerson(() => land(r.repo, SECOND));
 
   const eligible = excludedEdits('eligible-merge-edits');
   write(eligible.earlier, TEST, clashText('earlier'));

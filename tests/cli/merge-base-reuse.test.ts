@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { asPerson } from '../person-terminal-helpers';
 import {
   APP, FIRST, LIMIT, SECOND, finish, g, gitAt, interceptGit, main, merge, noCandidate,
   otherCommit, project, read, reject, type Project,
@@ -132,7 +133,8 @@ it('WSP-011/S26 Unverified ticket-only changes require a fresh gate', async () =
       }
     }) : undefined;
 
-    const out = await merge(f).finally(() => git?.mockRestore());
+    const request = () => merge(f);
+    const out = await (mode === 'strict' ? asPerson(request) : request()).finally(() => git?.mockRestore());
     expect(out.code, `${mode}: ${out.stdout + out.stderr}`).toBe(0);
     const newBase = read(f.scratch, archiveRevision(SECOND)).trim();
     if (mode === 'diverged') expect(gitAt(f.repo, 'merge-base', '--is-ancestor', originalBase, newBase).status).toBe(1);

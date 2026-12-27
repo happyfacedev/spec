@@ -212,7 +212,7 @@ And in text mode each of those refusals exits 1 and prints "TASK-101: not merged
 And in each refusal the refs keep their previous tips, the ticket remains done and unmerged, and no merge gate runs (R6, INV-002)
 
 ### S31: Only a person lands a task that names machinery
-Given the done task "TASK-900" names "spec/config.json" and ".spec/bin" in tickets.Ticket.touches on "main", the done ticket "TASK-101" touches only a unit, and both are unmerged and pass the merge gate
+Given the done task "TASK-900" names "spec/config.json" and ".spec/bin" in tickets.Ticket.touches on "main", the done ticket "TASK-101" touches only a unit and has no machinery (PIP-071/R1), and both are unmerged and pass the merge gate
 When an agent (INS-025/R4) runs "spec merge TASK-900 TASK-101" through workspace.Merge
 Then merging "TASK-900" fails with workspace.PersonNeeded, its line on stdout is "TASK-900: not merged, TASK-900 changes spec's machinery (spec/config.json, .spec/bin); ask the person to run .spec/bin/spec merge TASK-900 from their own terminal", and no gate runs for it (R7, INV-002)
 And "TASK-101" is merged, and the exit code is 1 (R7)
@@ -228,7 +228,7 @@ Then the ordinary merge gate runs and "TASK-900" is merged (R7, INV-002)
 
 - R5: Before preparing a merge candidate for a done, unmerged ticket, check its explicit dependencies (TKT-009/R1) and apply PIP-027/R1 through PIP-027/R3. A required dependency that has not landed refuses merge with the dependency diagnostic from the gate. Next returns an action of "waiting" with reason kind "depends_on" and names the dependency. For an overlap hold or order error, report the corresponding PIP-027 diagnostic. If these checks pass, continue to the ordinary merge gate (INV-002).
 - R6: Resolve format.Config.baseBranch under PIP-045/R2 before applying the checkout requirement. A local branch specified by its full ref is the same merge destination as its short name. If the resolved ref is outside the local branch namespace, refuse with "base ref <base> is outside the local branch namespace. Configure a local branch and check it out". Use the PIP-045/R2 diagnostic if base resolution fails. These refusals leave refs and ticket state as they were and run no merge gate (S30). Otherwise the merge uses the resolved local branch and applies the ordinary checkout and publication checks (S1, WSP-011/R3).
-- R7: A task that names machinery, as PIP-005/R10 reads it, is merged only at a person's request: one with none of the agent signals of INS-025/R4. That request is the approval; nothing is stored, and no flag or environment value stands in for it. An agent's request is refused with workspace.PersonNeeded once the ticket passes the other checks of this feature and before its candidate is made. The rest of the command's tickets go on. A landing under an approved bypass follows WSP-012 instead.
+- R7: A ticket with machinery (PIP-071/R1, PIP-071/R2) is merged only at a person's request: one with none of the agent signals of INS-025/R4. That request is the approval; nothing is stored, and no flag or environment value stands in for it. An agent's request is refused with workspace.PersonNeeded once the ticket passes the other checks of this feature and before its candidate is made, or, when a candidate is the first to show the machinery, before its gate or its publication. The rest of the command's tickets go on. A landing under an approved bypass follows WSP-012 instead.
 
 ## Out of scope
 - Landing a merge in a checkout other than the one that has the base branch checked out

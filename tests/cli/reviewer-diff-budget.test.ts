@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import {
-  OVER_BUDGET, REVIEW_ALL, commit, config, diffGroup, expectListing, gitPatch, makeRepo, onTicket,
+  OVER_BUDGET, REVIEW_ALL, commit, config, diffGroup, expectListing, gitPatch, gitText, makeRepo, onTicket,
   patches, put, rev, reviewer, reviewerBudgets, setBaseBudget, tokens,
 } from './reviewer-diff-helpers';
 
@@ -16,7 +16,10 @@ it('PIP-013/S6 The reviewer warning counts listings, not inline patches', async 
   config(repo, { budgets: { 'brief.reviewer': 1 } });
   put(repo, ordinary, 'ordinary patch content\n'.repeat(2_000));
   const tip = commit(repo, 'oversize patch and untrusted reviewer budget');
-  const expectedPatch = gitPatch(repo, base, tip, ordinary);
+  // The branch's own config is machinery, so it is shown too (PIP-071/R1).
+  const configPath = 'spec/config.json';
+  const [added, removed] = gitText(repo, 'diff', '--numstat', base, tip, '--', configPath).split('\t');
+  const expectedPatch = gitPatch(repo, base, tip, configPath, ordinary);
 
   // Calibrate the threshold to the uncut brief, not to the length of a hard-coded fixture version.
   const baseline = await reviewer(repo);
@@ -27,7 +30,7 @@ it('PIP-013/S6 The reviewer warning counts listings, not inline patches', async 
 
   const omitted = await reviewer(repo);
   const diff = diffGroup(omitted);
-  expectListing(diff, OVER_BUDGET, repo, base, tip, [[ordinary, '+2000 / -0']]);
+  expectListing(diff, OVER_BUDGET, repo, base, tip, [[configPath, `+${added} / -${removed}`], [ordinary, '+2000 / -0']]);
   expect(patches(diff)).toBe('');
   expect(withoutWarning(withoutDiff(omitted))).toBe(ordinaryText);
   expect(ordinaryText).toContain('#### Consequences');

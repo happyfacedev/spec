@@ -54,7 +54,8 @@ import { worktreeProjectPath } from './worktree';
 import { committedSpec, specFolder } from './committed-spec';
 import { docsApproval, docsTestPattern, NO_BASE_COVERAGE, renamedTests } from './docs-coverage';
 import { reportBinding, type ReportBindingRefusal } from './report-binding';
-import { compareTicket, configAt, firstRoutingBase, machineryAtBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { namedMachinery } from './ticket-machinery';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 const SPEC_SCOPE_UNAVAILABLE = 'could not read the spec diff against the ticket branch merge base';
@@ -1072,7 +1073,7 @@ function stageContext(
     testGlobs,
     protectedGlobs: pathPolicy?.protectedGlobs ?? [],
     machinery: role === 'implementer' && pathPolicy !== null && base !== undefined
-      ? machineryAtBase(ticket, { base, config: pathPolicy, project: ws.projectRoot, specPrefix }) : [],
+      ? namedMachinery(ws, ticket, { base, config: pathPolicy, project: ws.projectRoot, specPrefix }) : [],
     pathPolicyUnavailable: repo && pathPolicy === null,
     lint,
     tests: null,
@@ -1159,7 +1160,7 @@ function checkedTicket(ws: Workspace, id: string | undefined): Ticket | Out {
   const ticket = text ? parseTicket(`${ws.ticketsRel}/${id}.md`, text, live.events).ticket : null;
   const policy = ticket && resolveTicketPolicy(ws, ticket);
   if (!ticket || !policy || 'error' in policy) return found;
-  const touches = machineryAtBase(ticket, policy);
+  const touches = namedMachinery(ws, ticket, policy);
   return touches.length === 0 ? found : { ...ticket, data: { ...ticket.data, touches } };
 }
 

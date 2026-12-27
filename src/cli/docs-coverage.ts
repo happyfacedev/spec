@@ -22,8 +22,8 @@ export function docsTestPattern(ids: readonly string[]): string {
 }
 
 export function docsApproval(comparison: TicketComparison): ApprovalDecision {
-  const { base, project, config, configChanged, before, after, delta, editedDefinitions, isTest, specPrefix } = comparison;
-  if (configChanged) return { widensLane: true } as const;
+  const { base, project, config, machinery, before, after, delta, editedDefinitions, isTest, specPrefix } = comparison;
+  if (machinery.length > 0) return { widensLane: true } as const;
   const affected = sortIds(new Set([...deltaScenarios(delta), ...delta.reworded.filter((id) => classifyId(id) === 'scenario')]));
   if (affected.length === 0 && editedDefinitions.length === 0) return { uncoveredScenarios: [] };
   const run = readBaseCoverage(project, specPrefix, base, config);

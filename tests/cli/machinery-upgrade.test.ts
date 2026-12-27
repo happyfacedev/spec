@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
+import { installGitHooks } from '../../src/cli/enforcement';
 import { parseTicket } from '../../src/core/parse/tickets';
 import { gitFixture, report, tempDir } from '../helpers';
 import { testGitEnv } from '../git-environment';
@@ -12,7 +13,7 @@ import { personEnv } from '../person-terminal-helpers';
 import { safeJson } from './build-lane-fixture';
 import { MACHINERY_TASK as ID, trackPinnedCli } from './machinery-fixture';
 import { ticket, withCoverage } from './short-route-fixture';
-import { config, entry, put, quote, TIMEOUT } from './stage-selection-fixture';
+import { commit, config, entry, gitOk, put, quote, TIMEOUT } from './stage-selection-fixture';
 
 const TICKET = `tickets/${ID}.md`;
 const PINNED = '.spec/bin/spec.cjs';
@@ -134,4 +135,57 @@ require('./spec-next.cjs');
   const next = upgrade.pinned(['queue']);
   expect(next.code, next.stdout + next.stderr).toBe(0);
   expect(upgrade.calls()).toMatch(/^queue /);
+}, TIMEOUT);
+
+it("PIP-046/S23 Where the CLI on a ticket's branch does run", () => {
+  const f = fixture(['.spec/bin']);
+  const { repo } = f.fx;
+  const mergeID = 'TASK-901';
+  const directID = 'TASK-902';
+  const writePin = (label: string) => {
+    put(repo, PINNED, 'const fs = require("node:fs");\n'
+      + 'const log = (line) => fs.appendFileSync(' + JSON.stringify(f.newCli) + ', ' + JSON.stringify(label + ' ') + ' + line + "\\n");\n'
+      + 'log(process.argv.slice(2, 5).join(" "));\n'
+      + 'const stderr = process.stderr.write.bind(process.stderr);\n'
+      + 'process.stderr.write = (chunk, ...args) => {\n'
+      + '  if (String(chunk).includes("TASK-901: lint")) log("gate lint");\n'
+      + '  return stderr(chunk, ...args);\n'
+      + '};\nrequire("./spec-original.cjs");\n');
+  };
+  copyFileSync(join(repo, PINNED), join(repo, '.spec/bin/spec-original.cjs'));
+  writePin('base');
+  put(repo, 'tickets/TASK-901.md', ticket(mergeID, {
+    status: 'done', touches: ['.spec/bin'],
+    history: [entry('implementer'), entry('reviewer', { verdict: 'approve' })],
+  }));
+  put(repo, 'tickets/TASK-902.md', ticket(directID, { touches: ['.spec/bin'] }));
+  commit(f.fx, 'Seed the pinned CLI and ready tickets');
+  gitOk(f.fx, 'switch', '-qc', 'ticket/TASK-901');
+  writePin(mergeID);
+  commit(f.fx, 'Upgrade the pin\n\nSpec-Ticket: TASK-901');
+  gitOk(f.fx, 'switch', '-qc', 'ticket/TASK-902');
+  writePin(directID);
+  commit(f.fx, 'Change the pin again\n\nSpec-Ticket: TASK-902');
+  gitOk(f.fx, 'switch', '-q', 'main');
+  expect(installGitHooks(repo).written).toHaveLength(3);
+
+  const merged = f.pinned(['merge', mergeID], { person: true });
+  expect(merged.code, merged.stdout + merged.stderr).toBe(0);
+  expect(merged.stdout).toMatch(/^TASK-901: merged \(/);
+  const calls = f.calls().split('\n');
+  const lint = calls.indexOf('base gate lint');
+  expect(lint).toBeGreaterThan(0);
+  expect(calls.slice(0, lint)).toEqual(expect.arrayContaining([
+    'base merge TASK-901 --root', 'TASK-901 hook git pre-commit', 'TASK-901 hook git commit-msg',
+  ]));
+  expect(f.testRuns()).toBe(1);
+
+  const started = f.pinned(['ticket', 'start', directID, 'implementer']);
+  expect(started.code, started.stdout + started.stderr).toBe(0);
+  expect(gitOk(f.fx, 'branch', '--show-current')).toBe('ticket/TASK-902');
+  const checked = f.pinned(['check-report', 'implementer', directID, '--format', 'json'], { stdin: DONE.replace(ID, directID) });
+  expect(checked.code, checked.stdout + checked.stderr).toBe(0);
+  expect(safeJson(checked.stdout)).toMatchObject({ ok: true });
+  expect(f.calls().split('\n').filter((call) => call.includes('check-report implementer TASK-902')))
+    .toEqual(['TASK-902 check-report implementer TASK-902']);
 }, TIMEOUT);

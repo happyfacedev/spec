@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { asPerson } from '../person-terminal-helpers';
 import { writeLocalConfig } from './config-set-helpers';
 import { APP, DRAFT, FIRST, LIMIT, SECOND, finish, g, interceptGit, main, noCandidate, project, read, ticketTree } from './merge-candidate-fixture';
 import { config, entry, put, setTicket, waitFor, withHistory } from './stage-selection-fixture';
@@ -45,7 +46,8 @@ it('WSP-011/S23 Two merges wait for load without holding the merge lock', async 
     expect(f.events()).toEqual([]);
     await vi.advanceTimersByTimeAsync(75_000);
     const samplesBeforeSecond = sampled.length;
-    second = f.spec(['merge', SECOND], { env, stderr(s) { secondErr += s; } });
+    // Its branch changes the config, which only a person merges (PIP-071/R1).
+    second = asPerson(() => f.spec(['merge', SECOND], { env, stderr(s) { secondErr += s; } }));
     await waitFor(() => sampled.length > samplesBeforeSecond, second, 'second merge begins its own load wait');
     await vi.advanceTimersByTimeAsync(60_000);
     const notice = 'waiting for load 8.00/9.00 to fall below 3.5/4.5 (60s waited)';
