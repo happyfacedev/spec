@@ -47,7 +47,7 @@ it('PIP-060/S24 Two tickets that change one rule at the same time lose neither c
       expect(held.blockers).toContainEqual(expect.objectContaining({ text: SECOND + ' is done; merge ticket/' + SECOND + ' first' }));
       expect(ticket(first, PROP)).toMatchObject({ status: 'open', stage: null });
     } else {
-      const started = delegate(out, PROP, 'merge');
+      const started = delegate(out, PROP, 'implementer');
       expect(started.task).toContain(file);
       expect(started.task).toContain(unit);
       expect(read(first, file)).toMatch(/^<<<<<<<[^\n]*\n[\s\S]*^- R3: Show a receipt when a key is added\.$[\s\S]*^=======$[\s\S]*^- R3: Show a receipt when a key is deleted\.$[\s\S]*^>>>>>>>/m);

@@ -80,9 +80,9 @@ it('PIP-027/S1 Either review starts on its own synced branch', async () => {
 
     const named = reviewRepo('review-conflict-next', role, { conflict: true });
     const earlier = stateOf(named).older;
-    const merged = delegate(await next(named.fx.repo, SECOND), SECOND, 'merge');
+    const merged = delegate(await next(named.fx.repo, SECOND), SECOND, 'implementer');
     expect(merged.task).toContain(BOTH_SOURCE);
-    expect(ticket(named.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'merge' });
+    expect(ticket(named.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
     expect(mergeHead(named.younger)).toBe(named.baseTip);
     expect(stateOf(named).older).toEqual(earlier);
   }

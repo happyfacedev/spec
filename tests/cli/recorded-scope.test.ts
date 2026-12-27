@@ -134,5 +134,13 @@ it('PIP-031/S25 A screen gives a note only when both branches edited it', async 
   expect.soft(await listed(), 'separate parts of the screen').toEqual(allFree('tester'));
   replace(younger ?? '', file, 'directly above', 'below');
   commit(younger ?? '', second + ': change the same line', file);
-  expect.soft(await listed(), 'the same line of the screen').toEqual(withNote());
+  expect.soft(await listed(), 'the same line of the screen').toEqual({
+    now: [
+      noted(first, 'tester', second, 'both change ' + screen),
+      noted(second, 'tester', first, 'both change ' + screen),
+      free(task, 'implementer'),
+    ],
+    later: [],
+    blocked: [],
+  });
 }, 60_000);
