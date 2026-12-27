@@ -115,6 +115,7 @@ Putting spec into a repository and keeping the Claude Code plugin in step with i
 - INS-023 Verify Git history
 - INS-024 Inspect or cancel a bypass
 - INS-025 Approve an agent's bypass from a person's terminal
+- INS-026 Read commit trailers for history verification
 
 ## work
 
@@ -174,6 +175,11 @@ Running one ticket's stages: which roles run in which order, what each role is t
 - PIP-059 Select stage tests for changed product code
 - PIP-060 Resolve a clash with the base as a stage
 - PIP-061 Fix a review round in one stage
+- PIP-063 Test several scenarios in one run
+- PIP-064 Measure how long stages waited, and why
+- PIP-066 Reuse a kept test run at check-report
+- PIP-068 Keep a renamed test for a moved scenario
+- PIP-069 Keep shared units from widening a stage's test selection
 
 ### tickets · TKT
 Tickets, where they live, and whether each may start: the unit of work that changes the spec, the tests or the code.
