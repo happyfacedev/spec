@@ -1,5 +1,6 @@
 // A ticket's scope and shared contract matching for scope gaps.
 import { classifyId, parseContractRef, refsMatch, uniqueSorted } from './ids';
+import { isMachinery } from './glob';
 import { type Feature, PRODUCER_LINKS, type Spec } from './model';
 import type { TicketFrontmatter } from './schemas';
 
@@ -22,7 +23,7 @@ export function owningFeature(id: string): string | null {
 }
 
 export interface TicketScope {
-  /** touches, violates and changed, in that order, deduplicated. */
+  /** touches, violates and changed, in that order, deduplicated; machinery in touches is no unit. */
   readonly units: readonly string[];
   /** Features in scope: named directly, or owning a named scenario or rule. */
   readonly features: readonly string[];
@@ -31,7 +32,7 @@ export interface TicketScope {
 }
 
 export function ticketScope(t: Pick<TicketFrontmatter, 'touches' | 'violates' | 'changed'>, memberOnly?: ReadonlySet<string>): TicketScope {
-  const units = [...new Set([...t.touches, ...t.violates, ...t.changed])];
+  const units = [...new Set([...t.touches.filter((entry) => !isMachinery(entry)), ...t.violates, ...t.changed])];
   const features = uniqueSorted(units.map(owningFeature).filter((f): f is string => f !== null));
   const contractRefs = [...t.touches, ...t.changed].filter(isContractRef);
   const memberParents = memberOnly?.size

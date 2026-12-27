@@ -10,8 +10,10 @@ import { PATTERNS, classifyId, sortIds } from '../core/ids';
 import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
+import { parseTicket } from '../core/parse/tickets';
+import { patchTicketText } from '../core/ticket-edit';
 import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
-import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
+import { type ProofTests, type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, displaySeconds, failedFileDiagnostic, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { failureExplainer, plainText } from '../io/failure-detail';
@@ -39,7 +41,7 @@ import { collectFullReport } from '../io/full-test-reports';
 import { hasLoadThreshold } from '../io/test-load';
 import { localConfigDiagnostic } from '../io/local-config';
 import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
-import { type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
+import { type KeptKind, type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
 import { proofFiles, selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { ADVANCE_COMMAND, startLockPath, tryLock, waitForLock, withLockDetails } from '../io/lock';
 import { loadWorkspace, reloadWorkspace, reloadWorkspaceSpec, type Workspace } from '../io/workspace';
@@ -50,9 +52,9 @@ import { takenNumberProblems } from './lint-base';
 import { recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
 import { specFolder } from './committed-spec';
-import { docsApproval, docsTestPattern, NO_BASE_COVERAGE } from './docs-coverage';
+import { docsApproval, docsTestPattern, NO_BASE_COVERAGE, renamedTests } from './docs-coverage';
 import { reportBinding, type ReportBindingRefusal } from './report-binding';
-import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { compareTicket, configAt, firstRoutingBase, machineryAtBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 const SPEC_SCOPE_UNAVAILABLE = 'could not read the spec diff against the ticket branch merge base';
@@ -74,12 +76,14 @@ function readTranscriptUsage(path: string | null): StageUsage {
   }
 }
 
-/** How a check treats the kept test run (PIP-008/R12): check-report keeps its run; advance reuses one and says when it was made. */
+/** Options and notices for test evidence shared by check-report and advance (PIP-008/R12, PIP-066). */
 export interface TestRunUse {
   mode: 'check' | 'advance';
   /** The time a fresh run is kept with. */
   at: string;
-  /** Advance only: whether a reused run is said on stderr. */
+  /** Skip kept runs and collect new evidence. */
+  fresh?: boolean;
+  /** Whether a reused run is said on stderr. */
   saysReuse?: boolean;
   /** Called just before a fresh test run starts (PIP-004/R12). */
   beforeRun?: () => void;
@@ -98,6 +102,10 @@ export interface TestRunUse {
   testPolicy?: TestPolicy;
   turnWait?: TestRunTurnOptions['turnWait'];
   fileReport?: { readonly binding: ReportBindingRefusal | null; refusal?: ReportBindingRefusal };
+}
+
+function keptTestRun(root: string, ticket: string, use?: TestRunUse, kind?: KeptKind): KeptRun | null {
+  return use && !use.fresh ? readTestRun(root, ticket, kind) : null;
 }
 
 /** Puts a line on stderr at once, or with the notices that lead the result's stderr when there is no live one. */
@@ -201,7 +209,8 @@ async function testsFor(
   // PIP-037/R1: a refusing check command skips every full run, so only a selected-only set can still serve.
   const skipFull = checks?.refused === true;
   const root = ws.projectRoot;
-  const kept = use?.mode === 'advance' ? readTestRun(root, ticket.id) : null;
+  const kept = keptTestRun(root, ticket.id, use);
+  // Discard both entries before the first command so an interrupted run leaves no old evidence.
   if (use) dropTestRun(root, ticket.id);
   const at = use?.at ?? '';
   const config = ws.config;
@@ -410,14 +419,15 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   if (build && ctx.newScenarios.length === 0) return { problems: [] };
   const context = stages?.context;
   if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
-  // PIP-041/R7: a selected stage run lends the proof its selection; a full one, the files its result shows are needed.
+  // PIP-041/R7: narrow the proof to the files the stage evidence needs, falling back to the stage selection.
   const staged = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
   const evidence = stages.full ?? stages.run;
   const required = [...(build ? ctx.newScenarios : []), ...claims.keys()];
-  const files = !staged && ws.config?.scenarioTestCommand !== undefined && context.selection
+  const needed = ws.config?.scenarioTestCommand !== undefined && context.selection
     ? proofFiles(ws.projectRoot, evidence, required) : null;
-  const scoped: StageSelection | undefined = staged ?? (files && context.selection
-    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : undefined);
+  const files = needed?.length ? needed : null;
+  const scoped: StageSelection | undefined = files && context.selection
+    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : staged;
   const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', proofSuitePaths: true,
     ...(scoped ? { scopedProof: true } : {}), ...(files ? { proofFiles: files } : {}) };
   let at = use.at;
@@ -615,7 +625,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
-  const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
+  const keptProof = needsProof ? keptTestRun(ws.projectRoot, ticket.id, use, 'proof') : null;
   // Only a command that ran and failed skips full runs; a report mismatch or an unselectable protocol check does not.
   const refused = checks.failed.length > 0;
   const tried = runsTests
@@ -785,8 +795,8 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     specRoot: ws.specRoot, ticket: ticket.id, role: 'tester', tree, checkedTree: tree,
     testCommand: config.testCommand, flakyRerun: config.flakyRerun !== false, namePattern, base: fork, configRevision: comparison.digest,
   };
-  const kept = use?.mode === 'advance' ? readTestRun(project, ticket.id) : null;
-  const keptProof = use?.mode === 'advance' ? readTestRun(project, ticket.id, 'proof') : null;
+  const kept = keptTestRun(project, ticket.id, use);
+  const keptProof = keptTestRun(project, ticket.id, use, 'proof');
   dropTestRun(project, ticket.id);
   let at = use?.at ?? '';
   let run: TestRun;
@@ -818,12 +828,20 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   const withSuites = proof.captureSuitePaths(project, run);
   const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
   const problems = failedRunProblem(run);
+  const needsTest = (id: string) => `docs lane: ${id} needs a passing test that the branch added or changed`;
+  const renamed = new Map<string, { name: string; file: string }[]>();
+  let missingBase = false;
   for (const id of uncovered) {
-    const hasPass = withSuites.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id)
-      && !!test.identity?.path && isTest(test.identity.path) && proof.match(test, true, unloaded).kind === 'qualified');
-    if (!hasPass) problems.push(`docs lane: ${id} needs a passing test that the branch added or changed`);
+    const passing = withSuites.tests.filter((test) => test.status === 'passed' && coversScenario(test.name, id))
+      .map((test) => ({ test, kind: proof.match(test, true, unloaded).kind }));
+    if (passing.some(({ test, kind }) => kind === 'qualified' && !!test.identity?.path && isTest(test.identity.path))) continue;
+    const renames = renamedTests(comparison, proof, id, passing.filter(({ kind }) => kind === 'unchanged').map(({ test }) => test));
+    if (renames === null) missingBase = true;
+    else if (renames.length > 0) renamed.set(id, renames);
+    else problems.push(needsTest(id));
   }
   if (problems.length > 0) result = refuseWith(result, 'tests', problems, true);
+  if (missingBase) result = refuseWith(result, 'unavailableEvidence', [NO_BASE_COVERAGE], true);
 
   const needsProof = deltaScenarios(delta).filter((id) => uncovered.includes(id));
   if (needsProof.length > 0 && result.ok) {
@@ -838,8 +856,16 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     if (prior.tests.some((test) => test.status !== 'skipped' && !needsProof.some((id) => coversScenario(test.name, id)))) {
       return withChecks(refuseWith(result, 'unavailableEvidence', [noResults('the docs lane proof command did not honor name selection')], true));
     }
-    const claims = new Map(needsProof.map((id) => [id, 'tester' as const]));
-    const proofProblemsFound = proofProblems([], claims, needsProof, prior, proof, false);
+    // A renamed test still has to pass and be unique on the proof tree, from the file that passed it on the stage tree; only
+    // its unchanged definition is excused (PIP-068/R1).
+    const isRenamed = (test: TestCase) => [...renamed.values()].flat().some(({ name, file }) =>
+      test.name === name && proof.declaredBy(test, tree)?.file === file);
+    const lost = needsProof.filter((id) => renamed.has(id)
+      && !prior.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id) && isRenamed(test)));
+    const claims = new Map(needsProof.filter((id) => !lost.includes(id)).map((id) => [id, 'tester' as const]));
+    const withRenames: ProofTests = { ...proof, match: (test, changed, failedLoads) =>
+      proof.match(test, changed && !isRenamed(test), failedLoads) };
+    const proofProblemsFound = [...lost.map(needsTest), ...proofProblems([], claims, needsProof, prior, withRenames, false)];
     if (proofProblemsFound.length > 0) result = refuseWith(result, 'proof', proofProblemsFound, true);
     else if (use) keepTestRun(project, ticket.id, proofContext, reused ? keptProof.at : use.at, prior, 'proof');
   }
@@ -982,6 +1008,8 @@ function stageContext(
     codeGlobs,
     testGlobs,
     protectedGlobs: pathPolicy?.protectedGlobs ?? [],
+    machinery: role === 'implementer' && pathPolicy !== null && base !== undefined
+      ? machineryAtBase(ticket, { base, config: pathPolicy, project: ws.projectRoot, specPrefix }) : [],
     pathPolicyUnavailable: repo && pathPolicy === null,
     lint,
     tests: null,
@@ -1052,6 +1080,24 @@ function stageCheckCommands(
 function findTicket(ws: Workspace, id: string | undefined): Ticket | Out {
   if (!id || !PATTERNS.ticket.test(id)) return usageError(`Unknown ${id ?? '(none)'}.`, USAGE);
   return ws.tickets.tickets.find((t) => t.id === id) ?? usageError(`Unknown ${id}.`, USAGE);
+}
+
+/**
+ * The ticket whose stage is checked. A branch that made its machinery task unreadable is still checked against the paths
+ * the base tip names (PIP-005/R10); lint reports what is wrong with the file.
+ */
+function checkedTicket(ws: Workspace, id: string | undefined): Ticket | Out {
+  const found = findTicket(ws, id);
+  if (!('code' in found) || id === undefined || !PATTERNS.ticket.test(id)) return found;
+  const path = resolve(ws.ticketsDir, `${id}.md`);
+  const live = ws.ticketGit.live.get(id) ?? (existsSync(path)
+    ? { text: readFileSync(path, 'utf8'), events: existsSync(eventPath(path)) ? readFileSync(eventPath(path), 'utf8') : undefined } : null);
+  const text = live && patchTicketText(live.text, { touches: [] });
+  const ticket = text ? parseTicket(`${ws.ticketsRel}/${id}.md`, text, live.events).ticket : null;
+  const policy = ticket && resolveTicketPolicy(ws, ticket);
+  if (!ticket || !policy || 'error' in policy) return found;
+  const touches = machineryAtBase(ticket, policy);
+  return touches.length === 0 ? found : { ...ticket, data: { ...ticket.data, touches } };
 }
 
 /** PIP-063/R5: failed files and suites with no failed test of their own, as PIP-006/R12 writes them. */
@@ -1190,7 +1236,7 @@ function readReportFile(root: string, path: string): string | Out {
 export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, now: () => string = () => new Date().toISOString(), write?: (text: string) => void): Promise<Out> {
   const [role, id] = args.positionals;
   if (!role || !(ROLES as readonly string[]).includes(role)) return usageError(`Unknown role ${role ?? '(none)'}. Roles: ${ROLES.join(', ')}`, USAGE);
-  const ticket = findTicket(ws, id);
+  const ticket = checkedTicket(ws, id);
   if ('code' in ticket) return ticket;
   let message = stdin;
   if (args.reportFile !== null) {
@@ -1200,12 +1246,12 @@ export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, n
   }
   // PIP-004/R12: the caller sees why it waits, before the tests start.
   const use: TestRunUse = {
-    mode: 'check', at: now(), beforeRun: () => { say(use, runningTests); },
+    mode: 'check', at: now(), fresh: args.fresh, saysReuse: true, beforeRun: () => { say(use, runningTests); },
     command: 'spec check-report', ...(write ? { stderr: write } : {}),
   };
   const project = ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id) ? worktreeProjectPath(ws, ticket.id) : null;
   const stage = project === null ? ws : await loadWorkspace(resolve(project, relative(ws.projectRoot, ws.specRoot)), null, project, undefined, undefined, 'skip');
-  const live = project === null ? ticket : findTicket(stage, id);
+  const live = project === null ? ticket : checkedTicket(stage, id);
   if ('code' in live) return live;
   const c = await checkStage(stage, live, role as Role, message, use);
   const code = c.ok ? 0 : 1;

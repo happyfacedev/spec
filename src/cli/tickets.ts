@@ -1256,7 +1256,7 @@ async function ticketNew(ws: Workspace, args: Args, stdin: string, cwd: string):
     const where = path === undefined ? 'on stdin' : `from ${path}`;
     return usageError(`spec ticket new reads the ticket as JSON ${where}: { "type", "title", "touches", "violates", "depends_on", "questions", "lane", "body" }`, USAGE);
   }
-  const r = prepareNewTicket(raw, (type) => nextTicketId(type, ws.store.taken(ws.tickets, ws.ticketGit)), ws.ticketsRel);
+  const r = prepareNewTicket(raw, (type) => nextTicketId(type, ws.store.taken(ws.tickets, ws.ticketGit)), ws.ticketsRel, specFolder(ws));
   if ('error' in r) return fail(r.error);
   const { id, input } = r;
   if (args.dryRun) {

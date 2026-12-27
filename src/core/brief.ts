@@ -5,6 +5,7 @@ import { EMPTY_DELTA, type SpecDelta, deltaUnits, removedScenarios } from './del
 import { type Dependencies, type GatePreference, type GateResult, type MemberOnlyFor, UNBLOCK, gateTicket } from './gate';
 import { PATTERNS, classifyId, closestId, compareStrings, idsInText, refsMatch, sortIds } from './ids';
 import { type ImpactItem, computeImpact } from './impact';
+import { isMachinery } from './glob';
 import { parseMarkdown } from './markdown';
 import { activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, openMerge, ordinaryHistory, pipelineOf, testerDocuments, testerOwnsTests, uncoveredForDocs, writerDocuments } from './pipeline';
 import { singleLineDiagnostic } from './test-report';
@@ -64,6 +65,8 @@ interface BriefPathPolicy {
   readonly baseBranch: string;
   readonly policy: {
     readonly specPrefix: string;
+    /** The machinery an implementer's ticket names at the base tip (PIP-017/R21). */
+    readonly machinery?: readonly string[];
     readonly config: Pick<Config, 'codeGlobs' | 'testGlobs' | 'specGlobs' | 'protectedGlobs' | 'generated'>;
   } | null;
 }
@@ -497,8 +500,8 @@ const PROPOSAL_RULES: Readonly<Record<Lane, string>> = {
 const TYPE_RULES: Readonly<Record<Ticket['data']['type'], (t: Ticket) => string>> = {
   proposal: (t) => PROPOSAL_RULES[laneOf(t.data.type, t.data.lane, t.data.history)],
   bug: (t) => `Type bug: make ${t.data.violates.join(', ')} true again. The spec does not change; the code is wrong. The test comes first and fails; then the code is fixed.`,
-  task: () =>
-    'Type task: behaviour must not change, and no spec file may change. If the task cannot be done without changing a contract or a scenario, stop and report a blocker that cites it.',
+  task: (t) =>
+    `Type task: behaviour must not change, and no spec file may change${t.data.touches.some((entry) => isMachinery(entry)) ? ' except the machinery in touches' : ''}. If the task cannot be done without changing a contract or a scenario, stop and report a blocker that cites it.`,
 };
 
 interface Extras {
@@ -1070,7 +1073,7 @@ function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefP
   if (review) return lines.join('\n');
 
   const list = (globs: readonly string[]) => globs.map(copyableLiteral).join(', ') || 'none configured';
-  const { specPrefix, config } = policy;
+  const { specPrefix, machinery = [], config } = policy;
   const specRoot = specPrefix === '.' || specPrefix === ''
     ? 'the project root (only the additional spec globs confer spec ownership)'
     : copyableLiteral(specPrefix);
@@ -1080,6 +1083,11 @@ function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefP
   if (role === 'spec-writer') {
     lines.push(type === 'proposal' ? `- Spec root: ${specRoot}. Additional spec globs: ${list(specGlobs)}.` : '- Only proposals have a spec-writer stage.');
     lines.push('- Protected paths stay off-limits even within the spec root or additional spec globs.');
+    return lines.join('\n');
+  }
+  const guarded = `- Protected paths may not be edited by any role: ${list(protectedGlobs)}.`;
+  if (machinery.length > 0) {
+    lines.push(`- Edit only the machinery this ticket names, a folder with everything in it: ${list(machinery)}.`, guarded);
     return lines.join('\n');
   }
   if (role === 'tester') {
@@ -1092,7 +1100,7 @@ function pathGuidance(role: Role, ticket: Ticket, { baseBranch, policy }: BriefP
     if (config.generated?.command !== undefined) lines.push(`- Rebuild generated files from the project root for code changes with ${copyableLiteral(config.generated.command)}.`);
   }
   lines.push(`- Spec paths are excluded even when a test or code glob matches. Spec root: ${specRoot}. Additional spec globs: ${list(specGlobs)}.`);
-  lines.push(`- Protected paths may not be edited by any role: ${list(protectedGlobs)}.`);
+  lines.push(guarded);
   return lines.join('\n');
 }
 

@@ -1972,6 +1972,10 @@
       "class": "internal-helper",
       "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
     },
+    "src/core/schemas.ts#touchedId": {
+      "class": "internal-helper",
+      "reason": "reached from ticketNew (tickets.TicketNew, tickets.TicketNewResult)"
+    },
     "src/core/schemas.ts#unitId": {
       "class": "internal-helper",
       "reason": "reached from ReportSchema (pipeline.Result, pipeline.Verdict)"

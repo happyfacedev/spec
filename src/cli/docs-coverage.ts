@@ -1,7 +1,8 @@
-import { deltaScenarios } from '../core/delta';
+import { branchMoves, deltaScenarios, stepsAfterMoves } from '../core/delta';
 import { classifyId, sortIds } from '../core/ids';
 import { scenariosShowing } from '../core/impact';
-import { coversScenario, terminalLine } from '../core/test-report';
+import { coversScenario, nameUnderId, terminalLine, type TestCase } from '../core/test-report';
+import type { proofTests } from '../io/proof-tests';
 import { readBaseCoverage } from '../io/test-run-store';
 import type { TicketComparison } from './ticket-comparison';
 
@@ -53,4 +54,36 @@ export function docsApproval(comparison: TicketComparison): ApprovalDecision {
     else if (!rows.some((test) => test.status === 'passed')) problems.push(`docs lane: ${scenario} has tests but none passed`);
   }
   return problems.length > 0 ? { problems } : { uncoveredScenarios };
+}
+
+/**
+ * PIP-068: the tests among these passing, unchanged ones that the branch only renamed for the scenario it moved to `id`,
+ * with the file that declares each. Null when only the missing base report could show it, so that report is read last (R3).
+ */
+export function renamedTests(comparison: TicketComparison, proof: ReturnType<typeof proofTests>, id: string, unchanged: readonly TestCase[]): { name: string; file: string }[] | null {
+  const renamed: { name: string; file: string }[] = [];
+  const { base, fork, tree, before, after, project, specPrefix, config, isTest } = comparison;
+  const moves = branchMoves(before.index, after.index);
+  const now = after.index.byId.get(id);
+  for (const [oldId, newId] of moves) {
+    const old = before.index.byId.get(oldId);
+    if (newId !== id || old?.type !== 'scenario' || now?.type !== 'scenario'
+      || stepsAfterMoves(old, moves) !== stepsAfterMoves(now, moves)) continue;
+    for (const test of unchanged) {
+      const name = nameUnderId(test.name, id, oldId);
+      const declared = proof.declaredBy(test, tree);
+      const held = proof.definitionsNamed(name, fork);
+      if (!declared || !isTest(declared.file) || held?.length !== 1 || held[0] !== declared.definition
+        || proof.definitionsNamed(name, tree, declared.definition)?.length !== 0) continue;
+      const run = readBaseCoverage(project, specPrefix, base, config);
+      if (!run) return null;
+      const rows = run.tests.filter((row) => row.name === name);
+      // The base may have moved on since the merge base, so its pass must come from the same definition.
+      if (!rows.some((row) => row.status === 'failed') && rows.some((row) => {
+        const passed = row.status === 'passed' ? proof.declaredBy(row, base) : null;
+        return passed && isTest(passed.file) && passed.definition === declared.definition;
+      })) renamed.push({ name: test.name, file: declared.file });
+    }
+  }
+  return renamed;
 }

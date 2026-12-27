@@ -93,7 +93,7 @@ export function gateTicket(spec: Spec, index: UnitIndex, id: string, ticket: Tic
 
   // 2. Every ID in touches and violates resolves to an active unit or waits for its introduction.
   const known = [...index.byId.keys()];
-  for (const ref of [...new Set([...ticket.data.touches, ...ticket.data.violates])]) {
+  for (const ref of ticketScope({ ...ticket.data, changed: [] }).units) {
     const u = index.byId.get(ref);
     if (!u) {
       if (options.deferScope || introductions?.has(ref)) continue;

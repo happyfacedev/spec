@@ -5,14 +5,14 @@ import { z } from 'zod';
 import { invalidIdMessage } from './frontmatter';
 import type { Ticket } from './model';
 import { parseTicket } from './parse/tickets';
-import { BUG_NEEDS_VIOLATES, ID_FORMAT, LANES, LIGHT_LANE_NEEDS_PROPOSAL, QUESTION_KINDS, TICKET_TYPES, type TicketType, scenarioId, ticketId, ticketQuestionCite, unitId } from './schemas';
+import { BUG_NEEDS_VIOLATES, ID_FORMAT, LANES, LIGHT_LANE_NEEDS_PROPOSAL, QUESTION_KINDS, TICKET_TYPES, type TicketType, scenarioId, ticketId, ticketQuestionCite, touchedId } from './schemas';
 
 export const TICKET_PREFIXES: Readonly<Record<TicketType, string>> = { proposal: 'PROP', bug: 'BUG', task: 'TASK' };
 
 const NewTicketInput = z.strictObject({
   type: z.enum(TICKET_TYPES),
   title: z.string().min(1).max(120),
-  touches: z.array(unitId).default([]),
+  touches: z.array(touchedId).default([]),
   violates: z.array(scenarioId).default([]),
   depends_on: z.array(ticketId).default([]),
   questions: z
@@ -34,7 +34,7 @@ type NewTicketInput = z.infer<typeof NewTicketInput>;
 /** Read from the raw input, so the refusal shows beside any other input problem. */
 const LightLaneOffProposal = z.object({ type: z.enum(TICKET_TYPES).exclude(['proposal']), lane: z.enum(LANES).exclude(['full']) });
 
-export function prepareNewTicket(raw: unknown, idFor: (type: TicketType) => string, dir: string): { id: string; input: NewTicketInput; text: string; ticket: Ticket } | { error: string } {
+export function prepareNewTicket(raw: unknown, idFor: (type: TicketType) => string, dir: string, specFolder?: string): { id: string; input: NewTicketInput; text: string; ticket: Ticket } | { error: string } {
   const needsViolates = raw !== null && typeof raw === 'object' && 'type' in raw && raw.type === 'bug'
     && (!('violates' in raw) || (Array.isArray(raw.violates) && raw.violates.length === 0));
   const laneProblems = LightLaneOffProposal.safeParse(raw).success ? [`${LIGHT_LANE_NEEDS_PROPOSAL.message}: ${LIGHT_LANE_NEEDS_PROPOSAL.fix}`] : [];
@@ -48,7 +48,7 @@ export function prepareNewTicket(raw: unknown, idFor: (type: TicketType) => stri
 
   const input = parsed.data;
   const id = idFor(input.type);
-  const rendered = renderNewTicket(id, input, `${dir}/${id}.md`);
+  const rendered = renderNewTicket(id, input, `${dir}/${id}.md`, specFolder);
   if ('problems' in rendered) return invalid(rendered.problems);
   if (needsViolates || laneProblems.length > 0) return invalid([]);
   return { id, input, ...rendered };
@@ -67,9 +67,10 @@ export function nextTicketId(type: TicketType, existing: readonly string[]): str
 }
 
 /** The ticket file text, or the schema problems that stop it. */
-function renderNewTicket(id: string, input: NewTicketInput, file: string): { text: string; ticket: Ticket } | { problems: string[] } {
+function renderNewTicket(id: string, input: NewTicketInput, file: string, specFolder?: string): { text: string; ticket: Ticket } | { problems: string[] } {
   // Laid out as people write tickets: ID lists on one line, questions as a block.
-  const list = (xs: readonly string[]) => `[${xs.join(', ')}]`;
+  // A machinery path may hold any character, so one YAML could misread is quoted.
+  const list = (xs: readonly string[]) => `[${xs.map((x) => /^[\w./-]+$/.test(x) ? x : JSON.stringify(x)).join(', ')}]`;
   const questions = input.questions.map((q, i) => ({ id: `Q${String(i + 1)}`, kind: q.kind, text: q.text, default: q.default, cites: q.cites, answer: null, raised_by: null }));
   // A question's cites is an ID list, so it stays on one line as touches does.
   const questionsDoc = new Document({ questions });
@@ -91,7 +92,7 @@ function renderNewTicket(id: string, input: NewTicketInput, file: string): { tex
     '---',
   ];
   const text = `${lines.join('\n')}\n${input.body.trim()}\n`;
-  const parsed = parseTicket(file, text);
+  const parsed = parseTicket(file, text, undefined, specFolder);
   if (!parsed.ticket) return { problems: parsed.findings.map((f) => f.message) };
   return { text, ticket: parsed.ticket };
 }

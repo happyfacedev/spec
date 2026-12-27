@@ -22,7 +22,7 @@ import { keepBaseCoverage } from '../io/test-run-store';
 import { type Workspace, loadWorkspace, reloadWorkspace } from '../io/workspace';
 import { type Args, parseArgs, USAGE } from './args';
 import { cmdLint } from './commands';
-import { activeLandingBypass, cmdVerifyHistory, commitWithToken } from './enforcement';
+import { activeLandingBypass, agentHarness, cmdVerifyHistory, commitWithToken } from './enforcement';
 import { landingGeneratedProblem } from './generated';
 import { holdLandingTickets, landingPreflight, stageLanding } from './land';
 import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
@@ -37,7 +37,7 @@ import { prepareRenumber } from './sync-renumber';
 import { mergeOrderFor } from './overlap';
 import { syncWithBase } from './tickets';
 import { mergesByUnit } from './unit-sync';
-import { projectBaseBranch } from './ticket-comparison';
+import { machineryAtBase, projectBaseBranch } from './ticket-comparison';
 
 export type MergeResult = { ok: true; ticket: string; commit: string; rebuilt: boolean; worktreeBusy?: string; worktreeKept?: string; afterMergeError?: string } | { ok: false; ticket: string; error: string; next?: 'implementer' | 'spec-writer' };
 
@@ -110,11 +110,11 @@ function saveMergeTestOutput(root: string, id: string, output: readonly TestOutp
 
 async function mergeTicket(
   ws: Workspace, id: string, env: NodeJS.ProcessEnv, write: Write, onRemoved: (path: string) => void, notices: string[],
-  localConfig: () => ReturnType<typeof readLocalTestConfig>,
+  localConfig: () => ReturnType<typeof readLocalTestConfig>, byAgent: boolean,
 ): Promise<MergeResult | { configError: string }> {
   return runMerge(ws, id, env, write, notices, localConfig, {
-    eligible: (current, base) => 'ticket' in mergePreflight(current, id, base),
-    attempt: (current, life) => mergeAttempt(current, id, life, onRemoved),
+    eligible: (current, base) => 'ticket' in mergePreflight(current, id, base, byAgent),
+    attempt: (current, life) => mergeAttempt(current, id, life, onRemoved, byAgent),
     refuse: (error) => refusal(id, error),
     again: `spec merge ${id}`,
   });
@@ -252,8 +252,16 @@ function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   return { base, baseRef, before, config };
 }
 
+/** WSP-007/R7: only a person lands a ticket that names machinery, as its file at the base tip has it. */
+function personNeeded(ws: Workspace, ticket: Ticket, { before, config }: MergeBase): string | null {
+  const named = machineryAtBase(ticket, { base: before, config, project: ws.projectRoot, specPrefix: specFolder(ws) });
+  return named.length === 0 ? null : mergeLine(`${ticket.id} changes spec's machinery (${named.join(', ')}); `
+    + `ask the person to run .spec/bin/spec merge ${ticket.id} from their own terminal`);
+}
+
 /** Read-only checks shared by the load decision and the authoritative merge under the lock. */
-function mergePreflight(ws: Workspace, id: string, { base, before }: MergeBase) {
+function mergePreflight(ws: Workspace, id: string, mergeBase: MergeBase, byAgent: boolean) {
+  const { base, before } = mergeBase;
   const root = ws.projectRoot;
   const checkout = pathsInCheckout(root);
   const branch = ticketBranch(id);
@@ -281,6 +289,8 @@ function mergePreflight(ws: Workspace, id: string, { base, before }: MergeBase) 
   if (earlier !== undefined) return { error: mergeHoldText(earlier) } as const;
   const renumber = prepareRenumber(ws, id, tip, before);
   if (renumber && 'error' in renumber) return { error: renumber.error } as const;
+  const person = byAgent ? personNeeded(ws, ticket, mergeBase) : null;
+  if (person !== null) return { error: person } as const;
   // PIP-035/R5: the ticket branch is synced first for colliding IDs, and for a clash that merges by unit.
   const sync = renumber !== null || mergesByUnit(ws, tip, before);
   return { checkout, branch, tip, ticket, sync };
@@ -407,13 +417,15 @@ function changesOnlyInTickets(root: string, before: string, after: string, direc
   return true;
 }
 
-async function mergeAttempt(ws: Workspace, id: string, life: AttemptLifecycle, onRemoved: (path: string) => void): Promise<MergeResult | 'moved' | 'needsPolicy'> {
+async function mergeAttempt(
+  ws: Workspace, id: string, life: AttemptLifecycle, onRemoved: (path: string) => void, byAgent: boolean,
+): Promise<MergeResult | 'moved' | 'needsPolicy'> {
   const no = (error: string) => refusal(id, error);
   const root = ws.projectRoot;
   const baseConfig = mergeBaseConfig(ws);
   if ('error' in baseConfig) return no(baseConfig.error);
   const { base, baseRef, before, config } = baseConfig;
-  const preflight = mergePreflight(ws, id, baseConfig);
+  const preflight = mergePreflight(ws, id, baseConfig, byAgent);
   if (preflight.error !== undefined) return no(preflight.error);
   if (preflight.merged !== undefined) {
     life.progress.step('cleanup');
@@ -745,8 +757,9 @@ export async function cmdMerge(ws: Workspace, args: Args, callerCwd: string, env
   const selected = { ...ws, projectRoot: root, specRoot: realPath(ws.specRoot), ticketsDir: realPath(ws.ticketsDir) };
   let local: ReturnType<typeof readLocalTestConfig> | undefined;
   const localConfig = () => local ??= readLocalTestConfig(selected);
+  const byAgent = agentHarness(env) !== null;
   for (const id of ids) {
-    const result = await mergeTicket(selected, id, { ...process.env, ...env }, emit, onRemoved, flaky, localConfig);
+    const result = await mergeTicket(selected, id, { ...process.env, ...env }, emit, onRemoved, flaky, localConfig, byAgent);
     if ('configError' in result) return { stdout: '', stderr: `${result.configError}\n${notices}`, code: 2 };
     results.push(result);
   }

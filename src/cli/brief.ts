@@ -25,7 +25,7 @@ import { type Out, ok } from './output';
 import { REVIEW_DIFF_FLAGS, mergeReviewDiff, reviewDiff, reviewReplay } from './reviewer-diff';
 import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
-import { projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { machineryAtBase, projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 import { depsOf } from './tickets';
 import { idsInFlight } from './ids-in-flight';
 import { memberOnlyFor } from './overlap';
@@ -138,7 +138,8 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const policy = selected !== null && 'config' in selected ? selected : null;
   const baseWorkspace = policy === null ? ws : { ...ws, projectRoot: policy.project, config: policy.config };
   const pathPolicy = selected === null || !ticketRole ? undefined : {
-    baseBranch: selected.baseBranch ?? projectBaseBranch(ws), policy,
+    baseBranch: selected.baseBranch ?? projectBaseBranch(ws),
+    policy: policy && r === 'implementer' ? { ...policy, machinery: machineryAtBase(ticket, policy) } : policy,
   };
   const editingProposal = ticket?.data.type === 'proposal' && (r === 'spec-writer' || r === 'tester' || r === 'implementer');
   const sharedConfigPath = editingProposal
