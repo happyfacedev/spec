@@ -220,18 +220,21 @@ describe('PIP-005/S16 a spec root or tickets folder at the project root', () => 
 });
 
 describe('PIP-005/S17 the implementer and files that are neither code, tests nor spec', () => {
-  const check = (protectedGlobs: string[], specGlobs: string[]) => {
+  const check = (protectedGlobs: string[], specGlobs: string[], ...spec: string[]) => {
     const ctx: StageContext = {
-      spec: fx.spec, index: fx.index, ticket: inStage('TASK-101', 'implementer'), role: 'implementer', changedPaths: ['src/a.ts', 'docs/readme.md', 'Makefile'], specPrefix: 'spec', specGlobs,
+      spec: fx.spec, index: fx.index, ticket: inStage('TASK-101', 'implementer'), role: 'implementer', changedPaths: ['src/a.ts', 'docs/readme.md', 'Makefile', ...spec], specPrefix: 'spec', specGlobs,
       ticketsPrefix: 'tickets', codeGlobs: ['src/**'], testGlobs: ['tests/**'], protectedGlobs, lint: [], tests: { exitCode: 0, tests: [], error: null }, newScenarios: [],
       removed: [], unretired: [], specChanged: [], codeChanges: [], stubsLeft: [],
     };
-    return checkReport('```report\nrole: implementer\nticket: TASK-101\nresult: done\nsummary: x\n```', ctx).problems.filter((p) => /docs\/readme|Makefile|src\/a\.ts/.test(p));
+    return checkReport('```report\nrole: implementer\nticket: TASK-101\nresult: done\nsummary: x\n```', ctx).problems.filter((p) => /docs\/readme|Makefile|src\/a\.ts|contracts\.md/.test(p));
   };
 
   it('PIP-005/S17 (R7) a path outside code, tests and spec passes, unless it is protected or a spec glob', () => {
     expect(check([], [])).toEqual([]);
     expect(check(['docs/readme.md'], [])).toEqual(['protected files may not change: revert docs/readme.md']);
     expect(check([], ['docs/readme.md'])).toEqual(['the implementer never changes spec files; revert docs/readme.md']);
+    // The fix stage that may change the spec is in fix-stage.test.ts.
+    const contracts = 'spec/modules/providers/contracts.md';
+    expect(check([], [], contracts)).toEqual([`the implementer never changes spec files; revert ${contracts}`]);
   });
 });

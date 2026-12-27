@@ -116,7 +116,7 @@ it("PIP-027/S25 A three-ticket wait loop does not hold a done ticket's merge", a
   changeConfigScenario12(middle);
   commit(middle, 'Add test load to config and update FMT-002/S12', CONFIG_CONTRACTS, CONFIG_FEATURE);
   const priorHistory = atHour(PROP, 8).map((record) => record.role === 'reviewer'
-    ? { ...record, verdict: 'changes' as const, findings: [{ spec: false, tests: true, cites: [CONTRACT], text: 'Exercise the provider changes' }] }
+    ? { ...record, verdict: 'changes' as const, findings: [{ tests: true, cites: ['PRV-001/S1'], text: 'Exercise the provider changes' }] }
     : record);
   recordExternally(r.repo, PROP, { changed: [CONTRACT], dependsOn: [SECOND], history: priorHistory });
   recordExternally(r.repo, SECOND, {
@@ -128,7 +128,7 @@ it("PIP-027/S25 A three-ticket wait loop does not hold a done ticket's merge", a
 
   const listing = await plan(r.repo);
   expect.soft(listing.result.later).toContainEqual(expect.objectContaining({
-    id: PROP, stage: 'tester',
+    id: PROP, stage: 'implementer',
     after: expect.arrayContaining([expect.objectContaining({ id: SECOND, reason: expect.stringContaining('depends on') as unknown })]) as unknown,
   }));
   expect.soft(listing.result.later).toContainEqual(expect.objectContaining({

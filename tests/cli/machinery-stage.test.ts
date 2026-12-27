@@ -1,4 +1,4 @@
-// PIP-005/S24 and PIP-043/S13 (PROP-312): what a machinery task may change, and that it is reviewed.
+// PIP-001/S24, PIP-005/S24 and PIP-043/S13 (PROP-312): what a machinery task may change, and that it is reviewed.
 import { expect, it } from 'vitest';
 import { safeJson } from './build-lane-fixture';
 import { MACHINERY_TASK as ID, trackPinnedCli } from './machinery-fixture';
@@ -63,6 +63,15 @@ it('PIP-005/S24 A machinery task changes the paths it names, and nothing else', 
   renameOnBranch(unit, named);
   append(unit.fx.repo, 'spec/config.json', '\n');
   expect.soft(await problems(unit)).toContain('the implementer never changes spec files; revert spec/config.json');
+}, TIMEOUT);
+
+it('PIP-001/S24 Bugs and tasks have no spec review: a machinery task edits the spec config, then the reviewer runs', async () => {
+  const f = await implementing(['spec/config.json']);
+  append(f.fx.repo, 'spec/config.json', '\n');
+  const out = await record(f, ID, 'implementer');
+  expect(out.code, out.stdout + out.stderr).toBe(0);
+  expect(safeJson(out.stdout)).toMatchObject({ status: 'open', next: 'reviewer' });
+  expect(gitOk(f.fx, 'show', '--name-only', '--format=', 'HEAD').split('\n')).toContain('spec/config.json');
 }, TIMEOUT);
 
 it('PIP-043/S13 A machinery task is always reviewed', async () => {

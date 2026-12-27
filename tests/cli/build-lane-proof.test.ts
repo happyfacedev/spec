@@ -27,7 +27,7 @@ import {
   type Case,
   type Fx,
 } from './build-lane-fixture';
-import { report, writeFixtureReport } from '../helpers';
+import { report, unlistedTests, writeFixtureReport } from '../helpers';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { append, commit, config, failed, gitOk, quote } from './stage-selection-fixture';
 
@@ -411,7 +411,7 @@ describe('PIP-024/S14 Other implementer stages have no proof run', () => {
     }
   }, 300_000);
 
-  it('PIP-024/S14 a proposal in the full lane has no proof run in its implementer stage', async () => {
+  it('PIP-024/S14 a proposal in the full lane has no proof run in its first implementer stage', async () => {
     const c = await buildStage('proof-full-lane', { id: 'PROP-201', lane: null, stopBefore: 'implementer' });
     // Its tester's tests fail on the code (the whole-tree script reports them failing), its implementer's code makes them pass.
     const started = await c.fx.spec('', 'ticket', 'start', c.id, 'tester');
@@ -426,7 +426,7 @@ describe('PIP-024/S14 Other implementer stages have no proof run', () => {
     c.fx.apply('reference/PROP-201.implementer.patch');
     resetRuns(c);
     const out = await c.check(report(`role: implementer\nticket: ${c.id}\nresult: done\nsummary: The code`));
-    expect(out.problems).toEqual([]);
+    expect(out).toMatchObject({ ok: true, problems: [] });
     expect(out.stderr).not.toContain(PROOF);
     expect(c.runCount()).toBe(1);
   }, 300_000);
@@ -492,14 +492,14 @@ describe('PIP-005/S14 A build stage changes tests and code, and nothing else', (
       'protected files may not change: revert tests/SET-002.test.ts',
     ]);
     writeFileSync(configPath, original);
-    // Once the ticket has left the build lane, its implementer's change to a test is refused as on any proposal.
+    // Once the ticket has left the build lane, its implementer's unlisted change to a test is refused as on any proposal.
     const left = ticketText('PROP-215', 'build', [rec('spec-writer', { extra: ', lane: build' }), rec('spec-review'), rec('implementer', { extra: ', lane: full' }), rec('tester')]);
     const fx = plainFixture('proof-paths-left', { 'PROP-215': left });
     const started = await fx.spec('', 'ticket', 'start', 'PROP-215', 'implementer');
     expect(started.code, started.stderr).toBe(0);
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '// a test\n');
     const refused = await fx.spec(report('role: implementer\nticket: PROP-215\nresult: done\nsummary: Code'), 'check-report', 'implementer', 'PROP-215', '--format', 'json');
-    expect(safeJson<{ problems: string[] }>(refused.stdout)?.problems).toContain("on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong");
+    expect(safeJson<{ problems: string[] }>(refused.stdout)?.problems).toContain(unlistedTests('tests/PRV-001.test.ts'));
   }, 300_000);
 });
 

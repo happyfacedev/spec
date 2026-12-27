@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { gitFixture, report } from '../helpers';
+import { gitFixture } from '../helpers';
 import { documentationStage, PRV, SET, TICKET } from './documents-fixture';
 import { approved, commit, entry, gitOk, put, setTicket, withHistory } from './stage-selection-fixture';
 
@@ -138,23 +138,4 @@ it('PIP-014/S14 The token check still flags a scenario with a step added or remo
   replace(fx.repo, SETTINGS, [[step, '']]);
   commit(fx, 'Add and remove token-free steps');
   expect(candidates(await brief(fx, 'spec-review')).sort()).toEqual(['PRV-001/S1', 'SET-001/S2']);
-}, TIMEOUT);
-
-it("PIP-001/S36 A finding against a tester's documented scenario goes back to the spec-writer", async () => {
-  for (const [cited, tests, next] of [[PRV, false, 'spec-writer'], [PRV, true, 'spec-writer'], [SET, false, 'implementer']] as const) {
-    const stage = await documentationStage({
-      role: 'reviewer', writer: [SET], history: [entry('tester', { documents: [PRV] }), entry('implementer')],
-    });
-    const text = await brief(stage.fx, 'reviewer');
-    expect.soft(group(text, REVIEWER_HEADING)).toContain(PRV);
-    expect.soft(group(text, REVIEWER_HEADING)).not.toContain(SET);
-    const findings = [
-      { cites: [cited], text: 'The test misses a relevant case', class: 'C6' },
-      ...(tests ? [{ cites: ['PRV-001/S2'], text: 'Cover the rate-limit branch', class: 'C6', tests: true }] : []),
-    ];
-    const reviewed = await stage.fx.spec(report(`role: reviewer\nticket: ${TICKET}\nresult: done\nsummary: Review improvements\nverdict: changes\nfindings: ${JSON.stringify(findings)}`), 'ticket', 'advance', TICKET, '--format', 'json');
-    expect.soft(reviewed.code, reviewed.stderr).toBe(0);
-    expect.soft(JSON.parse(reviewed.stdout)).toMatchObject({ next, problems: [] });
-    expect.soft(stage.fx.ticket(TICKET)?.history.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings });
-  }
 }, TIMEOUT);

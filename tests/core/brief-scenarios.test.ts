@@ -330,25 +330,29 @@ None
 
 
   it('PIP-014/S9 After the implementer, documented scenarios get no special line', () => {
-    const t = fx.tickets.tickets.find((x) => x.id === 'PROP-201');
-    if (!t) throw new Error('no PROP-201');
-    const entry = (role: 'spec-writer' | 'tester' | 'implementer' | 'reviewer', extra: object = {}) => ({ at: 't', role, result: 'done' as const, summary: '', verdict: null, assumed: [], ...extra });
-    const history = [entry('spec-writer', { documents: ['SET-001/S1'] }), entry('tester'), entry('implementer'), entry('reviewer', { verdict: 'changes' as const })];
+    const t = ticketOf(fx.tickets, 'PROP-201');
+    const settings = 'modules/settings/features/SET-001-enable-providers.md';
+    const addedSettings = fixtureWith({ [settings]: fixtureFile(settings).replace('## Rules',
+      '### S4: Enable gemini\nGiven settings.ApiKey exists for "gemini"\nWhen the user enables "gemini"\nThen providers.ProviderConfig lists "gemini" as enabled\n\n## Rules') });
+    const set = 'SET-001/S4';
+    const entry = (role: 'spec-writer' | 'tester' | 'implementer', extra: object = {}) => ({ at: 't', role, result: 'done' as const, summary: '', verdict: null, assumed: [], ...extra });
+    const history = [entry('spec-writer', { documents: [set] }), entry('tester'), entry('implementer'), entry('tester', { result: 'reopened' })];
     const withHistory = (h: object[]) => ({
       ...fx,
+      ...addedSettings,
       tickets: { ...fx.tickets, tickets: fx.tickets.tickets.map((x) => (x.id === 'PROP-201' ? { ...t, data: { ...t.data, history: h } } : x)) },
     });
     const delta = (added: string[]) => ({ base: 'main', added, changed: [], removed: [], reworded: [], unretired: [] });
     const newIn = (h: object[], added: string[]) => group(buildBrief({ ...withHistory(h), role: 'tester', id: 'PROP-201', delta: delta(added) } as Parameters<typeof buildBrief>[0]), 'New in the spec');
-    const mixed = newIn(history, ['PRV-001/S1', 'SET-001/S1']);
-    expect(mixed).toContain('- SET-001/S1 Enable (added)');
+    const mixed = newIn(history, ['PRV-001/S1', set]);
+    expect(mixed).toContain('- SET-001/S4 Enable gemini (added)');
     expect(mixed).not.toContain('documents current behaviour');
-    const all = newIn([entry('spec-writer', { documents: ['PRV-001/S1', 'SET-001/S1'] }), ...history.slice(1)], ['PRV-001/S1', 'SET-001/S1']);
+    const all = newIn([entry('spec-writer', { documents: ['PRV-001/S1', set] }), ...history.slice(1)], ['PRV-001/S1', set]);
     expect(all).not.toContain('documents current behaviour');
     expect(all).not.toContain('each must pass now');
     // A blocked implementer stage ends the line the same way (R4: "whatever its result").
-    const blockedImpl = [entry('spec-writer', { documents: ['SET-001/S1'] }), { ...entry('implementer'), result: 'blocked' as const }];
-    expect(newIn(blockedImpl, ['SET-001/S1'])).not.toContain('documents current behaviour');
+    const blockedImpl = [entry('spec-writer', { documents: [set] }), entry('implementer', { result: 'blocked' })];
+    expect(newIn(blockedImpl, [set])).not.toContain('documents current behaviour');
   });
 
   it('PIP-012/S16 A brief for a unit instead of a ticket', () => {
@@ -607,7 +611,7 @@ describe('PIP-014 what the spec stage changed', () => {
   const NEW = 'New in the spec';
   const LINE = {
     tester: 'Write their tests before any code changes. They describe behaviour the code does not have yet, so at least one must fail now. Where a test would not compile, add a stub that throws, marked SPEC-STUB.',
-    implementer: "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB; do not change any test file.",
+    implementer: "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB. Change a test file only when its test contradicts its scenario or a review finding asks for it, and list it under testEdits.",
     reviewer: 'Check that the diff makes each of these true, and that the tests check what the steps say.',
   };
 
@@ -618,7 +622,18 @@ describe('PIP-014 what the spec stage changed', () => {
   });
 
   it('PIP-014/S2 The implementer is told the tests are red', () => {
-    expect(group(briefWith('implementer', 'PROP-201', { added: ['PRV-001/S1'] }), NEW)).toContain(LINE.implementer);
+    const id = 'PROP-201';
+    const ticket = ticketOf(fx.tickets, id);
+    const providers = 'modules/providers/features/PRV-001-stream-a-reply.md';
+    const addedProvider = fixtureWith({ [providers]: fixtureFile(providers).replace('## Rules',
+      '### S4: Streams from gemini\nGiven "gemini" is the active provider\nWhen the user sends a message\nThen the reply streams from "gemini"\n\n## Rules') });
+    const history: HistoryEntry[] = (['spec-writer', 'spec-review', 'tester'] as const).map((role) => ({
+      at: '2026-10-28T10:00:00.000Z', role, result: 'done', summary: 'Finished', assumed: [],
+      verdict: role === 'spec-review' ? 'approve' : null,
+    }));
+    const tickets = { ...fx.tickets, tickets: fx.tickets.tickets.map((t) => t.id === id ? { ...ticket, data: { ...ticket.data, history } } : t) };
+    const text = buildBrief({ ...addedProvider, tickets, role: 'implementer', id, delta: delta({ added: ['PRV-001/S4'] }) });
+    expect(group(text, NEW)).toContain(LINE.implementer);
   });
 
   it('PIP-014/S3 The reviewer is told what to check', () => {

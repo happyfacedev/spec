@@ -32,7 +32,7 @@ describe('PIP-008 the reviewer record', () => {
     const message = report(`role: reviewer\nticket: PROP-201\nresult: done\nsummary: The spec lacks a second rate limit\nverdict: changes\nfindings: [{ cites: ["PRV-001/S3"], text: "${text}", spec: true, class: C1 }]`);
     const out = await fx.spec(message, 'ticket', 'advance', 'PROP-201');
     expect(out.code, out.stderr).toBe(0);
-    expect(out.stdout.split('\n').slice(0, 2)).toEqual(['PROP-201 reviewer: The spec lacks a second rate limit', 'next: spec-writer']);
+    expect(out.stdout.split('\n').slice(0, 2)).toEqual(['PROP-201 reviewer: The spec lacks a second rate limit', 'next: implementer']);
     const last = fx.ticket('PROP-201')?.history.at(-1);
     expect(last).toMatchObject({ role: 'reviewer', result: 'done', verdict: 'changes' });
     expect(last?.findings).toEqual([{ cites: ['PRV-001/S3'], text, spec: true, class: 'C1' }]);

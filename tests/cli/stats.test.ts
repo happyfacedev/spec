@@ -884,6 +884,9 @@ describe('PIP-020 spec stats', () => {
       { role: 'tester' },
       { role: 'implementer' },
       { role: 'reviewer', verdict: 'changes', findings: [finding('PRV-001/S3', 'C1')] },
+      // The fix added PRV-001/S4 and had to go back through spec review.
+      { role: 'implementer' },
+      { role: 'spec-writer', result: 'reopened' },
       { role: 'spec-writer' },
       { role: 'spec-review', verdict: 'changes', findings: [finding('PRV-001/S4', 'C1')] },
       { role: 'spec-writer' },
@@ -892,7 +895,10 @@ describe('PIP-020 spec stats', () => {
       { role: 'implementer' },
       { role: 'reviewer', verdict: 'approve' },
     ]);
-    const back = historyOf('2026-10-13', [{ role: 'spec-writer' }, { role: 'spec-review', verdict: 'approve' }, { role: 'spec-review', verdict: 'changes' }]);
+    const back = historyOf('2026-10-13', [
+      { role: 'spec-writer' }, { role: 'spec-review', verdict: 'approve' },
+      { role: 'spec-writer', result: 'reopened' }, { role: 'spec-writer' }, { role: 'spec-review', verdict: 'changes' },
+    ]);
     const fx = fixtureWith('stats-s6', [
       { id: 'PROP-203', type: 'proposal', status: 'done', history: rereview },
       { id: 'PROP-204', type: 'proposal', history: back },

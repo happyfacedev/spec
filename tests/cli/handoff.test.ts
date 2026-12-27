@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { expandRole } from '../../src/core/roles';
 import { inScopeScenarios } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
-import { REPO, gitFixture, loadFixture, report, ticketOf, tempDir } from '../helpers';
+import { REPO, gitFixture, loadFixture, report, ticketOf, tempDir, unlistedTests } from '../helpers';
 import { rec, ticketText } from './build-lane-fixture';
 import { taskBrief } from './next-waits-fixture';
 import { checkJson, commit, config, gitOk, put, quote } from './stage-selection-fixture';
@@ -39,6 +39,9 @@ const OTHER_BLOCKER = { text: 'Which name does the new provider take?', cites: [
 const line = (role: string, result: string, extra = '', verdict = role === 'spec-review' ? 'approve' : 'null') => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: ${result}, summary: x, verdict: ${verdict}, assumed: []${extra} }`;
 const handoffLine = line('implementer', 'blocked', `, blockers: [{ text: "The test expects 200", cites: [PRV-001/S3], tests: true }]`);
 const BEFORE = [line('spec-writer', 'done'), line('spec-review', 'done'), line('tester', 'done')];
+/** A fix stage comes next: the reviewer asked for changes and no implementer stage has ended done since (PIP-001/R3). */
+const IN_REVIEW_ROUND = [...BEFORE, line('implementer', 'done'),
+  line('reviewer', 'done', ', findings: [{ cites: [PRV-001/S3], text: "the reply loses its text", class: C9 }]', 'changes')];
 const afterHandoffs = (count: number, before = BEFORE, handoff = handoffLine) => [
   ...before, ...Array.from({ length: count }, () => [handoff, line('tester', 'done', ', passed: false')]).flat(),
 ];
@@ -238,7 +241,7 @@ describe('PIP-008/S28 An implementer blocked only on tests hands its work to the
 
 describe('PIP-008/S31 A hand-off whose code fails an implementer check is an ordinary block', () => {
   const NOT_HANDED = 'not handed to the tester: ';
-  const TESTS_PROBLEM = 'on a proposal the tests are the tester\'s and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong';
+  const TESTS_PROBLEM = unlistedTests('tests/PRV-001.test.ts');
   const SOURCE_ERROR = tscError('src/app.ts', 3);
   const CMD = `${print(SOURCE_ERROR)}; exit 1`;
 
@@ -261,7 +264,7 @@ describe('PIP-008/S31 A hand-off whose code fails an implementer check is an ord
     return { fx, out };
   }
 
-  it('PIP-008/S31 a changed test file is refused, and the stash holds it with the code', async () => {
+  it('PIP-008/S31 a changed test file the report does not list is refused, and the stash holds it with the code', async () => {
     const { fx } = await refused('handoff-s31-tests', TESTS_PROBLEM, (f) => {
       appendFileSync(join(f.repo, 'tests/PRV-001.test.ts'), '// fixed by the implementer\n');
     });
@@ -374,10 +377,17 @@ describe('PIP-008/S29 The tester after a hand-off records whether the tests pass
     expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: false });
   }, 180_000);
 
+  it('PIP-008/S29 every check passing after a hand-off that a fix stage made gives passed false', async () => {
+    const fx = await atTester('handoff-s29-fix', { history: IN_REVIEW_ROUND });
+    const out = await advance(fx);
+    expect(out.stdout.split('\n').slice(0, 2)).toEqual([`PROP-201 tester: Fixed the PRV-001/S3 test`, 'next: implementer']);
+    expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: false });
+    expect(existsSync(fx.marker)).toBe(true);
+  }, 180_000);
+
   it('PIP-008/S29 a tester stage that does not follow a hand-off records no passed', async () => {
-    // The last implementer stage is done, and a reviewer finding asked for tests.
-    const asked = line('reviewer', 'done', ', findings: [{ cites: [PRV-001/S3], text: "no test covers the second rate limit", tests: true, class: C7 }]', 'changes');
-    const fx = await atStage('handoff-s29-none', 'tester', { history: [...BEFORE, line('implementer', 'done'), asked] });
+    // The last implementer stage is done, and a person sent the ticket back to the tester.
+    const fx = await atStage('handoff-s29-none', 'tester', { history: [...BEFORE, line('implementer', 'done'), line('tester', 'reopened')] });
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '// a stronger test\n');
     const out = await advance(fx);
     expect(out.stdout.split('\n')[1]).toBe('next: implementer');
@@ -410,11 +420,13 @@ interface DiagnosticChecks {
   linkedTest?: boolean;
   commands?: Config['checkCommands'];
   setup?: Setup['setup'];
+  history?: string[];
 }
 
 async function atDiagnosticHandoff(prefix: string, options: DiagnosticChecks = {}) {
   const log = join(scratch, `checks-${counter}.log`);
   const fx = await atImplementer(prefix, {
+    ...(options.history ? { history: options.history } : {}),
     checkCommands: options.commands ?? [
       options.nonSilent ? 'npm run verify-a' : VERIFY_A,
       { command: options.nonSilent ? 'npm run verify-b' : VERIFY_B, stages: 'all' },
@@ -545,11 +557,13 @@ ${failWith(failure)}`;
   const harness = (lint: string, type: string) => `import { providerStatus } from '../src/app';\nexport ${type}\nexport const label = ${lint};\n`;
   // With only the full command, a refusing check skips it. With changed-path selection the tester's
   // selected run is still due and only its full inventory is skipped (PIP-037/R1, PIP-026/R4).
-  for (const selection of [false, true]) {
+  // After a hand-off of a fix stage, the reviewer's changes still await a done implementer stage.
+  for (const { selection, fix } of [{ selection: false, fix: false }, { selection: true, fix: false }, { selection: false, fix: true }]) {
     const selectedReport = join(scratch, `selected-report-${counter}.json`);
     const selectedMarker = join(scratch, `selected-ran-${counter}.marker`);
     writeFileSync(selectedReport, results());
     const { fx } = await atDiagnosticHandoff('handoff-repaired-harness', {
+      ...(fix ? { history: IN_REVIEW_ROUND } : {}),
       lint: checkHarness(oldLint, newLint, `\n${PROVIDER_HARNESS}\n  3:36  error  Unsafe call of a type that could not be resolved  @typescript-eslint/no-unsafe-call\n\n✖ 1 problem (1 error, 0 warnings)\n`),
       types: checkHarness(oldType, newType, tscError(PROVIDER_HARNESS, 2)),
       setup(dir) {
@@ -558,7 +572,7 @@ ${failWith(failure)}`;
         if (selection) config(dir, (cfg) => { cfg.stageTestCommand = `echo ran >> ${quote(selectedMarker)} && cp ${quote(selectedReport)} {report}`; });
       },
     });
-    const label = selection ? 'changed-path selection' : 'full command only';
+    const label = (selection ? 'changed-path selection' : 'full command only') + (fix ? ' after a fix stage' : '');
     const app = join(fx.repo, 'src/app.ts');
     writeFileSync(app, readFileSync(app, 'utf8').replace('providerStatus(): number { return 200; }', "providerStatus(): string { return 'created'; }"));
     const handed = await fx.spec(blockedReport([TEST_BLOCKER]), 'ticket', 'advance', 'PROP-201');
@@ -594,7 +608,8 @@ ${failWith(failure)}`;
     expect(checkJson(checked).ok).toBe(true);
     const advanced = await fx.spec(testerReport, 'ticket', 'advance', 'PROP-201');
     expect(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
-    expect(last(fx)).toMatchObject({ role: 'tester', result: 'done', passed: true });
+    expect(last(fx), label).toMatchObject({ role: 'tester', result: 'done', passed: !fix });
+    if (fix) expect(advanced.stdout.split('\n')[1]).toBe('next: implementer');
     expect(existsSync(fx.marker)).toBe(true);
     expect(existsSync(selectedMarker), label).toBe(selection);
   }

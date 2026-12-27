@@ -119,7 +119,7 @@ describe('PIP-006 a tester stage after the implementer', () => {
   const before = [done('spec-writer')];
 
   it('PIP-006/S26 A tester stage after the implementer may pass (PIP-006/R9)', () => {
-    const after = [done('spec-writer'), done('tester'), done('implementer'), { ...done('reviewer'), verdict: 'changes' as const }];
+    const after: HistoryEntry[] = [done('spec-writer'), done('tester'), done('implementer'), { ...done('spec-writer'), result: 'reopened' }, done('spec-writer')];
     const late = testerCheck('PROP-201', after, ['PRV-001/S3']);
     expect(late.problems).toEqual([]);
     expect(late.ok).toBe(true);
@@ -145,7 +145,7 @@ const prior = [h('spec-writer', 'done', null), h('tester', 'done', null), h('imp
 describe('PIP-008 the reviewer record', () => {
   it("PIP-008/S23 A reviewer's findings are kept in its record", () => {
     const p = planAdvance(running('reviewer', prior), asReport({ summary: 'Gap in the spec', verdict: 'changes', findings }), '2026-10-27T12:00:00.000Z');
-    expect(p.next).toBe('spec-writer');
+    expect(p.next).toBe('implementer');
     expect(p.status).toBe('open');
     expect(p.commitMessage).toBe('PROP-201 reviewer: Gap in the spec');
     expect(p.patch.history?.at(-1)).toMatchObject({ role: 'reviewer', verdict: 'changes', findings });
