@@ -17,7 +17,7 @@ And the line "- PRV-001/S4 Streams from gemini (added)" (R1)
 ### S2: The implementer is told the tests are red
 Given the same branch after the tester's stage
 When `spec brief implementer PROP-201` runs through pipeline.Brief
-Then the group's text says "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB. Change a test file only when its test contradicts its scenario, and list it under testEdits." (R1)
+Then the group's text says "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB. Change a test file only when its test contradicts its scenario or a review finding asks for it, and list it under testEdits." (R1)
 
 ### S3: The reviewer is told what to check
 Given the same branch

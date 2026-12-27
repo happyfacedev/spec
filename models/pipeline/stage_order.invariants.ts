@@ -16,6 +16,11 @@ const nextIs = (state: State, role: Role) => {
 };
 const finalReview = (h: HistoryEntry | undefined) => h?.role === 'reviewer' && h.result === 'done' && h.verdict === 'approve';
 const handoff = (h: HistoryEntry | undefined) => h?.role === 'implementer' && h.result === 'blocked' && !!h.blockers?.length;
+/** Whether an implementer stage started on this history is a fix stage (PIP-001/R3). */
+const fixing = (history: readonly HistoryEntry[]) => {
+  const done = history.findLast((h) => h.result === 'done' && h.role !== 'tester' && !(h.role === 'implementer' && h.lane === 'full'));
+  return done?.role === 'reviewer' && done.verdict === 'changes';
+};
 // The input supplies committed base policy independently of the stage's report and tree.
 export const handoffLimit = (input: Input & { readonly maxHandoffs?: number }): number => input.maxHandoffs ?? 4;
 const records = (edge: Step) => edge.after.data.history.length === edge.before.data.history.length + 1;
@@ -198,7 +203,11 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
       const lastWork = before.data.history.findLast((h) => h.result !== 'reopened' && (h.role === 'implementer' || h.role === 'reviewer'));
       // Lint and typecheck use the combined tree (PIP-057/R2). The evidence also
       // includes the ordinary tester test verdict (PIP-006/R9, PIP-026, PIP-008/R14).
-      if (handoff(lastWork)) return h?.passed === (evidence !== 'red' && evidence !== 'stub') && nextIs(after, h.passed ? 'reviewer' : 'implementer');
+      // After a fix stage's hand-off another fix stage proves the tests, so the tester never skips it (PIP-008/R14).
+      if (lastWork && handoff(lastWork)) {
+        const fix = fixing(before.data.history.slice(0, before.data.history.lastIndexOf(lastWork)));
+        return h?.passed === (!fix && evidence !== 'red' && evidence !== 'stub') && nextIs(after, h.passed ? 'reviewer' : 'implementer');
+      }
       return h?.passed === undefined;
     }
     return h?.passed === undefined;
@@ -363,6 +372,9 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [
     && edge.after.data.status === 'blocked' && !ready(edge.after)),
   ...([true, false] as const).map((passed) => seen('hand-off tester passed=' + String(passed), 'PIP-001/R8, PIP-008/R14',
     (edge) => accepted(edge) && last(edge.after)?.passed === passed && nextIs(edge.after, passed ? 'reviewer' : 'implementer'))),
+  seen('a passing tester in a fix round returns to the implementer', 'PIP-001/R3, PIP-008/R14, S29', (edge) =>
+    accepted(edge) && edge.action.label === 'tester done green' && handoff(last(edge.before))
+    && fixing(edge.before.data.history.slice(0, -1)) && last(edge.after)?.passed === false && nextIs(edge.after, 'implementer')),
   ...(['docs', 'tests', 'build'] as const).map((selected) => seen(selected + ' lane order', 'PIP-001/R9, PIP-021/R1',
     straight('proposal', light[selected], selected))),
   seen('first light record wins over later edit', 'PIP-021/R2', ({ before, after, output }) =>
@@ -451,6 +463,7 @@ export const probes: readonly Probe<State>[] = [
   { initial: initial('proposal'), actions: [...specRound, ...specRound, ...specRound, 'answer Q1', ...specRound, 'answer Q2', ...proposal, 'reviewer changes'] },
   { initial: initial('bug'), actions: ['tester done', ...hand, ...hand, 'implementer blocked tests', 'answer Q1'] },
   { initial: initial('bug'), actions: ['tester done', 'implementer blocked tests', 'tester done green', 'reviewer approve'] },
+  { initial: initial('bug'), actions: ['tester done', 'implementer done', 'reviewer changes', 'implementer blocked tests', 'tester done green', 'implementer done', 'reviewer approve'] },
   { initial: initial('proposal', 'full', 'delta'), actions: ['spec-writer done', 'spec-review approve', 'tester done documents', 'implementer done', 'reviewer changes tests cites document'] },
   { initial: initial('proposal', 'full', 'delta'), actions: ['spec-writer done', 'spec-review approve', 'tester done documents', 'implementer done', 'reviewer changes cites document'] },
   { initial: initial('proposal', 'full', 'delta'), actions: ['spec-writer done', 'spec-review approve', 'tester done documents', 'implementer done', 'reviewer changes'] },

@@ -145,7 +145,7 @@ When the tester's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true (R8)
 
 ### S26: A tester stage after the implementer may pass
-Given "PROP-201" has a done "implementer" stage in its history, then a reviewer "changes" sent it back to the "tester", and the spec-writer added "PRV-001/S5"
+Given "PROP-201" has a done "implementer" stage in its history, then a "reopened" "spec-writer" entry, and the spec-writer added "PRV-001/S5"
 And the tester's run has a test for every scenario in scope, "PRV-001/S5 Second rate limit" included, and every test passes
 When the tester's done report is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.ok is true: the code already delivers "PRV-001/S5" (R9, INV-004)

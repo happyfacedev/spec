@@ -32,7 +32,7 @@ And once the resolution is recorded and its review approves, with "main" unmoved
 Given the merge stage of "PROP-201" with conflicts in "spec/modules/settings/features/SET-002-keys.md", "tests/keys.test.ts" and "src/keys.ts", and format.Config.testGlobs names "tests/**"
 When it reports done having resolved those three files and edited "src/names.ts", which did not conflict, so the two sides work together
 Then the path rules accept all four changes, and what the merge of "main" brought by itself is not counted as the stage's change (R2, INV-003)
-But an edit to "tests/other.test.ts" or "spec/modules/settings/features/SET-003-theme.md", neither conflicting, is refused as in any implementer stage on a proposal, also when the report lists the test under testEdits, and even when the stage also added that path to pipeline.StageRecord.conflicts in the ticket's file or names it in its report (R2, INV-003)
+But an edit to "tests/other.test.ts" or "spec/modules/settings/features/SET-003-theme.md", neither conflicting, is refused, also when the report lists the test under testEdits, and even when the stage also added that path to pipeline.StageRecord.conflicts in the ticket's file or names it in its report (R2, INV-003)
 And a change to a conflicting file under format.Config.protectedGlobs is refused, so the stage reports blocked instead (R2, INV-003)
 
 ### S13: Recording the resolution commits the merge

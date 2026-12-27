@@ -2,12 +2,12 @@
 id: PROP-335
 type: proposal
 title: A review round is fixed in one stage, and the implementer repairs a listed test
-status: blocked
+status: open
 stage: null
 touches: [PIP-001]
 violates: []
 depends_on: []
-changed: [ADR-081, ADR-090, INV-003, INV-013, INV-031, PIP-001, PIP-001/R3, PIP-001/R4, PIP-001/R5, PIP-001/R7, PIP-001/S13, PIP-001/S14, PIP-001/S15, PIP-001/S22, PIP-005, PIP-005/R1, PIP-005/R5, PIP-005/R7, PIP-005/S5, PIP-005/S10, PIP-005/S14, PIP-005/S15, PIP-005/S17, PIP-005/S21, PIP-006/S37, PIP-008/R13, PIP-008/S31, PIP-014, PIP-014/R5, PIP-014/S2, PIP-014/S9, PIP-014/S10, PIP-016, PIP-016/R7, PIP-016/S23, PIP-016/S24, PIP-016/S25, PIP-017/R20, PIP-017/R21, PIP-017/S22, PIP-017/S24, PIP-017/S26, PIP-020/S6, PIP-021/R3, PIP-021/R8, PIP-021/S15, PIP-022/S4, PIP-024, PIP-024/S14, PIP-027/S25, PIP-037/S4, PIP-043, PIP-043/R1, PIP-043/S12, PIP-060/R2, PIP-060/S12, PIP-061, PIP-061/R1, PIP-061/R2, PIP-061/R3, PIP-061/R4, PIP-061/R5, PIP-061/S1, PIP-061/S2, PIP-061/S3, PIP-061/S4, PIP-061/S5, PIP-061/S6, PIP-061/S7, PIP-061/S8, pipeline.Report.testEdits, pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests, pipeline.StageRecord.result, pipeline.StageRecord.testEdits, pipeline.TestEdit, pipeline.TestEdit.path, pipeline.TestEdit.scenario, pipeline.Verdict]
+changed: [ADR-081, ADR-090, INV-003, INV-013, INV-031, PIP-001, PIP-001/R3, PIP-001/R4, PIP-001/R5, PIP-001/R7, PIP-001/S13, PIP-001/S14, PIP-001/S15, PIP-001/S22, PIP-001/S24, PIP-005, PIP-005/R1, PIP-005/R5, PIP-005/R7, PIP-005/S5, PIP-005/S10, PIP-005/S14, PIP-005/S15, PIP-005/S17, PIP-005/S21, PIP-006/S26, PIP-006/S37, PIP-008/R10, PIP-008/R13, PIP-008/R14, PIP-008/S23, PIP-008/S29, PIP-008/S31, PIP-014, PIP-014/R5, PIP-014/S2, PIP-014/S9, PIP-014/S10, PIP-016, PIP-016/R7, PIP-016/S23, PIP-016/S24, PIP-016/S25, PIP-017/R20, PIP-017/R21, PIP-017/S22, PIP-017/S24, PIP-017/S26, PIP-020/S6, PIP-021/R3, PIP-021/R8, PIP-021/S15, PIP-022/S4, PIP-024, PIP-024/S14, PIP-027/S25, PIP-037/S4, PIP-043, PIP-043/R1, PIP-043/S12, PIP-060/R2, PIP-060/S12, PIP-061, PIP-061/R1, PIP-061/R2, PIP-061/R3, PIP-061/R4, PIP-061/R5, PIP-061/S1, PIP-061/S2, PIP-061/S3, PIP-061/S4, PIP-061/S5, PIP-061/S6, PIP-061/S7, PIP-061/S8, pipeline.Report.testEdits, pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests, pipeline.StageRecord.result, pipeline.StageRecord.testEdits, pipeline.TestEdit, pipeline.TestEdit.path, pipeline.TestEdit.scenario, pipeline.Verdict]
 questions:
   - id: Q1
     kind: blocker
@@ -28,7 +28,7 @@ questions:
     text: the spec-review asked for changes 3 times; a person must decide. How should PROP-335 proceed?
     default: null
     cites: []
-    answer: null
+    answer: "Fix the seven findings of the last spec review, each in the leanest form that keeps one clear rule. Finding 5: prefer dropping the shortcut (a tester's passing stage in a fix round never skips the implementer) if that removes more text than it adds. No new scope."
     raised_by: overseer
 ---
 From a Fable 5.2 process review of Clustr's last two days on spec (126 tickets), accepted by Alex on 25 Dec: /private/tmp/claude-501/-Users-alexpavelm-astro/61d80cfc-34d3-4306-9b4f-52cc918a5405/scratchpad/process-review-fable.md (section cited). Section 2. (1) After a reviewer's 'changes', one fix stage: the implementer may change code, tests, and the spec text of the units a spec:true finding cites; the reviewer reads the fix in three groups (spec, tests, code). A fix needing a new scenario, rule or contract member still goes to the spec-writer, decided from the committed diff. (2) A test the fix stage adds or changes on a tests finding gets the proof run of PIP-024/R2 and R3. (3) The implementer may repair a tester-owned test itself, listing each repair with its scenario in its report; spec refuses unlisted test edits; the reviewer's brief shows them as 'Tests the implementer changed', to be ruled on. (4) Optional: the reviewer saves a patch, spec applies it at the fix stage's start, and if the stage ends on exactly that tree with checks passing, no second review runs. Touches PIP-001/R3 R5 R6 R8 R12, PIP-005, PIP-008/R13, PIP-016, PIP-021/R8, implementer and reviewer role prompts.

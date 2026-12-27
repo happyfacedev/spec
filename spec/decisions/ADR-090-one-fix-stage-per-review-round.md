@@ -24,11 +24,12 @@ approves: 4e6635ab9ead4b311fd0ddd4578f14d84215eff02bb57360a29c1fd1bc97abf2
 approves: 07dca1e2cbcfd3d6f63cc7b0756bbccb14bb7f2f5aaec4c7dfc7ae785c9f94d9
 approves: c2736a5d8c183249bf64d91e8f99d3f71a6dc29b2c368fd70955736fc4f33448
 approves: 1ed75bb8583c81c346e8c1eda4059525692bfe55b8cefafa03304db780a37e05
+approves: 2d1332099e189fa74986340d55d4ad776847a0fd634e5789b1bde8f241653e46
 
 ## Consequences
 - A round costs two stages, not up to five. A review's marks no longer widen a light lane (PIP-021/R8).
 - The reviewer alone judges a repaired test and cited spec text, so a listed test edit always brings a review, low risk or not (PIP-043/R1), and both are shown to it apart. A test written for a tests finding is proved by spec (PIP-061/R2).
-- The hand-off to the tester and PIP-057 stay, for a test the implementer cannot repair from its scenario or cannot prove.
+- The hand-off to the tester and PIP-057 stay, for a test the implementer cannot repair from its scenario or cannot prove. In a fix round the implementer always runs again after that tester, even when every test passes, since the tester's stage proves nothing (PIP-008/R14).
 - The model covers the order and the path rules' refusals. Only tests cover a listed test edit, which the model never makes, and the detour through the spec-writer, which depends on a git diff.
 
 ## Context

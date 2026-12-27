@@ -156,7 +156,7 @@ Then "## Diff" holds "### Tests the implementer changed" before the ordinary pat
 And the ordinary patches are those of a ticket with no such record (R1, R7)
 
 ### S24: The review after a fix stage reads the fix in three groups
-Given the reviewer asked for changes on the "PROP-201" of S23, and its fix stage changed "PRV-002/R1", "tests/fallback.test.ts" and "src/fallback.ts", listing the test file with "PRV-002/S4"
+Given the reviewer asked for changes on the "PROP-201" of S23 with a spec finding that cites "PRV-002/R1", and its fix stage changed that rule's text, "tests/fallback.test.ts" and "src/fallback.ts", listing the test file with "PRV-002/S4"
 And the base brought a change to "src/other.ts" into the branch after that review
 When pipeline.Brief runs for the reviewer
 Then "## Diff" holds "### Spec", "### Tests the implementer changed" and "### Code" in that order, each with only the fix stage's changes to its own files, and ends with the full comparison command of R6 (R7)
@@ -166,8 +166,7 @@ But when the fix stage changed only "src/fallback.ts", only "### Code" is there 
 ### S25: A fix that took a hand-off is shown whole
 Given the reviewer asked for changes on the "PROP-201" of S23, its fix stage changed "src/fallback.ts" and ended as a hand-off (PIP-008/R13), the tester then changed "tests/fallback.test.ts", and a second implementer stage changed "src/retry.ts"
 When pipeline.Brief runs for the reviewer
-Then "## Diff" holds "### Tests the tester changed" with the tester's patch, then "### Code" with the patches of both implementer stages (R7)
-And when that tester's stage passed, so no second implementer stage ran, it holds the hand-off's and the tester's patches, and none from an earlier round (R7)
+Then "## Diff" holds "### Tests the tester changed" with the tester's patch, then "### Code" with the patches of both implementer stages, and nothing from an earlier round (R7)
 But when the fix went back through the spec-writer (PIP-061/S2), "## Diff" shows the whole branch, as in S23 (R1, R7)
 
 ## Rules
