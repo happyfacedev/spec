@@ -50,7 +50,7 @@ import { takenNumberProblems } from './lint-base';
 import { recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
 import { specFolder } from './committed-spec';
-import { docsApproval, docsTestPattern, NO_BASE_COVERAGE, renamedTest } from './docs-coverage';
+import { docsApproval, docsTestPattern, NO_BASE_COVERAGE, renamedTests } from './docs-coverage';
 import { reportBinding, type ReportBindingRefusal } from './report-binding';
 import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
@@ -827,15 +827,15 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
   const unloaded = new Set((run.entries ?? []).flatMap((entry) => entry.independent && entry.identity?.path ? [entry.identity.path] : []));
   const problems = failedRunProblem(run);
   const needsTest = (id: string) => `docs lane: ${id} needs a passing test that the branch added or changed`;
-  const renamed = new Map<string, { name: string; file: string }>();
+  const renamed = new Map<string, { name: string; file: string }[]>();
   let missingBase = false;
   for (const id of uncovered) {
     const passing = withSuites.tests.filter((test) => test.status === 'passed' && coversScenario(test.name, id))
       .map((test) => ({ test, kind: proof.match(test, true, unloaded).kind }));
     if (passing.some(({ test, kind }) => kind === 'qualified' && !!test.identity?.path && isTest(test.identity.path))) continue;
-    const rename = renamedTest(comparison, proof, id, passing.filter(({ kind }) => kind === 'unchanged').map(({ test }) => test));
-    if (rename) renamed.set(id, rename);
-    else if (rename === null) missingBase = true;
+    const renames = renamedTests(comparison, proof, id, passing.filter(({ kind }) => kind === 'unchanged').map(({ test }) => test));
+    if (renames === null) missingBase = true;
+    else if (renames.length > 0) renamed.set(id, renames);
     else problems.push(needsTest(id));
   }
   if (problems.length > 0) result = refuseWith(result, 'tests', problems, true);
@@ -856,7 +856,7 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     }
     // A renamed test still has to pass and be unique on the proof tree, from the file that passed it on the stage tree; only
     // its unchanged definition is excused (PIP-068/R1).
-    const isRenamed = (test: TestCase) => [...renamed.values()].some(({ name, file }) =>
+    const isRenamed = (test: TestCase) => [...renamed.values()].flat().some(({ name, file }) =>
       test.name === name && proof.declaredBy(test, tree)?.file === file);
     const lost = needsProof.filter((id) => renamed.has(id)
       && !prior.tests.some((test) => test.status === 'passed' && coversScenario(test.name, id) && isRenamed(test)));

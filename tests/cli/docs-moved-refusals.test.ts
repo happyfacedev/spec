@@ -111,7 +111,7 @@ it('PIP-068/S7 A test that did not pass on the base is refused', async () => {
 it('PIP-068/S8 A renamed test that no longer passes is refused', async () => {
   const f = await movedTester();
   renameS2Test(f);
-  setBothTreeResults(f, [pending(NEW_TITLE)]);
+  setBothTreeResults(f, [pending(NEW_TITLE)], FALLBACK_TEST, [passed(NEW_TITLE)]);
 
   expectRefusedAsUnchanged(await inspect(f, DOCS, 'tester', MUTATIONS));
 }, TIMEOUT);

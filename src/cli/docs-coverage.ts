@@ -57,10 +57,11 @@ export function docsApproval(comparison: TicketComparison): ApprovalDecision {
 }
 
 /**
- * PIP-068: the test among these passing, unchanged ones that the branch only renamed for the scenario it moved to `id`,
- * with the file that declares it. Null when only the missing base report could show it, so that report is read last (R3).
+ * PIP-068: the tests among these passing, unchanged ones that the branch only renamed for the scenario it moved to `id`,
+ * with the file that declares each. Null when only the missing base report could show it, so that report is read last (R3).
  */
-export function renamedTest(comparison: TicketComparison, proof: ReturnType<typeof proofTests>, id: string, unchanged: readonly TestCase[]): { name: string; file: string } | null | undefined {
+export function renamedTests(comparison: TicketComparison, proof: ReturnType<typeof proofTests>, id: string, unchanged: readonly TestCase[]): { name: string; file: string }[] | null {
+  const renamed: { name: string; file: string }[] = [];
   const { base, fork, tree, before, after, project, specPrefix, config, isTest } = comparison;
   const moves = branchMoves(before.index, after.index);
   const now = after.index.byId.get(id);
@@ -81,8 +82,8 @@ export function renamedTest(comparison: TicketComparison, proof: ReturnType<type
       if (!rows.some((row) => row.status === 'failed') && rows.some((row) => {
         const passed = row.status === 'passed' ? proof.declaredBy(row, base) : null;
         return passed && isTest(passed.file) && passed.definition === declared.definition;
-      })) return { name: test.name, file: declared.file };
+      })) renamed.push({ name: test.name, file: declared.file });
     }
   }
-  return undefined;
+  return renamed;
 }

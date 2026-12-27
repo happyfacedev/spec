@@ -8,7 +8,7 @@ import {
   output, record, renameS2Test, setBothTreeResults, splitS2,
 } from './docs-moved-fixture';
 import type { RouteFixture } from './short-route-fixture';
-import { append, gitOk, passed, put, TIMEOUT } from './stage-selection-fixture';
+import { append, gitOk, passed, pending, put, TIMEOUT } from './stage-selection-fixture';
 
 const FENCE = String.fromCharCode(96).repeat(3);
 
@@ -55,6 +55,24 @@ it('PIP-068/S1 Renaming the test is enough for a moved scenario', async () => {
   const advanced = await record(f, DOCS, 'tester', MUTATIONS);
   expect.soft(advanced.code, advanced.stdout + advanced.stderr).toBe(0);
   expect.soft(output(advanced)).toMatchObject({ status: 'done', next: null });
+}, TIMEOUT);
+
+it('PIP-068/R1 A second renamed test counts when the first is skipped on the proof tree', async () => {
+  const second = OLD_TITLE.replace('Fallback disabled', 'No other provider is asked');
+  const f = await movedTester({
+    setup(dir) {
+      append(dir, FALLBACK_TEST, `\n${S2_TEST.replace(OLD_TITLE, second)}\n`);
+    },
+    baseRows: [passed(OLD_TITLE), passed(second)],
+  });
+  const secondRenamed = second.replace(OLD_ID, 'PRV-004/S1');
+  renameS2Test(f);
+  change(f.fx.repo, FALLBACK_TEST, second, secondRenamed);
+  setBothTreeResults(f, [passed(NEW_TITLE), passed(secondRenamed)], FALLBACK_TEST, [pending(NEW_TITLE), passed(secondRenamed)]);
+
+  const checked = await inspect(f, DOCS, 'tester', MUTATIONS);
+  expect.soft(checked.code, checked.stdout + checked.stderr).toBe(0);
+  expect.soft(output(checked)).toMatchObject({ ok: true, problems: [] });
 }, TIMEOUT);
 
 it('PIP-068/S2 A renamed test can sit in a feature group and another file', async () => {
