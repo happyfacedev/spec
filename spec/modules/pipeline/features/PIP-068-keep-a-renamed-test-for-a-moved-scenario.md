@@ -60,7 +60,7 @@ When the otherwise valid done report is checked through pipeline.CheckReport
 Then the only problem is the one of S3 (R1)
 
 ### S10: An uncertain old test is refused
-Given the renamed test of S1, but the merge base holds a second test titled "PRV-002/S2 Fallback disabled" with another body, which the tester deletes, or the file of the old test cannot be read for the comparison
+Given the renamed test of S1, but the merge base holds a second test titled "PRV-002/S2 Fallback disabled" with another body, which the tester deletes, or the file of the old test cannot be read for the comparison, or the base report gives the old test's pass to a test file that only imports the file defining it
 When the otherwise valid done report is checked through pipeline.CheckReport
 Then in each case the only problem is the one of S3 (R1)
 
@@ -84,8 +84,20 @@ Then the only problem is the one of S3 (R1, PIP-033/R2)
 And the same holds for a test "S2 Fallback disabled" in a `describe.each` group "PRV-002", when the tester changes only the two titles, to "S1 Fallback disabled" and "PRV-004" (R1)
 But when the tester also changes what the test's own callback asserts, pipeline.ReportCheck.ok is true in both cases (PIP-044/R4, PIP-033/R2)
 
+### S14: Both passes must come from the same test
+Given the renamed test of S1, and a copy of it with the same new title in a second test file
+And the renamed test passes on the stage tree but is skipped on the proof tree, while the copy is skipped on the stage tree but passes on the proof tree
+When the otherwise valid done report is checked through pipeline.CheckReport
+Then the only problem is the one of S3 (R1, PIP-044/R4)
+
+### S15: An old test kept under a computed title is not a rename
+Given the proposal of S1, but the tester keeps the old test with its title in a variable that holds "PRV-002/S2 Fallback disabled", and adds a copy of it titled "PRV-004/S1 Fallback disabled"
+When the otherwise valid done report is checked through pipeline.CheckReport
+Then the only problem is the one of S3 (R1)
+But when the old test is only renamed and a test with another body has a computed title, pipeline.ReportCheck.ok is true (R1)
+
 ## Rules
-- R1: For the docs tester's check, a test the branch only renamed counts as the added or changed test PIP-044/R4 requires, when all of this holds. The branch moved a scenario of the merge base to the uncovered ID, and the old feature's `moved:` entry names that ID (FMT-004/R5). The test's reported name is the old one with only the old ID replaced by the new, in the same form (PIP-011/R1, PIP-011/R2). The merge base has exactly one definition with the old name, the stage tree has none, and that definition is unchanged under PIP-033/R1 and PIP-033/R2, in whatever file. The test is not parameterized: on the merge base, the stage tree and the resolved base, it is neither declared with `each` nor inside a `describe.each` group, because a changed table can give the same name to a different case. The complete report under PIP-044/R2 has the old name passing and no failure for it. Apply PIP-033/R1 and PIP-033/R2 to identify the definition that produced that result on the resolved base, using the result's file or suite identity when available. That definition must match the old definition at the merge base after title removal and normalization. The rest of PIP-044/R4 still applies, including the passes on both trees. If a condition does not hold or the source leaves it uncertain, judge the test without this rule.
+- R1: For the docs tester's check, a test the branch only renamed counts as the added or changed test PIP-044/R4 requires, when all of this holds. The branch moved a scenario of the merge base to the uncovered ID, and the old feature's `moved:` entry names that ID (FMT-004/R5). The test's reported name is the old one with only the old ID replaced by the new, in the same form (PIP-011/R1, PIP-011/R2). The merge base has exactly one definition with the old name, the stage tree has none, and that definition is unchanged under PIP-033/R1 and PIP-033/R2, in whatever file. No test on the stage tree with a runtime-computed title otherwise matches the old definition, because it may still have the old name. The test is not parameterized: on the merge base, the stage tree and the resolved base, it is neither declared with `each` nor inside a `describe.each` group, because a changed table can give the same name to a different case. The complete report under PIP-044/R2 has the old name passing and no failure for it. Apply PIP-033/R1 and PIP-033/R2 to identify the definition that produced that result on the resolved base, using the result's file or suite identity when available. A definition that the reported file only imports (PIP-033/R3) is uncertain. That definition must match the old definition at the merge base after title removal and normalization. The rest of PIP-044/R4 still applies, and the passes on both trees must come from the same test, defined in the same source file. If a condition does not hold or the source leaves it uncertain, judge the test without this rule.
 - R2: R1 applies only when the moved scenario has the steps it had at the merge base. Resolve live scenario and rule citations under FMT-005/R2, FMT-005/R5 and FMT-005/R8 in their original feature context, and treat both IDs of a move introduced by the branch as naming the same unit. Compare the remaining step text and attached data as written.
 - R3: Evaluate the ordinary PIP-044/R4 checks first. Read the base report only for an uncovered scenario that still needs a qualifying pass and has a rename that meets every other condition of R1 and R2. If the required rename has no usable base report, follow PIP-022/R1 with the problem of PIP-044/S4.
 
