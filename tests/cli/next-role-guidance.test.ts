@@ -130,6 +130,23 @@ it('PIP-017/S26 The task lists the paths its role owns', async () => {
     }
   }
 
+  // A task that names machinery lists those paths in place of the code and test globs (PIP-005/R10).
+  const machinery = stageFixture('implementer', {
+    id: TASK,
+    setup: (dir) => {
+      pathPolicy(dir);
+      replace(dir, ticketPath(TASK), /^touches: .*$/m, 'touches: [spec/config.json, .spec/bin]');
+    },
+    edit: ticketPolicyEdit,
+  });
+  for (const [index, brief] of (await briefCopies(machinery)).entries()) {
+    const where = `machinery implementer ${index === 0 ? 'standalone' : 'inlined'} brief`;
+    const guidance = brief.split('\n## Path guidance\n')[1]?.split('\n## ')[0] ?? '';
+    check(guidance.split('\n').some((line) => /\bonly\b/i.test(line) && line.includes('spec/config.json') && line.includes('.spec/bin')),
+      `${where} gives the named paths as the only editable ones`);
+    for (const glob of [...codeGlobs, ...testGlobs]) check(!guidance.includes(glob), `${where} does not offer ${glob}`);
+  }
+
   // Change the ref immediately after Git returns its old commit ID to task preparation.
   const stage = stageFixture('implementer', { id: TASK, base: 'release', setup: pathPolicy, edit: ticketPolicyEdit });
   const original = g(stage.fx.repo, 'rev-parse', 'release');
