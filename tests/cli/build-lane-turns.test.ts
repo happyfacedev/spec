@@ -96,7 +96,7 @@ describe('PIP-024/S11 The proof run takes its own turn, and two checks do not sh
     // While it runs it holds one turn recorded for PROP-215; a check interrupted with Ctrl-C stops its test command and gives its turn back.
     const before = snapshot(c.fx);
     c.flag('proof-gate', true);
-    const second = spawnCli(c, quick, 'check-report', 'implementer', c.id, '--report-file', message, '--format', 'json');
+    const second = spawnCli(c, quick, 'check-report', 'implementer', c.id, '--fresh', '--report-file', message, '--format', 'json');
     await waitFor(() => flagged(c, 'proof-started'), 'the proof run did not start', second);
     expect(turnTickets(c)).toEqual([c.id]);
     const pid = Number(readFileSync(join(c.scratch, 'proof-pid'), 'utf8').trim());

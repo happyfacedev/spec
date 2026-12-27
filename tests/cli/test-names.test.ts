@@ -30,7 +30,8 @@ const prv002 = fixture.spec.features.filter((f) => f.id === 'PRV-002').flatMap((
 /** The problems check-report gives the tester when the runner reports exactly these results. */
 async function problemsFor(runnerReport: string): Promise<string[]> {
   writeFileSync(reportFile, runnerReport);
-  const out = await fx.spec(tester, 'check-report', 'tester', 'BUG-301', '--format', 'json');
+  const out = await fx.spec(tester, 'check-report', 'tester', 'BUG-301', '--fresh', '--format', 'json');
+  expect(out.code, out.stderr).not.toBe(2);
   return (JSON.parse(out.stdout) as { problems: string[] }).problems;
 }
 

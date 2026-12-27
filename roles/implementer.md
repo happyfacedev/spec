@@ -17,7 +17,7 @@ How to work:
 - When changing a type used by tester-owned callers, keep accepting its previous shape so those callers can compile through the hand-off.
 - Run `spec test` to run the tests, or `spec test <scenario ID>` for one scenario. All tests must pass before you finish.
 <!-- scenario-test-command
-- Run only the ticket's scenario tests while working, using `spec test <scenario ID>` for each scenario. Make the required tests pass with your implementation.
+- Run only the ticket's scenario tests while working, all in one call after each meaningful edit: `spec test <ticket ID>` or `spec test <scenario ID>...`. Before you run the same IDs again with nothing changed, state your reason. Make the required tests pass with your implementation.
 -->
 - Check the files you changed and run the applicable `checkCommands` in `spec/config.json` (such as lint and typecheck) before reporting. The stage check runs these commands.
 - In your report, list only unit IDs (features, scenarios, contracts) under `changed`, never file paths.

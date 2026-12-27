@@ -38,6 +38,17 @@ export interface TestCase {
   readonly failureKind?: TestFailureKind;
   /** Failed tests only: the first non-blank line of the failure's message, when the report gives one. */
   readonly firstErrorLine?: string;
+  /** As the report holds it, only from a parse asked to explain failures. */
+  readonly failure?: TestFailureText;
+  /** Failed tests of a `spec test` given IDs only (PIP-063/R5). */
+  readonly failureMessage?: string;
+  readonly failureFrame?: string;
+}
+
+export interface TestFailureText {
+  readonly message?: string;
+  /** The stack, where the report keeps it apart from the message. */
+  readonly stack?: string;
 }
 
 const firstLine = (s: string | undefined): string | undefined => s?.split('\n').map((l) => l.trim()).find((l) => l !== '');
@@ -114,7 +125,7 @@ export const terminalLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf
   c === '\n' ? '\\n' : c === '\r' ? '\\r' : `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
 
 const validSeconds = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-const displaySeconds = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 3 });
+export const displaySeconds = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 3 });
 
 export function testTimingLine({ elapsedSeconds, limitSeconds }: TestRun, suffix = ''): string {
   return validSeconds(elapsedSeconds) && validSeconds(limitSeconds)
@@ -210,11 +221,28 @@ const decode = (s: string) => s.replace(/&(quot|apos|lt|gt|amp|#x[\da-fA-F]+|#\d
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/** PIP-063/R5: a Flutter error that only points to the logs is told by the first exception the test printed. */
+function dartFailure(error: string | undefined, stack: string | undefined, printed: readonly string[]): TestFailureText {
+  if (error?.startsWith('Test failed. See exception logs above.')) {
+    const text = printed.join('\n');
+    const header = /^The following .*\bwas thrown\b.*\n/m.exec(text);
+    if (header) {
+      // A bar closes each exception: what follows it belongs to a later one.
+      const [own = ''] = text.slice(header.index + header[0].length).split(/^═+$/m);
+      const [message = '', ...rest] = own.split('\n\n');
+      // Before its stack, an exception can also name where the failing widget was built.
+      const after = rest.join('\n\n');
+      return { message, stack: after.slice(Math.max(after.indexOf('When the exception was thrown, this was the stack:'), 0)) };
+    }
+  }
+  return { ...(error === undefined ? {} : { message: error }), ...(stack?.trim() ? { stack } : {}) };
+}
+
 /**
  * The Dart test runner's JSON protocol, one event per line: `dart test --reporter json`, and
  * `flutter test --machine`. Flutter can print package output before the first event.
  */
-function parseDartEvents(text: string, captured: boolean): ParsedReport | null {
+function parseDartEvents(text: string, captured: boolean, explain: boolean): ParsedReport | null {
   const names = new Map<number, { name: string; suite: number | undefined }>();
   const suites = new Map<number, string>();
   const starts = new Map<number, number>();
@@ -222,6 +250,8 @@ function parseDartEvents(text: string, captured: boolean): ParsedReport | null {
   const testSuites: (number | undefined)[] = [];
   const tests: TestCase[] = [];
   const messages = new Map<number, string>();
+  const stacks = new Map<number, string>();
+  const printed = new Map<number, string[]>();
   const loadFailures: { name: string; suite: number | undefined; message: string | undefined }[] = [];
   let last: Record<string, unknown> | null = null;
   for (const line of text.split('\n')) {
@@ -243,7 +273,15 @@ function parseDartEvents(text: string, captured: boolean): ParsedReport | null {
       if (validSeconds(e.time)) starts.set(e.test.id, e.time);
       else starts.delete(e.test.id);
     }
-    if (e.type === 'error' && typeof e.testID === 'number' && typeof e.error === 'string' && !messages.has(e.testID)) messages.set(e.testID, e.error);
+    if (e.type === 'error' && typeof e.testID === 'number' && typeof e.error === 'string' && !messages.has(e.testID)) {
+      messages.set(e.testID, e.error);
+      if (typeof e.stackTrace === 'string') stacks.set(e.testID, e.stackTrace);
+    }
+    if (explain && e.type === 'print' && typeof e.testID === 'number' && typeof e.message === 'string') {
+      const lines = printed.get(e.testID);
+      if (lines) lines.push(e.message);
+      else printed.set(e.testID, [e.message]);
+    }
     if (e.type === 'testDone' && typeof e.testID === 'number') {
       const started = names.get(e.testID);
       const start = starts.get(e.testID);
@@ -267,8 +305,12 @@ function parseDartEvents(text: string, captured: boolean): ParsedReport | null {
         }
       }
       testSuites.push(started?.suite);
-      if (failed) tests.push({ name, status: 'failed', ...failureFields(e.result === 'error' ? 'error' : 'assertion', messages.get(e.testID)) });
-      else tests.push({ name, status: e.skipped === true ? 'skipped' : 'passed' });
+      if (failed) {
+        tests.push({
+          name, status: 'failed', ...failureFields(e.result === 'error' ? 'error' : 'assertion', messages.get(e.testID)),
+          ...(explain ? { failure: dartFailure(messages.get(e.testID), stacks.get(e.testID), printed.get(e.testID) ?? []) } : {}),
+        });
+      } else tests.push({ name, status: e.skipped === true ? 'skipped' : 'passed' });
     }
   }
   if (last === null) return null;
@@ -345,15 +387,25 @@ function attribute(tag: XmlTag, key: 'name' | 'message' | 'file' | 'time'): stri
   return undefined;
 }
 
+function xmlText(xml: string, tag: XmlTag, end: number): string {
+  return xml.slice(tag.contentStart, end).replace(/<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<[^>]*>|[^<]+/g,
+    (part, cdata: string | undefined) => cdata ?? (part.startsWith('<') ? '' : decode(part)));
+}
+
 function xmlFailureMessage(xml: string, tag: XmlTag, end: number): string | undefined {
-  return firstLine(attribute(tag, 'message')) ?? firstLine(
-    xml.slice(tag.contentStart, end).replace(/<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<[^>]*>|[^<]+/g,
-      (part, cdata: string | undefined) => cdata ?? (part.startsWith('<') ? '' : decode(part))),
-  );
+  return firstLine(attribute(tag, 'message')) ?? firstLine(xmlText(xml, tag, end));
+}
+
+function junitFailure(xml: string, tag: XmlTag, end: number): TestFailureText {
+  const message = attribute(tag, 'message');
+  const body = xmlText(xml, tag, end);
+  // go-junit-report puts "Failed" in the attribute and the runner's own text in the body.
+  if (message === undefined || firstLine(message) === undefined || message === 'Failed') return { message: body };
+  return { message, ...(body.trim() === '' ? {} : { stack: body }) };
 }
 
 /** Reads only one complete JUnit document; a known root that never closes is an early end. */
-function parseJUnit(xml: string, selection: boolean): ParsedReport {
+function parseJUnit(xml: string, selection: boolean, explain: boolean): ParsedReport {
   const invalid = { error: 'the XML test report is not a complete JUnit report' };
   const cutoff = () => earlyEnd('the JUnit report ended before its root element closed');
   let i = skipSpace(xml, 0);
@@ -384,7 +436,10 @@ function parseJUnit(xml: string, selection: boolean): ParsedReport {
       if (name !== undefined) tests.push({ name, ...(tag.result ?? { status: 'passed' }), ...(identity ? { identity } : {}) });
     } else if (tag.name === 'error' || tag.name === 'failure') {
       if (parent?.name === 'testcase' && parent.result?.status !== 'failed') {
-        parent.result = { status: 'failed', ...failureFields(tag.name === 'error' ? 'error' : 'assertion', xmlFailureMessage(xml, tag, end)) };
+        parent.result = {
+          status: 'failed', ...failureFields(tag.name === 'error' ? 'error' : 'assertion', xmlFailureMessage(xml, tag, end)),
+          ...(explain ? { failure: junitFailure(xml, tag, end) } : {}),
+        };
       } else if (parent?.name === 'testsuite') {
         suiteExecutionFailed = true;
         parent.suiteFailed = true;
@@ -465,20 +520,20 @@ function parseJUnit(xml: string, selection: boolean): ParsedReport {
 }
 
 /** Reads a report file's text in whichever supported format it is. */
-export function parseTestReport(text: string, proof = false, selection = false): ParsedReport {
+export function parseTestReport(text: string, proof = false, selection = false, explain = false): ParsedReport {
   const t = text.trimStart();
-  if (t.startsWith('<')) return parseJUnit(t, selection);
+  if (t.startsWith('<')) return parseJUnit(t, selection, explain);
   // Parse complete JSON first so a test name or nested property cannot be mistaken for a Dart event.
   let raw: unknown;
   try {
     raw = JSON.parse(t);
   } catch {
-    return parseDartEvents(t, proof || selection) ?? (t.startsWith('{') || t.startsWith('[')
+    return parseDartEvents(t, proof || selection, explain) ?? (t.startsWith('{') || t.startsWith('[')
       ? earlyEnd('the report is cut off or is not valid JSON')
       : { error: 'the test report is neither JSON nor JUnit XML' });
   }
   const r = JestJson.safeParse(raw);
-  if (!r.success) return parseDartEvents(t, proof || selection) ??{ error: 'the JSON test report is not in the vitest/jest or Dart format' };
+  if (!r.success) return parseDartEvents(t, proof || selection, explain) ?? { error: 'the JSON test report is not in the vitest/jest or Dart format' };
   if (r.data.wasInterrupted === true) return earlyEnd('Jest marked the test run interrupted (wasInterrupted)');
   if (record(r.data.runExecError)) {
     const message = typeof r.data.runExecError.message === 'string' ? firstLine(r.data.runExecError.message) : undefined;
@@ -516,7 +571,7 @@ export function parseTestReport(text: string, proof = false, selection = false):
           name: a.title, status, ...(identity ? { identity } : {}),
           ...(a.fullName ? { fullName: a.fullName } : {}),
           ...(a.ancestorTitles ? { ancestorTitles: a.ancestorTitles } : {}),
-          ...(status === 'failed' ? jestFailure(a.failureDetails, a.failureMessages) : {}),
+          ...(status === 'failed' ? jestFailure(a.failureDetails, a.failureMessages, explain) : {}),
         };
       });
     }),
@@ -524,13 +579,13 @@ export function parseTestReport(text: string, proof = false, selection = false):
 }
 
 /** vitest/jest: the failure's type name is its failureDetails name, else the name that starts its message. */
-function jestFailure(details: readonly unknown[] | undefined, messages: readonly unknown[] | undefined): Pick<TestCase, 'failureKind' | 'firstErrorLine'> {
+function jestFailure(details: readonly unknown[] | undefined, messages: readonly unknown[] | undefined, explain: boolean): Pick<TestCase, 'failureKind' | 'firstErrorLine' | 'failure'> {
   const message = typeof messages?.[0] === 'string' ? messages[0] : undefined;
   const d = details?.[0];
   const named = typeof d === 'object' && d !== null && 'name' in d && typeof d.name === 'string' && d.name !== '' ? d.name : undefined;
   const typeName = named ?? (message === undefined ? undefined : /^\s*([A-Za-z_$][\w$.]*)(?:\s*\[[^\]\n]*\])?\s*:/.exec(message)?.[1]);
   const kind: TestFailureKind | undefined = typeName === undefined ? undefined : /Assertion|Expected/.test(typeName) ? 'assertion' : 'error';
-  return failureFields(kind, message);
+  return { ...failureFields(kind, message), ...(explain && message !== undefined ? { failure: { message } } : {}) };
 }
 
 /**

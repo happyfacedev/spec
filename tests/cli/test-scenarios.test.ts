@@ -110,10 +110,12 @@ describe('PIP-009: run the tests, one line per test', () => {
 
   it('PIP-009/S7 Not a scenario ID', async () => {
     const fx = fixture('touch ran.txt; cp passing.json "{report}"');
-    const out = await fx.spec('', 'test', 'not-an-id');
-    expect(out.code).toBe(2);
-    expect(out.stderr.split('\n')[0]).toBe('Unknown not-an-id. spec test takes a scenario ID, or nothing for every test.');
-    expect(existsSync(join(fx.repo, 'ran.txt'))).toBe(false);
+    for (const argv of [['not-an-id'], ['PRV-002/S1', 'not-an-id']]) {
+      const out = await fx.spec('', 'test', ...argv);
+      expect(out.code, argv.join(' ')).toBe(2);
+      expect(out.stderr.split('\n')[0]).toBe('Unknown not-an-id. spec test takes scenario IDs, ticket IDs, or nothing for every test.');
+      expect(existsSync(join(fx.repo, 'ran.txt')), argv.join(' ')).toBe(false);
+    }
   }, 60_000);
 
   it('PIP-009/S8 The command wrote no report', async () => {

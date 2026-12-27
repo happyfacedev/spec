@@ -187,7 +187,9 @@ it('PIP-022/S9 A finished tester run shows a suite\'s message before test proble
     f.results('full', repeat ? rows : [...rows, wrong], { code: 1, files: repeat ? [
       ...files, { name: 'tests/core/token.test.ts', status: 'failed', message: typeError, assertionResults: [wrong] },
     ] : files });
-    const checked = await check(f, 'tester', PROP, input);
+    const checked = repeat
+      ? await cli(f.fx.repo, 'spec', input, ['check-report', 'tester', PROP, '--fresh', '--format', 'json'])
+      : await check(f, 'tester', PROP, input);
     expect(checked.code, checked.stdout + checked.stderr).toBe(1);
     const { problems } = checkJson(checked);
     expect(problems.join('\n')).not.toContain(NO_RESULTS);
@@ -209,7 +211,7 @@ it('PIP-022/S9 A finished tester run shows a suite\'s message before test proble
   f.results('full', rows, { code: 1, files: [
     { name: 'tests/core/token.test.ts', status: 'failed', message: red.failureMessages[0] ?? '', assertionResults: [red] },
   ] });
-  const accepted = await check(f, 'tester', PROP, input);
+  const accepted = await cli(f.fx.repo, 'spec', input, ['check-report', 'tester', PROP, '--fresh', '--format', 'json']);
   expect(accepted.code, accepted.stdout + accepted.stderr).toBe(0);
   expect(checkJson(accepted)).toMatchObject({ ok: true, problems: [] });
 }, TIMEOUT);

@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { constants, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { PATTERNS } from '../core/ids';
-import { type TestCase, type TestIdentity, type TestRun, parseTestReport } from '../core/test-report';
+import { type TestCase, type TestFailureText, type TestIdentity, type TestRun, parseTestReport } from '../core/test-report';
 import { toPosix } from './fs';
 
 export const TEST_TIMEOUT_MS = 10 * 60 * 1000;
@@ -71,7 +71,10 @@ export function runnerPaths(projectRoot: string, proof: boolean): (name: string)
   };
 }
 
-export function testRunFromOutput(projectRoot: string, report: string, result: ShellResult, timeoutMs: number, captureIdentity: boolean | 'proof' | 'selection' = false): TestRun {
+export function testRunFromOutput(
+  projectRoot: string, report: string, result: ShellResult, timeoutMs: number, captureIdentity: boolean | 'proof' | 'selection' = false,
+  explain?: (failure: TestFailureText) => Pick<TestCase, 'failureMessage' | 'failureFrame'>,
+): TestRun {
   const { status: exitCode, signal, error, timedOut, elapsedSeconds } = result;
   const timing = { elapsedSeconds, limitSeconds: timeoutMs / 1000 };
   const noResults = (reason: string, endedEarly?: true): TestRun =>
@@ -86,7 +89,7 @@ export function testRunFromOutput(projectRoot: string, report: string, result: S
     const tail = output.trim().split('\n').slice(-3).join(' | ');
     return noResults(`the test command wrote no report to {report}${tail ? `: ${tail}` : ''}`);
   }
-  const parsed = parseTestReport(readFileSync(report, 'utf8'), captureIdentity === 'proof', captureIdentity === 'selection');
+  const parsed = parseTestReport(readFileSync(report, 'utf8'), captureIdentity === 'proof', captureIdentity === 'selection', explain !== undefined);
   if ('error' in parsed) return noResults(parsed.error, parsed.endedEarly);
   const prefix = `${projectRoot.replace(/\/+$/, '')}/`;
   const failedFiles = parsed.failedFiles?.map((f) => ({ name: f.name.startsWith(prefix) ? f.name.slice(prefix.length) : f.name, message: f.message }));
@@ -98,8 +101,9 @@ export function testRunFromOutput(projectRoot: string, report: string, result: S
     exitCode,
     tests: parsed.tests.map((test): TestCase => {
       if (captureIdentity) return test.identity ? { ...test, identity: resolveIdentity(test.identity) } : test;
-      const { name, status, failureKind, firstErrorLine } = test;
-      return { name, status, ...(failureKind === undefined ? {} : { failureKind }), ...(firstErrorLine === undefined ? {} : { firstErrorLine }) };
+      const { name, status, failureKind, firstErrorLine, failure } = test;
+      return { name, status, ...(failureKind === undefined ? {} : { failureKind }), ...(firstErrorLine === undefined ? {} : { firstErrorLine }),
+        ...(failure && explain?.(failure)) };
     }),
     error: null,
     ...timing,

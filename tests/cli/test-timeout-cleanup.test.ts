@@ -9,8 +9,9 @@ import { append, cli, config, gitOk, message, quote, TASK, testRunClock, TIMEOUT
 
 const RETRY = 'timed out after 2s; retrying once';
 const TIMING = /^ran \d+(?:\.\d{0,2}[1-9])?s of a 2s limit$/gm;
-const PASS = 'a finished pass';
 const FILTER = 'PRV-002/S1';
+// The test covers the scenario asked for, which a run given IDs requires (PIP-063/R4).
+const PASS = `${FILTER} a finished pass`;
 
 const RUNNER = [
   "const { spawn } = require('node:child_process');",
@@ -51,7 +52,7 @@ const RUNNER = [
   "  const previous = (name) => ready(name) && alive(Number(readFileSync(file(name), 'utf8')));",
   "  appendFileSync(file('calls'), JSON.stringify({ label, report, filter, timeout: process.env.SPEC_TEST_TIMEOUT_MS,",
   "    app: readFileSync(app, 'utf8'), oldRunnerAlive: previous('first'), oldLeafAlive: previous('leaf') }) + '\\n');",
-  "  result(label === 'first' ? 'discard this partial pass' : 'a finished pass');",
+  "  result(label === 'first' ? 'discard this partial pass' : 'PRV-002/S1 a finished pass');",
   "  if (label === 'first' && mode !== 'filtered') {",
   "    process.on('SIGTERM', () => { if (mode !== 'merge') process.exit(0); });",
   "    const child = spawn(process.execPath, [__filename, dir, 'leaf', mode], { stdio: 'ignore' });",

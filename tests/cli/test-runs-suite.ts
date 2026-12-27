@@ -46,6 +46,8 @@ function fixture(command: string | ((dir: string) => string) = 'cp passing.json 
     setup: (dir) => {
       writeFileSync(join(dir, 'passing.json'), passing);
       writeFileSync(join(dir, 'failing.json'), failing);
+      // What a nested `spec test PRV-002/S1` reports: a run given an ID needs a test that covers it (PIP-063/R4).
+      writeFileSync(join(dir, 'nested-passing.json'), JSON.stringify({ testResults: [{ assertionResults: [{ title: 'PRV-002/S1 Fallback enabled', status: 'passed' }] }] }));
       const file = join(dir, 'spec/config.json');
       const config = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
       writeFileSync(file, `${JSON.stringify({ ...config, testCommand: typeof command === 'string' ? command : command(dir), ...extra }, null, 2)}\n`);
@@ -123,7 +125,7 @@ function nestedRepositoryCommand(repo: string, otherRepo: string, loadFile: stri
   const otherSpec = quote(join(otherRepo, 'spec'));
   const otherOut = quote(join(otherRepo, 'nested-stdout'));
   const otherErr = quote(join(otherRepo, 'nested-stderr'));
-  return `if [ "$SPEC_NESTED_DEPTH" = 1 ]; then printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/same-env; node -e 'require("node:fs").writeFileSync("same-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; touch ${root}/same-ran; cp ${root}/passing.json "{report}"; else touch ${root}/parent-started; printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/parent-env; node -e 'require("node:fs").writeFileSync("parent-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; printf '[5,4,0]' > ${quote(loadFile)}; SPEC_NESTED_DEPTH=1 ${sameCli} test PRV-002/S1 --root ${sameSpec} >${sameOut} 2>${sameErr}; sameStatus=$?; printf '%s' "$sameStatus" > ${root}/same-status; if [ "$sameStatus" -ne 0 ]; then exit "$sameStatus"; fi; touch ${root}/same-done; while [ ! -f ${root}/allow-other ]; do sleep 0.01; done; (cd ${other} && ./.spec/bin/spec test --root ${otherSpec}) >${otherOut} 2>${otherErr}; otherStatus=$?; printf '%s' "$otherStatus" > ${quote(join(otherRepo, 'nested-status'))}; if [ "$otherStatus" -ne 0 ]; then exit "$otherStatus"; fi; cp ${root}/passing.json "{report}"; fi`;
+  return `if [ "$SPEC_NESTED_DEPTH" = 1 ]; then printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/same-env; node -e 'require("node:fs").writeFileSync("same-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; touch ${root}/same-ran; cp ${root}/nested-passing.json "{report}"; else touch ${root}/parent-started; printf '%s' "$SPEC_TEST_RUN_PARENT" > ${root}/parent-env; node -e 'require("node:fs").writeFileSync("parent-child-env",process.env.SPEC_TEST_RUN_PARENT??"")'; printf '[5,4,0]' > ${quote(loadFile)}; SPEC_NESTED_DEPTH=1 ${sameCli} test PRV-002/S1 --root ${sameSpec} >${sameOut} 2>${sameErr}; sameStatus=$?; printf '%s' "$sameStatus" > ${root}/same-status; if [ "$sameStatus" -ne 0 ]; then exit "$sameStatus"; fi; touch ${root}/same-done; while [ ! -f ${root}/allow-other ]; do sleep 0.01; done; (cd ${other} && ./.spec/bin/spec test --root ${otherSpec}) >${otherOut} 2>${otherErr}; otherStatus=$?; printf '%s' "$otherStatus" > ${quote(join(otherRepo, 'nested-status'))}; if [ "$otherStatus" -ne 0 ]; then exit "$otherStatus"; fi; cp ${root}/passing.json "{report}"; fi`;
 }
 
 function startedPids(fx: ReturnType<typeof gitFixture>): string[] {
@@ -1267,9 +1269,9 @@ describe('PIP-009: test-command turns', () => {
     const host = childLoad([3, 4, 0]);
     const nestedCli = [process.execPath, '--import', join(REPO, 'node_modules/tsx/dist/loader.mjs'), MAIN].map(quote).join(' ');
     const fx = fixture((dir) =>
-      `if [ "{filter}" = PRV-002/S1 ]; then touch nested-ran; else `
+      `if [ "{filter}" = PRV-002/S1 ]; then touch nested-ran; cp nested-passing.json "{report}"; else `
       + `printf '[5,4,0]' > ${quote(host.file)}; ${nestedCli} test PRV-002/S1 --format json --root ${quote(join(dir, 'spec'))} `
-      + '> nested.json 2> nested.stderr || exit $?; fi; cp passing.json "{report}"',
+      + '> nested.json 2> nested.stderr || exit $?; cp passing.json "{report}"; fi',
     { testLoad: { max1m: 3.5 } });
     const holder = startSpecWithEnv(fx, fx.repo, {
       ...host.env, [RUN_TIMEOUT_ENV]: '15000', [loadPoll]: '50', [loadNotice]: '50',

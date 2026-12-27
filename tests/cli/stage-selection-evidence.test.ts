@@ -14,6 +14,13 @@ const addCode = (dir: string) => { append(dir, 'src/app.ts', '\n// A code change
 const reuse = /^tests: reused/m;
 const flaky = (title: string) => `flaky: ${title} failed, then passed on the rerun`;
 const jsonReport = (...rows: ReturnType<typeof passed>[]) => JSON.stringify({ testResults: [{ assertionResults: rows }] });
+const checkFresh = (f: Parameters<typeof check>[0], role: Parameters<typeof check>[1] = 'implementer', id = TASK, input = message(role, id)) =>
+  cli(f.fx.repo, 'spec', input, ['check-report', role, id, '--fresh', '--format', 'json']);
+const freshJson = async (...args: Parameters<typeof checkFresh>) => {
+  const out = await checkFresh(...args);
+  expect(out.code, out.stderr).not.toBe(2);
+  return checkJson(out);
+};
 
 
 it('PIP-026/S4 Selected results must cover the implementer\'s required scenarios', async () => {
@@ -28,14 +35,14 @@ it('PIP-026/S4 Selected results must cover the implementer\'s required scenarios
   expect(refused.stderr).toContain('no test covers SET-001/S4');
 
   f.results('selected', [passed(PRV), passed('test_SET_001_S4_enable_gemini')]);
-  expect(checkJson(await check(f, 'implementer', PROP))).toMatchObject({ ok: true, problems: [] });
+  expect(await freshJson(f, 'implementer', PROP)).toMatchObject({ ok: true, problems: [] });
   const name = 'tests/PRV-001.test.ts';
   const failInFile = { name, status: 'passed', message: '', assertionResults: [failed(PRV)] };
   f.sequence('selected',
     { code: 1, body: JSON.stringify({ testResults: [{ assertionResults: [passed(PRV), passed(SET)] }, failInFile] }) },
     { code: 1, body: JSON.stringify({ testResults: [failInFile] }) });
   const count = f.calls().length;
-  expect(checkJson(await check(f, 'implementer', PROP))).toMatchObject({
+  expect(await freshJson(f, 'implementer', PROP)).toMatchObject({
     ok: false, problems: ['tests fail (exit 1): ' + PRV],
   });
   expect(f.calls().slice(count).map(({ mode }) => mode)).toEqual(['selected', 'selected']);
@@ -55,7 +62,7 @@ it('PIP-026/S5 The full stage-tree run decides the tester\'s checks on that tree
   const red = inventory.map((name) => name === PRV ? failed(name) : passed(name));
   f.results('proof', red, { code: 1 });
   f.results('selected', red, { code: 1 });
-  const test = async () => checkJson(await check(f, 'tester', PROP, withMutations()));
+  const test = () => freshJson(f, 'tester', PROP, withMutations());
   for (const [rows, problem] of [
     [red.filter((r) => r.title !== SET), /no test covers SET-001\/S4/],
     [[...red, passed('PRV-001/S999 Not in the spec')], /PRV-001\/S999/],
@@ -77,7 +84,8 @@ it('PIP-026/S5 The full stage-tree run decides the tester\'s checks on that tree
   const docFails = red.map((row) => row.title === SET ? failed(SET) : row);
   f.sequence('full', { code: 1, body: jsonReport(...docFails) }, { code: 0, body: jsonReport(passed(SET)) });
   f.results('selected', [failed(PRV), passed(SET)], { code: 1 });
-  const checked = await check(f, 'tester', PROP, withMutations());
+  const checked = await checkFresh(f, 'tester', PROP, withMutations());
+  expect(checked.code, checked.stderr).not.toBe(2);
   expect(checkJson(checked), checked.stderr).toMatchObject({ ok: true, problems: [] });
   expect(checked.stderr).toContain(flaky(SET));
   const filter = f.calls().filter((call) => call.mode === 'full').at(-1)?.base ?? '';
@@ -124,7 +132,7 @@ it('PIP-026/S5 The full stage-tree run decides the tester\'s checks on that tree
   expect(checkJson(wrong).ok).toBe(false);
   expect(wrong.stdout).toContain('PRV-002/S3');
   bug.results('full', tests.map((title) => title === violated ? failed(title) : passed(title)), { code: 1 });
-  expect(checkJson(await check(bug, 'tester', id, tester(id, 'PRV-002/S3'))).ok).toBe(true);
+  expect((await freshJson(bug, 'tester', id, tester(id, 'PRV-002/S3'))).ok).toBe(true);
 }, TIMEOUT);
 
 it('PIP-026/S6 A build still checks the full inventory and its proof', async () => {
@@ -134,7 +142,7 @@ it('PIP-026/S6 A build still checks the full inventory and its proof', async () 
   put(f.scratch, 'use-proof', '');
   const inventory = names(f.fx.repo, ['PRV-001', 'SET-001']);
   const input = withMutations().replace('role: tester', 'role: implementer');
-  const doCheck = async () => checkJson(await check(f, 'implementer', PROP, input));
+  const doCheck = () => freshJson(f, 'implementer', PROP, input);
   f.results('selected', inventory.map(passed));
   f.results('full', inventory.filter((title) => title !== SET).map(passed));
   expect((await doCheck()).problems).toContain(missing('SET-001/S4'));
@@ -393,7 +401,7 @@ it('PIP-026/S11 An empty selected report cannot show a changed task is green', a
   expect(f.modes()).toEqual(['selected', 'full']);
   f.results('selected', [pending(SMOKE)]);
   f.results('full', [failed(SMOKE)], { code: 1 });
-  expect(checkJson(await check(f))).toMatchObject({ ok: false, problems: ['tests fail (exit 1): ' + SMOKE] });
+  expect(await freshJson(f)).toMatchObject({ ok: false, problems: ['tests fail (exit 1): ' + SMOKE] });
   expect(f.modes()).toEqual(['selected', 'full', 'selected', 'full', 'full']);
 }, TIMEOUT);
 

@@ -13,7 +13,10 @@ import type { Ticket } from '../core/model';
 import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
-import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
+import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, displaySeconds, failedFileDiagnostic, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
+import { failureExplainer, plainText } from '../io/failure-detail';
+import { askedScenarios, scenarioBatchFiles } from '../io/scenario-batch';
+import { runnerPaths, TEST_TIMEOUT_MS } from '../io/test-command';
 import { activeScopeGaps, ticketScope } from '../core/scope';
 import { buildIndex, isLive, statusOf } from '../core/units';
 import { toPosix } from '../io/fs';
@@ -36,7 +39,7 @@ import { collectFullReport } from '../io/full-test-reports';
 import { hasLoadThreshold } from '../io/test-load';
 import { localConfigDiagnostic } from '../io/local-config';
 import { effectiveTestPolicy, readLocalTestConfig } from '../io/test-policy';
-import { type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
+import { type KeptKind, type KeptRun, type ProofMode, type StageRunContext, dropTestRun, keepBaseCoverage, keepTestRun, needsFullRun, readTestRun, reusable, sameRunContext, snapshotTree, treeKey } from '../io/test-run-store';
 import { proofFiles, selectionContext, selectionPaths, type StageSelection } from '../io/stage-selection';
 import { ADVANCE_COMMAND, startLockPath, tryLock, waitForLock, withLockDetails } from '../io/lock';
 import { loadWorkspace, reloadWorkspace, reloadWorkspaceSpec, type Workspace } from '../io/workspace';
@@ -71,12 +74,14 @@ function readTranscriptUsage(path: string | null): StageUsage {
   }
 }
 
-/** How a check treats the kept test run (PIP-008/R12): check-report keeps its run; advance reuses one and says when it was made. */
+/** Options and notices for test evidence shared by check-report and advance (PIP-008/R12, PIP-066). */
 export interface TestRunUse {
   mode: 'check' | 'advance';
   /** The time a fresh run is kept with. */
   at: string;
-  /** Advance only: whether a reused run is said on stderr. */
+  /** Skip kept runs and collect new evidence. */
+  fresh?: boolean;
+  /** Whether a reused run is said on stderr. */
   saysReuse?: boolean;
   /** Called just before a fresh test run starts (PIP-004/R12). */
   beforeRun?: () => void;
@@ -95,6 +100,10 @@ export interface TestRunUse {
   testPolicy?: TestPolicy;
   turnWait?: TestRunTurnOptions['turnWait'];
   fileReport?: { readonly binding: ReportBindingRefusal | null; refusal?: ReportBindingRefusal };
+}
+
+function keptTestRun(root: string, ticket: string, use?: TestRunUse, kind?: KeptKind): KeptRun | null {
+  return use && !use.fresh ? readTestRun(root, ticket, kind) : null;
 }
 
 /** Puts a line on stderr at once, or with the notices that lead the result's stderr when there is no live one. */
@@ -198,7 +207,8 @@ async function testsFor(
   // PIP-037/R1: a refusing check command skips every full run, so only a selected-only set can still serve.
   const skipFull = checks?.refused === true;
   const root = ws.projectRoot;
-  const kept = use?.mode === 'advance' ? readTestRun(root, ticket.id) : null;
+  const kept = keptTestRun(root, ticket.id, use);
+  // Discard both entries before the first command so an interrupted run leaves no old evidence.
   if (use) dropTestRun(root, ticket.id);
   const at = use?.at ?? '';
   const config = ws.config;
@@ -407,14 +417,15 @@ async function proofOf(ws: Workspace, ticket: Ticket, ctx: StageContext, claims:
   if (build && ctx.newScenarios.length === 0) return { problems: [] };
   const context = stages?.context;
   if (!context) return { problems: [noResults(`${BEFORE_BUILD}git could not write the stage's tree`)] };
-  // PIP-041/R7: a selected stage run lends the proof its selection; a full one, the files its result shows are needed.
+  // PIP-041/R7: narrow the proof to the files the stage evidence needs, falling back to the stage selection.
   const staged = stages.full === undefined && context.selection?.scenario ? context.selection : undefined;
   const evidence = stages.full ?? stages.run;
   const required = [...(build ? ctx.newScenarios : []), ...claims.keys()];
-  const files = !staged && ws.config?.scenarioTestCommand !== undefined && context.selection
+  const needed = ws.config?.scenarioTestCommand !== undefined && context.selection
     ? proofFiles(ws.projectRoot, evidence, required) : null;
-  const scoped: StageSelection | undefined = staged ?? (files && context.selection
-    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : undefined);
+  const files = needed?.length ? needed : null;
+  const scoped: StageSelection | undefined = files && context.selection
+    ? { ...context.selection, mode: 'selected', scenario: { files, changed: [], scope: [], mapped: [] } } : staged;
   const now: StageRunContext = { ...context, base, worktreeSetup: ws.config?.worktreeSetup ?? '', proofSuitePaths: true,
     ...(scoped ? { scopedProof: true } : {}), ...(files ? { proofFiles: files } : {}) };
   let at = use.at;
@@ -612,7 +623,7 @@ export async function checkStage(ws: Workspace, ticket: Ticket, role: Role, mess
   }
   const needsProof = build || claims.size > 0;
   // Read before the stage-tree runs drop what an earlier check kept.
-  const keptProof = needsProof && use?.mode === 'advance' ? readTestRun(ws.projectRoot, ticket.id, 'proof') : null;
+  const keptProof = needsProof ? keptTestRun(ws.projectRoot, ticket.id, use, 'proof') : null;
   // Only a command that ran and failed skips full runs; a report mismatch or an unselectable protocol check does not.
   const refused = checks.failed.length > 0;
   const tried = runsTests
@@ -782,8 +793,8 @@ async function checkDocsTester(ws: Workspace, ticket: Ticket, comparison: Ticket
     specRoot: ws.specRoot, ticket: ticket.id, role: 'tester', tree, checkedTree: tree,
     testCommand: config.testCommand, flakyRerun: config.flakyRerun !== false, namePattern, base: fork, configRevision: comparison.digest,
   };
-  const kept = use?.mode === 'advance' ? readTestRun(project, ticket.id) : null;
-  const keptProof = use?.mode === 'advance' ? readTestRun(project, ticket.id, 'proof') : null;
+  const kept = keptTestRun(project, ticket.id, use);
+  const keptProof = keptTestRun(project, ticket.id, use, 'proof');
   dropTestRun(project, ticket.id);
   let at = use?.at ?? '';
   let run: TestRun;
@@ -1051,11 +1062,28 @@ function findTicket(ws: Workspace, id: string | undefined): Ticket | Out {
   return ws.tickets.tickets.find((t) => t.id === id) ?? usageError(`Unknown ${id}.`, USAGE);
 }
 
-/** spec test [<scenario ID>]: the project's test command, one line per test. */
+/** PIP-063/R5: failed files and suites with no failed test of their own, as PIP-006/R12 writes them. */
+function failedWholeDiagnostics(root: string, run: TestRun): string[] {
+  const path = runnerPaths(root, false);
+  return (run.entries ?? []).flatMap(({ independent, identity, messages = [] }) => {
+    if (!independent || !identity) return [];
+    const name = identity.kind === 'file' ? path(identity.name).path ?? identity.name : identity.name;
+    return messages.map((message) => terminalLine(failedFileDiagnostic({ name, message: plainText(message) })));
+  });
+}
+
+/** PIP-063/R5: what a failed test of a run given IDs shows under its FAIL line. */
+function failureLines({ failureKind, failureMessage, failureFrame }: TestCase): string[] {
+  const said = [failureKind, failureMessage].filter(Boolean).join(': ');
+  return [...(said ? said.split('\n') : []), ...(failureFrame === undefined ? [] : [`at ${failureFrame}`])].map((line) => `  ${line}`);
+}
+
+/** spec test [<scenario ID|TICKET>...]: every test, or those of the scenarios asked for (PIP-063); one line per test. */
 export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) => void): Promise<Out> {
-  const filter = args.positionals[0] ?? '';
-  if (filter !== '' && !PATTERNS.scenario.test(filter)) return usageError(`Unknown ${filter}. spec test takes a scenario ID, or nothing for every test.`, USAGE);
-  if (!ws.config) return fail('config.json has no testCommand');
+  const asked = askedScenarios(ws, args.positionals);
+  if ('unknown' in asked) return usageError(`Unknown ${asked.unknown}. spec test takes scenario IDs, ticket IDs, or nothing for every test.`, USAGE);
+  const config = ws.config;
+  if (!config) return fail('config.json has no testCommand');
   const local = readLocalTestConfig(ws);
   const localProblem = localConfigDiagnostic(local.findings);
   if (localProblem !== '') return fail(localProblem);
@@ -1067,48 +1095,89 @@ export async function cmdTest(ws: Workspace, args: Args, write?: (text: string) 
     }
     catch { return false; }
   };
-  const revision = filter === '' && cleanBase() ? resolveCommit(root, 'HEAD') : null;
+  // PIP-063/R6: a run given IDs seeds no retained report and no base coverage, whatever it ran.
+  const all = args.positionals.length === 0;
+  const ids = 'ids' in asked ? asked.ids : [];
+  const scenarioCommand = all ? undefined : config.scenarioTestCommand;
+  const files = scenarioCommand !== undefined && ids.length > 0 ? scenarioBatchFiles(root, config, ids) : [];
+  const nothing = 'empty' in asked ? `${asked.empty} has no scenario in its scope`
+    : scenarioCommand !== undefined && files.length === 0 ? `no test ran for ${ids.join(', ')}` : null;
+  const revision = all && cleanBase() ? resolveCommit(root, 'HEAD') : null;
   const coverage = { timedOut: false };
-  const retained = filter === '' && ws.config.scenarioTestCommand !== undefined ? collectFullReport(ws.projectRoot) : undefined;
-  const execution = await runTestCommandWithTurn(ws.projectRoot, ws.config.testCommand, filter, {
-    command: 'spec test',
-    testTimeoutSeconds: ws.config.testTimeout,
-    ...effectiveTestPolicy(ws.config, local),
-    ticket: testRunTicket(ws.ticketGit.current),
-    location: testRunLocation(ws.projectRoot, ws.ticketGit.current),
-    ...(revision === null ? {} : { captureIdentity: true as const }),
-    ...(revision === null ? {} : { beforeTimeoutRetry: () => { coverage.timedOut = true; } }),
-    ...retained?.options,
-    ...(write ? { stderr: write } : {}),
-  });
+  const retained = all && config.scenarioTestCommand !== undefined ? collectFullReport(root) : undefined;
+  const execution = nothing !== null
+    ? {
+        run: {
+          exitCode: null, tests: [], error: nothing, elapsedSeconds: 0, limitSeconds: config.testTimeout ?? TEST_TIMEOUT_MS / 1000,
+          startLoad: null, endLoad: null, loadWaitSeconds: 0,
+        } satisfies TestRun,
+        stderr: '', turnWaitSeconds: 0, turnRefused: false,
+      }
+    : await runTestCommandWithTurn(root, scenarioCommand ?? config.testCommand, scenarioCommand === undefined && ids.length === 1 ? ids[0] ?? '' : '', {
+        command: 'spec test',
+        testTimeoutSeconds: config.testTimeout,
+        ...effectiveTestPolicy(config, local),
+        ticket: testRunTicket(ws.ticketGit.current),
+        location: testRunLocation(root, ws.ticketGit.current),
+        ...(revision === null ? {} : { captureIdentity: true as const }),
+        ...(revision === null ? {} : { beforeTimeoutRetry: () => { coverage.timedOut = true; } }),
+        ...retained?.options,
+        ...(scenarioCommand === undefined ? {} : {
+          selection: { base: '', files: files.map((f) => Buffer.from(f.startsWith('-') ? `./${f}` : f)), scenario: true as const },
+        }),
+        ...(all ? {} : { explainFailures: failureExplainer }),
+        ...(write ? { stderr: write } : {}),
+      });
   retained?.publish();
   const run = execution.run;
   if (revision !== null && !coverage.timedOut && cleanBase() && resolveCommit(root, 'HEAD') === revision) {
     const { config: committed } = configAt(ws, revision);
-    if (committed) keepBaseCoverage(root, specFolder(ws), revision, committed, ws.config, run);
+    if (committed) keepBaseCoverage(root, specFolder(ws), revision, committed, config, run);
   }
   const passed = run.tests.filter((t) => t.status === 'passed').length;
   const failed = run.tests.filter((t) => t.status === 'failed').length;
   const skipped = run.tests.filter((t) => t.status === 'skipped').length;
-  const code = testRunPassed(run) ? 0 : 1;
-  // PIP-006/R12: the failed-file and output-tail diagnostics belong to the implementer's problem text only.
+  const finished = run.error === null;
+  const missing = nothing !== null ? ids
+    : finished ? ids.filter((id) => !run.tests.some((t) => coversScenario(t.name, id))) : [];
+  const code = testRunPassed(run) && missing.length === 0 ? 0 : 1;
+  // A refused launch keeps the exact members of pipeline.NoTestResults.
+  const batch = !all && execution.turnRefused !== true;
+  // PIP-006/R12: the output-tail diagnostics belong to the implementer's problem text only.
   const out = args.format === 'json'
     ? json({
-        exitCode: run.exitCode, tests: run.tests.map(({ name, status, failureKind, firstErrorLine }) => ({
+        exitCode: run.exitCode, tests: run.tests.map(({ name, status, failureKind, firstErrorLine, failureMessage, failureFrame }) => ({
           name, status, ...(failureKind === undefined ? {} : { failureKind }), ...(firstErrorLine === undefined ? {} : { firstErrorLine }),
+          ...(failureMessage === undefined ? {} : { failureMessage }), ...(failureFrame === undefined ? {} : { failureFrame }),
         })), error: run.error,
         elapsedSeconds: run.elapsedSeconds, limitSeconds: run.limitSeconds,
         startLoad: run.startLoad, endLoad: run.endLoad, loadWaitSeconds: run.loadWaitSeconds,
         ...(run.fileDurations === undefined ? {} : { fileDurations: run.fileDurations }),
+        ...(batch ? {
+          scenarios: ids, ...(files.length === 0 ? {} : { files }), turnWaitSeconds: execution.turnWaitSeconds,
+          ...(missing.length === 0 ? {} : { missingScenarios: missing }),
+        } : {}),
       }, code)
-    : run.error !== null
+    : !finished
       ? { stdout: '', stderr: `spec test: ${run.error}\n`, code: 1 }
       : (() => {
-          const lines = run.tests.map((t) => `${t.status === 'passed' ? 'PASS' : t.status === 'failed' ? 'FAIL' : 'SKIP'} ${t.name}`);
+          const lines = run.tests.flatMap((t) => [
+            `${t.status === 'passed' ? 'PASS' : t.status === 'failed' ? 'FAIL' : 'SKIP'} ${t.name}`,
+            ...(!all && t.status === 'failed' ? failureLines(t) : []),
+          ]);
           lines.push(`${passed} passed, ${failed} failed, ${skipped} skipped (exit ${run.exitCode ?? '?'})`);
           return ok(`${lines.join('\n')}\n`, code);
         })();
-  return execution.stderr === '' ? out : { ...out, stderr: `${execution.stderr}${out.stderr}` };
+  const notes: string[] = [];
+  if (batch && nothing === null) {
+    const ran = files.length === 0 ? '' : ` in ${files.map(terminalLine).join(', ')}`;
+    notes.push(`ran ${ids.join(', ')}${ran}; waited ${displaySeconds.format(execution.turnWaitSeconds ?? 0)}s for a turn`);
+  }
+  if (!all && finished) {
+    if (missing.length > 0) notes.push(`no test ran for ${missing.join(', ')}`);
+    notes.push(...failedWholeDiagnostics(root, run));
+  }
+  return { ...out, stderr: `${execution.stderr}${out.stderr}${notes.map((note) => `spec test: ${note}\n`).join('')}` };
 }
 
 /** PIP-004/R10, R11: the final message in a `--report-file`, read as `ticket advance` reads it; an Out when the path cannot be read. */
@@ -1139,7 +1208,7 @@ export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, n
   }
   // PIP-004/R12: the caller sees why it waits, before the tests start.
   const use: TestRunUse = {
-    mode: 'check', at: now(), beforeRun: () => { say(use, runningTests); },
+    mode: 'check', at: now(), fresh: args.fresh, saysReuse: true, beforeRun: () => { say(use, runningTests); },
     command: 'spec check-report', ...(write ? { stderr: write } : {}),
   };
   const project = ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id) ? worktreeProjectPath(ws, ticket.id) : null;

@@ -99,6 +99,11 @@ export interface TestRunTurnOptions {
   readonly fullRun?: FullStageInvocation;
   readonly retry?: (first: TestRun) => TestRetry | undefined;
   readonly captureIdentity?: true | 'proof' | 'selection';
+  /**
+   * Fill in each failed test's message and frame (PIP-063/R5). The caller passes the explainer, so
+   * that the protocol models, whose stage globs list what they import, do not load it.
+   */
+  readonly explainFailures?: (projectRoot: string) => Parameters<typeof testRunFromOutput>[5];
   /** Name selection for the first invocation, using the same shell-safe expansion as a rerun. */
   readonly namePattern?: string;
   /** Full-report retention samples the committed tree on both sides of the original invocation. */
@@ -139,6 +144,10 @@ export interface TestRunTurnResult {
   readonly run: TestRun;
   /** Waiting and test diagnostics when there was no live stderr writer. */
   readonly stderr: string;
+  /** Seconds spent waiting for test turns, replacements included (PIP-063/R7). */
+  readonly turnWaitSeconds?: number;
+  /** The command never started: every new turn was lost before its launch (PIP-039/R2). */
+  readonly turnRefused?: boolean;
 }
 
 export function testRunLocation(projectRoot: string, ticket: string | null): 'main' | 'worktree' | 'ticket' {
@@ -923,7 +932,19 @@ export async function runTestCommandWithTurn(
     return null;
   };
 
-  const acquireForRun = async (required: boolean): Promise<HeldTurn | null> => {
+  let turnWaitSeconds = 0;
+  let turnRefused = false;
+  const timedWait = async <T>(wait: () => Promise<T>): Promise<T> => {
+    const from = performance.now();
+    try {
+      return await wait();
+    } finally {
+      turnWaitSeconds += (performance.now() - from) / 1000;
+    }
+  };
+  const acquireForRun = (required: boolean) => timedWait(() => coordinatedTurn(required));
+
+  const coordinatedTurn = async (required: boolean): Promise<HeldTurn | null> => {
     const coordination = options.turnWait;
     if (!coordination) return acquire(required);
     while (!wasInterrupted()) {
@@ -1008,6 +1029,7 @@ export async function runTestCommandWithTurn(
           if (freshTurn) {
             rejectedTurns++;
             if (rejectedTurns === MAX_FRESH_TURN_REJECTIONS) {
+              turnRefused = true;
               return {
                 run: {
                   ...makeTestRun(`could not verify the test turn after ${rejectedTurns} attempts`),
@@ -1019,7 +1041,7 @@ export async function runTestCommandWithTurn(
                 },
               };
             }
-            await pause(rejectedTurns * TURN_REPLACEMENT_BACKOFF_MS);
+            await timedWait(() => pause(rejectedTurns * TURN_REPLACEMENT_BACKOFF_MS));
           }
           heldTurn = await acquireForRun(true);
           if (heldTurn === null) return { run: makeTestRun('test run interrupted') };
@@ -1037,7 +1059,8 @@ export async function runTestCommandWithTurn(
         options.onOutput?.(outcome);
         const endLoad = sampleTestLoad();
         const run = {
-          ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined)),
+          ...testRunFromOutput(projectRoot, report, outcome, testTimeoutMs, options.captureIdentity ?? (options.retry !== undefined),
+            options.explainFailures?.(projectRoot)),
           startLoad, endLoad, loadWaitSeconds,
         };
         if (!retry && !wasInterrupted()) options.afterOriginal?.(run);
@@ -1064,6 +1087,8 @@ export async function runTestCommandWithTurn(
     return {
       run: rerun ? { ...run, rerun: rerun.run, ...(retry?.targets === undefined ? {} : { retryTargets: retry.targets }) } : run,
       stderr: notices,
+      turnWaitSeconds,
+      turnRefused,
     };
   } finally {
     request?.clear();

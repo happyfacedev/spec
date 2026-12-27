@@ -103,9 +103,13 @@ describe('PIP-006: a failing run names what broke', () => {
     expect(await problemsFor()).toEqual([`tests fail (exit 1): ${loadLine}; ${hookLine}; ${tokenLine}; tests/core/f0.test.ts: boom 0; tests/core/f1.test.ts: boom 1`]);
   }, 60_000);
 
-  it('PIP-006/S35 spec test keeps the failed-file diagnostics out of its JSON', async () => {
-    // R12: the diagnostics live only in the problem text; `spec test` prints what it printed before.
-    run([loadFail(), hookFail()], 'RUN v3\nError: suite failed to load\n');
+  it('PIP-006/S35 spec test with no ID prints none of the failed-file diagnostics', async () => {
+    // R12: with no ID, `spec test` names no failed file or suite; PIP-063/R5 does so for runs given IDs.
+    const token: FileResult = {
+      name: join(root(), 'tests/core/token.test.ts'), status: 'failed', message: 'AssertionError: expected a token\n  at test',
+      assertionResults: [{ ...failedTest, failureMessages: ['AssertionError: expected a token'] }],
+    };
+    run([loadFail(), hookFail(), token], 'RUN v3\nError: suite failed to load\n');
     const out = await fx.spec('', 'test', '--format', 'json');
     expect(out.stdout.trim()).not.toBe('');
     const json = JSON.parse(out.stdout) as Record<string, unknown>;
@@ -113,6 +117,13 @@ describe('PIP-006: a failing run names what broke', () => {
     expect(json).not.toHaveProperty('outputTail');
     expect(out.stdout).not.toContain('failedFiles');
     expect(out.stdout).not.toContain('outputTail');
+    const text = await fx.spec('', 'test');
+    for (const printed of [out, text]) {
+      const both = printed.stdout + printed.stderr;
+      for (const diagnostic of [loadLine, hookLine, "Cannot find module './nope'", 'db is down', 'tests/core/token.test.ts: AssertionError']) {
+        expect(both).not.toContain(diagnostic);
+      }
+    }
   }, 60_000);
 
   it('PIP-006/S36 A failing run that names nothing keeps the end of the test output', async () => {
