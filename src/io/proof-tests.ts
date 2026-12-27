@@ -265,11 +265,14 @@ interface ProofSource extends ProofTests {
   match(...args: Parameters<ProofTests['match']>): ProofMatch;
   readableTrees(): boolean;
   candidates(scenario: string, changed: boolean): ProofMatch[] | null;
-  captureSuitePaths(project: string, run: TestRun, revision?: string): TestRun;
-  /** The title-free definition of the one plain test that gave this result at a revision; null if none or uncertain. */
-  definitionOf(test: TestCase, revision: string): string | null;
-  /** The definitions a revision holds under this name, null for a parameterized one; null if a file leaves them uncertain. */
-  definitionsNamed(name: string, revision: string): (string | null)[] | null;
+  captureSuitePaths(project: string, run: TestRun): TestRun;
+  /** The test file a result names and the title-free definition of the one plain test it declares itself; null if none or uncertain. */
+  declaredBy(test: TestCase, revision: string): { file: string; definition: string } | null;
+  /**
+   * The definitions a revision holds under this name, null for a parameterized one; null if a file leaves them uncertain.
+   * With `computed`, a runtime-computed title on that same definition counts, because it may give the name.
+   */
+  definitionsNamed(name: string, revision: string, computed?: string): (string | null)[] | null;
 }
 
 /** `testFunctions` are the base config's own test function names; they apply to both trees (PIP-048/R4). */
@@ -324,9 +327,9 @@ export function proofTests(
     return read(files, paths).map((source, i) => ({ path: paths[i] ?? '', source }));
   };
 
-  const captureSuitePaths = (project: string, run: TestRun, revision = tree): TestRun => {
+  const captureSuitePaths = (project: string, run: TestRun): TestRun => {
     const resolve = runnerPaths(project, true);
-    const files = blobsAt(revision);
+    const files = blobsAt(tree);
     const captured = new Map<string, readonly string[] | null>();
     const attach = (test: TestCase): TestCase => {
       const { identity } = test;
@@ -410,18 +413,22 @@ export function proofTests(
   return {
     readableTrees: () => blobsAt(tree) !== null && blobsAt(base) !== null,
     captureSuitePaths,
-    definitionOf(test, revision) {
-      const files = sources(test.identity, revision);
-      if (files.some(({ source }) => !source || source.uncertain)) return null;
-      const [match, ...others] = files.flatMap(({ source }) => source?.definitions ?? [])
-        .filter((definition) => titleMatches(test.name, matchTitle(definition)));
-      return match && others.length === 0 ? plainFingerprint(match) : null;
+    declaredBy({ name, identity }, revision) {
+      // JUnit gives only a suite name, which some runners set to the test file.
+      const file = identity?.kind === 'suite' ? identity.name : toPosix(identity?.path ?? '');
+      const files = blobsAt(revision);
+      const [source] = files ? read(files, [file]) : [];
+      if (!source || source.uncertain) return null;
+      const [match, ...others] = source.definitions.filter((definition) => titleMatches(name, matchTitle(definition)));
+      const definition = match && others.length === 0 ? plainFingerprint(match) : null;
+      return definition === null ? null : { file, definition };
     },
-    definitionsNamed(name, revision) {
+    definitionsNamed(name, revision, computed) {
       const files = sources(undefined, revision);
       if (files.some(({ source }) => !source || (source.uncertain && mayHoldName(name, source.uncertain.titles)))) return null;
       return files.flatMap(({ source }) => source?.definitions ?? [])
-        .filter((definition) => holdsName(name, definition)).map(plainFingerprint);
+        .filter((definition) => holdsName(name, definition) ||
+          (matchTitle(definition) === undefined && definition.fingerprint === computed)).map(plainFingerprint);
     },
     candidates(scenario, changed) {
       allSources ??= sources(undefined);

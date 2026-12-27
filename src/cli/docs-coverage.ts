@@ -57,10 +57,10 @@ export function docsApproval(comparison: TicketComparison): ApprovalDecision {
 }
 
 /**
- * PIP-068: the test among these passing, unchanged ones that the branch only renamed for the scenario it moved to `id`.
- * Null when only the missing base report could show it, so that report is read last (R3).
+ * PIP-068: the test among these passing, unchanged ones that the branch only renamed for the scenario it moved to `id`,
+ * with the file that declares it. Null when only the missing base report could show it, so that report is read last (R3).
  */
-export function renamedTest(comparison: TicketComparison, proof: ReturnType<typeof proofTests>, id: string, unchanged: readonly TestCase[]): TestCase | null | undefined {
+export function renamedTest(comparison: TicketComparison, proof: ReturnType<typeof proofTests>, id: string, unchanged: readonly TestCase[]): { name: string; file: string } | null | undefined {
   const { base, fork, tree, before, after, project, specPrefix, config, isTest } = comparison;
   const moves = branchMoves(before.index, after.index);
   const now = after.index.byId.get(id);
@@ -70,16 +70,18 @@ export function renamedTest(comparison: TicketComparison, proof: ReturnType<type
       || stepsAfterMoves(old, moves) !== stepsAfterMoves(now, moves)) continue;
     for (const test of unchanged) {
       const name = nameUnderId(test.name, id, oldId);
-      const definition = proof.definitionOf(test, tree);
+      const declared = proof.declaredBy(test, tree);
       const held = proof.definitionsNamed(name, fork);
-      if (definition === null || held?.length !== 1 || held[0] !== definition
-        || proof.definitionsNamed(name, tree)?.length !== 0) continue;
+      if (!declared || !isTest(declared.file) || held?.length !== 1 || held[0] !== declared.definition
+        || proof.definitionsNamed(name, tree, declared.definition)?.length !== 0) continue;
       const run = readBaseCoverage(project, specPrefix, base, config);
       if (!run) return null;
-      const rows = proof.captureSuitePaths(project, run, base).tests.filter((row) => row.name === name);
+      const rows = run.tests.filter((row) => row.name === name);
       // The base may have moved on since the merge base, so its pass must come from the same definition.
-      if (!rows.some((row) => row.status === 'failed') && rows.some((row) => row.status === 'passed'
-        && row.identity?.path && isTest(row.identity.path) && proof.definitionOf(row, base) === definition)) return test;
+      if (!rows.some((row) => row.status === 'failed') && rows.some((row) => {
+        const passed = row.status === 'passed' ? proof.declaredBy(row, base) : null;
+        return passed && isTest(passed.file) && passed.definition === declared.definition;
+      })) return { name: test.name, file: declared.file };
     }
   }
   return undefined;
