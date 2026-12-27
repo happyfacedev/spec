@@ -10,6 +10,8 @@ import { PATTERNS, classifyId, sortIds } from '../core/ids';
 import { normalizeFindings } from '../core/findings';
 import { lintSpec, lintTickets } from '../core/lint';
 import type { Ticket } from '../core/model';
+import { parseTicket } from '../core/parse/tickets';
+import { patchTicketText } from '../core/ticket-edit';
 import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, implementerRan, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, uncoveredForDocs, usesShortRoutes } from '../core/pipeline';
 import { type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
@@ -52,7 +54,7 @@ import { worktreeProjectPath } from './worktree';
 import { specFolder } from './committed-spec';
 import { docsApproval, docsTestPattern, NO_BASE_COVERAGE } from './docs-coverage';
 import { reportBinding, type ReportBindingRefusal } from './report-binding';
-import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { compareTicket, configAt, firstRoutingBase, machineryAtBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
 
 const fail = (message: string): Out => ({ stdout: '', stderr: `${message}\n`, code: 1 });
 const SPEC_SCOPE_UNAVAILABLE = 'could not read the spec diff against the ticket branch merge base';
@@ -990,6 +992,8 @@ function stageContext(
     codeGlobs,
     testGlobs,
     protectedGlobs: pathPolicy?.protectedGlobs ?? [],
+    machinery: role === 'implementer' && pathPolicy !== null && base !== undefined
+      ? machineryAtBase(ticket, { base, config: pathPolicy, project: ws.projectRoot, specPrefix }) : [],
     pathPolicyUnavailable: repo && pathPolicy === null,
     lint,
     tests: null,
@@ -1060,6 +1064,24 @@ function stageCheckCommands(
 function findTicket(ws: Workspace, id: string | undefined): Ticket | Out {
   if (!id || !PATTERNS.ticket.test(id)) return usageError(`Unknown ${id ?? '(none)'}.`, USAGE);
   return ws.tickets.tickets.find((t) => t.id === id) ?? usageError(`Unknown ${id}.`, USAGE);
+}
+
+/**
+ * The ticket whose stage is checked. A branch that made its machinery task unreadable is still checked against the paths
+ * the base tip names (PIP-005/R10); lint reports what is wrong with the file.
+ */
+function checkedTicket(ws: Workspace, id: string | undefined): Ticket | Out {
+  const found = findTicket(ws, id);
+  if (!('code' in found) || id === undefined || !PATTERNS.ticket.test(id)) return found;
+  const path = resolve(ws.ticketsDir, `${id}.md`);
+  const live = ws.ticketGit.live.get(id) ?? (existsSync(path)
+    ? { text: readFileSync(path, 'utf8'), events: existsSync(eventPath(path)) ? readFileSync(eventPath(path), 'utf8') : undefined } : null);
+  const text = live && patchTicketText(live.text, { touches: [] });
+  const ticket = text ? parseTicket(`${ws.ticketsRel}/${id}.md`, text, live.events).ticket : null;
+  const policy = ticket && resolveTicketPolicy(ws, ticket);
+  if (!ticket || !policy || 'error' in policy) return found;
+  const touches = machineryAtBase(ticket, policy);
+  return touches.length === 0 ? found : { ...ticket, data: { ...ticket.data, touches } };
 }
 
 /** PIP-063/R5: failed files and suites with no failed test of their own, as PIP-006/R12 writes them. */
@@ -1198,7 +1220,7 @@ function readReportFile(root: string, path: string): string | Out {
 export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, now: () => string = () => new Date().toISOString(), write?: (text: string) => void): Promise<Out> {
   const [role, id] = args.positionals;
   if (!role || !(ROLES as readonly string[]).includes(role)) return usageError(`Unknown role ${role ?? '(none)'}. Roles: ${ROLES.join(', ')}`, USAGE);
-  const ticket = findTicket(ws, id);
+  const ticket = checkedTicket(ws, id);
   if ('code' in ticket) return ticket;
   let message = stdin;
   if (args.reportFile !== null) {
@@ -1213,7 +1235,7 @@ export async function cmdCheckReport(ws: Workspace, args: Args, stdin: string, n
   };
   const project = ws.ticketGit.current !== ticket.id && ws.ticketGit.worktrees.has(ticket.id) ? worktreeProjectPath(ws, ticket.id) : null;
   const stage = project === null ? ws : await loadWorkspace(resolve(project, relative(ws.projectRoot, ws.specRoot)), null, project, undefined, undefined, 'skip');
-  const live = project === null ? ticket : findTicket(stage, id);
+  const live = project === null ? ticket : checkedTicket(stage, id);
   if ('code' in live) return live;
   const c = await checkStage(stage, live, role as Role, message, use);
   const code = c.ok ? 0 : 1;

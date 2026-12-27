@@ -1,6 +1,6 @@
 // Loads everything one command needs: the spec files, the config and the ticket store.
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import type { Spec, TicketSet } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { mergeDelegation } from '../core/delegation';
@@ -77,10 +77,11 @@ export async function loadWorkspace(
   const projectRoot = projectRootOverride ?? resolveProjectRoot(specRoot, config?.projectRoot);
   const base = config?.baseBranch ?? 'main';
   const t = config?.tickets ?? { adapter: 'files' as const, dir: 'tickets' };
+  const specFolder = toPosix(relative(projectRoot, specRoot));
   const store: TicketStore =
     t.adapter === 'command' && !ticketsFlag
-      ? new CommandTicketStore(t.command, projectRoot)
-      : new FileTicketStore(ticketsFlag ? resolve(cwd, ticketsFlag) : resolve(projectRoot, t.adapter === 'files' ? t.dir : 'tickets'), projectRoot, base, config?.formatVersion);
+      ? new CommandTicketStore(t.command, projectRoot, specFolder)
+      : new FileTicketStore(ticketsFlag ? resolve(cwd, ticketsFlag) : resolve(projectRoot, t.adapter === 'files' ? t.dir : 'tickets'), projectRoot, base, config?.formatVersion, specFolder);
   const ticketsRel = store.dirRel ?? TRACKER_DIR;
   const outside = store.dirRel !== null && store.dirRel.startsWith('..');
   const ticketGit = outside || ticketView === 'checkout' ? NO_TICKET_GIT : ticketGitState(projectRoot, store.dirRel, base, ticketReadErrors);

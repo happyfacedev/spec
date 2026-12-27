@@ -44,3 +44,21 @@ export function isProjectRelativeGlob(glob: string): boolean {
     && !glob.includes('\\')
     && glob.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 }
+
+// Spec's own machinery (TKT-001/R15): the files a task may name in touches instead of units.
+const IN_PROJECT = /^(?:AGENTS\.md|CLAUDE\.md|\.gitattributes|\.gitignore|(?:\.spec\/bin|\.claude)(?:\/.+)?)$/s;
+const IN_SPEC_ROOT = /^(?:config\.json|roles(?:\/.+)?)$/s;
+const IN_ANY_FOLDER = /(?:^|\/)(?:config\.json|roles(?:\/.+)?)$/s;
+
+/** `specFolder` is the spec root relative to the project root; left out, any folder may be the spec root. */
+export function isMachinery(path: string, specFolder?: string): boolean {
+  if (!isProjectRelativeGlob(path)) return false;
+  if (IN_PROJECT.test(path)) return true;
+  if (specFolder === undefined) return IN_ANY_FOLDER.test(path);
+  const prefix = specFolder === '' || specFolder === '.' ? '' : `${specFolder}/`;
+  return path.startsWith(prefix) && IN_SPEC_ROOT.test(path.slice(prefix.length));
+}
+
+/** An entry covers itself and, for a folder, everything in it. */
+export const coversPath = (entries: readonly string[], path: string): boolean =>
+  entries.some((entry) => path === entry || path.startsWith(`${entry}/`));

@@ -4,7 +4,7 @@ import { isMap, isScalar, isSeq } from 'yaml';
 import { z } from 'zod';
 import { PATTERNS, classifyId, isFeatureId } from './ids';
 import { isRecordedCost, isRecordedModel } from './transcript';
-import { isProjectRelativeGlob } from './glob';
+import { isProjectRelativeGlob, isMachinery } from './glob';
 import { stageCommandSlots } from './stage-command';
 
 export const ID_FORMAT = 'id-format:';
@@ -29,8 +29,11 @@ export const TICKET_EVENTS_FORMAT = 3;
 export const FORMAT_VERSION = TICKET_EVENTS_FORMAT;
 
 const UNIT_KINDS = new Set(['feature', 'scenario', 'rule', 'contract', 'field', 'invariant', 'decision', 'screen']);
+const isUnitId = (s: string) => UNIT_KINDS.has(classifyId(s) ?? '');
 /** Any spec unit a ticket or question may point at. */
-export const unitId = idOf('unit', (s) => UNIT_KINDS.has(classifyId(s) ?? ''));
+export const unitId = idOf('unit', isUnitId);
+/** What a ticket may touch: a unit, or a path of spec's machinery (TKT-001/R15). */
+export const touchedId = idOf('unit', (s) => isUnitId(s) || isMachinery(s));
 
 /** YAML `key:` with no value parses as null; treat it as an empty list. */
 const list = <T extends z.ZodType>(item: T) =>
@@ -365,7 +368,7 @@ export const TicketFrontmatter = z.looseObject({
     error: 'resolved_by must be a decision ID or a complete Git object ID',
   }).optional(),
   stage: nullable(z.enum(ROLES)),
-  touches: list(unitId),
+  touches: list(touchedId),
   violates: list(scenarioId),
   /** Which stages the ticket runs; read only until the first stage is recorded (PIP-021/R2). Left out, "full". */
   lane: z.enum(LANES).optional(),
@@ -481,6 +484,10 @@ export function ticketTypeProblems(t: TicketFrontmatter): { message: string; fix
   }
   if (t.type !== 'bug' && t.touches.length === 0) {
     out.push({ message: `a ${t.type} must touch at least one unit`, fix: 'add the units it changes to touches' });
+  }
+  const machinery = t.touches.filter((entry) => isMachinery(entry));
+  if (machinery.length > 0 && (t.type !== 'task' || machinery.length < t.touches.length)) {
+    out.push({ message: 'only a task that touches no unit may name machinery', fix: `file a task whose touches names only ${machinery.join(', ')}` });
   }
   if (t.type !== 'bug' && t.violates.length > 0) {
     out.push({ message: `only bugs may list violates`, fix: 'move the IDs to touches, or set type: bug' });

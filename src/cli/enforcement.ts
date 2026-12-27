@@ -2152,7 +2152,7 @@ export function cmdVerifyHistory(ws: Workspace, args: Args): Out {
  * (INS-025/R4). Any agent marker wins; without one, standard input or standard error that is not
  * a terminal makes the request non-interactive.
  */
-function agentHarness(env: Readonly<Record<string, string | undefined>>): string | null {
+export function agentHarness(env: Readonly<Record<string, string | undefined>>): string | null {
   if (env.ASTRO_HOOK !== undefined || env.ASTRO_RUN_ID !== undefined) return 'Astro';
   if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT !== undefined) return 'Claude Code';
   return process.stdin.isTTY && process.stderr.isTTY ? null : 'non-interactive';
