@@ -1,13 +1,14 @@
 // PIP-061/S2, S4, S5 and S7: the test a finding asked for is proved on the code before the implementation, by the first
 // implementer stage that ends done after the review and by no other.
 import { expect, it } from 'vitest';
+import { git } from '../../src/io/git';
 import { testEdits, validTesterMutations } from '../helpers';
 import {
   BUG, CODE, DELAY, FALLBACK, LISTED, NOT_PROVED, PROOF, PROP, R1, S4, SET, STOPPED, TEST, TESTER_DONE, TIMEOUT,
   fixStage, reviewRound, S4_TITLE, testFile, testOf, type Round,
 } from './fix-stage-fixture';
 import { ONE, briefOf, refusal, resolve, reviewed, work } from './merge-stage-fixture';
-import { read, write } from './next-waits-fixture';
+import { g, read, replace, ticketPath, write } from './next-waits-fixture';
 import { group } from './reviewer-diff-helpers';
 
 /** What a test reads that passes with and without the implementation. */
@@ -64,6 +65,32 @@ it('PIP-061/S4 A failure of the tester\'s stub counts as the test failing', asyn
   const checked = await s.check(s.done(LISTED));
   expect(checked, checked.stderr).toMatchObject({ ok: true, problems: [] });
   expect(checked.stderr).toContain(PROOF);
+}, TIMEOUT);
+
+it('PIP-061/S4 The committed finding still asks for the proof when the stage unmarks it in the ticket file', async () => {
+  const s = await fixStage('proof-s4-unmarked');
+  replace(s.wt, ticketPath(PROP), ',"tests":true', '');
+  await refusedThenProved(s);
+}, TIMEOUT);
+
+it('PIP-061/S4 No proof is judged on code that Git could not merge with the base', async () => {
+  for (const [path, clean] of [[CODE, false], [TEST, true]] as const) {
+    const s = reviewRound('proof-s4-clash', { stub: true });
+    const resolved = read(s.wt, path);
+    work(s.fx.repo, 'Main adds the same file', { [path]: '// from main\n' });
+    expect(git(s.wt, ['merge', '-q', 'main']).code, path).toBe(1);
+    resolve(s.wt, path, resolved);
+    g(s.wt, 'commit', '-qm', 'Merge main');
+    await s.start();
+    s.code();
+    s.strengthen();
+    const checked = await s.check(s.done(LISTED));
+    if (clean) expect(checked, checked.stderr).toMatchObject({ ok: true, problems: [] });
+    else {
+      expect(checked, checked.stderr).toMatchObject({ ok: false, problems: [expect.stringContaining('the test command gave no results: on the code before the implementation: ')] });
+      expect(checked.problems[0]).toContain(path);
+    }
+  }
 }, TIMEOUT);
 
 it('PIP-061/S4 A scenario the ticket neither changes nor violates needs no proof run', async () => {

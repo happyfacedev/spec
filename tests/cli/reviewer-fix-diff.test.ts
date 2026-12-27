@@ -9,6 +9,7 @@ const TESTER = 'Tests the tester changed';
 const CODE = 'Code';
 const OTHER = 'src/other.ts';
 const RETRY = 'src/retry.ts';
+const MANIFEST = 'package.json';
 const HEADINGS = /^### (.+)$/gm;
 
 const headings = (diff: string) => [...diff.matchAll(HEADINGS)].map((match) => match[1]);
@@ -51,13 +52,15 @@ it.each([false, true])('PIP-016/S24 The review after a fix stage reads the fix i
       'Use the configured fallback only when it is enabled in this workspace');
     strengthenFallbackTest(f.wt);
     write(f.wt, FIX_INDEX, 'Rebuilt spec index\n');
-    files.push(FIX_SPEC, FIX_TEST, FIX_INDEX);
+    // Neither a code nor a test path of the project, but the fix changed it.
+    replace(f.wt, MANIFEST, '"vitest run"', '"vitest run --bail 1"');
+    files.push(FIX_SPEC, FIX_TEST, FIX_INDEX, MANIFEST);
   }
   const fixed = f.record('implementer', { reviewRequired: true, ...(codeOnly ? {} : { testEdits: [FIX_TEST_EDIT] }) }, ...files);
 
   const diff = await review(f.wt);
   expect.soft(headings(diff)).toEqual(codeOnly ? [CODE] : [SPEC, REPAIR, CODE]);
-  expectPatches(section(diff, CODE), gitPatch(f.wt, parent, fixed, FIX_CODE));
+  expectPatches(section(diff, CODE), gitPatch(f.wt, parent, fixed, FIX_CODE, MANIFEST));
   if (!codeOnly) {
     expectPatches(section(diff, SPEC), gitPatch(f.wt, parent, fixed, FIX_SPEC));
     expectPatches(section(diff, REPAIR), gitPatch(f.wt, parent, fixed, FIX_TEST));

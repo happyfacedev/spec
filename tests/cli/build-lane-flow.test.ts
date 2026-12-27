@@ -4,8 +4,8 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { FEATURE, MUTATIONS, RULE, buildStage, cleanupAll, firstStageThenChanges, history, nextOf, ordersOf, plainFixture, rec, safeJson, secondBuildStage, ticketText, type Case } from './build-lane-fixture';
-import { report } from '../helpers';
+import { FEATURE, MUTATIONS, RULE, buildStage, cleanupAll, firstStageThenChanges, history, nextOf, ordersOf, plainFixture, rec, resetRuns, safeJson, secondBuildStage, ticketText, type Case } from './build-lane-fixture';
+import { report, testEdits } from '../helpers';
 
 afterAll(cleanupAll);
 
@@ -236,9 +236,12 @@ describe('PIP-021 a proposal in the build lane', () => {
     await startRole(c, 'implementer');
     edit(c, FEATURE, RULE, `${RULE} of text`);
     appendFileSync(join(c.fx.repo, 'src/providers/config.ts'), '// the key is read once\n');
-    edit(c, 'tests/PRV-001.test.ts', "  expect(reply.content).toBe('Hi');\n", "  expect(reply.content).toBe('Hi');\n  expect(providers.gemini.calls).toHaveLength(1);\n");
+    strengthenTest(c);
     return c;
   }
+  const ASSERTED = "  expect(reply.content).toBe('Hi');\n";
+  const STRONGER = `${ASSERTED}  expect(providers.gemini.calls).toHaveLength(1);\n`;
+  const strengthenTest = (c: Case) => { edit(c, 'tests/PRV-001.test.ts', ASSERTED, STRONGER); };
 
   it('PIP-021/S15 A round of changes in the build lane', async () => {
     const c = await answerThreeFindings('flow-s15');
@@ -247,6 +250,19 @@ describe('PIP-021 a proposal in the build lane', () => {
     expect(filesOf(c, 'HEAD')).toEqual(expect.arrayContaining([FEATURE, 'src/providers/config.ts', 'tests/PRV-001.test.ts']));
     expect(history(c).at(-1)).toMatchObject({ role: 'implementer', result: 'done' });
     expect(history(c).at(-1)).not.toHaveProperty('lane');
+  }, 400_000);
+
+  it('PIP-021/S15 the test of a tests finding must have changed since the review, in the build stage\'s own proof run', async () => {
+    const c = await answerThreeFindings('flow-s15-unchanged');
+    edit(c, 'tests/PRV-001.test.ts', STRONGER, ASSERTED);
+    resetRuns(c);
+    // The first build's test still fails on the code before the build.
+    const refused = await c.check(c.implementer({ mutations: null }));
+    expect(refused.problems, refused.stderr).toEqual([expect.stringMatching(/^no test of PRV-001\/S4 .*since the review fails on the code before the build/)]);
+    expect(c.runCount()).toBe(2);
+    strengthenTest(c);
+    const accepted = await c.check(c.implementer({ mutations: null }));
+    expect(accepted, accepted.stderr).toMatchObject({ ok: true, problems: [] });
   }, 400_000);
 
   it('PIP-021/S15 a fix that adds a scenario goes on from the spec-writer in the build lane', async () => {
@@ -287,6 +303,18 @@ describe('PIP-021 a proposal in the build lane', () => {
     await startRole(c, 'tester');
     appendFileSync(join(c.fx.repo, 'tests/PRV-001.test.ts'), '// a stronger test\n');
     expect((await checkTester(c, testerReport(c, false)))?.ok).toBe(true);
+  }, 400_000);
+
+  it('PIP-021/S16 a later build stage that leaves the lane goes to the tester whatever spec text it had changed', async () => {
+    const c = await answerThreeFindings('flow-s16-spec');
+    edit(c, FEATURE, '### S1: Streams tokens as they arrive\n', '### S1: Streams each token as it arrives\n');
+    const given = report(`role: implementer\nticket: ${c.id}\nresult: done\nsummary: Needs stubs\nlane: full\n${testEdits(['tests/PRV-001.test.ts', 'PRV-001/S4'])}`);
+    const done = await advanceJson(c, given);
+    expect(done.json, done.out.stderr).toMatchObject({ problems: [], next: 'tester', stash: 'PROP-215 build: blocked' });
+    expect(filesOf(c, 'HEAD')).toEqual(['tickets/PROP-215.md']);
+    expect(history(c).at(-1)).toMatchObject({ role: 'implementer', result: 'done', lane: 'full' });
+    // Its test edits are in the stash, so there are none to rule on.
+    expect(history(c).at(-1)).not.toHaveProperty('testEdits');
   }, 400_000);
 });
 

@@ -7,7 +7,7 @@ import {
   BUG, CHAIN_TEST, CODE, DELAY, FALLBACK, FINDINGS, LISTED, NOTES, PROP, R1, R2, S3_DELAY, S4, STOPPED, TEST, TIMEOUT, PROOF,
   fixStage, reviewRound, testFile, testOf, type Options, type Round,
 } from './fix-stage-fixture';
-import { config, g, replace, ticketPath, write } from './next-waits-fixture';
+import { commit, config, g, read, replace, ticketPath, write } from './next-waits-fixture';
 import { CONTRACTS } from './short-route-fixture';
 
 const S5 = 'PRV-002/S5';
@@ -84,6 +84,67 @@ it('PIP-061/S2 Any other spec change goes to the spec-writer: it ended as a hand
   expect(await s.accept(s.handoff(WITH_S5))).toMatchObject({ status: 'open', next: 'spec-writer' });
   expect(s.committed()).toEqual(expect.arrayContaining([CODE, FALLBACK, TEST, S5_TEST]));
   expect(s.history().slice(-2)).toMatchObject([{ role: 'implementer', result: 'blocked' }, { role: 'spec-writer', result: 'reopened' }]);
+}, TIMEOUT);
+
+const INVARIANTS = 'spec/core/invariants.md';
+const KEYS = '### INV-002: API keys never appear in logs\nThe secret part of an API key is used only to call its provider.';
+/** INV-001, which no finding cites, quotes the cited INV-002 beside its ID, above the definition itself. */
+const QUOTED = `# Invariants
+
+### INV-001: A conversation goes only to enabled providers
+A provider that is not enabled never receives any part of a conversation. An entry looks like this:
+
+\`\`\`text
+${KEYS}
+INV-002
+\`\`\`
+
+${KEYS}
+`;
+const GROUPED = `${QUOTED}\n## Later rules\n\nMore rules follow here.\n`;
+/** The fix of S1 with a spec finding for INV-002 and one change to the invariants. */
+async function invariantFix(prefix: string, invariants: string, from: string, to: string): Promise<Round> {
+  const s = reviewRound(prefix, { findings: [{ cites: ['INV-002'], spec: true }, { cites: [S4], tests: true }], files: { [INVARIANTS]: invariants } });
+  await s.start();
+  s.code();
+  s.strengthen();
+  replace(s.wt, INVARIANTS, from, to);
+  return s;
+}
+
+it.each([
+  { name: 'it reordered an uncited example that quotes the cited invariant', invariants: QUOTED, from: `${KEYS}\nINV-002\n`, to: `INV-002\n${KEYS}\n` },
+  { name: 'it edited the group heading after the cited invariant', invariants: GROUPED, from: '## Later rules', to: '## Other rules' },
+])('PIP-061/S2 Any other spec change goes to the spec-writer: $name', async ({ invariants, from, to }) => {
+  const s = await invariantFix('fix-s2-invariants', invariants, from, to);
+  expect(await s.accept(s.done(LISTED))).toMatchObject({ status: 'open', next: 'spec-writer' });
+  expect(s.committed()).toContain(INVARIANTS);
+  expect(s.history().slice(-2)).toMatchObject(REOPENED);
+}, TIMEOUT);
+
+it('PIP-061/S1 One fix stage changes the text of a cited invariant whose old text an uncited example quotes', async () => {
+  const s = await invariantFix('fix-s1-invariant', QUOTED, `\`\`\`\n\n${KEYS}`, `\`\`\`\n\n${KEYS.replace('used only', 'read only')}`);
+  expect(await s.accept(s.done(LISTED))).toMatchObject({ status: 'open', next: 'reviewer' });
+  expect(s.committed()).toContain(INVARIANTS);
+}, TIMEOUT);
+
+it('PIP-061/S2 Any other spec change goes to the spec-writer: not checked while the committed findings cannot be read', async () => {
+  const s = await fixStage('fix-s2-unreadable');
+  const live = read(s.wt, ticketPath(PROP));
+  write(s.wt, ticketPath(PROP), 'No frontmatter.\n');
+  commit(s.wt, 'Break the committed ticket', ticketPath(PROP));
+  write(s.wt, ticketPath(PROP), live);
+  expect(await s.check(s.done(LISTED))).toMatchObject({ ok: false, found: [{ kind: 'unavailableEvidence' }] });
+  expect((await s.advance(s.done(LISTED))).code).toBe(3);
+}, TIMEOUT);
+
+it('PIP-061/S3 Without a spec finding the spec stays closed, also when the stage marks its finding in the ticket file', async () => {
+  const s = reviewRound('fix-s3-marked', { findings: [{ cites: ['PRV-002/R1'] }] });
+  await s.start();
+  s.code();
+  replace(s.wt, ticketPath(PROP), '"cites":["PRV-002/R1"]', '"cites":["PRV-002/R1"],"spec":true');
+  replace(s.wt, CONTRACTS, 'Names one fake provider.', 'Names a fake provider.');
+  expect((await s.check(s.done())).problems).toEqual([`the implementer never changes spec files; revert ${CONTRACTS}`]);
 }, TIMEOUT);
 
 it('PIP-061/S3 Without a spec finding the spec stays closed', async () => {
