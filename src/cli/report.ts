@@ -508,11 +508,14 @@ const UNREADABLE_RECORDS = 'could not read the stages committed before this one'
  * the CLI has not committed yet still counts. Null when they cannot be read.
  */
 function committedTicket(ws: Workspace, ticket: Ticket): Ticket | null {
-  if (!ws.ticketsInRepo || ticket.data.history.length === 0 || !isRepo(ws.projectRoot)) return ticket;
+  if (!ws.ticketsInRepo || !isRepo(ws.projectRoot)) return ticket;
   const committed = ticketAt(ws.projectRoot, 'HEAD', ticket.file)?.data;
+  // Before its first record there is nothing to protect. An emptied event log is no such ticket.
+  if (ticket.data.history.length === 0 && !committed?.history.length) return ticket;
   if (!committed) return null;
   const { type, violates, history } = committed;
-  return { ...ticket, data: { ...ticket.data, type, violates, history: [...history, ...ticket.data.history.slice(history.length)] } };
+  const reopenings = ticket.data.history.slice(history.length).filter((entry) => entry.result === 'reopened');
+  return { ...ticket, data: { ...ticket.data, type, violates, history: [...history, ...reopenings] } };
 }
 
 /** Validates a stage's final message against the working tree, running the tests when needed. */
