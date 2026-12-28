@@ -119,7 +119,8 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     ); };
 
   it('WSP-006/S10 Several tickets, in order', async () => {
-    const fx = project();
+    const gate = join(scratch, 'several-tickets-gate');
+    const fx = project({ setup(dir) { setMergeTests(dir, markedTests(`git rev-parse HEAD >> '${gate}'`)); } });
     finish(fx, 'TASK-101');
     finish(fx, 'TASK-103');
     blocked(fx);
@@ -132,6 +133,7 @@ describe('WSP-006: merge a done ticket when the merged result passes', () => {
     ]);
     expect(fx.git('log', '--first-parent', '--format=%s', '-2').stdout.trim().split('\n')).toEqual(['Merge ticket/TASK-103: Simplify the fallback code', 'Merge ticket/TASK-101: Extract provider selection into its own module']);
     expect(out.code).toBe(1);
+    expect(runs(gate), 'the two done tickets share the gate on their combined result').toEqual([head(fx)]);
   }, 240_000);
 
   it('WSP-006/S11 The JSON form', async () => {
