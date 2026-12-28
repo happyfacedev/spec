@@ -2,7 +2,7 @@
 id: PROP-301
 type: proposal
 title: One full-suite run can merge several done tickets
-status: open
+status: done
 stage: null
 touches: [WSP-010, WSP-011, PIP-039]
 violates: []
