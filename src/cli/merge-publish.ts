@@ -75,12 +75,25 @@ function checkoutHead(root: string): { ref: string | null; label: string } {
   return { ref, label: ref.replace(/^refs\/heads\//, '') };
 }
 
-export function branchIssue(root: string, base: string, id?: string, retry = `spec merge ${id}`): string | null {
+/** A refusal's text, given the command to run again: a batch names each ticket's own (WSP-013/R3). */
+export type RefusalText = (again: string) => string;
+
+/** What the base checkout has checked out in place of `base`, or null when it is on `base`. */
+function otherBranch(root: string, base: string): string | null {
   const head = checkoutHead(root);
   if (head.ref === `refs/heads/${base}`) return null;
-  const branch = head.label === 'detached HEAD' ? 'no branch' : head.label;
-  return id === undefined ? `merging happens on ${base}; this tree has ${branch} checked out`
-    : `the base checkout has ${branch} checked out, not ${base}; check out ${base} and run ${retry} again`;
+  return head.label === 'detached HEAD' ? 'no branch' : head.label;
+}
+
+export function branchIssue(root: string, base: string): string | null {
+  const branch = otherBranch(root, base);
+  return branch === null ? null : `merging happens on ${base}; this tree has ${branch} checked out`;
+}
+
+function switchedCheckout(root: string, base: string): RefusalText | null {
+  const branch = otherBranch(root, base);
+  return branch === null ? null
+    : (again) => `the base checkout has ${branch} checked out, not ${base}; check out ${base} and run ${again} again`;
 }
 
 export function pathsInCheckout(root: string, scratch?: string) {
@@ -111,12 +124,13 @@ export function addedPaths(root: string, range: string): string[] {
 const quote = (arg: string): string => `'${arg.replaceAll("'", "'\\''")}'`;
 
 export function publishCandidate(
-  ws: Workspace, candidate: Workspace, scratch: string, id: string, base: string, before: string, commit: string,
-  write: (text: string) => void, landing?: { retry: string; recheckBypass: () => string | null },
-): { kind: 'published' | 'moved' } | { error: string } {
+  ws: Workspace, candidate: Workspace, scratch: string, base: string, before: string, commit: string,
+  write: (text: string) => void, recheckBypass?: () => string | null,
+): { kind: 'published' | 'moved' } | { error: RefusalText } {
   const root = ws.projectRoot;
   const baseRef = `refs/heads/${base}`;
-  const branch = branchIssue(root, base, id, landing?.retry);
+  const refuse = (error: string) => ({ error: () => error });
+  const branch = switchedCheckout(root, base);
   if (branch !== null) return { error: branch };
   const checkout = pathsInCheckout(root, scratch);
   const added = addedPaths(root, `${before}..${commit}`);
@@ -125,12 +139,12 @@ export function publishCandidate(
     return [...tracked, ...checkout.added(untracked, added), ...checkout.generated(ws, untracked), ...checkout.generated(candidate, untracked)];
   };
   const dirty = blockers();
-  const recheck = branchIssue(root, base, id, landing?.retry);
+  const recheck = switchedCheckout(root, base);
   if (recheck !== null) return { error: recheck };
   if (gitTip(root, baseRef) !== before) return { kind: 'moved' };
-  if (dirty.length > 0) return { error: dirtyMessage(base, dirty) };
-  const bypass = landing?.recheckBypass();
-  if (bypass) return { error: bypass };
+  if (dirty.length > 0) return refuse(dirtyMessage(base, dirty));
+  const bypass = recheckBypass?.();
+  if (bypass) return refuse(bypass);
   // Git has no atomic checkout-branch assertion for merge. Verify both HEAD and the base ref after the call.
   const out = mergeGit(root, ['merge', '--ff-only', commit]);
   if (out.code !== 0) {
@@ -141,7 +155,7 @@ export function publishCandidate(
     } catch {
       // If Git cannot inspect the checkout, keep its refusal rather than guessing at paths.
     }
-    return { error: found.length > 0 ? dirtyMessage(base, found) : publishError(gitDetail(out)) };
+    return refuse(found.length > 0 ? dirtyMessage(base, found) : publishError(gitDetail(out)));
   }
   const found = checkoutHead(root);
   const head = gitTip(root, 'HEAD');
@@ -153,7 +167,7 @@ export function publishCandidate(
   } else {
     write(`${command} log --oneline ${quote(`${before}..${baseTip ?? '<found tip>'}`)}\n`);
   }
-  return { error: `could not verify publication: found ${found.label} at ${head ?? 'unknown'}, expected ${base} at ${commit}; found base tip ${baseTip ?? 'unknown'}` };
+  return refuse(`could not verify publication: found ${found.label} at ${head ?? 'unknown'}, expected ${base} at ${commit}; found base tip ${baseTip ?? 'unknown'}`);
 }
 
 export { dirtyMessage };

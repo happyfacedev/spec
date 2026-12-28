@@ -6,7 +6,7 @@ import {
   APP, FIRST, LIMIT, SECOND, checkout, g, gitAt, main, noCandidate, read, readMergeTicket,
   scratchRef, scratchTree, startCli, until, type Project,
 } from './merge-candidate-fixture';
-import { batch, expectChain, pair } from './merge-batch-scenarios';
+import { batch, expectChain, pair } from './merge-batch-helpers';
 import { quote, testRunClock } from './stage-selection-fixture';
 
 const startBatch = (f: Project) => startCli(f, ['merge', FIRST, SECOND]);

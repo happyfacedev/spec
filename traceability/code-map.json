@@ -1218,7 +1218,7 @@
       "file": "src/cli/merge.ts"
     },
     "workspace.MergeBaseMoved": {
-      "symbol": "mergeTicket",
+      "symbol": "mergeTickets",
       "file": "src/cli/merge.ts"
     },
     "workspace.MergeConflict": {

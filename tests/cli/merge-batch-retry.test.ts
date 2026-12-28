@@ -5,7 +5,7 @@ import {
 } from './merge-candidate-fixture';
 import {
   MISSING, NEXT_PROP, PROP, batch, eventSteps, expectChain, lines, moveBase, pair, proposal, proposalTip,
-} from './merge-batch-scenarios';
+} from './merge-batch-helpers';
 import { CONTRACT, changeProviderId, overlapTicket } from './overlap-fixture';
 import { quote, put } from './stage-selection-fixture';
 import { ALPHA_MODULE, S16_MERGED, UNITS, expectGitConflict, owns, s16 } from './sync-merge-units-fixture';

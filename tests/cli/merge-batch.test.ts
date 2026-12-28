@@ -9,7 +9,7 @@ import {
 import {
   FOURTH, MISSING, SOURCE, THIRD, batch, batchNotice, eventSteps, expectChain, failureOn, finishWithDependency,
   hasFirst, landed, lines, pair,
-} from './merge-batch-scenarios';
+} from './merge-batch-helpers';
 import { history, overlapTicket } from './overlap-fixture';
 import { config, put, quote } from './stage-selection-fixture';
 
@@ -168,7 +168,7 @@ it('WSP-013/S19 After a failed batch, a dependent ticket still waits', async () 
     { label: 'tests', main: base, app: 'ticket app\n', filter: '' },
     { label: 'tests', main: base, app: 'ticket app\n', filter: expect.stringContaining(DRAFT) as string },
   ]);
-  expect(runs.every(({ ticket }) => ticket === FIRST)).toBe(true);
+  expect(runs).toHaveLength(4); // The batch's and its rerun, then the first ticket's and its rerun: none for the second.
   expect(main(f)).toBe(base);
   expect(readMergeTicket(f.repo, SECOND).status).toBe('done');
 }, LIMIT);
@@ -208,6 +208,27 @@ it('WSP-013/S21 A conflict with an earlier ticket ends the batch', async () => {
     { head: secondMerge, main: base, plan: 'second plan\n', app: 'base app\n' },
     { head: main(f), main: secondMerge, plan: 'second plan\n', app: 'fourth app\n' },
   ]);
+}, LIMIT);
+
+it('WSP-013/S21 A ticket that cannot be prepared leaves nothing in the tested tree', async () => {
+  const report = '{"testResults":[{"assertionResults":[{"title":"needs the helper","status":"failed"}]}]}';
+  const f = project({ configure(cfg, { tests }) {
+    // Only a conflict in a generated file runs this rebuild: here, the second ticket on top of the first.
+    cfg.generated = { globs: ['src/generated/**'], command: 'exit 1' };
+    cfg.testCommand = `${tests} && test -f src/helper.ts || { printf '%s' '${report}' > "{report}"; exit 1; }`;
+  } });
+  const base = main(f);
+  finish(f, FIRST, () => { f.write(APP, 'ticket app\n'); f.write(GENERATED, 'one\n'); });
+  const second = finish(f, SECOND, () => { f.write('src/helper.ts', 'helper\n'); f.write(GENERATED, 'two\n'); });
+
+  const out = await batch(f, FIRST, SECOND);
+
+  // The first ticket fails without the second's helper, so it must not land on a run that saw the helper.
+  expect(lines(out.stdout)).toEqual([
+    expect.stringContaining('TASK-101: not merged, after merging ticket/TASK-101 tests fail (needs the helper)'),
+    landed(SECOND, f, 'main'),
+  ]);
+  expectChain(f, base, [second]);
 }, LIMIT);
 
 it('WSP-013/S22 An earlier ticket in the batch meets a dependency', async () => {

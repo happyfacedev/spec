@@ -71,7 +71,7 @@ export function unitSync(ws: Workspace, ours: string, theirs: string, paths: rea
 }
 
 /** Git's conflicts between two commits outside generated files, project-relative; null when Git cannot say. */
-function authoredConflicts(ws: Workspace, ours: string, theirs: string): string[] | null {
+export function authoredConflicts(ws: Workspace, ours: string, theirs: string): string[] | null {
   const merge = automaticMerge(ws.projectRoot, ours, theirs);
   return merge && projectRelative(ws.projectRoot, merge.conflicts).filter((path) => !isGenerated(ws, path));
 }

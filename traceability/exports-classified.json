@@ -327,7 +327,7 @@
     },
     "src/cli/merge-candidate.ts#cleanAbandonedCandidates": {
       "class": "internal-helper",
-      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+      "reason": "reached from mergeTickets (workspace.MergeBaseMoved)"
     },
     "src/cli/merge-candidate.ts#createCandidate": {
       "class": "internal-helper",
@@ -367,7 +367,7 @@
     },
     "src/cli/merge-progress.ts#mergeProgress": {
       "class": "internal-helper",
-      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+      "reason": "reached from mergeTickets (workspace.MergeBaseMoved)"
     },
     "src/cli/merge-progress.ts#mergeStatus": {
       "class": "internal-helper",
@@ -3042,7 +3042,7 @@
     },
     "src/io/test-run-turn.ts#withInterruptCleanup": {
       "class": "internal-helper",
-      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+      "reason": "reached from mergeTickets (workspace.MergeBaseMoved)"
     },
     "src/io/ticket-archive.ts#ArchiveMove": {
       "class": "internal-helper",
@@ -3138,7 +3138,7 @@
     },
     "src/io/ticket-state.ts#isAlive": {
       "class": "internal-helper",
-      "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
+      "reason": "reached from mergeTickets (workspace.MergeBaseMoved)"
     },
     "src/io/ticket-state.ts#loadSetupPaths": {
       "class": "internal-helper",

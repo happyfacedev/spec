@@ -25,18 +25,18 @@ import { cmdLint } from './commands';
 import { activeLandingBypass, agentHarness, cmdVerifyHistory, commitWithToken } from './enforcement';
 import { landingGeneratedProblem } from './generated';
 import { holdLandingTickets, landingPreflight, stageLanding } from './land';
-import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitDetail, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate } from './merge-candidate';
+import { GIT_LOCALE, cleanAbandonedCandidates, createCandidate, gitDetail, gitTip, inside, mergeGit, prepareCandidate, restoreCandidate, shellIssue, type Candidate, type PreparedCandidate } from './merge-candidate';
 import { acquireMergeLock, mergeLine, mergeProgress, mergeStatus, type MergeProgress } from './merge-progress';
-import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError } from './merge-publish';
+import { addedPaths, branchIssue, dirtyMessage, indexLockIssue, pathsInCheckout, publishCandidate, publishError, type RefusalText } from './merge-publish';
 import { type Out, json, ok, usageError } from './output';
 import { SETUP_LOCK_WAIT_MS, busyMessage } from './worktree';
 import { specFolder } from './committed-spec';
 import { inProgressOperation } from '../io/git-operation';
 import type { Ticket } from '../core/model';
 import { prepareRenumber } from './sync-renumber';
-import { mergeOrderFor } from './overlap';
+import { mergeGitState, mergeOrderFor } from './overlap';
 import { syncWithBase } from './tickets';
-import { mergesByUnit } from './unit-sync';
+import { authoredConflicts, mergesByUnit } from './unit-sync';
 import { projectBaseBranch } from './ticket-comparison';
 import { ticketMachinery } from './ticket-machinery';
 
@@ -109,22 +109,51 @@ function saveMergeTestOutput(root: string, id: string, output: readonly TestOutp
   }
 }
 
-async function mergeTicket(
-  ws: Workspace, id: string, env: NodeJS.ProcessEnv, write: Write, onRemoved: (path: string) => void, notices: string[],
-  localConfig: () => ReturnType<typeof readLocalTestConfig>, byAgent: boolean,
-): Promise<MergeResult | { configError: string }> {
-  return runMerge(ws, id, env, write, notices, localConfig, {
-    eligible: (current, base) => 'ticket' in mergePreflight(current, id, base, byAgent),
-    attempt: (current, life) => mergeAttempt(current, id, life, onRemoved, byAgent),
-    refuse: (error) => refusal(id, error),
+/** One argument of the command; a ticket can be named twice, so its place tells the results apart. */
+interface MergeRequest {
+  readonly id: string;
+  readonly at: number;
+}
+
+/** A ticket to merge, and the undecided arguments after it that may share its gate (WSP-013/R1). */
+interface MergeRun {
+  readonly head: MergeRequest;
+  readonly later: readonly MergeRequest[];
+  readonly byAgent: boolean;
+  readonly onRemoved: (path: string) => void;
+  /** Refusals of the tickets passed over. They stand when the batch is formed again on a moved base. */
+  readonly passed: Map<number, MergeResult>;
+  /** The tickets a refusal covers: the first alone until its batch is formed. */
+  batch: readonly MergeRequest[];
+}
+
+interface MergeOutcome {
+  readonly decided: readonly (readonly [at: number, result: MergeResult])[];
+  /** A batch whose gate failed decides nothing about its tickets (WSP-013/R4). */
+  readonly failed?: { readonly step: string; readonly batch: readonly MergeRequest[] };
+}
+
+const refuseBatch = (run: MergeRun, text: RefusalText): MergeOutcome =>
+  ({ decided: run.batch.map(({ id, at }) => [at, refusal(id, text(`spec merge ${id}`))]) });
+
+async function mergeTickets(
+  ws: Workspace, run: MergeRun, env: NodeJS.ProcessEnv, write: Write, notices: string[],
+  localConfig: () => ReturnType<typeof readLocalTestConfig>,
+): Promise<MergeOutcome | { configError: string }> {
+  const { id } = run.head;
+  const outcome = await runMerge<MergeOutcome>(ws, id, env, write, notices, localConfig, {
+    eligible: (current, base) => 'ticket' in mergePreflight(current, id, base, run.byAgent),
+    attempt: (current, life) => mergeAttempt(current, run, life),
+    refuse: (text) => refuseBatch(run, text),
     again: `spec merge ${id}`,
   });
+  return 'configError' in outcome ? outcome : { ...outcome, decided: [...run.passed, ...outcome.decided] };
 }
 
 interface MergeOperation<Result> {
   eligible: (ws: Workspace, base: MergeBase) => boolean;
   attempt: (ws: Workspace, life: AttemptLifecycle) => Promise<Result | 'moved' | 'needsPolicy'>;
-  refuse: (error: string) => Result;
+  refuse: (text: RefusalText) => Result;
   again: string;
   ticketView?: 'checkout';
   hold?: (track: (release: () => void) => void) => string | null;
@@ -136,7 +165,7 @@ async function runMerge<Result>(
 ): Promise<Result | { configError: string }> {
   const root = ws.projectRoot;
   const path = lockPath(root, 'merge.lock');
-  if (path === null) return operation.refuse(`${root} is not a git repository`);
+  if (path === null) return operation.refuse(() => `${root} is not a git repository`);
   for (;;) {
     const current = await reloadWorkspace(ws, 'skip', operation.ticketView);
     const loadConfig = mergeBaseConfig(current);
@@ -168,7 +197,7 @@ async function mergeLocked<Result>(
 ): Promise<Result | 'needsPolicy'> {
   const root = ws.projectRoot;
   const lock = await acquireMergeLock(path, id, env.SPEC_MERGE_LOCK_TIMEOUT_MS, write, operation.again);
-  if (typeof lock === 'string') return operation.refuse(lock);
+  if (typeof lock === 'string') return operation.refuse(() => lock);
   const progress = mergeProgress(lock, id, write);
   let removeCandidate = () => {};
   const releases: (() => void)[] = [];
@@ -185,7 +214,7 @@ async function mergeLocked<Result>(
       progress.step('preparing');
       cleanAbandonedCandidates(root);
       const unable = operation.hold?.((release) => { releases.push(release); });
-      if (unable) return operation.refuse(unable);
+      if (unable) return operation.refuse(() => unable);
       for (let attempt = 0; attempt < 2; attempt++) {
         const current = await reloadWorkspace(ws, 'skip', operation.ticketView);
         const flakes: string[] = [];
@@ -209,7 +238,8 @@ async function mergeLocked<Result>(
         if (policy !== undefined) policy = { ...policy, loadWaitSeconds: 0 };
         progress.step('preparing');
       }
-      return operation.refuse(`${(await reloadWorkspace(ws, 'skip', operation.ticketView)).config?.baseBranch ?? 'main'} moved while testing; run ${operation.again} again`);
+      const base = (await reloadWorkspace(ws, 'skip', operation.ticketView)).config?.baseBranch ?? 'main';
+      return operation.refuse((again) => `${base} moved while testing; run ${again} again`);
     } finally {
       finish();
     }
@@ -235,6 +265,8 @@ interface MergeBase {
   config: Config;
 }
 
+const specConfigPath = (ws: Workspace): string => toPosix(relative(ws.projectRoot, join(ws.specRoot, 'config.json')));
+
 function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   const root = ws.projectRoot;
   const name = checkedOutLocalBranch(root)?.startsWith('ticket/') === true
@@ -246,8 +278,7 @@ function mergeBaseConfig(ws: Workspace): MergeBase | { error: string } {
   const preflight = branchIssue(root, base) ?? indexLockIssue(root);
   if (preflight !== null) return { error: preflight };
   if (!before) return { error: publishError(`could not read ${baseRef}`) };
-  const configPath = toPosix(relative(root, join(ws.specRoot, 'config.json')));
-  const configBlob = mergeGit(root, ['show', `${before}:./${configPath}`]);
+  const configBlob = mergeGit(root, ['show', `${before}:./${specConfigPath(ws)}`]);
   const config = configBlob.code === 0 ? parseConfig('config.json', configBlob.stdout).config : null;
   if (!config) return { error: 'config.json has no testCommand to run on the merged result' };
   return { base, baseRef, before, config };
@@ -265,11 +296,28 @@ function personNeeded(ws: Workspace, ticket: Ticket, { before, config }: MergeBa
     + `ask the person to run .spec/bin/spec merge ${ticket.id} from their own terminal`);
 }
 
-/** Read-only checks shared by the load decision and the authoritative merge under the lock. */
-function mergePreflight(ws: Workspace, id: string, mergeBase: MergeBase, byAgent: boolean) {
+/** The unmet dependency or merge order that holds a ticket's merge, with `landed` counted as merged (WSP-007/R5). */
+function orderIssue(ws: Workspace, ticket: Ticket, landed: readonly string[]): string | null {
+  const state = mergeGitState(ws);
+  const order = mergeOrderFor(ws, { ...state, mergedIntoBase: new Set([...state.mergedIntoBase, ...landed]) })(ticket);
+  if ('error' in order) return order.error;
+  const [dependency] = order.dependencies;
+  if (dependency !== undefined) return dependency.text;
+  const [earlier] = order.after;
+  return earlier === undefined ? null : mergeHoldText(earlier);
+}
+
+/**
+ * Read-only checks shared by the load decision and the authoritative merge under the lock. `waits` marks an error that landing
+ * other tickets can clear. For a ticket after the first of a batch, `scratch` is the batch's temporary worktree and `landed` its
+ * tickets so far.
+ */
+function mergePreflight(
+  ws: Workspace, id: string, mergeBase: MergeBase, byAgent: boolean, scratch?: string, landed: readonly string[] = [],
+) {
   const { base, before } = mergeBase;
   const root = ws.projectRoot;
-  const checkout = pathsInCheckout(root);
+  const checkout = pathsInCheckout(root, scratch);
   const branch = ticketBranch(id);
   const tip = gitTip(root, `refs/heads/${branch}`);
   const fork = tip === null ? null : mergeGit(root, ['merge-base', before, tip]);
@@ -287,14 +335,10 @@ function mergePreflight(ws: Workspace, id: string, mergeBase: MergeBase, byAgent
   if (ticket.data.status !== 'done') return { error: `${id} is ${ticket.data.status.replace('_', ' ')}, not done` } as const;
   if (!tip || !fork) return { error: `${branch} does not exist` } as const;
   if (mergeGit(root, ['merge-base', '--is-ancestor', tip, before]).code === 0) return { merged: branch } as const;
-  const order = mergeOrderFor(ws)(ticket);
-  if ('error' in order) return { error: order.error } as const;
-  const dependency = order.dependencies[0];
-  if (dependency !== undefined) return { error: dependency.text } as const;
-  const earlier = order.after[0];
-  if (earlier !== undefined) return { error: mergeHoldText(earlier) } as const;
+  const order = orderIssue(ws, ticket, landed);
+  if (order !== null) return { error: order, waits: true } as const;
   const renumber = prepareRenumber(ws, id, tip, before);
-  if (renumber && 'error' in renumber) return { error: renumber.error } as const;
+  if (renumber && 'error' in renumber) return { error: renumber.error, waits: true } as const;
   if (byAgent) {
     const refused = fork.code === 0 ? personNeeded(ws, ticket, mergeBase, fork.stdout.trim(), tip) : publishError(gitDetail(fork));
     if (refused !== null) return { error: refused } as const;
@@ -317,17 +361,27 @@ function checkGenerated(ws: Workspace, base: string, candidate: Candidate) {
   };
 }
 
+interface GateFailure {
+  readonly error: string;
+  /** The gate step that failed or gave no result, as WSP-013/R4 names it; left out for an interrupt. */
+  readonly step?: string;
+  /** Set when the test command ran: its unresolved failures and its output. */
+  readonly tests?: { readonly failures: string[]; readonly output: TestOutput[] };
+}
+
+const INTERRUPTED = { error: 'merge interrupted' };
+
 async function mergeChecks(
   candidate: Candidate, commit: string, merged: Workspace, base: MergeBase, branch: string, life: AttemptLifecycle, report: boolean,
-): Promise<string | null> {
+): Promise<GateFailure | null> {
   const { config, before } = base;
-  if (await life.interrupted()) return 'merge interrupted';
+  if (await life.interrupted()) return INTERRUPTED;
 
   life.progress.step('lint');
   const lint = cmdLint(merged, parseArgs(['lint']), candidate.root);
   if (lint.code !== 0) {
-    if (!report) return `after merging ${branch} the spec has lint errors; ${branch} stays unmerged`;
-    return `lint failed: ${lint.stderr || lint.stdout}`.trimEnd();
+    return { step: 'lint', error: report ? `lint failed: ${lint.stderr || lint.stdout}`.trimEnd()
+      : `after merging ${branch} the spec has lint errors; ${branch} stays unmerged` };
   }
   if (report) life.write('lint passed\n');
   for (const check of config.checkCommands ?? []) {
@@ -335,11 +389,12 @@ async function mergeChecks(
     const command = typeof check === 'string' ? check : check.command;
     const env = typeof check === 'string' ? process.env : { ...process.env, SPEC_CHECK_BASE: before };
     life.progress.step('check', command);
+    const step = `check: ${mergeLine(command)}`;
     const issue = shellIssue(await life.shell(candidate.root, command, env, 10 * 60_000), report);
-    if (issue !== null) return `check failed: ${mergeLine(command)} (${issue}); ${branch} stays unmerged`;
+    if (issue !== null) return { step, error: `check failed: ${mergeLine(command)} (${issue}); ${branch} stays unmerged` };
     if (report) life.write(`check passed (${mergeLine(command)})\n`);
     const restored = restoreCandidate(candidate, commit);
-    if (restored !== null) return publishError(restored);
+    if (restored !== null) return { step, error: publishError(restored) };
   }
   return null;
 }
@@ -347,12 +402,11 @@ async function mergeChecks(
 async function mergeGate(
   root: string, candidate: Candidate, commit: string, merged: Workspace, base: MergeBase, checkoutTop: string,
   branch: string, life: AttemptLifecycle, policy: MergeTestPolicy, report = false,
-): Promise<{ error: string } | { error: string; failures: string[]; output: TestOutput[] }
-  | { first: TestRun; retained: ReturnType<typeof collectFullReport> | undefined }> {
+): Promise<GateFailure | { first: TestRun; retained: ReturnType<typeof collectFullReport> | undefined }> {
   const { config } = base;
   const { local, testLoad, loadWaitSeconds } = policy;
-  const checkError = await mergeChecks(candidate, commit, merged, base, branch, life, report);
-  if (checkError !== null) return { error: checkError };
+  const checkFailure = await mergeChecks(candidate, commit, merged, base, branch, life, report);
+  if (checkFailure !== null) return checkFailure;
 
   const enabled = config.flakyRerun !== false;
   const retained = config.scenarioTestCommand === undefined ? undefined : collectFullReport(candidate.root);
@@ -382,17 +436,18 @@ async function mergeGate(
     onEnd: (signal) => { if (signal !== null) life.onInterrupt(); },
   }, enabled ? 'enabled' : 'diagnostic');
   const restored = retryPreparation.error ?? restoreCandidate(candidate, commit);
-  if (restored !== null) return { error: publishError(restored) };
+  if (restored !== null) return { step: 'tests', error: publishError(restored) };
   const result = resolveTestGate(first);
   const checked = enabled ? result.run : first;
   if (enabled) life.flakes.push(...[...result.cleared].map((test) => test.name));
   if (!testRunPassed(checked)) {
-    if (await life.interrupted()) return { error: 'merge interrupted' };
+    if (await life.interrupted()) return INTERRUPTED;
     if (hasLoadThreshold(testLoad)) {
       const line = testStartLoadLine(checked);
       if (line !== '') life.write(line);
     }
-    return { ...testFailure(branch, checked, enabled ? undefined : result), output };
+    const { error, failures } = testFailure(branch, checked, enabled ? undefined : result);
+    return { step: 'tests', error, tests: { failures, output } };
   }
   if (report) life.write('tests passed\n');
   return { first, retained };
@@ -425,85 +480,210 @@ function changesOnlyInTickets(root: string, before: string, after: string, direc
   return true;
 }
 
-async function mergeAttempt(
-  ws: Workspace, id: string, life: AttemptLifecycle, onRemoved: (path: string) => void, byAgent: boolean,
-): Promise<MergeResult | 'moved' | 'needsPolicy'> {
-  const no = (error: string) => refusal(id, error);
+/** A ticket of this merge as its candidate takes it. */
+interface MergingTicket {
+  readonly request: MergeRequest;
+  readonly branch: string;
+  readonly ticket: Ticket;
+  readonly tip: string;
+  readonly rebuiltOnSync: boolean;
+}
+
+/** The first ticket and those that joined it, each with its own candidate on the one before (WSP-013/R2). */
+type PreparedTickets = readonly [PreparedTicket, ...PreparedTicket[]];
+type PreparedTicket = MergingTicket & { readonly made: PreparedCandidate };
+
+interface MergeAttempt {
+  readonly ws: Workspace;
+  readonly mergeBase: MergeBase;
+  readonly run: MergeRun;
+  readonly life: AttemptLifecycle;
+}
+
+/** The last candidate holds every ticket's change: the gate runs on it and the base moves to it. */
+const lastCandidate = (tickets: PreparedTickets): PreparedCandidate => (tickets.at(-1) ?? tickets[0]).made;
+
+function openCandidate({ ws, run, life }: MergeAttempt, parent: string): Candidate | { error: string } {
+  const candidate = createCandidate(ws, run.head.id, parent, life.write);
+  if (!('error' in candidate)) life.track(candidate);
+  return candidate;
+}
+
+/** Every candidate of this merge is prepared here, so none is gated or published before the check of its machinery. */
+async function prepareTicket(
+  { ws, mergeBase, run, life }: MergeAttempt, candidate: Candidate, merging: MergingTicket, parent: string, setUp: boolean,
+): Promise<PreparedTicket | { error: string; final?: true }> {
+  const { config, base } = mergeBase;
+  const { ticket, branch, tip } = merging;
+  const made = await prepareCandidate(ws, candidate, { config, ticket, branch, before: parent, tip, setUp }, life.shell, checkGenerated(ws, base, candidate));
+  if ('error' in made) return made;
+  const refused = run.byAgent ? personNeeded(ws, ticket, { ...mergeBase, before: parent }, parent, made.commit) : null;
+  return refused === null ? { ...merging, made } : { error: refused, final: true };
+}
+
+/** One candidate per ticket in a new worktree: the first on `parent`, each later one on the candidate before it. */
+async function prepareTickets(
+  attempt: MergeAttempt, candidate: Candidate, [head, ...later]: readonly [MergingTicket, ...MergingTicket[]], parent: string,
+): Promise<PreparedTickets | { error: string; final?: true }> {
+  const first = await prepareTicket(attempt, candidate, head, parent, false);
+  if ('error' in first) return first;
+  const tickets: [PreparedTicket, ...PreparedTicket[]] = [first];
+  for (const merging of later) {
+    const next = await prepareTicket(attempt, candidate, merging, lastCandidate(tickets).commit, true);
+    if ('error' in next) return next;
+    tickets.push(next);
+  }
+  return tickets;
+}
+
+/** What a merge of an already merged branch says, after the cleanup an ended merge left undone (WSP-007/R1). */
+async function alreadyMerged({ ws, mergeBase: { base }, run, life }: MergeAttempt, id: string, branch: string): Promise<string> {
+  life.progress.step('cleanup');
+  const left = await removeMergedWorktree(ws.projectRoot, id, base, run.onRemoved);
+  const tail = left.removed !== undefined ? `; removed its worktree ${left.removed}` : left.busy !== undefined ? `; its worktree was not removed: ${left.busy}` : '';
+  return `${branch} is already merged into ${base}${tail}`;
+}
+
+/** Whether the ticket's branch changes the committed spec config, or Git cannot say. Such a ticket merges alone (WSP-013/R1). */
+function changesConfig(ws: Workspace, before: string, tip: string): boolean {
+  return mergeGit(ws.projectRoot, ['--literal-pathspecs', 'diff', '--quiet', '--no-ext-diff', `${before}...${tip}`, '--', specConfigPath(ws)]).code !== 0;
+}
+
+/** The ticket when it can follow the batch's tickets with its branch as it is, or null when it ends the batch (WSP-013/R1). */
+function joiningTicket(
+  { ws, mergeBase, run }: MergeAttempt, candidate: Candidate, tickets: PreparedTickets, request: MergeRequest,
+): MergingTicket | null {
+  const landed = tickets.map(({ ticket }) => ticket.id);
+  const next = mergePreflight(ws, request.id, mergeBase, run.byAgent, candidate.path, landed);
+  if (next.ticket === undefined) return null;
+  const { branch, ticket, tip } = next;
+  const preceding = lastCandidate(tickets).commit;
+  // Exit code 1 alone says that the preceding candidate does not hold the branch.
+  if (mergeGit(ws.projectRoot, ['merge-base', '--is-ancestor', tip, preceding]).code !== 1) return null;
+  if (changesConfig(ws, mergeBase.before, tip)) return null;
+  // Colliding IDs and clashes that merge by unit need a sync, which would bring unlanded work to the branch.
+  if (prepareRenumber(ws, ticket.id, tip, preceding) !== null || authoredConflicts(ws, preceding, tip)?.length !== 0) return null;
+  return { request, branch, ticket, tip, rebuiltOnSync: false };
+}
+
+/** WSP-013/R1: the tickets after the first join in order. Those WSP-007 refuses are passed over; the first that cannot join ends the batch. */
+async function fillBatch(
+  attempt: MergeAttempt, candidate: Candidate, first: PreparedTicket,
+): Promise<{ candidate: Candidate; tickets: PreparedTickets } | { error: string }> {
+  const { ws, mergeBase, run, life } = attempt;
+  const tickets: [PreparedTicket, ...PreparedTicket[]] = [first];
+  if (run.later.length === 0 || mergeBase.config.afterMerge !== undefined || changesConfig(ws, mergeBase.before, first.tip)) {
+    return { candidate, tickets };
+  }
+  for (const request of run.later) {
+    if (run.passed.has(request.at)) continue;
+    if (await life.interrupted()) break;
+    const own = mergePreflight(ws, request.id, mergeBase, run.byAgent, candidate.path);
+    const refused = own.merged !== undefined ? await alreadyMerged(attempt, request.id, own.merged) : own.waits ? undefined : own.error;
+    life.progress.step('preparing');
+    if (refused !== undefined) {
+      run.passed.set(request.at, refusal(request.id, refused));
+      continue;
+    }
+    const joining = joiningTicket(attempt, candidate, tickets, request);
+    if (joining === null) break;
+    const next = await prepareTicket(attempt, candidate, joining, lastCandidate(tickets).commit, true);
+    if ('error' in next) {
+      // The failed preparation can leave files of a ticket outside the batch, so the gate gets a new worktree.
+      life.cleanup();
+      life.progress.step('preparing');
+      const replacement = openCandidate(attempt, mergeBase.before);
+      if ('error' in replacement) return replacement;
+      const again = await prepareTickets(attempt, replacement, tickets, mergeBase.before);
+      return 'error' in again ? again : { candidate: replacement, tickets: again };
+    }
+    tickets.push(next);
+  }
+  return { candidate, tickets };
+}
+
+/** WSP-010/R2: returns the ticket to the pipeline with the failures of its own full merge run. */
+async function reopenTicket(ws: Workspace, { ticket, branch, tip }: MergingTicket, error: string, failures: string[]): Promise<MergeResult> {
+  const { id } = ticket;
+  const no = (detail: string) => refusal(id, error + '; could not reopen: ' + detail);
+  if (gitTip(ws.projectRoot, `refs/heads/${branch}`) !== tip) return no('the ticket branch changed during the merge');
+  const { type, lane, history } = ticket.data;
+  const next = laneOf(type, lane, history) === 'docs' ? 'spec-writer' : 'implementer';
+  const widens = next === 'implementer' && !pipelineOf(type, lane, history).includes('implementer');
+  const reopened: HistoryEntry = {
+    at: new Date().toISOString(),
+    role: next, result: 'reopened', summary: 'reopened after full merge tests failed',
+    verdict: null, assumed: [], mergeFailures: failures,
+    ...(widens ? { lane: 'full' } : {}),
+  };
+  try {
+    const updated = await ws.store.update(id, {
+      status: 'open', stage: null, history: [...ticket.data.history, reopened],
+    }, id + ': reopen after full merge tests failed', { text: ticket.text, events: ticket.events, branch, tip });
+    if (!updated.ok) return no(singleLineDiagnostic(updated.error));
+  } catch (err) {
+    return no(singleLineDiagnostic(err instanceof Error ? err.message : String(err)));
+  }
+  return { ...refusal(id, error), next };
+}
+
+async function mergeAttempt(ws: Workspace, run: MergeRun, life: AttemptLifecycle): Promise<MergeOutcome | 'moved' | 'needsPolicy'> {
+  const { id } = run.head;
+  run.batch = [run.head];
+  const no = (error: string) => refuseBatch(run, () => error);
   const root = ws.projectRoot;
   const baseConfig = mergeBaseConfig(ws);
   if ('error' in baseConfig) return no(baseConfig.error);
   const { base, baseRef, before, config } = baseConfig;
-  const preflight = mergePreflight(ws, id, baseConfig, byAgent);
+  const attempt: MergeAttempt = { ws, mergeBase: baseConfig, run, life };
+  const preflight = mergePreflight(ws, id, baseConfig, run.byAgent);
   if (preflight.error !== undefined) return no(preflight.error);
-  if (preflight.merged !== undefined) {
-    life.progress.step('cleanup');
-    const left = await removeMergedWorktree(root, id, base, onRemoved);
-    const tail = left.removed !== undefined ? `; removed its worktree ${left.removed}` : left.busy !== undefined ? `; its worktree was not removed: ${left.busy}` : '';
-    return no(`${preflight.merged} is already merged into ${base}${tail}`);
-  }
+  if (preflight.merged !== undefined) return no(await alreadyMerged(attempt, id, preflight.merged));
   if (await life.interrupted()) return no('merge interrupted');
   if (life.policy === undefined) return 'needsPolicy';
 
   const { checkout, branch, sync } = preflight;
   let { ticket, tip } = preflight;
-  const original = createCandidate(ws, id, before, life.write);
+  const original = openCandidate(attempt, before);
   if ('error' in original) return no(original.error);
-  let candidate = original;
-  life.track(candidate);
   let rebuiltOnSync = false;
   if (sync) {
-    const synced = await syncMergeBranch(ws, candidate, ticket, branch, base, before, tip);
+    const synced = await syncMergeBranch(ws, original, ticket, branch, base, before, tip);
     if ('error' in synced) return no(synced.error);
     tip = synced.tip;
     ticket = synced.ticket;
     rebuiltOnSync = synced.rebuilt;
   }
-  // Every candidate of this merge is prepared here, so none is gated or published before the check of its machinery.
-  const prepare = async (parentTip: string) => {
-    const made = await prepareCandidate(ws, candidate, { config, ticket, branch, before: parentTip, tip }, life.shell, checkGenerated(ws, base, candidate));
-    if ('error' in made || !byAgent) return made;
-    const refused = personNeeded(ws, ticket, { ...baseConfig, before: parentTip }, parentTip, made.commit);
-    return refused === null ? made : { error: refused, final: true };
-  };
-  const tested = await prepare(before);
-  if ('error' in tested) return no(tested.error);
+  const first = await prepareTicket(attempt, original, { request: run.head, branch, ticket, tip, rebuiltOnSync }, before, false);
+  if ('error' in first) return no(first.error);
+  const filled = await fillBatch(attempt, original, first);
+  if ('error' in filled) return no(filled.error);
+  let { candidate, tickets } = filled;
+  run.batch = tickets.map(({ request }) => request);
+  const alone = tickets.length === 1;
+  /** A failed step decides only a ticket that merges alone (WSP-013/R4). */
+  const gateFailed = ({ error, step }: GateFailure): MergeOutcome =>
+    alone || step === undefined ? no(error) : { decided: [], failed: { step, batch: run.batch } };
+
+  const tested = lastCandidate(tickets);
   const gate = await mergeGate(root, candidate, tested.commit, tested.workspace, baseConfig, checkout.top, branch, life, life.policy);
   if ('error' in gate) {
-    if (!('failures' in gate)) return no(gate.error);
-    const { failures } = gate;
-    const error = gate.error + saveMergeTestOutput(root, id, gate.output);
+    if (!alone || gate.tests === undefined) return gateFailed(gate);
+    const { failures, output } = gate.tests;
+    const error = gate.error + saveMergeTestOutput(root, id, output);
     life.cleanup();
     if (await life.interrupted() || failures.length === 0) return no(error);
-    if (gitTip(root, `refs/heads/${branch}`) !== tip) return no(error + '; could not reopen: the ticket branch changed during the merge');
-    const { type, lane, history } = ticket.data;
-    const next = laneOf(type, lane, history) === 'docs' ? 'spec-writer' : 'implementer';
-    const widens = next === 'implementer' && !pipelineOf(type, lane, history).includes('implementer');
-    const reopened: HistoryEntry = {
-      at: new Date().toISOString(),
-      role: next, result: 'reopened', summary: 'reopened after full merge tests failed',
-      verdict: null, assumed: [], mergeFailures: failures,
-      ...(widens ? { lane: 'full' } : {}),
-    };
-    try {
-      const updated = await ws.store.update(id, {
-        status: 'open', stage: null, history: [...ticket.data.history, reopened],
-      }, id + ': reopen after full merge tests failed', { text: ticket.text, events: ticket.events, branch, tip });
-      if (!updated.ok) return no(error + '; could not reopen: ' + singleLineDiagnostic(updated.error));
-    } catch (err) {
-      return no(error + '; could not reopen: ' + singleLineDiagnostic(err instanceof Error ? err.message : String(err)));
-    }
-    return { ...no(error), next };
+    return { decided: [[run.head.at, await reopenTicket(ws, first, error, failures)]] };
   }
 
-  let prepared = tested;
   let parent = before;
   try {
     for (;;) {
       if (await life.interrupted()) return no('merge interrupted');
       life.progress.step('publishing');
-      const { commit, workspace: merged } = prepared;
-      const published = publishCandidate(ws, merged, candidate.path, id, base, parent, commit, life.write);
-      if ('error' in published) return no(published.error);
+      const { commit, workspace: merged } = lastCandidate(tickets);
+      const published = publishCandidate(ws, merged, candidate.path, base, parent, commit, life.write);
+      if ('error' in published) return refuseBatch(run, published.error);
       if (published.kind === 'published') {
         if (merged.config) keepBaseCoverage(root, specFolder(ws), commit, merged.config, config, gate.first);
         gate.retained?.publish(commit);
@@ -519,21 +699,22 @@ async function mergeAttempt(
       life.cleanup();
       life.progress.step('preparing');
       // The base config is outside the excluded directory, so its bytes and test policy still match.
-      const replacement = createCandidate(ws, id, next, life.write);
+      const replacement = openCandidate(attempt, next);
       if ('error' in replacement) return 'moved';
       candidate = replacement;
-      life.track(candidate);
       let updated;
       try {
-        updated = await prepare(next);
+        updated = await prepareTickets(attempt, candidate, tickets, next);
       } catch {
         return 'moved';
       }
-      if ('final' in updated) return no(updated.error);
-      if ('error' in updated || !changesOnlyInTickets(root, tested.commit, updated.commit, directory, false)) return 'moved';
-      const checkError = await mergeChecks(candidate, updated.commit, updated.workspace, { ...baseConfig, before: next }, branch, life, false);
-      if (checkError !== null) return no(checkError);
-      prepared = updated;
+      // A batch is formed again instead, so that machinery refuses only the ticket that has it.
+      if ('error' in updated) return alone && updated.final ? no(updated.error) : 'moved';
+      const last = lastCandidate(updated);
+      if (!changesOnlyInTickets(root, tested.commit, last.commit, directory, false)) return 'moved';
+      const checkFailure = await mergeChecks(candidate, last.commit, last.workspace, { ...baseConfig, before: next }, branch, life, false);
+      if (checkFailure !== null) return gateFailed(checkFailure);
+      tickets = updated;
       parent = next;
     }
   } catch (error) {
@@ -542,8 +723,9 @@ async function mergeAttempt(
     life.cleanup();
   }
 
-  const { workspace: merged, rebuilt } = prepared;
-  const { busy: worktreeBusy, kept: worktreeKept } = await removeMergedWorktree(root, id, base, onRemoved);
+  const { workspace: merged } = lastCandidate(tickets);
+  const cleaned: { landed: PreparedTicket; busy?: string; kept?: string }[] = [];
+  for (const landed of tickets) cleaned.push({ landed, ...await removeMergedWorktree(root, landed.ticket.id, base, run.onRemoved) });
   let afterMergeError: string | undefined;
   const command = merged.config?.afterMerge;
   if (command !== undefined) {
@@ -575,12 +757,14 @@ async function mergeAttempt(
       afterMergeError = afterMergeError === undefined ? error : `${afterMergeError}; ${error}`;
     }
   }
-  return {
-    ok: true, ticket: id, commit: mergeGit(root, ['rev-parse', '--short', baseRef]).stdout.trim(), rebuilt: rebuilt || rebuiltOnSync,
-    ...(worktreeBusy === undefined ? {} : { worktreeBusy }),
-    ...(worktreeKept === undefined ? {} : { worktreeKept }),
-    ...(afterMergeError === undefined ? {} : { afterMergeError }),
-  };
+  return { decided: cleaned.map(({ landed: { request, made, rebuiltOnSync }, busy, kept }, i) => [request.at, {
+    ok: true, ticket: request.id, commit: mergeGit(root, ['rev-parse', '--short', alone ? baseRef : made.commit]).stdout.trim(),
+    rebuilt: made.rebuilt || rebuiltOnSync,
+    ...(busy === undefined ? {} : { worktreeBusy: busy }),
+    ...(kept === undefined ? {} : { worktreeKept: kept }),
+    // The archive runs once, after the whole batch, so its error is on the last ticket's line.
+    ...(afterMergeError === undefined || i < cleaned.length - 1 ? {} : { afterMergeError }),
+  }]) };
 }
 
 type LandingResult = { commit: string; dependents: string[] } | { error: string };
@@ -641,12 +825,9 @@ async function landAttempt(
 
     step = 'publication';
     life.progress.step('publishing');
-    const published = publishCandidate(ws, merged, candidate.path, id, base, before, commit, life.write, {
-      retry: `spec land ${ids.join(' ')}`,
-      recheckBypass: () => activeLandingBypass(root)?.id === bypass.id ? null
-        : 'bypass recheck failed: the approval is no longer active; open an approved bypass with spec bypass',
-    });
-    if ('error' in published) return { error: `publication failed: ${published.error}` };
+    const published = publishCandidate(ws, merged, candidate.path, base, before, commit, life.write, () => activeLandingBypass(root)?.id === bypass.id ? null
+      : 'bypass recheck failed: the approval is no longer active; open an approved bypass with spec bypass');
+    if ('error' in published) return { error: `publication failed: ${published.error(`spec land ${ids.join(' ')}`)}` };
     if (published.kind === 'moved') return 'moved';
     if (merged.config) keepBaseCoverage(root, specFolder(ws), commit, merged.config, config, gate.first);
     gate.retained?.publish(commit);
@@ -687,7 +868,7 @@ export async function cmdLand(
       eligible: (current, base) => base.config.testCommand.trim() !== '' && !('error' in landingPreflight(current, ids, base.base, base.before)),
       hold: (track) => holdLandingTickets(ws.projectRoot, ids, track),
       attempt: (current, life) => landAttempt(current, id, ids, life, approval),
-      refuse: (error) => ({ error }),
+      refuse: (text) => ({ error: text(again) }),
       again,
       ticketView: 'checkout',
     });
@@ -758,7 +939,6 @@ export async function cmdMerge(ws: Workspace, args: Args, callerCwd: string, env
   const root = realPath(ws.projectRoot);
   if (ids.length === 0) return usageError('usage: spec merge <TICKET>...', USAGE);
   for (const id of ids) if (!PATTERNS.ticket.test(id)) return usageError(`Unknown ${id}.`, USAGE);
-  const results: MergeResult[] = [];
   const flaky: string[] = [];
   let notices = '';
   const emit = (text: string) => {
@@ -774,11 +954,23 @@ export async function cmdMerge(ws: Workspace, args: Args, callerCwd: string, env
   let local: ReturnType<typeof readLocalTestConfig> | undefined;
   const localConfig = () => local ??= readLocalTestConfig(selected);
   const byAgent = agentHarness(env) !== null;
-  for (const id of ids) {
-    const result = await mergeTicket(selected, id, { ...process.env, ...env }, emit, onRemoved, flaky, localConfig, byAgent);
-    if ('configError' in result) return { stdout: '', stderr: `${result.configError}\n${notices}`, code: 2 };
-    results.push(result);
+  const requests: MergeRequest[] = ids.map((id, at) => ({ id, at }));
+  const decided = new Map<number, MergeResult>();
+  const alone = new Set<MergeRequest>();
+  for (;;) {
+    const [head, ...others] = requests.filter(({ at }) => !decided.has(at));
+    if (head === undefined) break;
+    const run: MergeRun = { head, later: alone.has(head) ? [] : others, byAgent, onRemoved, passed: new Map(), batch: [head] };
+    const outcome = await mergeTickets(selected, run, { ...process.env, ...env }, emit, flaky, localConfig);
+    if ('configError' in outcome) return { stdout: '', stderr: `${outcome.configError}\n${notices}`, code: 2 };
+    for (const [at, result] of outcome.decided) decided.set(at, result);
+    if (outcome.failed !== undefined) {
+      const { step, batch } = outcome.failed;
+      emit(`${batch.map(({ id }) => id).join(', ')}: batch not merged, ${step} failed; merging one at a time\n`);
+      for (const request of batch) alone.add(request);
+    }
   }
+  const results = requests.flatMap(({ at }) => decided.get(at) ?? []);
   if (removed.some((path) => inside(fold(caller), fold(path)))) emit(`your working directory ${caller} was removed; cd ${root}\n`);
   const code = results.every((r) => r.ok && r.afterMergeError === undefined) ? 0 : 1;
   const out = args.format === 'json'
