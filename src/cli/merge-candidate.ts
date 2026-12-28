@@ -187,15 +187,22 @@ export function restoreCandidate(candidate: Candidate, commit: string): string |
   return result.code === 0 ? null : `could not restore the merge candidate: ${gitDetail(result)}`;
 }
 
+export interface PreparedCandidate {
+  readonly commit: string;
+  readonly workspace: Workspace;
+  readonly rebuilt: boolean;
+}
+
 export async function prepareCandidate(
   ws: Workspace, candidate: Candidate,
-  attempt: { config: Config; ticket: Ticket; branch: string; before: string; tip: string },
+  // `setUp`: an earlier ticket of the batch was prepared in this worktree, so setup ran there (WSP-013/R2).
+  attempt: { config: Config; ticket: Ticket; branch: string; before: string; tip: string; setUp?: boolean },
   shell: PlainShell, checkGenerated: (merged: Workspace) => string | null,
   landing?: LandingCommit,
-): Promise<{ error: string } | { commit: string; workspace: Workspace; rebuilt: boolean }> {
-  const { config, ticket, branch, before, tip } = attempt;
+): Promise<{ error: string } | PreparedCandidate> {
+  const { config, ticket, branch, before, tip, setUp = false } = attempt;
   const { path, root, specRoot } = candidate;
-  if (config.worktreeSetup !== undefined) {
+  if (config.worktreeSetup !== undefined && !setUp) {
     const output = await shell(root, config.worktreeSetup, { ...process.env, SPEC_MAIN_ROOT: ws.projectRoot, SPEC_TICKET: ticket.id });
     const issue = shellIssue(output, landing !== undefined) ?? restoreCandidate(candidate, before);
     if (issue !== null) return { error: `worktreeSetup failed in ${root}: ${issue}` };

@@ -160,7 +160,8 @@ in its own worktree in the background. As each finishes, pass its final message 
 - `spec merge <ID>` merges a finished branch when lint and every test pass on the merged result. If
   the branch conflicts with the base, nothing is merged; run `spec next <ID>` to resolve it.
   Merge rebuilds the conflicted `index.md`; `_generated/` is not committed. One merge runs at a
-  time per repository.
+  time per repository. `spec merge <ID> <ID>...` tests the tickets together and lands them at once;
+  when that gate fails, it merges them one at a time.
 - Commit `.spec/bin/spec` and `.spec/bin/spec.cjs` with each project so CI and ticket worktrees
   have the same pinned CLI; an untracked local copy is copied into a new worktree. Use
   `.spec/bin/spec upgrade` after a plugin update when the pinned CLI should change; spec does not

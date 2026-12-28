@@ -184,7 +184,7 @@ One line saying why. Type: string
 ### workspace.Merge
 Kind: operation · Status: active
 Decisions: ADR-048
-`spec merge <TICKET>...`: merges each done ticket's branch into the base branch, in the order given, each against the result of the ones before. Every argument is checked to be a ticket ID before any ticket is merged. The gate runs off the base branch (WSP-011). On stdout, one verdict line per ticket: `<ID>: merged (<commit>)` or `<ID>: not merged, <reason>`; a merged ticket whose worktree git kept adds `, but its worktree was kept: <workspace.MergeResult.worktreeKept>`. Flaky notices go to stderr (WSP-006/R5). Exits 0 only when every ticket merged.
+`spec merge <TICKET>...`: merges each done ticket's branch into the base branch, in the order given, each against the result of the ones before. Every argument is checked to be a ticket ID before any ticket is merged. The gate runs off the base branch (WSP-011), once for tickets that share a batch (WSP-013). On stdout, one verdict line per ticket: `<ID>: merged (<commit>)` or `<ID>: not merged, <reason>`; a merged ticket whose worktree git kept adds `, but its worktree was kept: <workspace.MergeResult.worktreeKept>`. Flaky notices go to stderr (WSP-006/R5). Exits 0 only when every ticket merged.
 Output: workspace.MergeResult[] | cli.UsageError
 
 #### workspace.Merge.tickets
@@ -210,7 +210,7 @@ Whether the ticket was merged. Type: bool
 Type: string
 
 #### workspace.MergeResult.commit
-Merged only: the base branch's new HEAD, abbreviated. Type: string?
+Merged only: the base branch's new HEAD, abbreviated; for a ticket that landed in a batch, its own merge commit (WSP-013). Type: string?
 
 #### workspace.MergeResult.rebuilt
 Merged only: true when generated files conflicted and were rebuilt. Type: bool?

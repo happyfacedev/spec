@@ -56,7 +56,8 @@ module concurrency {
   }
 
   type Own = { p: int, inc: int }                  // lock owner: process slot and incarnation; p == 0 is free
-  type Pr = { kind: str, t: int, pc: int, alive: bool, inc: int, mode: str, pre: int, syncTip: int, prev: int, tries: int, snap: int, testedBase: int }
+  type Pr = { kind: str, t: int, pc: int, alive: bool, inc: int, mode: str, pre: int, syncTip: int, prev: int, tries: int, snap: int, testedBase: int,
+    also: int }                                    // WSP-013: a merge's second ticket, 0 = none; a batch of two stands for longer ones
   type S = {
     tk: int -> Tk, pr: int -> Pr,
     lkStart: int -> Own,   // spec/start/<ID>.lock (PIP-002/R7)
@@ -84,7 +85,7 @@ module concurrency {
   pure val MADE: str = if (SETUP_PENDING) "pending" else "made"
   pure def setupRuns(w: str): bool =
     Set("failed", "moved", "pending").contains(w) or (not(TWO_SETUP_TOKENS) and Set("recreated", "unmatched").contains(w))
-  pure val PR0: Pr = { kind: "idle", t: 0, pc: 0, alive: true, inc: 1, mode: "", pre: 0, syncTip: -1, prev: 0, tries: 0, snap: 0, testedBase: -1 }
+  pure val PR0: Pr = { kind: "idle", t: 0, pc: 0, alive: true, inc: 1, mode: "", pre: 0, syncTip: -1, prev: 0, tries: 0, snap: 0, testedBase: -1, also: 0 }
 
   // ---------------- small state helpers ----------------
   pure def no(s: S): R = { en: false, s2: s }
@@ -448,6 +449,12 @@ module concurrency {
   // WSP-011/R2 and WSP-011/S23: pc 4 abstracts the gate outcome. turns.qnt checks replacement turn
   // admission before a gate rerun, including the absence of a load wait while the merge lock is held.
   pure def refuseMerge(s: S, p: int): S = finish(relMerge(s, p), p)
+  pure def landTicket(s: S, t: int): S =
+    { ...setTk(s, t, y => { ...y, merged: true, mseq: s.mclock }), mclock: s.mclock + 1 }
+  // WSP-013/R1: the second ticket is checked as if the first had landed.
+  pure def canJoin(landed: S, u: int): bool =
+    landed.tk.get(u).status == "done" and not(landed.tk.get(u).merged)
+      and dependencyHolders(landed, u).size() == 0 and mergeHolders(landed, u).size() == 0
   pure def mrgP(s: S, p: int, c1: bool, c2: bool): R = {
     val x = s.pr.get(p)
     val t = x.t
@@ -464,17 +471,28 @@ module concurrency {
     else if (x.pc == 2) {
       // every merge holding the lock removes the leftovers of dead merges (WSP-011/R1)
       val s0 = { ...s, tk: s.tk.keys().mapBy(u => { ...s.tk.get(u), cand: false }) }
-      if (tt.merged) yes(goto(setPr(note(s0, "merge:already", t), p, y => { ...y, mode: "already" }), p, 7))   // WSP-007/R1
+      if (tt.merged) yes(goto(setPr(note(s0, "merge:already", t), p, y => { ...y, mode: "already", also: 0 }), p, 7))   // WSP-007/R1
       else if (tt.status != "done") yes(refuseMerge(s0, p))
       else if (s.mainBr != 0) yes(refuseMerge(note(s0, "merge:not-on-base", t), p))
       else if (dependencyHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-dependency", t), p))
       else if (mergeHolders(s0, t).size() > 0) yes(refuseMerge(note(s0, "merge:refused-order", t), p))   // PIP-027/R1
       else {
-        val preflight = if (LIVE_ORDER) { ...s0, released: s0.released.union(passableOlder(s, t).map(u => (u, t))) } else s0
-        yes(goto(setPr(preflight, p, y => { ...y, snap: s.baseTip, testedBase: s.baseTestRevision, tries: 0 }), p, 3))
+        val passed = if (LIVE_ORDER) { ...s0, released: s0.released.union(passableOlder(s, t).map(u => (u, t))) } else s0
+        // WSP-013/R1: c2 abstracts a second candidate that cannot be prepared. A ticket left out stays done for a later merge.
+        val landed = landTicket(s0, t)
+        val joins = x.also != 0 and not(c2) and canJoin(landed, x.also)
+        val preflight = if (joins and LIVE_ORDER)
+          { ...passed, released: passed.released.union(passableOlder(landed, x.also).map(u => (u, x.also))) } else passed
+        yes(goto(setPr(preflight, p, y => { ...y, snap: s.baseTip, testedBase: s.baseTestRevision, tries: 0,
+          also: if (joins) y.also else 0 }), p, 3))
       }
     }
     else if (x.pc == 3) yes(goto(setTk(s, t, y => { ...y, cand: true }), p, 4))               // durable: temp ref and worktree
+    else if (x.pc == 4 and not(c1) and x.also != 0) {
+      // WSP-013/R4: a failed batch reopens no ticket. The first is merged alone; the second stays done for a later merge.
+      val discarded = setTk(note(s, "merge:batch-fallback", t), t, y => { ...y, cand: false })
+      yes(goto(setPr(relMerge(discarded, p), p, y => { ...y, also: 0 }), p, if (MERGE_LOAD) -2 else 1))
+    }
     else if (x.pc == 4) yes(goto(note(s, "merge:gate", t), p, if (c1) 5 else 11))
     else if (x.pc == 5) {
       if (s.mainBr != 0) yes(refuseMerge(setTk(s, t, y => { ...y, cand: false }), p))         // WSP-011/R3: NotOnBaseBranch
@@ -490,8 +508,10 @@ module concurrency {
         else yes(refuseMerge(setTk(note(s, "merge:base-moved", t), t, y => { ...y, cand: false }), p))
       } else {
         val verified = if (x.testedBase == s.baseTestRevision) s else bad(s, "merge-published-without-matching-tests")
-        val s1 = setTk(verified, t, y => { ...y, merged: true, mseq: s.mclock })
-        val s2 = { ...s1, mclock: s.mclock + 1, baseTestRevision: s.baseTestRevision + 1,
+        // WSP-013/R3: one publication lands the whole batch, in order.
+        val lead = landTicket(verified, t)
+        val s1 = if (x.also == 0) lead else landTicket(note(lead, "merge:batch-landed", t), x.also)
+        val s2 = { ...s1, baseTestRevision: s.baseTestRevision + 1,
           baseTip: if (s.baseTip < MAXTIP) s.baseTip + 1 else s.baseTip }
         yes(goto(if (tt.reopened) note(s2, "merge:landed-after-reopen", t) else note(s2, "merge:landed", t), p, 6))
       }
@@ -503,6 +523,7 @@ module concurrency {
       yes(goto(if (keep) s else setTk(s, t, y => { ...y, wt: "none" }), p, 9))
     }
     else if (x.pc == 9) yes(goto(relWt(s, p, t), p, 10))
+    else if (x.pc == 10 and x.also != 0) yes(goto(setPr(s, p, y => { ...y, t: y.also, also: 0 }), p, 7))   // WSP-013/R3
     else if (x.pc == 10) yes(finish(relMerge(s, p), p))
     else if (x.pc == 11) yes(goto(setTk(s, t, y => { ...y, cand: false }), p, 12))
     else if (x.pc == 12) {
@@ -636,7 +657,7 @@ module concurrency {
   // The session or a person starts a command in a free process slot.
   pure def spawn(s: S, p: int, kind: str, t: int, mode: str): S =
     setPr(note(s, kind, t), p, x => { ...x, kind: kind, t: t, pc: if (MERGE_LOAD and kind == "mrg") -2 else 1,
-      mode: mode, tries: 0, snap: s.tk.get(t).rec,
+      mode: mode, tries: 0, also: 0, snap: s.tk.get(t).rec,
       pre: 0, syncTip: -1, prev: if (kind == "adv") s.tk.get(t).stageStarted + 1 else 0 })
 
   pure def idle(s: S, p: int): bool = s.pr.get(p).alive and s.pr.get(p).kind == "idle"
@@ -837,6 +858,17 @@ module concurrency {
     procStep, baseMoves, baseArchivesTickets, giveUp,
   }
 
+  // WSP-013: begin with three done tickets, two of them named in one merge, then interleave other merges, base moves and faults.
+  action stepMergeBatch = if (st.seen == Set()) {
+    nondet t = TICKETS.oneOf()
+    nondet u = TICKETS.exclude(Set(t)).oneOf()
+    val ready = { ...st, clock: 4,
+      tk: TICKETS.mapBy(k => { ...TK0, status: "done", rec: K, next: K, ord: k, startRec: true, wt: "ready" }) }
+    st' = setPr(spawn(ready, 1, "mrg", t, ""), 1, x => { ...x, also: u })
+  } else any {
+    spawnMrg, procStep, procStep, procStep, procStep, baseMoves, baseArchivesTickets, giveUp, crash, reap,
+  }
+
   // ---------------- invariants: what must always hold ----------------
   pure def believesStart(x: Pr, t: int): bool =
     x.alive and x.t == t and (
@@ -915,6 +947,14 @@ module concurrency {
   val inv_noLeftCandidate = TICKETS.forall(t => st.tk.get(t).cand implies
     (PROCS.exists(p => st.pr.get(p).alive and st.pr.get(p).kind == "mrg" and st.pr.get(p).t == t) or lockOpen(st, st.lkMerge)))
   val inv_mergeTestsMatchBase = not(st.viol.contains("merge-published-without-matching-tests"))
+  // WSP-013/R3, R5: while a merge works on a batch, either both of its tickets have landed or neither has.
+  val inv_batchLandsTogether = PROCS.forall(p => {
+    val x = st.pr.get(p)
+    (x.alive and x.kind == "mrg" and x.pc >= 3 and x.also != 0) implies st.tk.get(x.t).merged == st.tk.get(x.also).merged
+  })
+  // WSP-013/R4: a failed batch alone never reopens a ticket; only a later gate for one ticket does.
+  val inv_batchFailureReopensNone = TICKETS.forall(t =>
+    (st.seen.contains(("merge:batch-fallback", t)) and not(st.seen.contains(("merge:gate", t)))) implies not(st.tk.get(t).reopened))
   // PIP-002/R6, PIP-027/S12: a refused start leaves no sync commit behind when it could undo it.
   val inv_noOrphanSync = not(st.seen.exists(e => e._1 == "undo-skipped"))
   val inv_noStashDuringGitOperation = not(st.viol.contains("stashed-during-operation"))
@@ -1015,6 +1055,9 @@ module concurrency {
   val w_mergeAlreadyCleanup = not(saw(st, "merge:already"))
   val w_mergeReusesTestsAfterArchive = not(TICKETS.exists(t =>
     st.tk.get(t).merged and st.seen.contains(("merge:ticket-only", t)) and not(st.seen.contains(("merge:fresh-gate", t)))))
+  val w_batchLands = not(saw(st, "merge:batch-landed"))                                          // WSP-013/S1
+  val w_batchFallsBack = not(TICKETS.exists(t =>                                                  // WSP-013/S3
+    st.seen.contains(("merge:batch-fallback", t)) and st.seen.contains(("merge:landed", t))))
   val w_concurrentMergeLoadWait = not(lockOpen(st, st.lkMerge) and count(st, x => x.alive and x.kind == "mrg" and x.pc == -1) == 2)
   val w_mergeWaitsForLockAfterLoad = not(st.seen.contains(("merge:load-finished", 2))
     and st.pr.get(2).kind == "mrg" and st.pr.get(2).pc == 1 and mine(st, st.lkMerge, 1))

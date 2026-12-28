@@ -2,6 +2,7 @@
   "main": "merge_order",
   "runs": [
     { "step": "step", "samples": 300, "steps": 120, "invariants": ["inv_progressMergeOrder"] },
+    { "step": "stepMergeBatch", "samples": 3000, "steps": 120, "invariants": ["inv_progressMergeOrder", "inv_batchLandsTogether"] },
     { "step": "stepSafe", "samples": 300, "steps": 150, "invariants": ["inv_noWaitCycleWave", "inv_noWaitCycleDirect"] }
   ],
   "known": {},

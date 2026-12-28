@@ -12,6 +12,8 @@
       "invariants": ["inv_unitIntroductionHoldsStage"] },
     { "step": "stepSetup", "samples": 300, "steps": 100, "invariants": ["inv_checkoutSetupMatches"] },
     { "step": "stepMergeLoad", "samples": 90, "steps": 50, "invariants": ["inv_loadWaitOutsideMergeLock"] },
+    { "step": "stepMergeBatch", "samples": 1500, "steps": 120,
+      "invariants": ["inv_batchLandsTogether", "inv_batchFailureReopensNone", "inv_mutexMerge", "inv_mutexWt", "inv_noLeakedLock", "inv_mergeTestsMatchBase"] },
     { "step": "stepReportBinding", "samples": 1, "steps": 60,
       "invariants": ["inv_mutexStart", "inv_noLeakedLock", "inv_staleReportKeepsStage", "inv_movedReviewKeepsStage"] }
   ],
@@ -39,6 +41,8 @@
     { "name": "w_directGateKeepsCheckout", "step": "step", "samples": 400, "steps": 120 },
     { "name": "w_staleAdmissionRestoresCheckout", "step": "stepStaleAdmission", "samples": 1, "steps": 12 },
     { "name": "w_secondMergeGatesOnNewBase", "step": "stepMergeLoad", "samples": 150, "steps": 70 },
+    { "name": "w_batchLands", "step": "stepMergeBatch", "samples": 1500, "steps": 120, "seed": "1" },
+    { "name": "w_batchFallsBack", "step": "stepMergeBatch", "samples": 1500, "steps": 120, "seed": "1" },
     { "name": "w_staleStageReport", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" },
     { "name": "w_reportTimeChangesDuringAdvance", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" },
     { "name": "w_reviewTipMovesDuringAdvance", "step": "stepReportBinding", "samples": 1, "steps": 60, "seed": "1" }
