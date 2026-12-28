@@ -1,11 +1,11 @@
 // PIP-021 (PROP-116): the build lane's stage order, its give-up to the full lane, its stash and its
 // rounds of changes, with PIP-001/S35, PIP-002/S19, PIP-004/S23, PIP-006/S26 and PIP-008/S10 for the
 // build stage. PROP-215 is in the build lane of a real git copy of chat-mini (build-lane-fixture.ts).
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { MUTATIONS, buildStage, cleanupAll, firstStageThenChanges, history, nextOf, ordersOf, plainFixture, rec, safeJson, secondBuildStage, ticketText, type Case } from './build-lane-fixture';
-import { report } from '../helpers';
+import { FEATURE, MUTATIONS, RULE, buildStage, cleanupAll, firstStageThenChanges, history, nextOf, ordersOf, plainFixture, rec, resetRuns, safeJson, secondBuildStage, ticketText, type Case } from './build-lane-fixture';
+import { report, testEdits } from '../helpers';
 
 afterAll(cleanupAll);
 
@@ -21,6 +21,12 @@ const reviewerReport = (id: string, verdict: 'approve' | 'changes', flag: 'tests
 };
 
 const stashes = (c: Case) => c.fx.git('stash', 'list').stdout;
+const edit = (c: Case, file: string, from: string, to: string) => {
+  const path = join(c.fx.repo, file);
+  const before = readFileSync(path, 'utf8');
+  expect(before).toContain(from);
+  writeFileSync(path, before.replace(from, to));
+};
 const filesOf = (c: Case, ref: string) => c.fx.git('show', '--name-only', '--format=', ref).stdout.split('\n').filter(Boolean);
 const text = async (c: Case, stdin: string, ...argv: string[]) => c.fx.spec(stdin, ...argv);
 const startRole = async (c: Case, role: string) => {
@@ -218,34 +224,67 @@ describe('PIP-021 a proposal in the build lane', () => {
     expect(safeJson<{ ok: boolean }>(out.stdout)?.ok).toBe(true);
   }, 300_000);
 
-  it('PIP-021/S15 A round of changes in the build lane', async () => {
-    const c = await buildStage('flow-s15');
-    await firstStageThenChanges(c);
-    await secondBuildStage(c);
-    const done = await advanceJson(c, c.implementer());
-    expect(done.json?.problems).toEqual([]);
-    expect(done.json?.next).toBe('reviewer');
+  /** The second build stage of PROP-215, answering one finding of each kind in the spec, the code and the test. */
+  async function answerThreeFindings(prefix: string): Promise<Case> {
+    const c = await buildStage(prefix, { rule: true });
+    expect((await advanceJson(c, c.implementer())).json).toMatchObject({ problems: [], next: 'reviewer' });
+    await startRole(c, 'reviewer');
+    const findings = '[{ cites: [PRV-001/R1], text: "chunks of what", class: C1, spec: true }, { cites: [PRV-001/S4], text: "the test ignores the reply", class: C7, tests: true }, { cites: [PRV-001/S4], text: "the key is read twice", class: C9 }]';
+    const review = report(`role: reviewer\nticket: ${c.id}\nresult: done\nsummary: Three things to fix\nverdict: changes\nfindings: ${findings}`);
+    expect((await advanceJson(c, review)).json).toMatchObject({ problems: [], next: 'implementer' });
     expect(history(c).at(-1)).not.toHaveProperty('lane');
+    await startRole(c, 'implementer');
+    edit(c, FEATURE, RULE, `${RULE} of text`);
+    appendFileSync(join(c.fx.repo, 'src/providers/config.ts'), '// the key is read once\n');
+    strengthenTest(c);
+    return c;
+  }
+  const ASSERTED = "  expect(reply.content).toBe('Hi');\n";
+  const STRONGER = `${ASSERTED}  expect(providers.gemini.calls).toHaveLength(1);\n`;
+  const strengthenTest = (c: Case) => { edit(c, 'tests/PRV-001.test.ts', ASSERTED, STRONGER); };
 
-    // Had the finding tests: true, the ticket goes to the tester, then the implementer, then the reviewer.
-    const d = await buildStage('flow-s15-tests');
-    const first = await advanceJson(d, d.implementer());
-    expect(first.json?.next).toBe('reviewer');
-    await startRole(d, 'reviewer');
-    const review = await advanceJson(d, reviewerReport(d.id, 'changes', 'tests'));
-    expect(review.json?.next).toBe('tester');
-    expect(history(d).at(-1)).toMatchObject({ role: 'reviewer', lane: 'full' });
-    // The tester may leave every test passing, since a build stage is recorded done.
-    await startRole(d, 'tester');
-    appendFileSync(join(d.fx.repo, 'tests/PRV-001.test.ts'), '// a stronger test\n');
-    const tester = await advanceJson(d, testerReport(d, false));
-    expect(tester.json?.problems).toEqual([]);
-    expect(tester.json?.next).toBe('implementer');
-    // The implementer after it may change no test file.
-    await startRole(d, 'implementer');
-    appendFileSync(join(d.fx.repo, 'tests/SET-001.test.ts'), '// another test\n');
-    const refused = await d.fx.spec(report(`role: implementer\nticket: ${d.id}\nresult: done\nsummary: Tests`), 'check-report', 'implementer', d.id, '--format', 'json');
-    expect((safeJson<{ problems: string[] }>(refused.stdout)?.problems ?? []).join('\n')).toContain("on a proposal the tests are the tester's and the implementer changes code only; revert tests/SET-001.test.ts");
+  it('PIP-021/S15 A round of changes in the build lane', async () => {
+    const c = await answerThreeFindings('flow-s15');
+    const done = await advanceJson(c, c.implementer({ mutations: null }));
+    expect(done.json).toMatchObject({ problems: [], next: 'reviewer' });
+    expect(filesOf(c, 'HEAD')).toEqual(expect.arrayContaining([FEATURE, 'src/providers/config.ts', 'tests/PRV-001.test.ts']));
+    expect(history(c).at(-1)).toMatchObject({ role: 'implementer', result: 'done' });
+    expect(history(c).at(-1)).not.toHaveProperty('lane');
+  }, 400_000);
+
+  it('PIP-021/S15 the test of a tests finding must have changed since the review, in the build stage\'s own proof run', async () => {
+    const c = await answerThreeFindings('flow-s15-unchanged');
+    edit(c, 'tests/PRV-001.test.ts', STRONGER, ASSERTED);
+    resetRuns(c);
+    // The first build's test still fails on the code before the build.
+    const refused = await c.check(c.implementer({ mutations: null }));
+    expect(refused.problems, refused.stderr).toEqual([expect.stringMatching(/^no test of PRV-001\/S4 .*since the review fails on the code before the build/)]);
+    expect(c.runCount()).toBe(2);
+    strengthenTest(c);
+    const accepted = await c.check(c.implementer({ mutations: null }));
+    expect(accepted, accepted.stderr).toMatchObject({ ok: true, problems: [] });
+  }, 400_000);
+
+  it('PIP-021/S15 a fix that adds a scenario goes on from the spec-writer in the build lane', async () => {
+    const c = await answerThreeFindings('flow-s15-adds');
+    const added = 'PRV-001/S5 Streams nothing';
+    edit(c, FEATURE, '## Rules\n', '### S5: Streams nothing\nGiven "gemini" is active\nWhen it streams no chunk\nThen the reply is empty (R1)\n\n## Rules\n');
+    appendFileSync(join(c.fx.repo, 'tests/PRV-001.test.ts'), `\nit('${added}', () => {\n  expect(Object.keys(setup().providers)).toContain('gemini');\n});\n`);
+    c.addTest(added);
+    c.setProof({ failing: ['PRV-001/S4', 'PRV-001/S5', 'SET-001/S4'].map((id) => ({ id })) });
+    const done = await advanceJson(c, c.implementer({ mutations: [{ scenario: 'PRV-001/S5', wrong: 'waits for a chunk forever' }] }));
+    expect(done.json).toMatchObject({ problems: [], next: 'spec-writer' });
+    expect(history(c).slice(-2)).toMatchObject([{ role: 'implementer', result: 'done' }, { role: 'spec-writer', result: 'reopened' }]);
+    expect(history(c).slice(1).filter((entry) => 'lane' in entry)).toEqual([]);
+
+    // The stages after it, still those of the build lane.
+    const round = [BUILD_SW, APPROVED, rec('implementer', { extra: ', reviewRequired: true' }), changesRecord('spec'), rec('implementer'), rec('spec-writer', { result: 'reopened' }), rec('spec-writer')];
+    const orders = await ordersOf('flow-s15-orders', {
+      'PROP-401': { lane: 'build', history: round },
+      'PROP-402': { lane: 'build', history: [...round, APPROVED] },
+      'PROP-403': { lane: 'build', history: [...round, APPROVED, rec('implementer', { extra: ', reviewRequired: true' })] },
+    });
+    expect(orders).toEqual({ 'PROP-401': 'spec-review', 'PROP-402': 'implementer', 'PROP-403': 'reviewer' });
   }, 400_000);
 
   it('PIP-021/S16 A later build stage that leaves the lane keeps the earlier one\'s work', async () => {
@@ -264,6 +303,18 @@ describe('PIP-021 a proposal in the build lane', () => {
     await startRole(c, 'tester');
     appendFileSync(join(c.fx.repo, 'tests/PRV-001.test.ts'), '// a stronger test\n');
     expect((await checkTester(c, testerReport(c, false)))?.ok).toBe(true);
+  }, 400_000);
+
+  it('PIP-021/S16 a later build stage that leaves the lane goes to the tester whatever spec text it had changed', async () => {
+    const c = await answerThreeFindings('flow-s16-spec');
+    edit(c, FEATURE, '### S1: Streams tokens as they arrive\n', '### S1: Streams each token as it arrives\n');
+    const given = report(`role: implementer\nticket: ${c.id}\nresult: done\nsummary: Needs stubs\nlane: full\n${testEdits(['tests/PRV-001.test.ts', 'PRV-001/S4'])}`);
+    const done = await advanceJson(c, given);
+    expect(done.json, done.out.stderr).toMatchObject({ problems: [], next: 'tester', stash: 'PROP-215 build: blocked' });
+    expect(filesOf(c, 'HEAD')).toEqual(['tickets/PROP-215.md']);
+    expect(history(c).at(-1)).toMatchObject({ role: 'implementer', result: 'done', lane: 'full' });
+    // Its test edits are in the stash, so there are none to rule on.
+    expect(history(c).at(-1)).not.toHaveProperty('testEdits');
   }, 400_000);
 });
 

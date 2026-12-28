@@ -19,7 +19,6 @@ const BUILD_RULE =
   "Type proposal, build lane: the spec changes first and the spec review checks it; then the implementer writes the tests and the code in one stage, and the tester does not run. In this lane the implementer changes test files too, whatever its prompt says. With only the test files on the code as it was before the build, each new or changed scenario needs a test that fails on an assertion; with the code, every test must pass. The implementer names a wrong implementation for each such scenario under mutations: as { scenario, wrong }, and the reviewer checks some of those it recorded. If the work needs stubs, or a tester's own reading of the scenarios, put lane: full in your report, and the ticket moves to the full lane: from the implementer, its changes are stashed and the tester runs next; from any other role, it goes on from your stage.";
 const FULL_RULE = 'Type proposal: the spec changes first; then tests are written against the new spec, and fail; then the code changes until they pass.';
 const BUILD_LINE = 'Write a test for each and the code that makes it pass, in this stage. With only the test files on the code as it was before the build, each must have a test that fails on an assertion; then every test must pass.';
-const FULL_IMPLEMENTER_LINE = "The tester's tests for these fail now. Change the code until every test passes, and replace any stub marked SPEC-STUB; do not change any test file.";
 
 const group = (brief: string, title: string): string => new RegExp(`## ${title}\\n([\\s\\S]*?)(?=\\n## |$)`).exec(brief)?.[1] ?? '';
 
@@ -47,7 +46,7 @@ describe('PIP-014/S10 A build stage is told to write tests and code', () => {
     const brief = async (role: string) => (await c.fx.spec('', 'brief', role, c.id)).stdout;
     const implementer = group(await brief('implementer'), 'New in the spec');
     expect(implementer).toContain(BUILD_LINE);
-    expect(implementer).not.toContain('do not change any test file');
+    expect(implementer).not.toContain('testEdits');
     expect(implementer).toContain('- PRV-001/S4 Streams from gemini (added)');
     expect(implementer).toContain('- SET-001/S4 Enable gemini (added; documents current behaviour, so its test must pass on the code before the build)');
     expect(implementer.trimEnd().endsWith('Removed from the spec: SET-001/S3. Delete their tests: a test must name a scenario the spec has. Remove the behaviour they described, unless another scenario still needs it.')).toBe(true);
@@ -66,7 +65,7 @@ describe('PIP-014/S10 A build stage is told to write tests and code', () => {
     const out = await gave.fx.spec(gave.implementer({ lane: 'full', mutations: null }), 'ticket', 'advance', gave.id, '--format', 'json');
     expect(out.code, out.stderr).toBe(0);
     const full = group((await gave.fx.spec('', 'brief', 'implementer', gave.id)).stdout, 'New in the spec');
-    expect(full).toContain(FULL_IMPLEMENTER_LINE);
+    expect(full).toContain("The tester's tests for these fail now.");
     expect(full).not.toContain(BUILD_LINE);
     const tester = group((await gave.fx.spec('', 'brief', 'tester', gave.id)).stdout, 'New in the spec');
     expect(tester).toContain('- SET-001/S4 Enable gemini (added; documents current behaviour, so its test must pass now)');
@@ -118,6 +117,8 @@ describe('PIP-017/S22 A build stage\'s task is the implementer\'s, with mutation
     expect(text).toContain('You are the implementer.');
     expect(text).toMatch(/build lane/);
     expect(text).toMatch(/tests? too|test files too|writes? the tests/i);
+    expect(text.split('\n').find((line) => /build lane/.test(line) && /tests? too|test files too|writes? the tests/i.test(line)))
+      .toMatch(/tests? (?:are|belong to) the tester[^.]*\b(?:does|do) not (?:apply|hold)\b/i);
     // The report block holds "mutations: []" on the line after its "changed:" line.
     const lines = form(entry);
     const at = lines.findIndex((l) => l.startsWith('changed:'));

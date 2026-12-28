@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { git } from '../../src/io/git';
 import { bumpReportRefusal, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
-import { stageRecordPath } from './model-lists-helpers';
+import { stageRecordPath, writeLocal } from './model-lists-helpers';
 import {
   ASSETS, INDEX, JSON_ARGS, OLD, PROP, SECOND, SOURCES, TASK, addCommand, blocker, buildCommand, commit, commitCommand,
   delegate, entries, g, hook, inOrder, invoke, manualMerge, mergeCommand, mergeHead, next, noStage, outsideTree,
   printedGitArgs, quote, read, removeCommand, replace, resolveSources, restoreCommand, retryCommand, shell, shellOk,
   syncFixture, ticket, ticketPath, treeState, wait, write, type SyncFixture, type WaitEntry,
 } from './next-waits-fixture';
-import { CONTRACT, history, overlapRepo } from './overlap-fixture';
+import { CONTRACT, finishedHistory, history, overlapRepo } from './overlap-fixture';
 import { ALP2, AMBIGUOUS, RIGHT, assertCleanMerge, collision } from './sync-renumber-fixture';
 
 const TIMEOUT = 180_000;
@@ -390,13 +390,16 @@ it('CLI-009/S17 Sync commands preserve non-ASCII names and quote apostrophes', a
 
 it('INS-020/S27 An overlap or sync wait denies delegation and tells the user how to resume', async () => {
   const { fx, younger } = overlapRepo('next-hook-overlap', {
-    first: { status: 'in_progress', stage: 'tester', changed: [CONTRACT], history: history(PROP, 'spec-writer', 'spec-review') },
+    secondEdits: true,
+    first: { status: 'done', changed: [CONTRACT], history: finishedHistory(SECOND) },
+    second: { history: history(PROP, 'spec-writer', 'spec-review') },
   });
+  writeLocal(fx, { delegation: { 'claude-code': { tester: 'opus' } } });
   const overlapReply = await hook(fx, SECOND);
   expect(overlapReply.decision).toBe('deny');
   expect(overlapReply.reason).not.toMatch(/could not prepare/i);
   expect(overlapReply.reason).toContain(PROP);
-  expect(overlapReply.reason).toMatch(/(?:wait|once)[^\n]*(?:finish|done)[^\n]*merg/i);
+  expect(overlapReply.reason).toContain(PROP + ' is done; merge ticket/' + PROP + ' first');
   noStage(younger, SECOND);
 
   // A person has begun the merge of the base and not committed it.

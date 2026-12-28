@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { stageSubject } from '../core/advance';
 import type { Ticket } from '../core/model';
 import { openMerge } from '../core/pipeline';
+import type { HistoryEntry } from '../core/schemas';
 import { eventPath } from '../core/ticket-events';
 import { catFiles, changedPaths, git, gitWithInput, projectRelative, resolveCommit } from './git';
 import { unmergedPaths } from './git-operation';
@@ -126,31 +127,59 @@ export interface ResolutionStep {
   readonly conflicts: readonly string[];
 }
 
-/** PIP-060/R3: the committed steps of every merge stage since the clash began, oldest first; null when Git cannot give them. */
-export function resolutionSteps(root: string, ticket: Ticket, base: string): ResolutionStep[] | null {
-  const recorded = openMerge(ticket.data.history).filter((h) => h.role === 'implementer' && h.result !== 'reopened').reverse();
-  if (!recorded.some((h) => h.result === 'done')) return [];
+interface StageCommit {
+  readonly tip: string;
+  /** The commit before it. */
+  readonly from: string;
+  /** The two sides when the commit before it is a merge the branch committed. */
+  readonly merged: readonly string[];
+}
+
+/**
+ * The commit of each recorded stage that `base` does not hold, found from the last one back by its subject (PIP-008/R1), or by its
+ * role when the subject was edited. A stage that ended with an invalid report left none. Null when Git cannot list them.
+ */
+export function stageCommits(root: string, { id, data }: Ticket, base: string): ReadonlyMap<HistoryEntry, StageCommit> | null {
   const log = git(root, ['log', '--first-parent', '-z', '--format=%H%x1f%P%x1f%s', 'HEAD', '--not', base]);
   if (log.code !== 0) return null;
   const commits = list(log.stdout).map((line) => {
-    const [commit = '', parents = '', subject = ''] = line.split('\x1f');
-    return { commit, parents: parents.split(' ').filter(Boolean), subject };
+    const [tip = '', parents = '', subject = ''] = line.split('\x1f');
+    return { tip, parents: parents.split(' ').filter(Boolean), subject };
   });
-  const steps: ResolutionStep[] = [];
+  const found = new Map<HistoryEntry, StageCommit>();
   let next = 0;
-  for (const [i, { commit, parents: [parent], subject }] of commits.entries()) {
-    const at = recorded.findIndex((h, n) => n >= next && stageSubject(ticket.id, h) === subject);
-    if (at === -1 || parent === undefined) continue;
+  for (const h of data.history.toReversed()) {
+    if (h.result === 'reopened' || h.summary === 'invalid report') continue;
+    const where = (matches: (subject: string) => boolean) => commits.findIndex(({ subject }, i) => i >= next && matches(subject));
+    const exact = where((subject) => subject === stageSubject(id, h));
+    const at = exact === -1 ? where((subject) => subject.startsWith(`${id} ${h.role}: `)) : exact;
+    const commit = commits[at];
+    const from = commit?.parents[0];
+    if (commit === undefined || from === undefined) continue;
     next = at + 1;
-    if (recorded[at]?.result !== 'done') continue;
-    steps.push({ from: parent, tip: commit, conflicts: [] });
-    // The merge itself is committed just before the stage that resolved it.
-    const sync = commits[i + 1];
-    const [ours, theirs] = sync?.parents ?? [];
-    if (!sync || !ours || !theirs) continue;
-    const merge = automaticMerge(root, ours, theirs);
-    if (merge === null) return null;
-    steps.push({ from: merge.tree, tip: sync.commit, conflicts: merge.conflicts });
+    const before = commits[next]?.parents ?? [];
+    found.set(h, { tip: commit.tip, from, merged: before.length === 2 ? before : [] });
   }
-  return recorded.slice(next).some((h) => h.result === 'done') ? null : steps.reverse();
+  return found;
+}
+
+/** PIP-060/R3: the committed steps of every merge stage since the clash began, oldest first; null when Git cannot give them. */
+export function resolutionSteps(root: string, ticket: Ticket, base: string): ResolutionStep[] | null {
+  const recorded = openMerge(ticket.data.history).filter((h) => h.role === 'implementer' && h.result === 'done');
+  if (recorded.length === 0) return [];
+  const commits = stageCommits(root, ticket, base);
+  const steps: ResolutionStep[] = [];
+  for (const h of recorded) {
+    const stage = commits?.get(h);
+    if (stage === undefined) return null;
+    // The merge itself is committed just before the stage that resolved it.
+    const [ours, theirs] = stage.merged;
+    if (ours !== undefined && theirs !== undefined) {
+      const merge = automaticMerge(root, ours, theirs);
+      if (merge === null) return null;
+      steps.push({ from: merge.tree, tip: stage.from, conflicts: merge.conflicts });
+    }
+    steps.push({ from: stage.from, tip: stage.tip, conflicts: [] });
+  }
+  return steps;
 }

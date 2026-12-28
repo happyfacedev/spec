@@ -3418,7 +3418,7 @@ describe('INS-016 symlinks and the pinned CLI', () => {
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
 
     const before = headOf(fx);
-    const out = await call(fx.repo, 'merge', 'TASK-900');
+    const out = await personCall(fx.repo, 'merge', 'TASK-900');
     const output = out.stdout + out.stderr;
     expect(out.status, output).toBe(1);
     expect(output).toContain(`${link} is a symlink that points outside the project`);
@@ -3578,7 +3578,7 @@ describe('INS-016 symlinks and the pinned CLI', () => {
     const done = fx.git('commit', '-q', '-m', 'complete TASK-900');
     expect(done.code, done.stderr).toBe(0);
     expect(fx.git('checkout', '-q', 'main').code).toBe(0);
-    const merged = await call(fx.repo, 'merge', 'TASK-900');
+    const merged = await personCall(fx.repo, 'merge', 'TASK-900');
     expect(merged.status, merged.stdout + merged.stderr).toBe(0);
     expect(fx.git('log', '-1', '--format=%s').stdout.trim()).toBe('TASK-900: after merge');
     expect(fx.git('show', '--format=', '--name-only', 'HEAD').stdout.trim()).toBe(CLI);

@@ -1,6 +1,6 @@
 // The fixed pipeline per ticket type, and the next stage given a ticket's history.
 import { compareIds } from './ids';
-import type { HistoryEntry, Lane, Question, ReviewFinding, Role, TicketFrontmatter, TicketType } from './schemas';
+import type { HistoryEntry, Lane, Question, Role, TicketFrontmatter, TicketType } from './schemas';
 
 /** Build stages use the implementer role. Both review roles are read-only. */
 export const changesFiles = (role: Role | null): boolean =>
@@ -94,7 +94,7 @@ export function usesShortRoutes(history: readonly HistoryEntry[], recorded?: str
 }
 
 /** Coverage from the approval of the current writer round, while the ticket is still in docs. */
-export function uncoveredForDocs({ type, lane, history }: Pick<import('./schemas').TicketFrontmatter, 'type' | 'lane' | 'history'>): readonly string[] | undefined {
+export function uncoveredForDocs({ type, lane, history }: Pick<TicketFrontmatter, 'type' | 'lane' | 'history'>): readonly string[] | undefined {
   if (laneOf(type, lane, history) !== 'docs') return undefined;
   const writer = history.findLastIndex((h) => h.role === 'spec-writer' && h.result === 'done');
   return history.slice(writer + 1).findLast((h) => h.role === 'spec-review' && h.result === 'done')?.uncoveredScenarios;
@@ -121,12 +121,20 @@ export const isBuildRecord = (type: TicketType, history: readonly HistoryEntry[]
   i > 0 && history[i]?.role === 'implementer' && !mergeStages(history).inside[i] && laneOf(type, undefined, history.slice(0, i)) === 'build';
 
 /**
- * Whether the implementer has run, so test first no longer binds a tester stage (PIP-006/R9): any record of it, except that a
+ * The implementer stages after which test first no longer binds a tester stage (PIP-006/R9): any record of one, except that a
  * build stage's counts only when it ended done in its lane; any other left no code on the branch (PIP-021/R10).
  */
-export function implementerRan(type: TicketType, history: readonly HistoryEntry[]): boolean {
+export function implementerStages(type: TicketType, history: readonly HistoryEntry[]): readonly HistoryEntry[] {
   const { inside } = mergeStages(history);
-  return history.some((h, i) => h.role === 'implementer' && !inside[i] && h.result !== 'reopened' && (!isBuildRecord(type, history, i) || (h.result === 'done' && h.lane !== 'full')));
+  return history.filter((h, i) => h.role === 'implementer' && !inside[i] && h.result !== 'reopened' && (!isBuildRecord(type, history, i) || (h.result === 'done' && h.lane !== 'full')));
+}
+
+export const implementerRan = (type: TicketType, history: readonly HistoryEntry[]): boolean => implementerStages(type, history).length > 0;
+
+/** What was recorded since the last done reviewer stage. */
+export function sinceReview(recorded: readonly HistoryEntry[]): readonly HistoryEntry[] {
+  const history = ordinaryHistory(recorded);
+  return history.slice(history.findLastIndex((h) => h.role === 'reviewer' && h.result === 'done') + 1);
 }
 
 /** PIP-006/R11 counts even an implementer record that left no code on the branch. */
@@ -147,9 +155,28 @@ export function testerDocuments(type: TicketType, recorded: readonly HistoryEntr
     .findLast((h) => h.role === 'tester' && h.result === 'done')?.documents ?? [];
 }
 
-export function hasSpecFinding(type: TicketType, history: readonly HistoryEntry[], findings: readonly ReviewFinding[]): boolean {
-  const documents = new Set(testerDocuments(type, history));
-  return findings.some((f) => f.spec === true || f.cites.some((id) => documents.has(id)));
+type Staged = Pick<TicketFrontmatter, 'type' | 'history'>;
+
+/** The reviewer's "changes" that is the last done stage among those `counts` keeps, merge stages and builds that gave up their lane aside. */
+function lastChanges({ type, history }: Staged, counts: (role: Role) => boolean): HistoryEntry | undefined {
+  const { inside } = mergeStages(history);
+  const last = history.findLast((h, i) => h.result === 'done' && !inside[i] && counts(h.role) && !(h.lane === 'full' && isBuildRecord(type, history, i)));
+  return last?.role === 'reviewer' && last.verdict === 'changes' ? last : undefined;
+}
+
+/** The review no done implementer stage has answered yet, whatever stages ran since (PIP-061/R2, PIP-008/R14). */
+export const unansweredReview = (ticket: Staged): HistoryEntry | undefined => lastChanges(ticket, (role) => role === 'implementer' || role === 'reviewer');
+
+/** The review the ticket's next implementer stage answers when it is a fix stage (PIP-001/R3). */
+export const fixReview = (ticket: Staged): HistoryEntry | undefined =>
+  isMergeStage(ticket, 'implementer') ? undefined : lastChanges(ticket, (role) => role !== 'tester');
+
+/** The units whose text the ticket's fix stage may change: what its spec findings cite; empty while the spec is closed to it (PIP-061/R1). */
+export function fixableSpec(ticket: Staged): readonly string[] {
+  if (ticket.type !== 'proposal') return [];
+  const documents = testerDocuments(ticket.type, ticket.history);
+  const findings = fixReview(ticket)?.findings?.filter((f) => f.spec === true || f.cites.some((id) => documents.includes(id))) ?? [];
+  return [...new Set(findings.flatMap((f) => f.cites))];
 }
 
 /** The latest merge reopening still awaiting the reopened role's work (WSP-010/R4, R5). */
@@ -171,7 +198,7 @@ export function pipelineOf(type: TicketType, frontmatter: Lane | undefined, hist
     : (ordinaryHistory(history).length === 0 || usesShortRoutes(history, recorded) ? LIGHT_PIPELINES : LEGACY_LIGHT_PIPELINES)[lane];
 }
 
-/** In a pipeline with a tester stage, the tests are the tester's: the implementer changes code only. */
+/** In a pipeline with a tester stage, the tests are the tester's: the implementer lists each one it changes (PIP-005/R1). */
 export const testerOwnsTests = (type: TicketType): boolean => PIPELINES[type].includes('tester');
 
 /** Reviewer "changes" sends the ticket back to the implementer at most this many times. */
@@ -262,16 +289,7 @@ function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: 
   }
   if (last.role === 'reviewer') {
     if (last.verdict !== 'changes') return { done: true };
-    const limit = roundLimit(history, questions, 'reviewer');
-    if (limit) return limit;
-    // A finding that names a gap in the spec goes back to the first stage that can fix it (PIP-001/R5).
-    if (hasSpecFinding(type, history, last.findings ?? [])) {
-      const back = pipeline.find((r) => r === 'spec-writer' || r === 'tester');
-      if (back) return { stage: back };
-    }
-    // A finding that asks only for tests goes to the tester first; a task has no tester stage (PIP-001/R6).
-    if (last.findings?.some((f) => f.tests === true) && pipeline.includes('tester')) return { stage: 'tester' };
-    return { stage: 'implementer' };
+    return roundLimit(history, questions, 'reviewer') ?? { stage: 'implementer' };
   }
   // After a review round the fix goes straight back to review.
   if (last.role === 'implementer' && roundsOf(ordinaryHistory(history), 'reviewer') > 0) return { stage: 'reviewer' };

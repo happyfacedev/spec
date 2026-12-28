@@ -3,11 +3,11 @@ id: PIP-043
 title: Run the final reviewer for risky code changes
 module: pipeline
 status: active
-decisions: [ADR-081]
+decisions: [ADR-081, ADR-090]
 invariants: [INV-031]
 ---
 ## Intent
-Spec review checks every spec change. The final reviewer checks code changes to sensitive paths, changes that span features, and code delivered with an edit to an existing contract member or invariant.
+Spec review checks every spec change. The final reviewer checks code changes to sensitive paths, changes that span features, and code delivered with an edit to an existing contract member or invariant. It also reads every test an implementer repaired (PIP-061), since only a reader can tell a repair from a weakened test.
 On low-risk tickets no one judges the quality of the tester's list of wrong implementations. PIP-019 still checks that the required entries are present, and the final reviewer judges their quality on risky tickets.
 
 ## Behaviour
@@ -91,8 +91,21 @@ When a done implementer report is accepted through pipeline.AdvanceTicket
 Then pipeline.StageRecord.reviewRequired is true and the next role is "reviewer" for each change (R1, R2, R3)
 But when the only edit is to "models/workspace/turns.gate.json" or "models/pipeline/stage_order.faults.ts", pipeline.StageRecord.reviewRequired is false and the ticket is done (R1, R3)
 
+### S12: A test an implementer repaired always gets a review
+Given the low-risk "PROP-201" of S1, whose implementer also changed one test in "tests/fallback.test.ts"
+When its done report, with pipeline.Report.testEdits [{path: "tests/fallback.test.ts", scenario: "PRV-002/S4"}], is accepted through pipeline.AdvanceTicket
+Then pipeline.StageRecord.reviewRequired is true and pipeline.Advanced.next is "reviewer" (R1, R3, INV-031)
+And the same holds on a bug whose implementer changed only that test file, and when a hand-off recorded the list and the tester's stage then passes (R1, R3)
+But once a reviewer has approved, a later low-risk implementer stage that a refused merge reopened and that lists no test edit is done with no next stage (R1)
+
+### S13: A machinery task is always reviewed
+Given the base has an empty format.Config.reviewRiskGlobs and lists ".spec/bin/**" as generated, and "TASK-900" names ".spec/bin" and "AGENTS.md" in tickets.Ticket.touches
+When its done implementer report is accepted through pipeline.AdvanceTicket, once with only ".spec/bin/spec.cjs" changed and once with only "AGENTS.md" changed
+Then each time pipeline.StageRecord.reviewRequired is true and pipeline.Advanced.next is "reviewer" (R1, R3)
+But a task that touches a unit and changes only ".spec/bin/spec.cjs" has no machinery and is done with no next stage, as before (R1, PIP-071/R1)
+
 ## Rules
-- R1: At the final review decision, an added, edited or removed `spec/config.json` requires review even if there is no code change. Otherwise require review when the ticket changes code and at least one of these is true. Its code paths match format.Config.reviewRiskGlobs (R2), it changes two or more distinct features (R4), or it edits an existing contract member or invariant (R5). Determine changes from the net ticket diff against the merge base with the resolved base tip, including the accepted stage's changes, deletions and each side of a move. Code includes paths the implementer may own under PIP-005/R7, excluding ticket files, test paths (even on a task or build), spec paths and generated paths under the base policy in R2. A docs-lane approval uses PIP-044.
+- R1: At the final review decision, a ticket with machinery (PIP-071/R1), such as a changed `spec/config.json`, requires review even if there is no code change. So does a pipeline.StageRecord.testEdits recorded since the last done reviewer stage, the accepted report's included. Otherwise require review when the ticket changes code and at least one of these is true. Its code paths match format.Config.reviewRiskGlobs (R2), it changes two or more distinct features (R4), or it edits an existing contract member or invariant (R5). Determine changes from the net ticket diff against the merge base with the resolved base tip, including the accepted stage's changes, deletions and each side of a move. Code includes paths the implementer may own under PIP-005/R7, excluding ticket files, test paths (even on a task or build), spec paths and generated paths under the base policy in R2. A docs-lane approval uses PIP-044.
 - R2: Use the same resolved base tip as the other stage checks (PIP-046/R1). Use that tip both to find the merge base and to read the committed path policy in `spec/config.json`. It supplies format.Config.reviewRiskGlobs, format.Config.testGlobs, format.Config.specGlobs, format.Config.generated and its legacy globs, format.Config.codeGlobs, format.Config.protectedGlobs, format.Config.tickets and the roots used to interpret those paths. Use the project-relative, case-sensitive Git path matching of PIP-016/R3. An omitted or empty risk list matches no paths; the project lists the paths that implement its gate and pipeline. An unreadable comparison or an unreadable or invalid base policy, including malformed risk globs, follows S8 and PIP-022 with "final review: cannot determine ticket changes: <reason>". The defaults for the review diff in INV-025 do not supply a stage authorization.
 - R3: On the accepted done implementer stage, or on an accepted done tester hand-off with pipeline.StageRecord.passed true, record the result as pipeline.StageRecord.reviewRequired. True leaves the ticket open with next "reviewer". False ends the pipeline with status "done", next null and no reviewer record, so it can proceed to merge under the usual gate. Only the CLI records the decision, and consumers use it. A running, blocked or reopened reviewer, or one already required to revisit findings, keeps the PIP-001 review loop and its limit. Tickets with a stage already started at rollout keep their previous routing until done, across all lanes (S9). Use the authority in PIP-046/R1 to distinguish a recorded routing base from a legacy ticket. The first history entry's routing base alone cannot select the shorter route.
 - R4: Count distinct feature IDs from new, edited or removed feature units, including edits to their rules and scenarios, and from directly declared feature, rule or scenario IDs in tickets.Ticket.touches and tickets.Ticket.violates. A scenario and a rule count under their owning feature. Exclude features brought into scope only by links, reach or expansion of tickets.Ticket.changed.

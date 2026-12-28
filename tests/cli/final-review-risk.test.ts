@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import * as gitAdapter from '../../src/io/git';
 import { loadReportRefusals } from '../../src/io/report-store';
-import { report, validTesterMutations } from '../helpers';
+import { report, testEdits, validTesterMutations } from '../helpers';
 import { buildStage, safeJson } from './build-lane-fixture';
 import {
   CONTRACTS, COVERED, DOCS, FALLBACK, FULL, INVARIANTS, PROVIDERS, approval, begin, branch, change,
@@ -95,6 +95,59 @@ it('PIP-043/S1 Low-risk code goes to merge', async () => {
   expect.soft(merge.code).toBe(1);
   expect.soft(merge.stdout + merge.stderr).toContain('Merge candidate regresses a test');
 }, TIMEOUT);
+
+it.each(['proposal', 'test-only bug', 'hand-off', 'approved before a merge refusal'] as const)(
+  'PIP-043/S12 A test an implementer repaired always gets a review (%s)', async (variant) => {
+    const id = variant === 'test-only bug' || variant === 'hand-off' ? BUG : FULL;
+    const path = 'tests/fallback.test.ts';
+    const scenario = 'PRV-002/S4';
+    const title = `${scenario} Fallback provider not enabled`;
+    const test = `import { expect, it } from 'vitest';\nimport { stop } from '../src/fallback';\n\nit('${title}', () => {\n  expect(stop).toHaveProperty('retryAfterMs', 800);\n});\n`;
+    const f = await implementation(routeFixture(id, id === BUG ? { violates: [scenario] } : {}, {
+      setup(dir) {
+        put(dir, 'src/fallback.ts', 'export const stop = { retryAfterMs: 500, stopReason: "rate_limited" };\n');
+        put(dir, path, test);
+      },
+    }), id, undefined, id === BUG ? [title] : []);
+    if (id === FULL) put(f.fx.repo, 'src/provider.ts', 'export const provider = "claude";\n');
+    change(f.fx.repo, path, "'retryAfterMs', 800", "'retryAfterMs', 500");
+    const listed = testEdits([path, scenario]);
+
+    if (variant === 'hand-off') {
+      const blocked = report(`role: implementer\nticket: ${id}\nresult: blocked\nsummary: The other assertion needs repair\n`
+        + `blockers: [{ text: Add the observed stop reason to the assertion, cites: [${scenario}], tests: true }]\n${listed}`);
+      const handed = await f.fx.spec(blocked, 'ticket', 'advance', id, '--format', 'json');
+      expect(handed.code, handed.stdout + handed.stderr).toBe(0);
+      expect(safeJson(handed.stdout)).toMatchObject({ next: 'tester' });
+      await begin(f, id, 'tester');
+      change(f.fx.repo, path, "  expect(stop).toHaveProperty('retryAfterMs', 500);\n",
+        "  expect(stop).toHaveProperty('retryAfterMs', 500);\n  expect(stop).toHaveProperty('stopReason', 'rate_limited');\n");
+      selectResults(f, withCoverage([passed(title)]), path);
+      const tested = await record(f, id, 'tester');
+      expect.soft(stageRecord(f, id)).toHaveProperty('passed', true);
+      assertDecision(f, id, tested, true);
+      return;
+    }
+
+    const repaired = await record(f, id, 'implementer', listed);
+    assertDecision(f, id, repaired, true);
+    if (variant !== 'approved before a merge refusal' || repaired.code !== 0) return;
+
+    await begin(f, id, 'reviewer');
+    const approved = await record(f, id, 'reviewer', APPROVE);
+    expect(approved.code, approved.stdout + approved.stderr).toBe(0);
+    gitOk(f.fx, 'switch', '-q', 'main');
+    selectResults(f, withCoverage([failed(title)]), path);
+    const refused = await f.fx.spec('', 'merge', id);
+    expect(refused.code, refused.stdout + refused.stderr).toBe(1);
+    expect(refused.stdout + refused.stderr).toContain(title);
+    gitOk(f.fx, 'switch', '-q', `ticket/${id}`);
+    await begin(f, id, 'implementer');
+    append(f.fx.repo, 'src/provider.ts', '// Fix the merge check.\n');
+    selectResults(f, withCoverage([passed(title)]), path);
+    assertDecision(f, id, await record(f, id, 'implementer'), false);
+  }, TIMEOUT,
+);
 
 it.each(['deletion', 'omitted', 'empty', 'symlink', 'wrong case'])('PIP-043/S2 A configured gate path requires review (%s)', async (variant) => {
   const f = await implementation(routeFixture(FULL, {}, variant === 'wrong case' ? {} : initialPolicy));

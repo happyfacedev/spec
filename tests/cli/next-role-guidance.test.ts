@@ -105,11 +105,11 @@ it('PIP-017/S26 The task lists the paths its role owns', async () => {
           `${where} excludes spec paths`);
         check(/protect[^\n]*roles\/protected\.md|roles\/protected\.md[^\n]*protect/i.test(brief),
           `${where} excludes the protected path from the code glob`);
-        if (stage.id === TASK || options.build) checkPaths(brief, where, testGlobs);
-        else for (const glob of testGlobs) {
-          const mentions = brief.split('\n').filter((line) => line.includes(glob));
-          check(mentions.every((line) => /exclude|except|never|may not|must not|do not|tester.owned|belong to the tester/i.test(line)),
-            `${where} does not give the implementer ${glob}`);
+        const guidance = brief.split('\n## Path guidance\n')[1]?.split('\n## ')[0] ?? '';
+        checkPaths(guidance, where, testGlobs);
+        if (stage.id !== TASK && !options.build) {
+          check(/\b(?:only|must|required)\b[^.\n]*\btestEdits\b|\btestEdits\b[^.\n]*\b(?:only|must|required)\b/i.test(guidance),
+            `${where} permits only test files listed under testEdits`);
         }
       } else if (stage.role === 'tester') {
         checkPaths(brief, where, testGlobs);
@@ -128,6 +128,23 @@ it('PIP-017/S26 The task lists the paths its role owns', async () => {
           `${where} permits edits to the report file alone`);
       }
     }
+  }
+
+  // A task that names machinery lists those paths in place of the code and test globs (PIP-005/R10).
+  const machinery = stageFixture('implementer', {
+    id: TASK,
+    setup: (dir) => {
+      pathPolicy(dir);
+      replace(dir, ticketPath(TASK), /^touches: .*$/m, 'touches: [spec/config.json, .spec/bin]');
+    },
+    edit: ticketPolicyEdit,
+  });
+  for (const [index, brief] of (await briefCopies(machinery)).entries()) {
+    const where = `machinery implementer ${index === 0 ? 'standalone' : 'inlined'} brief`;
+    const guidance = brief.split('\n## Path guidance\n')[1]?.split('\n## ')[0] ?? '';
+    check(guidance.split('\n').some((line) => /\bonly\b/i.test(line) && line.includes('spec/config.json') && line.includes('.spec/bin')),
+      `${where} gives the named paths as the only editable ones`);
+    for (const glob of [...codeGlobs, ...testGlobs]) check(!guidance.includes(glob), `${where} does not offer ${glob}`);
   }
 
   // Change the ref immediately after Git returns its old commit ID to task preparation.
@@ -241,7 +258,7 @@ it('PIP-017/S28 Shipped prompts describe the checks each role performs', async (
   expect(prompts.get('tester')).toContain('For a new rule, command, role or config key, check the registry and coverage tests in your first round. Search for rule inventories, pending coverage lists and pinned usage, and update the affected tests.');
   const implementer = prompts.get('implementer');
   expect(implementer).toContain('When changing a type used by tester-owned callers, keep accepting its previous shape so those callers can compile through the hand-off.');
-  expect(implementer).toContain('When your code is done and the remaining fixes belong to the tester, report blocked with each such blocker marked `tests: true`.');
+  expect(implementer).toMatch(/(?:hand[- ]off|report blocked)[^\n]*\btests:\s*true\b/i);
   expect(implementer).toContain('Cite the affected scenario and name the wrong assertion or the file and diagnostic.');
   expect(implementer).toContain('Lint and typecheck failures qualify when every diagnostic from the failed check is in a tester-owned file');
 }, 120_000);

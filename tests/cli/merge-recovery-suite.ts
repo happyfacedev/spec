@@ -17,6 +17,7 @@ import {
   PROP, PRV, SET, TIMEOUT, waitFor, type Selection,
 } from './stage-selection-fixture';
 import { testGitEnv } from '../git-environment';
+import { asPerson } from '../person-terminal-helpers';
 import { partitionedIt } from './partitioned-it';
 import { preSettingsBundle } from '../pinned-cli';
 
@@ -512,7 +513,7 @@ it('PIP-034/S3 Merge uses its base revision\'s limits', async () => {
     });
     const ticketTip = gitOk(f.fx, '-C', worktree, 'rev-parse', 'HEAD');
     f.flaky(DRAFT);
-    const out = await merge(f, id);
+    const out = await asPerson(() => merge(f, id));
     expect.soft(out.code, out.stdout + out.stderr).toBe(0);
     expect.soft(f.calls().map(({ timeoutMs }) => timeoutMs)).toEqual([expected, expected]);
     if (out.code === 0) {
@@ -569,7 +570,7 @@ it('WSP-010/S12 Opting out keeps a diagnostic-only rerun at merge', async () => 
     f.sequence('full',
       { code: 1, body: early ? DART_PARTIAL : mergeReport(failed(DRAFT)) },
       { code: early ? 1 : 0, body: mergeReport(early ? failed('only on the diagnostic run') : passed(DRAFT)) });
-    const out = await merge(f, id);
+    const out = await asPerson(() => merge(f, id));
     expect(out.code, out.stdout + out.stderr).toBe(1);
     expect(f.modes()).toEqual(['full', 'full']);
     for (const call of f.calls()) expect(call).toMatchObject({ base: '', args: [] });

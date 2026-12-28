@@ -78,29 +78,30 @@ it('PIP-027/S1 Either review starts on its own synced branch', async () => {
     expect(g(direct.younger, 'status', '--porcelain')).toBe('');
     expect(ticket(direct.younger, SECOND)).toEqual(unstarted);
 
-    // The merge stage may change files, so it waits for the earlier overlapping ticket.
     const named = reviewRepo('review-conflict-next', role, { conflict: true });
-    const before = stateOf(named);
-    const held = wait(await next(named.fx.repo, SECOND), SECOND, 'overlap');
-    expect(JSON.stringify(held)).toContain(PROP);
-    expect(mergeHead(named.younger)).toBeNull();
-    expect(stateOf(named)).toEqual(before);
+    const earlier = stateOf(named).older;
+    const merged = delegate(await next(named.fx.repo, SECOND), SECOND, 'implementer');
+    expect(merged.task).toContain(BOTH_SOURCE);
+    expect(ticket(named.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+    expect(mergeHead(named.younger)).toBe(named.baseTip);
+    expect(stateOf(named).older).toEqual(earlier);
   }
 }, TIMEOUT);
 
-it('PIP-027/S2 The wave admits the review, not its file-changing follow-up', async () => {
+it('PIP-027/S2 The wave admits the review, and its file-changing follow-up with a note', async () => {
   for (const role of REVIEW_ROLES) {
     const r = reviewRepo('review-wave', role);
-    // The follow-up is held only because both recorded diffs edit the same contract.
     expect([r.older, r.younger].map(editedContracts)).toEqual([PROVIDER_CONTRACTS, PROVIDER_CONTRACTS]);
     const before = stateOf(r);
     const ready = await plan(r.fx.repo);
     expect(ready.out.code, ready.out.stderr).toBe(0);
     expect(ready.result.running).toContainEqual(expect.objectContaining({ id: PROP, stage: 'spec-writer', wave: 1 }));
     expect(ready.result.now).toContainEqual(expect.objectContaining({ id: SECOND, stage: role, wave: 1, after: [] }));
+    expect(ready.result.now.find(({ id }) => id === SECOND)).not.toHaveProperty('notes');
     const listed = await wave(r.fx.repo);
     expect(listed.out.code, listed.out.stderr).toBe(0);
     expect(listed.result).toContainEqual(expect.objectContaining({ ticket: SECOND, action: 'delegate', role }));
+    expect(listed.result.find(({ ticket: id }) => id === SECOND)).not.toHaveProperty('notes');
     expect(stateOf(r)).toEqual(before);
 
     const started = await wave(r.fx.repo, '--start');
@@ -117,16 +118,29 @@ it('PIP-027/S2 The wave admits the review, not its file-changing follow-up', asy
     expect(ticket(r.younger, SECOND)?.history.at(-1)).toMatchObject({ role, verdict });
     expect(ticket(r.older, PROP)).toMatchObject({ status: 'in_progress', stage: 'spec-writer' });
 
-    const held = await plan(r.fx.repo);
-    expect(held.result.later).toContainEqual(expect.objectContaining({
-      id: SECOND, stage: followUp, wave: 2, after: [expect.objectContaining({ id: PROP })],
-    }));
-    expect((await wave(r.fx.repo)).result.map((item) => item.ticket)).not.toContain(SECOND);
-    const direct = await start(r.younger, SECOND, followUp);
-    expect(direct.code, direct.stderr).toBe(1);
-    expect(direct.stderr).toContain(SECOND + ' must wait for ' + PROP);
-    expect(wait(await next(r.fx.repo, SECOND), SECOND, 'overlap').reason?.tickets).toEqual([PROP]);
-    noStage(r.younger, SECOND);
+    const notes = [{ id: PROP, reason: 'both change ' + CONTRACT }];
+    const readyForFollowUp = await plan(r.fx.repo);
+    expect.soft(readyForFollowUp.result.now.find(({ id }) => id === SECOND)).toMatchObject({
+      stage: followUp, wave: 1, after: [], notes,
+    });
+    for (const flags of [[], ['--summary']]) {
+      const listing = await wave(r.fx.repo, ...flags);
+      expect.soft(listing.result.find(({ ticket: id }) => id === SECOND)).toMatchObject({ action: 'delegate', role: followUp, notes });
+    }
+    const direct = reviewRepo('review-follow-up-direct', role);
+    const followUpHistory = ticket(r.younger, SECOND)?.history;
+    if (!followUpHistory) throw new Error('missing recorded review');
+    setState(direct.younger, SECOND, { history: followUpHistory });
+    const directEarlier = stateOf(direct).older;
+    const directStart = await start(direct.younger, SECOND, followUp);
+    expect.soft(directStart.code, directStart.stderr).toBe(0);
+    expect.soft(ticket(direct.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: followUp });
+    expect(stateOf(direct).older).toEqual(directEarlier);
+
+    const earlier = stateOf(r).older;
+    expect(delegate(await next(r.fx.repo, SECOND), SECOND, followUp)).toMatchObject({ notes });
+    expect(ticket(r.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: followUp });
+    expect(stateOf(r).older).toEqual(earlier);
 
     const person = reviewRepo('review-wave-person', role, { first: {
       status: 'blocked', blocked: true, history: history(PROP, 'spec-writer'), changed: [CONTRACT],
@@ -139,22 +153,25 @@ it('PIP-027/S2 The wave admits the review, not its file-changing follow-up', asy
   }
 }, TIMEOUT);
 
-it('PIP-027/S3 An older ticket cannot start writing while a younger one writes', async () => {
+it('PIP-027/S3 An older ticket can start writing while a younger one writes', async () => {
   for (const command of ['start', 'next']) {
     const r = overlapRepo('older-writer-' + command, {
       secondEdits: true,
       first:{ history: history(PROP, 'spec-writer', 'spec-review', 'tester'), changed: [CONTRACT] },
       second: { status: 'in_progress', stage: 'implementer', history: history(SECOND, 'spec-writer', 'spec-review', 'tester') },
     });
-    const before = stateOf(r);
+    const younger = stateOf(r).younger;
     if (command === 'start') {
-      const out = await start(r.older, PROP, 'implementer');
-      expect(out.code, out.stderr || out.stdout).toBe(1);
-      expect(out.stderr).toContain(PROP + ' must wait for ' + SECOND);
+      const out = await start(r.older, PROP, 'implementer', '--format', 'json');
+      expect(out.code, out.stderr).toBe(0);
+      expect(JSON.parse(out.stdout)).toMatchObject({ ticket: PROP, stage: 'implementer' });
     } else {
-      expect(wait(await next(r.fx.repo, PROP), PROP, 'overlap').reason?.tickets).toEqual([SECOND]);
+      expect(delegate(await next(r.fx.repo, PROP), PROP, 'implementer')).toMatchObject({
+        notes: [{ id: SECOND, reason: 'both change ' + CONTRACT }],
+      });
     }
-    expect(stateOf(r)).toEqual(before);
+    expect(ticket(r.older, PROP)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+    expect(stateOf(r).younger).toEqual(younger);
   }
 
   const reviewing = overlapRepo('older-writer-younger-review', {

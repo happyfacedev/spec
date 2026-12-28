@@ -22,7 +22,7 @@ import { config, quote, waitFor } from './stage-selection-fixture';
 import { writeLocalConfig } from './config-set-helpers';
 import { editBase } from './short-route-fixture';
 import { TURN_PROBLEM, TURN_REJECTION, withRejectedLaunches } from './turn-rejection-fixture';
-import { FIXTURE_NOW, gitFixture, report, testerMutations, validSpecWriterChecklist, validTesterMutations, tempDir, writeFixtureReport } from '../helpers';
+import { FIXTURE_NOW, gitFixture, report, testerMutations, unlistedTests, validSpecWriterChecklist, validTesterMutations, tempDir, writeFixtureReport } from '../helpers';
 
 type Fx = ReturnType<typeof gitFixture>;
 type Mode = 'pass' | 'fail' | 'red' | 'noreport' | 'garbage' | 'timeout' | 'nostart' | 'hold' | 'paused';
@@ -496,7 +496,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
     expect(lines.slice(0, 3)).toEqual([
       'report refused (attempt 1 of 3):',
       `- the test command gave no results: ${REASON}`,
-      "- on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong",
+      `- ${unlistedTests('tests/PRV-001.test.ts')}`,
     ]);
     expect(out.stderr).not.toContain('the check could not run');
     expect(out.code).toBe(1);
@@ -504,7 +504,7 @@ describe('PIP-022 a check that could not run is not a refused report', () => {
 
   it('PIP-022/S10 A bad local config preserves an independent report refusal', async () => {
     const id = 'PROP-205';
-    const forbidden = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
+    const forbidden = unlistedTests('tests/PRV-001.test.ts');
     const diagnostic = /L001[^\n]*config\.local\.json[^\n]*maxWorkers/;
     const expectBothProblems = (problems: string[]) => {
       expect.soft(problems).toContain(forbidden);

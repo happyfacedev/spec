@@ -18,6 +18,7 @@ SPEC_ARGUMENTS_4b7e2c9d_END
 2. Ask whether behaviour changes.
    - **Yes:** it is a proposal (`"type": "proposal"`). Ask what each changed scenario should say instead, and what must still hold. `.spec/bin/spec impact <ID>` lists what else is affected; ask about any of those it could break.
    - **No** (a refactor, a rename in code, cleanup): it is a task (`"type": "task"`). Behaviour, contracts and scenarios stay exactly as they are; if the work cannot be done that way, it is a proposal after all.
+   - **Spec's own machinery** (its `config.json`, a role prompt under `roles`, the pinned CLI in `.spec/bin`, `AGENTS.md`, `CLAUDE.md`, `.claude`, `.gitattributes`, `.gitignore`): it is a task whose `touches` names only those paths, from the project root, and no unit. Only the user can merge it, from their own terminal.
 3. Interview until it is clear (rules below), then file it.
 
 The injected brief above is required. If it is missing, if the harness does not run `!` blocks (as in Astro), run `.spec/bin/spec brief --stdin` yourself with the user request as stdin before asking questions.

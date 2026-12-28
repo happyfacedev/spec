@@ -26,6 +26,7 @@ import { REVIEW_DIFF_FLAGS, mergeReviewDiff, reviewDiff, reviewReplay } from './
 import { ticketSpecEdits } from './spec-delta';
 import { narrowedSpecDiff } from './spec-round';
 import { projectBaseBranch, resolveTicketPolicy, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
+import { namedMachinery } from './ticket-machinery';
 import { depsOf } from './tickets';
 import { idsInFlight } from './ids-in-flight';
 import { memberOnlyFor } from './overlap';
@@ -138,7 +139,8 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const policy = selected !== null && 'config' in selected ? selected : null;
   const baseWorkspace = policy === null ? ws : { ...ws, projectRoot: policy.project, config: policy.config };
   const pathPolicy = selected === null || !ticketRole ? undefined : {
-    baseBranch: selected.baseBranch ?? projectBaseBranch(ws), policy,
+    baseBranch: selected.baseBranch ?? projectBaseBranch(ws),
+    policy: policy && r === 'implementer' ? { ...policy, machinery: namedMachinery(ws, ticket, policy) } : policy,
   };
   const editingProposal = ticket?.data.type === 'proposal' && (r === 'spec-writer' || r === 'tester' || r === 'implementer');
   const sharedConfigPath = editingProposal
@@ -146,7 +148,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   // Both review groups report unavailable diffs even when there is no Git-backed path policy.
   const against = () => selected ?? resolveTicketPolicy(ws, ticket ?? null, 'comparison');
   const merging = ticket !== undefined && openMerge(ticket.data.history).length > 0;
-  const diff = r !== 'reviewer' ? null : merging ? mergeReviewDiff(ws, ticket, against()) : reviewDiff(ws, base ?? against());
+  const diff = r !== 'reviewer' ? null : merging ? mergeReviewDiff(ws, ticket, against()) : reviewDiff(ws, base ?? against(), ticket);
   // Every role's brief keeps what the branch changed whole (PIP-013/R5); only three show it as "New in the spec".
   const edits = prepared?.edits !== undefined ? prepared.edits
     : proposal && policy ? ticketSpecEdits(baseWorkspace, policy.base) : null;

@@ -96,4 +96,5 @@ But once `spec test` with no ID has passed on that base, the approval finishes t
 
 ## Out of scope
 - Which test files the runner can select: PIP-026
+- When a test renamed for a moved scenario counts as changed under R4: PIP-068
 - Role file ownership outside the docs lane: PIP-005

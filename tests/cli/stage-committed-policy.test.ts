@@ -7,6 +7,7 @@ import { REPO, report, tempDir, trackChild, validSpecWriterChecklist } from '../
 import { safeJson } from './build-lane-fixture';
 import { writeLocalConfig } from './config-set-helpers';
 import { testGitEnv } from '../git-environment';
+import { asPerson } from '../person-terminal-helpers';
 import { g, merge, otherCommit, project, ticketTree } from './merge-candidate-fixture';
 import { tree } from './next-waits-fixture';
 import { file, scenarioCommand, scenarioFixture, seed } from './scenario-selection-fixture';
@@ -18,8 +19,8 @@ import { childLoad, loadNotice, loadPoll } from './test-load-fixture';
 const output = (out: { stdout: string; stderr: string }) => out.stdout + out.stderr;
 const CODE = 'src/app.ts';
 const changeSource = (dir: string) => { append(dir, CODE, '\n// Ticket work\n'); };
-const check = (dir: string, id = TASK, root = 'spec') =>
-  cli(dir, root, message('implementer', id), ['check-report', 'implementer', id, '--format', 'json']);
+const check = (dir: string, id = TASK, root = 'spec', flags: string[] = []) =>
+  cli(dir, root, message('implementer', id), ['check-report', 'implementer', id, ...flags, '--format', 'json']);
 const advance = (dir: string, id = TASK) =>
   cli(dir, 'spec', message('implementer', id), ['ticket', 'advance', id, '--report', '-', '--format', 'json']);
 async function start(dir: string, id = TASK, role = 'implementer') {
@@ -173,7 +174,7 @@ it('PIP-046/S7 A nested project reads its own committed base policy', async () =
   symlinkSync(wt, symlink, 'dir');
 
   for (const root of [nested + '/spec', join(projectRoot, 'spec'), join(symlink, nested, 'spec')]) {
-    const out = await check(wt, TASK, root);
+    const out = await check(wt, TASK, root, ['--fresh']);
     expect.soft(out.code, output(out)).toBe(0);
   }
   expect(f.events()).toMatchObject(Array.from({ length: 3 }, () => ({
@@ -313,7 +314,7 @@ it('PIP-046/S12 A config edit takes effect after publication', async () => {
   const reviewed = await cli(wt, 'spec', approved, ['ticket', 'advance', TASK, '--report', '-', '--format', 'json']);
   expect(reviewed.code, output(reviewed)).toBe(0);
   expect(safeJson(reviewed.stdout)).toMatchObject({ status: 'done' });
-  const merged = await merge(f);
+  const merged = await asPerson(() => merge(f));
   expect(merged.code, output(merged)).toBe(0);
   expect.soft(g(f.repo, 'show', 'main:spec/config.json')).toContain('tests-B');
   expect.soft(f.events()).toMatchObject([

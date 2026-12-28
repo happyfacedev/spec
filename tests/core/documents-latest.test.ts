@@ -89,7 +89,7 @@ describe('PIP-006 documented scenarios in a ticket that came back', () => {
 
 describe('PIP-006 documented scenarios after the implementer (R9, R10)', () => {
   const docs = done('spec-writer', listed(NEW));
-  const after = [docs, done('tester'), done('implementer'), done('reviewer', { verdict: 'changes' })];
+  const built = [docs, done('tester'), done('implementer')];
   const line = 'TypeError: gemini.stream is not a function';
 
   it('PIP-006/S29 Before the implementer, a documented scenario still needs a passing test (also after a blocked implementer stage)', () => {
@@ -100,6 +100,8 @@ describe('PIP-006 documented scenarios after the implementer (R9, R10)', () => {
   });
 
   it("PIP-006/S37 After the implementer, a documented scenario's failing test is held like any test", () => {
+    // A person sent the ticket back to the tester (PIP-001/R4).
+    const after: HistoryEntry[] = [...built, { ...done('tester'), result: 'reopened' }];
     const failing = check(after, { [S4]: failsOn('assertion') });
     expect(failing.problems).toEqual([]);
     expect(failing.ok).toBe(true);
@@ -118,7 +120,7 @@ describe('PIP-006 documented scenarios after the implementer (R9, R10)', () => {
     const ctx: StageContext = {
       spec: fx.spec,
       index: fx.index,
-      ticket: { ...t, data: { ...t.data, status: 'in_progress', stage: 'implementer', history: after } },
+      ticket: { ...t, data: { ...t.data, status: 'in_progress', stage: 'implementer', history: [...built, done('reviewer', { verdict: 'changes' })] } },
       role: 'implementer',
       changedPaths: ['src/core/select.ts'],
       specPrefix: 'spec',

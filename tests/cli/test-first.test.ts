@@ -3,7 +3,7 @@
 import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { approveSpecReview, gitFixture, report, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { approveSpecReview, gitFixture, report, unlistedTests, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 
 const fx = gitFixture('spec-test-first');
 afterAll(fx.cleanup);
@@ -48,13 +48,13 @@ describe('PROP-201, test-first', () => {
     expect(await json(testerReport, 'ticket', 'advance', 'PROP-201')).toMatchObject({ next: 'implementer', status: 'open', problems: [] });
   }, 60_000);
 
-  it("implementer: the brief says the tests are red; editing the tester's test is refused", async () => {
+  it("implementer: the brief says the tests are red; an unlisted edit of a test is refused", async () => {
     expect((await fx.spec('', 'brief', 'implementer', 'PROP-201')).stdout).toContain("The tester's tests for these fail now.");
     expect((await fx.spec('', 'ticket', 'start', 'PROP-201', 'implementer')).code).toBe(0);
     fx.apply('reference/PROP-201.implementer.patch');
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '\n// loosened\n');
     const msg = report('role: implementer\nticket: PROP-201\nresult: done\nsummary: Added gemini to PROVIDER_IDS');
-    expect((await json(msg, 'check-report', 'implementer', 'PROP-201')).problems).toEqual([expect.stringMatching(/the tests are the tester's/)]);
+    expect((await json(msg, 'check-report', 'implementer', 'PROP-201')).problems).toEqual([unlistedTests('tests/PRV-001.test.ts')]);
     fx.git('checkout', '--', 'tests/PRV-001.test.ts');
     expect(await json(msg, 'ticket', 'advance', 'PROP-201')).toMatchObject({ next: 'reviewer', status: 'open', problems: [] });
   }, 60_000);

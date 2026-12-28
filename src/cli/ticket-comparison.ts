@@ -17,6 +17,7 @@ import { treeKey } from '../io/test-run-store';
 import type { Workspace } from '../io/workspace';
 import { committedSpec, specFolder } from './committed-spec';
 import { isGenerated } from './generated';
+import { ticketMachinery } from './ticket-machinery';
 
 const isUnder = (path: string, dir: string) => dir === '.' || path === dir || path.startsWith(dir + '/');
 
@@ -154,7 +155,8 @@ export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolic
   if (changed.code !== 0) return { error: 'git could not read the changed paths' } as const;
   const setup = new Set(loadSetupPaths(root, ticket.id));
   const paths = projectRelative(project, changed.stdout.split('\0').filter((path) => path !== '' && !setup.has(path)));
-  const configChanged = paths.includes(toPosix(join(specPrefix, 'config.json')));
+  const machinery = ticketMachinery(ws, ticket, policy, paths, tree);
+  if ('error' in machinery) return machinery;
   const baseWorkspace = { ...ws, projectRoot: project, config };
   const isTest = (path: string): boolean => !isUnder(path, specPrefix) && !isSpecPath(path, specPrefix, config.specGlobs)
     && matchesAny(path, config.testGlobs);
@@ -175,7 +177,7 @@ export function compareTicket(ws: Workspace, ticket: Ticket, policy: TicketPolic
       || (statusOf(unit, before.index.byId) !== 'removed' && statusOf(now, after.index.byId) === 'removed');
   }).map((unit) => unit.id);
 
-  return { ...policy, fork, tree, configChanged, codePaths, isTest, before, after, delta, editedDefinitions };
+  return { ...policy, fork, tree, machinery, codePaths, isTest, before, after, delta, editedDefinitions };
 }
 
 export interface TicketPolicy {
@@ -207,7 +209,7 @@ export interface TicketPolicyFailure {
 export interface TicketComparison extends TicketPolicy {
   readonly fork: string;
   readonly tree: string;
-  readonly configChanged: boolean;
+  readonly machinery: readonly string[];
   readonly codePaths: readonly string[];
   readonly isTest: (path: string) => boolean;
   readonly before: NonNullable<ReturnType<typeof committedSpec>>;
@@ -217,8 +219,8 @@ export interface TicketComparison extends TicketPolicy {
 }
 
 export function requiresFinalReview(ticket: Ticket, comparison: TicketComparison): boolean {
-  const { configChanged, config, codePaths, delta, editedDefinitions } = comparison;
-  if (configChanged) return true;
+  const { machinery, config, codePaths, delta, editedDefinitions } = comparison;
+  if (machinery.length > 0) return true;
   if (codePaths.length === 0) return false;
   if (editedDefinitions.length > 0 || codePaths.some((path) => matchesAny(path, config.reviewRiskGlobs))) return true;
   const features = new Set([...delta.added, ...delta.changed, ...delta.removed, ...delta.reworded,

@@ -6,7 +6,7 @@ import { saveStageStart } from '../../src/io/ticket-state';
 import { report, tempDir } from '../helpers';
 import { FIRST, SECOND, feature, featurePath, memberRepo } from './member-overlap-fixture';
 import { commit, config, entry, g, invoke, next, ticket, tree, write } from './next-waits-fixture';
-import { head, history, setState, start } from './overlap-fixture';
+import { finishedHistory, head, history, setState } from './overlap-fixture';
 import { diffGroup, group, patches } from './reviewer-diff-helpers';
 import { quote } from './stage-selection-fixture';
 import { raceAtAdmission } from './start-barrier';
@@ -132,19 +132,31 @@ it('PIP-046/S17 A ticket config edit cannot hide its committed changes', async (
     const clash = git(r.repo, ['merge-tree', '--write-tree', '--name-only', head(r.proposal), head(r.other)]);
     expect(clash.code, clash.stderr).toBe(1);
     expect(clash.stdout.split('\n')).toContain(PATH);
-    const race = await raceAtAdmission(r.repo, PROPOSAL, () => next(r.proposal, PROPOSAL), async () => {
-      expect(ticket(r.other, OTHER)).toMatchObject({ status: 'open', stage: null });
-      expect.soft(g(r.proposal, 'merge-base', 'HEAD', REMOTE)).toBe(r.release);
-      expect.soft(r.fx.git('-C', r.proposal, 'merge-base', '--is-ancestor', 'refs/heads/side', 'HEAD').code).toBe(1);
-      return start(r.other, OTHER, 'tester');
+    const otherScope = { touches: ['OPT-002'], history: r.approved.map((record, i) =>
+      i === 0 ? { ...record, at: '2026-10-28T15:00:00.000Z' } : record) };
+    setState(r.other, OTHER, { ...otherScope, status: 'in_progress', stage: 'tester' });
+    const running = entry(await next(r.proposal, PROPOSAL));
+    expect.soft(running).toMatchObject({
+      action: 'delegate', role: 'tester', notes: [{ id: OTHER, reason: 'both change ' + reason }],
     });
-    expect(race.contender.code, race.contender.stdout + race.contender.stderr).toBe(0);
-    expect.soft(ticket(r.other, OTHER)).toMatchObject({ status: 'in_progress', stage: 'tester' });
-    expect.soft(race.winner.code, race.winner.stderr || reason).toBe(1);
+
+    if (shared) continue;
+    const raced = committedBaseFixture();
+    setState(raced.proposal, PROPOSAL, { history: raced.approved, touches: raced.proposalTouches });
+    const race = await raceAtAdmission(raced.repo, PROPOSAL, () => next(raced.proposal, PROPOSAL), () => {
+      expect.soft(g(raced.proposal, 'merge-base', 'HEAD', REMOTE)).toBe(raced.release);
+      expect.soft(raced.fx.git('-C', raced.proposal, 'merge-base', '--is-ancestor', 'refs/heads/side', 'HEAD').code).toBe(1);
+      const later = finishedHistory(OTHER).map((record, i) => ({
+        ...record, at: `2026-10-28T${String(15 + i)}:00:00.000Z`, ...(i === 0 ? { routingBase: BASE } : {}),
+      }));
+      setState(raced.other, OTHER, { status: 'done', touches: ['OPT-002'], history: later });
+      return next(raced.repo, OTHER);
+    });
+    expect.soft(ticket(raced.other, OTHER)).toMatchObject({ status: 'done', stage: null });
+    expect.soft(race.winner.code, race.winner.stderr).toBe(1);
     const response = entry(race.winner);
-    expect.soft(response.action).toBe('waiting');
-    expect.soft(response.reason).toMatchObject({ kind: 'overlap', tickets: [OTHER] });
-    expect.soft(response.blockers?.map(({ text }) => text).join('\n') ?? '').toContain(`both change ${reason}`);
-    expect.soft(ticket(r.proposal, PROPOSAL)).toMatchObject({ status: 'open', stage: null });
+    expect.soft(response).toMatchObject({ action: 'waiting', reason: { kind: 'overlap', tickets: [OTHER] } });
+    expect.soft(response.blockers).toContainEqual(expect.objectContaining({ text: OTHER + ' is done; merge ticket/' + OTHER + ' first' }));
+    expect.soft(ticket(raced.proposal, PROPOSAL)).toMatchObject({ status: 'open', stage: null });
   }
 }, 120_000);

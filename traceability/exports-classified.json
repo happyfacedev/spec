@@ -1528,10 +1528,6 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/core/pipeline.ts#hasSpecFinding": {
-      "class": "internal-helper",
-      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
-    },
     "src/core/pipeline.ts#implementerRan": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
@@ -1597,6 +1593,14 @@
       "reason": "reached from cmdPlan (tickets.Plan)"
     },
     "src/core/plan.ts#footprint": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#inFlight": {
+      "class": "internal-helper",
+      "reason": "reached from cmdPlan (tickets.Plan)"
+    },
+    "src/core/plan.ts#noteText": {
       "class": "internal-helper",
       "reason": "reached from cmdPlan (tickets.Plan)"
     },
@@ -1900,6 +1904,10 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
+    "src/core/schemas.ts#StageWaits": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
     "src/core/schemas.ts#TICKET_EVENTS_FORMAT": {
       "class": "internal-helper",
       "reason": "reached from FileTicketStore (tickets.FilesStore)"
@@ -1915,6 +1923,10 @@
     "src/core/schemas.ts#UnknownKey": {
       "class": "internal-helper",
       "reason": "reached from FileTicketStore (tickets.FilesStore)"
+    },
+    "src/core/schemas.ts#WaitReason": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
     },
     "src/core/schemas.ts#contractRef": {
       "class": "internal-helper",
@@ -1944,6 +1956,10 @@
       "class": "internal-helper",
       "reason": "reached from QuestionSchema (tickets.Question)"
     },
+    "src/core/schemas.ts#readStageWaits": {
+      "class": "internal-helper",
+      "reason": "reached from cmdStats (pipeline.Stats)"
+    },
     "src/core/schemas.ts#retiredNumber": {
       "class": "internal-helper",
       "reason": "no caller in src/: exported for tests or unused"
@@ -1971,6 +1987,10 @@
     "src/core/schemas.ts#ticketTypeProblems": {
       "class": "internal-helper",
       "reason": "reached from ticketAnswer (tickets.TicketAnswer, tickets.AnswerResult)"
+    },
+    "src/core/schemas.ts#touchedId": {
+      "class": "internal-helper",
+      "reason": "reached from ticketNew (tickets.TicketNew, tickets.TicketNewResult)"
     },
     "src/core/schemas.ts#unitId": {
       "class": "internal-helper",
@@ -3112,6 +3132,10 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
+    "src/io/ticket-state.ts#forgetStageWaits": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
     "src/io/ticket-state.ts#isAlive": {
       "class": "internal-helper",
       "reason": "reached from mergeTicket (workspace.MergeBaseMoved)"
@@ -3136,7 +3160,15 @@
       "class": "internal-helper",
       "reason": "reached from addLocked (workspace.GitRefused, workspace.SetupFailed)"
     },
+    "src/io/ticket-state.ts#rememberStageWait": {
+      "class": "internal-helper",
+      "reason": "reached from startTicket (pipeline.StageRefused)"
+    },
     "src/io/ticket-state.ts#rememberedModel": {
+      "class": "internal-helper",
+      "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
+    },
+    "src/io/ticket-state.ts#rememberedWaits": {
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },

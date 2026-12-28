@@ -4,7 +4,7 @@ import { isMap, isScalar, isSeq } from 'yaml';
 import { z } from 'zod';
 import { PATTERNS, classifyId, isFeatureId } from './ids';
 import { isRecordedCost, isRecordedModel } from './transcript';
-import { isProjectRelativeGlob } from './glob';
+import { isProjectRelativeGlob, isMachinery } from './glob';
 import { stageCommandSlots } from './stage-command';
 
 export const ID_FORMAT = 'id-format:';
@@ -29,8 +29,11 @@ export const TICKET_EVENTS_FORMAT = 3;
 export const FORMAT_VERSION = TICKET_EVENTS_FORMAT;
 
 const UNIT_KINDS = new Set(['feature', 'scenario', 'rule', 'contract', 'field', 'invariant', 'decision', 'screen']);
+const isUnitId = (s: string) => UNIT_KINDS.has(classifyId(s) ?? '');
 /** Any spec unit a ticket or question may point at. */
-export const unitId = idOf('unit', (s) => UNIT_KINDS.has(classifyId(s) ?? ''));
+export const unitId = idOf('unit', isUnitId);
+/** What a ticket may touch: a unit, or a path of spec's machinery (TKT-001/R15). */
+export const touchedId = idOf('unit', (s) => isUnitId(s) || isMachinery(s));
 
 /** YAML `key:` with no value parses as null; treat it as an empty list. */
 const list = <T extends z.ZodType>(item: T) =>
@@ -225,6 +228,20 @@ export function readBriefMeasure(value: unknown): BriefMeasure | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+export const WaitReason = z.enum(['question', 'depends_on', 'overlap', 'sync-conflict', 'models-unavailable', 'noted']);
+export type WaitReason = z.infer<typeof WaitReason>;
+/** Whole seconds per reason. */
+export type StageWaits = Readonly<Partial<Record<WaitReason, number>>>;
+
+/** The known reasons that hold a whole number, 0 or more. Waits are optional data: anything else is ignored (PIP-064/R3). */
+export function readStageWaits(value: unknown): [WaitReason, number][] {
+  const waits = z.record(z.string(), z.unknown()).safeParse(value).data ?? {};
+  return WaitReason.options.flatMap((reason): [WaitReason, number][] => {
+    const time = z.number().int().nonnegative().safeParse(waits[reason]);
+    return time.success ? [[reason, time.data]] : [];
+  });
+}
+
 export const HistoryEntry = z.looseObject({
   at: scalarText,
   role: z.enum(ROLES),
@@ -253,6 +270,8 @@ export const HistoryEntry = z.looseObject({
   blockers: z.array(z.looseObject({ text: z.string(), cites: z.array(z.string()).optional(), external: z.boolean().optional(), tests: z.boolean().optional() })).optional(),
   /** Done tester stages that follow a hand-off only: whether the combined tree passes every done-implementer check (PIP-008/R14). */
   passed: z.boolean().optional(),
+  /** Done implementer stages and hand-offs only: the report's test edits, for the reviewer to rule on (PIP-016/R7). */
+  testEdits: z.array(z.looseObject({ path: z.string(), scenario: z.string() })).optional(),
   reviewRequired: z.boolean().optional(),
   uncoveredScenarios: z.array(scenarioId).optional(),
   /** The first record holds the light lane the ticket started in; any record holds "full" when it moved the ticket out of one (PIP-021/R2, R3). */
@@ -269,6 +288,8 @@ export const HistoryEntry = z.looseObject({
   cost_usd: z.number().refine(isRecordedCost, { error: 'must be finite, nonnegative and below 1000000' }).optional(),
   /** Stats ignores malformed measurements and keeps the rest of the history usable. */
   brief: z.unknown().optional(),
+  /** Seconds the start was refused, per reason. Stats ignores malformed values (PIP-064/R3). */
+  waits: z.unknown().optional(),
   /** How many of the stage's reports were refused at intake, the refusal that blocked it included; left out when none was. */
   refusals: z.number().int().nonnegative().optional(),
 });
@@ -325,6 +346,10 @@ export const MutationSchema = z.strictObject({
 });
 export type Mutation = z.infer<typeof MutationSchema>;
 
+/** A test file an implementer changed and a scenario it checks (PIP-061/R3). */
+export const TestEditSchema = z.strictObject({ path: z.string().min(1), scenario: scenarioId });
+export type TestEdit = z.infer<typeof TestEditSchema>;
+
 /** The one fenced `report` block a role ends its final message with. */
 export const ReportSchema = z.strictObject({
   role: z.enum(ROLES),
@@ -344,11 +369,13 @@ export const ReportSchema = z.strictObject({
   /** Tester only: a wrong implementation each changed scenario's test fails against (PIP-019). */
   mutations: list(MutationSchema),
   expectedModelFailures: z.array(z.string()).optional(),
+  /** Implementer only: the test files it changed on a ticket with a tester stage (PIP-005/R1). */
+  testEdits: list(TestEditSchema),
   /** Any role: "full" when the stage found the ticket needs a stage its light lane skips; no report can make a lane lighter (PIP-021/R4). */
   lane: z.literal('full').optional(),
 });
-/** `documents`, `checklist` and `mutations` are always set by the parser; a report built by hand may leave them out. */
-export type Report = Omit<z.infer<typeof ReportSchema>, 'documents' | 'checklist' | 'mutations'> & { documents?: string[]; checklist?: ChecklistItem[]; mutations?: Mutation[] };
+/** `documents`, `checklist`, `mutations` and `testEdits` are always set by the parser; a report built by hand may leave them out. */
+export type Report = Omit<z.infer<typeof ReportSchema>, 'documents' | 'checklist' | 'mutations' | 'testEdits'> & { documents?: string[]; checklist?: ChecklistItem[]; mutations?: Mutation[]; testEdits?: TestEdit[] };
 
 export const TICKET_TYPES = ['proposal', 'bug', 'task'] as const;
 export type TicketType = (typeof TICKET_TYPES)[number];
@@ -365,7 +392,7 @@ export const TicketFrontmatter = z.looseObject({
     error: 'resolved_by must be a decision ID or a complete Git object ID',
   }).optional(),
   stage: nullable(z.enum(ROLES)),
-  touches: list(unitId),
+  touches: list(touchedId),
   violates: list(scenarioId),
   /** Which stages the ticket runs; read only until the first stage is recorded (PIP-021/R2). Left out, "full". */
   lane: z.enum(LANES).optional(),
@@ -481,6 +508,10 @@ export function ticketTypeProblems(t: TicketFrontmatter): { message: string; fix
   }
   if (t.type !== 'bug' && t.touches.length === 0) {
     out.push({ message: `a ${t.type} must touch at least one unit`, fix: 'add the units it changes to touches' });
+  }
+  const machinery = t.touches.filter((entry) => isMachinery(entry));
+  if (machinery.length > 0 && (t.type !== 'task' || machinery.length < t.touches.length)) {
+    out.push({ message: 'only a task that touches no unit may name machinery', fix: `file a task whose touches names only ${machinery.join(', ')}` });
   }
   if (t.type !== 'bug' && t.violates.length > 0) {
     out.push({ message: `only bugs may list violates`, fix: 'move the IDs to touches, or set type: bug' });

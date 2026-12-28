@@ -2,7 +2,7 @@
 
 ### pipeline.Stats
 Kind: operation · Status: active
-`spec stats [<TICKET>...] [--since <date>]`: how many stages each ticket took against the fewest its type needs, how often they blocked, were reopened or had a report refused (pending or recorded), the role and used attempts of any running stage, how many questions a person answered, the verdicts of each review in order and the findings per class, with totals; counts of flaky tests recorded by stage checks, by ticket and by name (PIP-020/R11); each ticket's recorded time and lead time to completion merge creation (PIP-020/R12); merges per UTC day (PIP-020/R13); and per role, its stages, their total and median recorded time and their total recorded cost. A recorded time is elapsed time from a stage's start to its recording, waiting for a test-run turn included (PIP-020/R8). It reads tickets.Ticket.history, tickets.Ticket.questions, tickets.Ticket.status, tickets.Ticket.stage, the running stage's refusal count from report intake (PIP-018) and the configured base's first-parent history (PIP-020/R13). It changes nothing. Exits 0.
+`spec stats [<TICKET>...] [--since <date>]`: how many stages each ticket took against the fewest its type needs, how often they blocked, were reopened or had a report refused (pending or recorded), the role and used attempts of any running stage, how many questions a person answered, the verdicts of each review in order and the findings per class, with totals; counts of flaky tests recorded by stage checks, by ticket and by name (PIP-020/R11); each ticket's recorded time and lead time to completion merge creation (PIP-020/R12); merges per UTC day (PIP-020/R13); waiting time per reason (PIP-064/R4); and per role, its stages, their total and median recorded time and their total recorded cost. A recorded time is elapsed time from a stage's start to its recording, waiting for a test-run turn included (PIP-020/R8). It reads tickets.Ticket.history, tickets.Ticket.questions, tickets.Ticket.status, tickets.Ticket.stage, the running stage's refusal count from report intake (PIP-018) and the configured base's first-parent history (PIP-020/R13). It changes nothing. Exits 0.
 Output: pipeline.StatsResult | tickets.UnknownTicket | cli.UsageError
 
 #### pipeline.Stats.tickets
@@ -35,6 +35,22 @@ Across those tickets, one entry per role with at least one stage, in the order "
 
 #### pipeline.StatsResult.briefs
 Recorded brief sizes and role budgets across those tickets, with over-budget counts by ticket and role. Left out when there are no measured briefs (PIP-047/R4, R5). Type: pipeline.BriefStats?
+
+#### pipeline.StatsResult.waits
+Recorded waits across those tickets, one row per reason, longest time first. Left out when none was recorded (PIP-064/R4). Type: pipeline.WaitStats[]?
+
+### pipeline.WaitStats
+Kind: type · Status: active
+One reason that stages waited for, read from pipeline.StageRecord.waits.
+
+#### pipeline.WaitStats.reason
+The wait's reason, or "noted" for starts with an overlap note. Type: string
+
+#### pipeline.WaitStats.stages
+How many recorded stages hold this reason. Type: int
+
+#### pipeline.WaitStats.duration_s
+The sum of their waits for it, in seconds. Type: int
 
 ### pipeline.BriefMeasure
 Kind: type · Status: active

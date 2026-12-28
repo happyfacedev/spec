@@ -174,6 +174,14 @@ export function validTesterMutations(...scenarios: string[]): string {
   return 'mutations: ' + JSON.stringify(testerMutations(...scenarios));
 }
 
+/** The problem for test files an implementer changed and its report does not list (PIP-005/R1). */
+export const unlistedTests = (...files: string[]): string =>
+  `test files changed but not listed under testEdits: ${files.join(', ')}; list each as { path, scenario }, or revert it`;
+
+/** An implementer report's testEdits line: each file with a scenario it checks. */
+export const testEdits = (...edits: (readonly [path: string, scenario: string])[]): string =>
+  'testEdits: ' + JSON.stringify(edits.map(([path, scenario]) => ({ path, scenario })));
+
 /** The mutations `validTesterMutations` reports, as the stage record keeps them. */
 export function testerMutations(...scenarios: string[]): { scenario: string; wrong: string }[] {
   return scenarios.map((scenario) => ({ scenario, wrong: `ignores what ${scenario} says` }));

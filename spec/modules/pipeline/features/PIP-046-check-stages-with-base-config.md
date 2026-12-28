@@ -5,7 +5,7 @@ module: pipeline
 status: active
 decisions: [ADR-083]
 retired: [S2, S4, S9, R4]
-invariants: [INV-002, INV-003, INV-015, INV-016, INV-022, INV-023, INV-028, INV-031]
+invariants: [INV-002, INV-003, INV-010, INV-015, INV-016, INV-022, INV-023, INV-028, INV-031]
 writes: [pipeline.StageRecord.routingBase, pipeline.StageStartRecord.routingBase, pipeline.StageStartRecord.routingEvidence]
 ---
 
@@ -135,9 +135,9 @@ When `spec lint --ci` checks the proposal branch through lint.Lint with lint.Lin
 Then it reports L035 for the reused scenario ID (R1, LNT-018/R4)
 When a stage check runs an all-stage check command on the proposal
 Then its "SPEC_CHECK_BASE" is the commit at the proposal's merge base with the remote-tracking tip (R1, PIP-006/R13)
-When the other ticket starts a file-changing stage during preparation of an otherwise eligible file-changing start for the proposal
-Then the live overlap recheck holds the proposal for the shared code path (R1, PIP-045/R1, INV-022)
-And if the other ticket also has recorded work on the same scenario, with neither ticket declaring that unit, the hold names the shared spec unit (R1, PIP-031/R1)
+When the other ticket, which started later, is recorded done during preparation of an otherwise eligible file-changing start for the proposal
+Then the live overlap recheck holds the proposal for the shared code path until the other ticket is merged (R1, PIP-045/R1, INV-022)
+But while the other ticket is running a stage instead, `spec next` starts the proposal's stage with a cli.Next.notes entry naming that path, or the shared spec unit if the other ticket also has recorded work on the same scenario with neither ticket declaring it (R1, PIP-002/R9, PIP-031/R1)
 But when the reviewer brief and stage check are requested with the committed config at the release tip lacking format.Config.formatVersion or set to version 1, the default reviewer comparison is unavailable and the stage check starts no project command (R3, PIP-016/R2)
 
 ### S18: Worktree creation and commit hooks use the committed project base
@@ -175,6 +175,22 @@ But in a separate first start where writing the file for pipeline.StageStartReco
 When the write becomes possible and the person starts or restarts that stage
 Then the start succeeds, keeps "release" as pipeline.StageStartRecord.routingBase and creates the empty file for pipeline.StageStartRecord.routingEvidence without manual cleanup (R1)
 
+### S22: An upgraded CLI does not judge the ticket that brings it
+Given "TASK-900" names ".spec/bin" in tickets.Ticket.touches on "main", and its worktree holds a ".spec/bin/spec.cjs" that reports success for every check, record and merge, while the primary checkout has the CLI pinned on "main"
+And the implementer also changed "src/a.ts"
+When its done report is checked through pipeline.CheckReport and then pipeline.AdvanceTicket, each run from the project root as the stage's task gives the commands (PIP-017/R2)
+Then both refuse the report and name "src/a.ts" (R5, PIP-005/R10, INV-010)
+And the same holds for a config key only the new CLI knows, on a ticket that also names "spec/config.json": the refusal is an L001 error for "spec/config.json" (R3, R5)
+When an accepted, reviewed version of the ticket, whose CLI works, is merged from the primary checkout by a person
+Then the CLI pinned on "main" before the merge runs the gate, and the next `.spec/bin/spec` command there runs the new one (R5, INV-002)
+
+### S23: Where the CLI on a ticket's branch does run
+Given the spec Git hooks are installed, and the branches of "TASK-901" and "TASK-902" each hold a changed, working ".spec/bin/spec.cjs"
+When a person merges the done "TASK-901" through workspace.Merge from the primary checkout
+Then its CLI runs the hooks for the merge candidate's commit before the gate's first step, and the CLI pinned on "main" runs the gate (R5, INS-015/R11)
+When "TASK-902" is started with `spec ticket start TASK-902 implementer` in the primary checkout, as in S16, and `.spec/bin/spec` checks its done report there through pipeline.CheckReport
+Then the CLI on "ticket/TASK-902" checks it (R5)
+
 ## Rules
 
 - R1: At first stage admission, take format.Config.baseBranch from the project's committed config at the tip of the primary checkout's branch. If a direct `spec ticket start` switched the primary checkout to this ticket's branch (PIP-002/S17, PIP-002/R6), use the tip of the branch it was on before the switch to read both format.Config.baseBranch and the committed base policy. If that previous branch was a ticket branch, give the PIP-005/S22 could-not-run outcome with the R3 problem naming the previous branch and restore that branch under PIP-002/R6. Otherwise, refuse the start if the source is detached, is a ticket branch, or has unreadable or invalid committed config. Also refuse if the configured ref cannot be resolved under PIP-045/R2 or names a ticket branch. Give the applicable R3 or PIP-045/R2 problem and write no routingBase. On successful first admission, write the configured ref spelling once to pipeline.StageStartRecord.routingBase. Across stage recordings, later starts and restarts, preserve that value when updating the record under PIP-025/R2. When recording the first stage, copy the value to pipeline.StageRecord.routingBase. Checks use the stage-start record as authority. After recording the first stage, a missing or different history copy makes policy unavailable. An unreadable or malformed start record also makes policy unavailable. The CLI retains pipeline.StageStartRecord.routingEvidence in the common Git directory independently of the replaceable start record and the ticket's history. Create it empty at first admission, set it to the recorded phase when recording the first stage, and preserve that phase on later starts and restarts. When that evidence exists and the start record lacks routingBase, the policy is unavailable under R3. A legacy ticket whose authoritative value was never written uses the same source and checkout handling as first admission, including after a direct start switched the primary checkout to its ticket branch. Ignore the history copy. If that source or its ref is unusable, its policy is unavailable. Resolve the ref under PIP-045/R2 once per invocation. Use the resulting commit as the base revision, with the pre-switch branch tip as the base revision on the direct-switch path above. Read policy from that base revision and use its merge base with the ticket for changes, scenario deltas, added stubs and proof code. For stage checks, the "configured base branch" in PIP-036/R4 means this recorded routingBase ref, with the primary checkout source for legacy tickets.
@@ -188,6 +204,7 @@ Then the start succeeds, keeps "release" as pipeline.StageStartRecord.routingBas
   For an unreadable or malformed start record use "cannot read the stage-start record for <ticket>". If the start record has lost the routingBase member use "the stage-start record for <ticket> is missing routingBase (sync the ticket worktree with main to update its pinned CLI)". For a mismatched first history value use "stage-start routingBase <base> disagrees with first history routingBase <history>". For an absent first history value use "first history entry is missing routingBase <base> recorded at stage start".
   A committed config without a format.Config.formatVersion or with a version below 2 is unavailable as a policy or routing source. For a missing, unreadable or invalid config at the resolved base revision use "cannot read stage policy from committed config <path> on <base>". If the config uses a newer version or keys the pin cannot read, append " (sync the ticket worktree with main to update its pinned CLI)" to the problem naming the unreadable config.
   When more than one problem applies to the same check, give the R3 problem first, followed by the applicable problems from PIP-036/S21, PIP-005/S22 and PIP-043/S8 in that order.
+- R5: The CLI pinned in the primary checkout checks, records and merges every ticket, including one that replaces the pinned CLI: the copy on the ticket's branch is part of the change and judges nothing, with two exceptions. Git hooks run it, in the ticket's worktree and when the merge candidate is committed, before the gate (INS-015/R11). A ticket started directly, without a worktree, has its stages checked and recorded by it, since its branch is then checked out in the primary checkout (PIP-002/R6). The upgrade takes effect when the ticket lands. A config key only the new CLI reads therefore goes in a later ticket that depends on the upgrade.
 
 ## Out of scope
 

@@ -94,6 +94,9 @@ Open questions for a person, with their question IDs. Type: cli.NextQuestion[]?
 #### cli.Next.blockers
 Gate, start or merge-order diagnostics, including the diagnostic when a decision cannot be made. Type: cli.NextBlocker[]?
 
+#### cli.Next.notes
+Only on a "delegate" entry: the conflicting tickets the stage does not wait for but will merge with, each with the overlap reason (PIP-002/R9). Left out when there are none. Type: tickets.TicketReason[]?
+
 ### cli.NextReason
 Kind: type · Status: active
 Why a stage cannot start or restart now, or a done ticket cannot merge yet. Only the members relevant to this wait are present.
@@ -169,6 +172,9 @@ The planned or started worktree path. Type: string?
 
 #### cli.NextSummary.model
 The model selected for the stage, or null when none is configured. Type: string | null
+
+#### cli.NextSummary.notes
+The same notes as cli.Next.notes in the full listing. Type: tickets.TicketReason[]?
 
 ### cli.NextQuestion
 Kind: type · Status: active

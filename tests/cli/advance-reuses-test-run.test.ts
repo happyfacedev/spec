@@ -50,7 +50,7 @@ interface Case {
   kept: string;
   runs(): number;
   checks(): number;
-  checkReport(role?: string, proj?: string): Promise<void>;
+  checkReport(role?: string, proj?: string, fresh?: boolean): Promise<void>;
   advance(proj?: string): Promise<{ stdout: string; stderr: string; code: number }>;
   flag(name: string, on: boolean): void;
 }
@@ -104,8 +104,8 @@ async function stage(prefix: string, layout: 'plain' | 'two' = 'plain', checkCac
     kept: join(fx.repo, '.git/spec/test-runs/TASK-101.json'),
     runs: () => lines('count'),
     checks: () => lines('checks'),
-    async checkReport(role = 'implementer', at = proj) {
-      await cli(at)(msg(role), 'check-report', role, 'TASK-101', '--format', 'json');
+    async checkReport(role = 'implementer', at = proj, fresh = false) {
+      await cli(at)(msg(role), 'check-report', role, 'TASK-101', ...(fresh ? ['--fresh'] : []), '--format', 'json');
     },
     advance: (at = proj) => cli(at)(msg('implementer'), 'ticket', 'advance', 'TASK-101'),
     flag(name, on) {
@@ -258,7 +258,7 @@ describe('PIP-008 advance and the test run a check kept', () => {
       expect(c.runs()).toBe(1);
       expect(existsSync(c.kept)).toBe(true);
       c.flag(noResults, true);
-      await c.checkReport();
+      await c.checkReport('implementer', c.proj, true);
       expect(c.runs()).toBe(2);
       expect(existsSync(c.kept), noResults).toBe(false);
       c.flag(noResults, false);
@@ -274,7 +274,7 @@ describe('PIP-008 advance and the test run a check kept', () => {
     await c.checkReport();
     expect(c.runs()).toBe(1);
     c.flag('fail', true);
-    await c.checkReport();
+    await c.checkReport('implementer', c.proj, true);
     expect(c.runs(), 'the later check ran the tests and the rerun').toBe(3);
     c.flag('fail', false);
     const out = await c.advance();

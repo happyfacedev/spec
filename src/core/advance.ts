@@ -2,8 +2,8 @@
 // writes the ticket, runs build and commits.
 import { compareIds } from './ids';
 import type { Ticket } from './model';
-import { hasSpecFinding, isBuildStage, isMergeStage, laneOf, nextStage } from './pipeline';
-import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, TicketFrontmatter } from './schemas';
+import { isBuildStage, isMergeStage, laneOf, nextStage } from './pipeline';
+import type { BriefMeasure, HistoryEntry, Lane, Question, Report, Role, StageWaits, TicketFrontmatter } from './schemas';
 import type { TicketPatch } from './ticket-edit';
 import { type UnitIndex, isLive, statusOf } from './units';
 
@@ -20,6 +20,7 @@ export interface Measured {
   readonly model?: string;
   readonly cost_usd?: number;
   readonly brief?: BriefMeasure;
+  readonly waits?: StageWaits;
   /** How many of the stage's reports were refused at intake; left out when none was (PIP-018/R7). */
   readonly refusals?: number;
 }
@@ -40,19 +41,20 @@ export interface AdvanceOptions {
   readonly specIndex?: UnitIndex | undefined;
   /** The CLI found, from git and its own test run, that the ticket needs a stage its light lane skips (PIP-021/R5 to R7). */
   readonly widen?: boolean;
+  /** The fix changed more of the spec than the text its findings cite, so the spec-writer runs next (PIP-061/R1). */
+  readonly reopenSpec?: boolean;
 }
 
 /**
  * The lane the new record holds (PIP-021/R2 to R4, R8): the first record keeps the light lane the ticket started in; any record
- * holds "full" when it moves the ticket out of a light lane, because the report asked for it, the CLI found a gap, or a reviewer's
- * changes carry a spec or tests mark. Left out otherwise; a stage can only widen a lane.
+ * holds "full" when it moves the ticket out of a light lane, because the report asked for it or the CLI found a gap. Left out
+ * otherwise; a stage can only widen a lane.
  */
 function recordedLane(ticket: Ticket, report: Report, widen: boolean): Lane | undefined {
   const d = ticket.data;
   const before = laneOf(d.type, d.lane, d.history);
   if (before === 'full') return undefined;
-  const marked = report.role === 'reviewer' && report.result === 'done' && report.verdict === 'changes' && (hasSpecFinding(d.type, d.history, report.findings) || report.findings.some((f) => f.tests === true));
-  if (report.lane === 'full' || widen || marked) return 'full';
+  if (report.lane === 'full' || widen) return 'full';
   return d.history.length === 0 ? before : undefined;
 }
 
@@ -103,7 +105,11 @@ export function planAdvance(ticket: Ticket, report: Report, at: string, specChan
   if (report.role === 'tester' && report.result === 'done' && report.expectedModelFailures?.length) {
     entry.expectedModelFailures = [...report.expectedModelFailures];
   }
-  const history = [...d.history, entry];
+  if (report.role === 'implementer' && ((report.result === 'done' && !(build && lane === 'full')) || handoff) && report.testEdits?.length) entry.testEdits = report.testEdits;
+  const history: HistoryEntry[] = [...d.history, entry];
+  if (options.reopenSpec === true) {
+    history.push({ at, role: 'spec-writer', result: 'reopened', summary: 'the fix changed more of the spec than its findings cite', verdict: null, assumed: [] });
+  }
   const questions = [...d.questions];
   let n = nextQuestionNumber(questions);
   // A hand-off raises no question (PIP-008/R13).

@@ -17,6 +17,10 @@ if (process.env.SPEC_FIXTURE_TURN_CLOCK) {
 }
 syncBuiltinESMExports();
 
+if (process.env.SPEC_FIXTURE_PERSON) {
+  for (const stream of [process.stdin, process.stderr]) Object.defineProperty(stream, 'isTTY', { value: true });
+}
+
 if (process.env.SPEC_FIXTURE_STOP_AT && /(?:main\.ts|pinned\.cjs)$/.test(process.argv[1] ?? '')) {
   const write = process.stderr.write;
   let stopped = false;

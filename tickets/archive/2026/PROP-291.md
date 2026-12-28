@@ -2,7 +2,8 @@
 id: PROP-291
 type: proposal
 title: A changed test helper selects the tests that import it
-status: open
+status: absorbed
+absorbed_into: PROP-303
 stage: null
 touches: [PIP-041]
 violates: []

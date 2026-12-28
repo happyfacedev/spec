@@ -841,6 +841,10 @@
       "symbol": "HistoryEntry.uncoveredScenarios",
       "file": "src/core/schemas.ts"
     },
+    "pipeline.StageRecord.waits": {
+      "symbol": "HistoryEntry.waits",
+      "file": "src/core/schemas.ts"
+    },
     "pipeline.StageRefused": {
       "symbol": "startTicket",
       "file": "src/cli/tickets.ts"
@@ -885,6 +889,10 @@
       "symbol": "StatsResult.mergesByDay",
       "file": "src/core/stats.ts"
     },
+    "pipeline.StatsResult.waits": {
+      "symbol": "StatsResult.waits",
+      "file": "src/core/stats.ts"
+    },
     "pipeline.StatsTotals": {
       "symbol": "StatsTotals",
       "file": "src/core/stats.ts"
@@ -892,6 +900,10 @@
     "pipeline.TestCase": {
       "symbol": "TestCase",
       "file": "src/core/test-report.ts"
+    },
+    "pipeline.TestEdit": {
+      "symbol": "TestEditSchema",
+      "file": "src/core/schemas.ts"
     },
     "pipeline.TestFailureKind": {
       "symbol": "TestFailureKind",
@@ -944,6 +956,22 @@
     "pipeline.Verdict": {
       "symbol": "ReportSchema",
       "file": "src/core/schemas.ts"
+    },
+    "pipeline.WaitStats": {
+      "symbol": "WaitStats",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.WaitStats.duration_s": {
+      "symbol": "WaitStats.duration_s",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.WaitStats.reason": {
+      "symbol": "WaitStats.reason",
+      "file": "src/core/stats.ts"
+    },
+    "pipeline.WaitStats.stages": {
+      "symbol": "WaitStats.stages",
+      "file": "src/core/stats.ts"
     },
     "tickets.AbsorbedTicket": {
       "symbol": "AbsorbedTicket",
@@ -1248,6 +1276,10 @@
     "workspace.OwnWorktree": {
       "symbol": "removeLocked",
       "file": "src/cli/worktree.ts"
+    },
+    "workspace.PersonNeeded": {
+      "symbol": "personNeeded",
+      "file": "src/cli/merge.ts"
     },
     "workspace.PublishRefused": {
       "symbol": "publishError",

@@ -8,7 +8,7 @@ import type { ReportCheck } from '../../src/core/report';
 import type { Config } from '../../src/core/schemas';
 import { loadReportRefusals } from '../../src/io/report-store';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
-import { REPO, gitFixture, report, tempDir, validSpecWriterChecklist, validTesterMutations } from '../helpers';
+import { REPO, gitFixture, report, tempDir, unlistedTests, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { documentationStage, moveProviderTest, PRV, readCheck, SET, TICKET, unchangedSource } from './documents-fixture';
 import { append, cli, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 
@@ -161,7 +161,7 @@ describe('PIP-037 stage check command reuse', () => {
     expect(snapshotTree(fx.repo, tickets)?.tree).not.toBe(before?.tree);
   }, 120_000);
 
-  it.each(['base', 'tree', 'config', 'command', 'unreadable entry', 'failed run', 'tree changed during command'] as const)(
+  it.each(['base', 'tree', 'config', 'command', 'unreadable entry', 'failed run', 'tree changed during command', 'repeat check-report'] as const)(
     'PIP-037/S3 A command without a reliable matching success runs again (%s)',
     async (change) => {
       const command = `${countCheck}; [ ! -f .git/mutate ] || echo '// command edit' >> src/app.ts; [ ! -f .git/fail ]`;
@@ -206,6 +206,10 @@ describe('PIP-037 stage check command reuse', () => {
         expect(readFileSync(source, 'utf8')).toContain('// command edit');
         writeFileSync(source, originalSource);
         rmSync(join(fx.repo, '.git/mutate'));
+      }
+      if (change === 'repeat check-report') {
+        expect(await check(fx, 'implementer', 'TASK-101', implementer)).toMatchObject({ ok: true });
+        expect(counted(fx), 'repeating check-report as implementer runs the check command again').toHaveLength(2);
       }
       const out = await fx.spec(implementer, 'ticket', 'advance', 'TASK-101', '--report', '-');
       expect(out.code, out.stderr).toBe(0);
@@ -292,7 +296,7 @@ describe('PIP-006: check commands', () => {
     gitOk(fx, 'switch', '-qc', 'ticket/PROP-205');
     appendFileSync(join(fx.repo, 'tests/PRV-001.test.ts'), '\n// touched\n');
     const done = report('role: implementer\nticket: PROP-205\nresult: done\nsummary: Added the copy action');
-    const path = "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong";
+    const path = unlistedTests('tests/PRV-001.test.ts');
     const argv = command === 'check-report'
       ? ['check-report', 'implementer', 'PROP-205', '--format', 'json']
       : ['ticket', 'advance', 'PROP-205', '--report', '-'];

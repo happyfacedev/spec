@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { clearSavedReport, loadReport, loadReportRefusals, saveReport } from '../../src/io/report-store';
-import { validTesterMutations, writeFixtureReport } from '../helpers';
+import { unlistedTests, validTesterMutations, writeFixtureReport } from '../helpers';
 import {
   advance, append, check, checkJson, cli, failed, message, missing, names, passed, pending, proposal, put,
   quote, selectionFixture, start, tester, PROP, PRV, SET, TIMEOUT,
@@ -131,7 +131,7 @@ it('PIP-022/S6 A report that ended early cannot establish test coverage', async 
     writeFileSync(file, readFileSync(file, 'utf8').replace(/^status: .*$/m, 'status: in_progress').replace(/^stage: .*$/m, 'stage: implementer'));
   } });
   put(mixed.fx.repo, 'src/conversation/copy.ts', 'export const copy = 1;\n');
-  append(mixed.fx.repo, 'tests/PRV-001.test.ts', '\n// The implementer cannot edit this\n');
+  append(mixed.fx.repo, 'tests/PRV-001.test.ts', '\n// The implementer does not list this edit\n');
   rawResult(mixed, 'full', DART_CLOSED, 1);
   const refused = await mixed.fx.spec(message('implementer', 'PROP-205'), 'ticket', 'advance', 'PROP-205', '--report', '-', '--format', 'json');
   expect(refused.code, refused.stdout + refused.stderr).toBe(1);
@@ -139,7 +139,7 @@ it('PIP-022/S6 A report that ended early cannot establish test coverage', async 
     attempt: 1,
     problems: [
       NO_RESULTS + DART_CLOSURE,
-      "on a proposal the tests are the tester's and the implementer changes code only; revert tests/PRV-001.test.ts, or report a blocker that cites the scenario whose test is wrong",
+      unlistedTests('tests/PRV-001.test.ts'),
     ],
   });
   expect(loadReportRefusals(mixed.fx.repo, 'PROP-205', 'implementer')).toBe(1);
@@ -187,7 +187,9 @@ it('PIP-022/S9 A finished tester run shows a suite\'s message before test proble
     f.results('full', repeat ? rows : [...rows, wrong], { code: 1, files: repeat ? [
       ...files, { name: 'tests/core/token.test.ts', status: 'failed', message: typeError, assertionResults: [wrong] },
     ] : files });
-    const checked = await check(f, 'tester', PROP, input);
+    const checked = repeat
+      ? await cli(f.fx.repo, 'spec', input, ['check-report', 'tester', PROP, '--fresh', '--format', 'json'])
+      : await check(f, 'tester', PROP, input);
     expect(checked.code, checked.stdout + checked.stderr).toBe(1);
     const { problems } = checkJson(checked);
     expect(problems.join('\n')).not.toContain(NO_RESULTS);
@@ -209,7 +211,7 @@ it('PIP-022/S9 A finished tester run shows a suite\'s message before test proble
   f.results('full', rows, { code: 1, files: [
     { name: 'tests/core/token.test.ts', status: 'failed', message: red.failureMessages[0] ?? '', assertionResults: [red] },
   ] });
-  const accepted = await check(f, 'tester', PROP, input);
+  const accepted = await cli(f.fx.repo, 'spec', input, ['check-report', 'tester', PROP, '--fresh', '--format', 'json']);
   expect(accepted.code, accepted.stdout + accepted.stderr).toBe(0);
   expect(checkJson(accepted)).toMatchObject({ ok: true, problems: [] });
 }, TIMEOUT);

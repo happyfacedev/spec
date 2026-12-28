@@ -46,9 +46,9 @@ it('PIP-006/S28 An undocumented changed scenario still starts red', async () => 
   expect(readCheck(green).problems).toEqual([redRequired(PRV)]);
   stage.results('stage', stage.rowsWithFailure(PRV_TITLE));
   stage.results('proof', stage.rowsWithFailure(PRV_TITLE));
-  const red = await stage.check();
+  const red = await stage.fx.spec(stage.message(), 'check-report', 'tester', TICKET, '--fresh', '--format', 'json');
+  expect(red.code, red.stderr).toBe(0);
   expect.soft(readCheck(red), red.stderr).toMatchObject({ ok: true, problems: [] });
-  expect.soft(red.code).toBe(0);
   expect(stage.calls().filter(({ tree }) => tree === 'proof').length).toBeGreaterThan(0);
 }, TIMEOUT);
 

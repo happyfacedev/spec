@@ -1,5 +1,6 @@
 // What a ticket's branch changed in the spec: units added, changed or removed between two versions,
 // compared by ID and text. Test-first stages and briefs read it, so no role has to copy the list.
+import { maskProseCites, shortRuleCites } from './citations';
 import { classifyId, idOccurrences, parseContractRef, sortIds } from './ids';
 import type { Scenario, Unit } from './model';
 import { type UnitIndex, statusOf } from './units';
@@ -67,6 +68,28 @@ export function specDelta(base: string, before: UnitIndex, after: UnitIndex): Sp
     for (const r of old.retired) if (!now.retired.some((x) => x.id === r.id)) unretired.push(`${old.id}/${r.id}`);
   }
   return { base, added: sortIds(added), changed: sortIds(changed), removed: sortIds(removed), reworded: sortIds(reworded), unretired: sortIds(unretired) };
+}
+
+/** Scenarios and rules the branch moved, old ID to new; moves the base already records are left out (PIP-068/R1). */
+export function branchMoves(before: UnitIndex, after: UnitIndex): Map<string, string> {
+  const moves = new Map<string, string>();
+  for (const [id, now] of after.byId) {
+    const old = before.byId.get(id);
+    if (old && !isMoved(old) && (now.type === 'scenario' || now.type === 'rule') && now.supersededBy) moves.set(id, now.supersededBy.id);
+  }
+  return moves;
+}
+
+/** PIP-068/R2: the steps as written, but with each live scenario or rule cite as the full ID the branch's moves give it. */
+export function stepsAfterMoves(scenario: Scenario, moves: ReadonlyMap<string, string>): string {
+  const text = scenario.steps.map((step) => `${step.text}\n${step.attachment}`).join('\n');
+  const visible = maskProseCites(text);
+  const cites = [
+    ...[...idOccurrences(visible)].map((match) => ({ offset: match.index, written: match[0], id: match[0] })),
+    ...shortRuleCites(visible, scenario.feature).map(({ offset, short, id }) => ({ offset, written: short, id })),
+  ].sort((a, b) => b.offset - a.offset);
+  return cites.reduce((out, { offset, written, id }) =>
+    out.slice(0, offset) + (moves.get(id) ?? id) + out.slice(offset + written.length), text);
 }
 
 /** PIP-014/R7: a hint, not a claim that the steps have the same meaning. */

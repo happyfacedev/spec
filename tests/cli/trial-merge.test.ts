@@ -1,4 +1,4 @@
-// PIP-027/R4: a shared path or screen holds only when a trial merge of the two branch tips clashes there.
+// PIP-027/R4: a shared path or screen counts only when a trial merge of the two branch tips clashes there.
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -87,29 +87,35 @@ function pair(sides: Sides, third = false) {
 }
 type Pair = ReturnType<typeof pair>;
 
-async function heldInPlan(r: Pair, reason: string): Promise<void> {
+async function notedInPlan(r: Pair, reason: string): Promise<void> {
   const { out, result } = await plan(r.repo);
   expect.soft(out.code, out.stderr).toBe(0);
-  expect.soft(result.later.find(({ id }) => id === SECOND)?.after ?? [], reason).toContainEqual({ id: PROP, reason });
+  expect.soft(result.now.find(({ id }) => id === SECOND), reason).toMatchObject({
+    wave: 1, after: [], notes: [{ id: PROP, reason }],
+  });
 }
 
 async function freeInPlan(r: Pair, label: string): Promise<void> {
   const { out, result } = await plan(r.repo);
   expect.soft(out.code, out.stderr).toBe(0);
-  expect.soft(result.now.find(({ id }) => id === SECOND), label).toMatchObject({ after: [] });
+  const ready = result.now.find(({ id }) => id === SECOND);
+  expect.soft(ready, label).toMatchObject({ after: [] });
+  expect.soft(ready ?? {}, label).not.toHaveProperty('notes');
 }
 
-/** The plan, the direct start and `spec next` all wait with the reason. */
-async function heldStage(r: Pair, what: string): Promise<void> {
+async function startWithNote(make: () => Pair, what: string): Promise<void> {
+  const direct = make();
   const reason = 'both change ' + what;
-  await heldInPlan(r, reason);
-  const direct = await start(r.younger, SECOND, 'implementer');
-  expect.soft(direct.code, reason).toBe(1);
-  expect.soft(direct.stderr).toContain(reason);
-  const named = await next(r.repo, SECOND);
-  expect.soft(named.code, reason).toBe(1);
-  expect.soft(entry(named)).toMatchObject({ action: 'waiting', reason: { kind: 'overlap', tickets: [PROP] } });
-  expect.soft(entry(named).blockers?.map(({ text }) => text).join('\n')).toContain(reason);
+  await notedInPlan(direct, reason);
+  const started = await start(direct.younger, SECOND, 'implementer');
+  expect.soft(started.code, started.stderr).toBe(0);
+  expect.soft(ticket(direct.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
+
+  const named = make();
+  const out = await next(named.repo, SECOND);
+  expect.soft(out.code, out.stderr || out.stdout).toBe(0);
+  expect.soft(entry(out)).toMatchObject({ action: 'delegate', role: 'implementer', notes: [{ id: PROP, reason }] });
+  expect.soft(ticket(named.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
 }
 
 async function heldMerge(r: Pair, what: string): Promise<void> {
@@ -132,7 +138,7 @@ it('PIP-027/S29 Edits to one file that merge cleanly hold nothing', async () => 
   expect(started.code, started.stderr).toBe(0);
   expect(ticket(direct.younger, SECOND)).toMatchObject({ status: 'in_progress', stage: 'implementer' });
   const r = pair(CLEAN);
-  delegate(await next(r.repo, SECOND), SECOND, 'implementer');
+  expect(delegate(await next(r.repo, SECOND), SECOND, 'implementer')).not.toHaveProperty('notes');
 
   r.finish();
   const { out, result } = await plan(r.repo);
@@ -143,12 +149,12 @@ it('PIP-027/S29 Edits to one file that merge cleanly hold nothing', async () => 
   expect(g(r.repo, 'merge-base', 'HEAD', head(r.earlier))).not.toBe(head(r.earlier));
 
   const contract = pair({ ...CLEAN, provider: true });
-  await heldStage(contract, CONTRACT);
+  await startWithNote(() => pair({ ...CLEAN, provider: true }), CONTRACT);
   contract.finish();
   await heldMerge(contract, CONTRACT);
 }, TIMEOUT);
 
-it('PIP-027/S30 Edits that clash in a trial merge hold the stage and the merge', async () => {
+it('PIP-027/S30 Edits that clash in a trial merge give a note and hold the merge', async () => {
   const cases: [Sides, string][] = [
     [CLASH, APP],
     [{ ...CLASH, younger: { [APP]: source(0, 2), [API]: source(0, 2) }, screen: 'same' }, SCREEN],
@@ -157,7 +163,7 @@ it('PIP-027/S30 Edits that clash in a trial merge hold the stage and the merge',
   ];
   for (const [sides, what] of cases) {
     const r = pair(sides);
-    await heldStage(r, what);
+    await startWithNote(() => pair(sides), what);
     r.finish();
     await heldMerge(r, what);
   }
@@ -166,12 +172,12 @@ it('PIP-027/S30 Edits that clash in a trial merge hold the stage and the merge',
   const reason = 'both change ' + APP;
   const union = APP + ' merge=union\n';
   write(r.repo, '.gitattributes', union);
-  await heldInPlan(r, reason);
+  await notedInPlan(r, reason);
   rmSync(join(r.repo, '.gitattributes'));
   for (const dir of [r.earlier, r.younger]) {
     write(dir, '.gitattributes', union);
     commit(dir, 'Set attributes on a ticket branch', '.gitattributes');
-    await heldInPlan(r, reason);
+    await notedInPlan(r, reason);
   }
   write(r.repo, '.gitattributes', union);
   commit(r.repo, 'Set attributes on the base branch', '.gitattributes');
@@ -201,11 +207,11 @@ async function trialMerges<T>(status: 1 | 128 | null, run: () => Promise<T>): Pr
   }
 }
 
-it('PIP-045/S7 Without a readable trial merge, a shared path or screen still holds', async () => {
+it('PIP-045/S7 Without a readable trial merge, a shared path or screen still counts', async () => {
   for (const [sides, what, status, other] of [[CLEAN, SCREEN, 128, 1], [CLEAN_PATHS, API, 1, 128]] as const) {
     const r = pair(sides);
-    await trialMerges(other, () => heldInPlan(r, 'both change ' + what));
-    await trialMerges(status, () => heldStage(r, what));
+    await trialMerges(other, () => notedInPlan(r, 'both change ' + what));
+    await trialMerges(status, () => startWithNote(() => pair(sides), what));
     r.finish();
     await trialMerges(status, () => heldMerge(r, what));
   }

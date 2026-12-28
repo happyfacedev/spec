@@ -5,9 +5,10 @@ module: pipeline
 status: active
 decisions: [ADR-081]
 invariants: [INV-002, INV-003, INV-017, INV-022]
+retired: [S15]
 ---
 ## Intent
-An overlap holds back work that can change files and orders the merges of done tickets, but it does not hold back a review. The review judges the synced base plus its own ticket's change, not the overlapping ticket's unmerged work. After that work lands, the usual merge gate checks the combined result (WSP-011, INV-002).
+An overlap orders the merges of done tickets and holds back file-changing work only until such a ticket lands (PIP-002/R2). It never holds back a review. The review judges the synced base plus its own ticket's change, not the overlapping ticket's unmerged work. After that work lands, the usual merge gate checks the combined result (WSP-011, INV-002).
 
 ## Behaviour
 ### S1: Either review starts on its own synced branch
@@ -18,24 +19,24 @@ Then the requested review starts in the later ticket's worktree after its branch
 And a start through `spec next` returns cli.Next.action "delegate"; for reviewer, cli.Next.task shows the later ticket's branch diff (PIP-016/R1)
 And the equivalent Claude Code stage request has the same allow response shape as the implementer request in INS-020/S1, but starts the review and supplies its task
 And the earlier proposal's stage is still running, and the review itself changes no files (INV-003)
-But if the review's branch cannot sync cleanly because a source change conflicts with the base, neither command starts it: the direct start refuses as in PIP-002/S25, and `spec next` goes on to the merge stage, which may change files and so waits for the overlap (PIP-002/R6, PIP-060/R1)
+But if the review's branch cannot sync cleanly because a source change conflicts with the base, neither command starts it: the direct start refuses as in PIP-002/S25, and `spec next` starts the merge stage, although the earlier proposal is still running (PIP-002/R2, PIP-002/R6, PIP-060/R1)
 
-### S2: The wave admits the review, not its file-changing follow-up
+### S2: The wave admits the review, and its file-changing follow-up with a note
 Given the recorded spec diffs of the proposals in S1 both edit "providers.ProviderId", "PROP-201" is still running, and "PROP-202" is in the full lane with spec-review or reviewer next and no other wait
 When the session runs `spec plan` through tickets.Plan and lists the wave with `spec next`
-Then the plan keeps the earlier ticket in tickets.PlanResult.running and lists the later ticket in tickets.PlanResult.now with tickets.PlanEntry.wave 1, tickets.PlanEntry.stage naming the review, and no overlap in tickets.PlanEntry.after (TKT-011/R5)
+Then the plan keeps the earlier ticket in tickets.PlanResult.running and lists the later ticket in tickets.PlanResult.now with tickets.PlanEntry.wave 1, tickets.PlanEntry.stage naming the review, no overlap in tickets.PlanEntry.after and no tickets.PlanEntry.notes (TKT-011/R5, PIP-002/R9)
 And the wave lists that review as startable without starting it; `spec next --start`, run instead, starts it and returns its delegate entry (CLI-007/R3)
 When the spec review approves or the reviewer asks for implementation changes, and that result is recorded while the earlier ticket is still running and the overlap remains
-Then the plan puts the later ticket's next stage (tester or implementer, respectively) in tickets.PlanResult.later after the earlier ticket, and the wave does not list it (TKT-011/R5, CLI-007/R3)
-And a direct start of that next stage is refused with pipeline.StageRefused, and `spec next <ID>` returns cli.Next.action "waiting" with cli.Next.reason.kind "overlap", naming the earlier ticket (PIP-002/R2, CLI-009/R1)
-But if the earlier ticket is instead held by a person with recorded work still unmerged, the plan and the wave still list the later ticket's review as startable (TKT-011/R5, TKT-011/R7, TKT-011/R8)
+Then the plan puts the later ticket's next stage (tester or implementer, respectively) in tickets.PlanResult.now with a tickets.PlanEntry.notes entry for the earlier ticket, reason "both change providers.ProviderId", and the wave lists it with the same note in cli.Next.notes, or in cli.NextSummary.notes with `--summary` (TKT-011/R5, PIP-002/R9, CLI-007/R3)
+And a direct start or `spec next <ID>` starts that stage while the earlier ticket is still running (PIP-002/R2)
+And if the earlier ticket is instead held by a person with recorded work still unmerged, the plan and the wave still list the later ticket's review as startable (TKT-011/R5, TKT-011/R7, TKT-011/R8)
 
-### S3: An older ticket cannot start writing while a younger one writes
+### S3: An older ticket can start writing while a younger one writes
 Given the recorded spec diffs of "PROP-201" and "PROP-202" both edit "providers.ProviderId", and earlier-started "PROP-201" is between stages with implementer next
 And later-started "PROP-202" is already running its implementer in its own worktree
 When the session requests the older ticket's next stage through pipeline.StartStage or `spec next <ID>`
-Then the direct start refuses with pipeline.StageRefused, or `spec next <ID>` reports cli.Next.reason.kind "overlap"; the older stage does not start and the younger stage is unchanged (PIP-002/R2)
-But if "PROP-202" is instead running its reviewer stage, `spec plan` through tickets.Plan lists "PROP-201" in tickets.PlanResult.now with no after entry for "PROP-202", and `spec next PROP-201` starts the older ticket's implementer without changing the running review (PIP-002/R2, TKT-011/R8)
+Then either command starts the older ticket's implementer in its own worktree, `spec next <ID>` with a cli.Next.notes entry for "PROP-202", and the younger stage is unchanged (PIP-002/R2, PIP-002/R9)
+And if "PROP-202" is instead running its reviewer stage, `spec plan` through tickets.Plan lists "PROP-201" in tickets.PlanResult.now with no after entry for "PROP-202", and `spec next PROP-201` starts the older ticket's implementer without changing the running review (PIP-002/R2, TKT-011/R8)
 
 ### S4: The review still waits for dependencies
 Given the otherwise startable review in S1 has tickets.Ticket.depends_on naming another, independent ticket that is done but not merged into the base
@@ -58,23 +59,22 @@ And with `--format json`, workspace.MergeResult.error is "merge PROP-201 first: 
 And the same refusal holds regardless of either ticket's recorded model or cost (R1, INV-017)
 But after the older ticket lands, the younger ticket merges if the ordinary merge checks pass (R1)
 
-### S7: Exactly one of two concurrent conflicting writers starts
+### S7: Two concurrent conflicting writers start one after the other
 Given the recorded spec diffs of "PROP-201" and "PROP-202" both edit "providers.ProviderId", and both are otherwise ready to start tester in their own worktrees
 When a session runs `spec next <ID> --format json` for one ticket while a second session requests the other, both reaching the start before either is marked running, including when one uses a symlinked or relative `--root` path to its spec
 Then both starts use one "spec/start.lock" in the common Git directory and take their own per-ticket locks in that same directory (PIP-002/R7)
-And exactly one response has cli.Next.action "delegate" and marks its ticket running, and the other has action "waiting" with cli.Next.reason.kind "overlap" and cli.Next.reason.tickets naming only the winner (PIP-002/R2, PIP-002/R7, CLI-009/R1)
-And the ticket that gets the wait starts no stage and its branch is unchanged (PIP-002/R7)
-But when a process that ended left the repository-wide start lock, the contenders take it over one at a time and the same result holds (PIP-002/R7)
+And both responses have cli.Next.action "delegate" and mark their own ticket running, each with a cli.Next.notes entry for the other ticket, reason "both change providers.ProviderId" (PIP-002/R2, PIP-002/R7, PIP-002/R9)
+And when a process that ended left the repository-wide start lock, the contenders take it over one at a time and the same result holds (PIP-002/R7)
 
 ### S8: Missing or unreadable first-start evidence refuses the operation
-Given "PROP-201" and "PROP-202" both touch "providers.ProviderId", and "PROP-201" runs its first spec-writer stage but its start record (PIP-025/R2) is missing or unreadable and there is no recorded first-stage time to use
-And "PROP-202" started its first stage before "PROP-201", has a recorded spec diff that edits that contract, and is otherwise ready for a file-changing stage
+Given the recorded spec diffs of "PROP-201" and "PROP-202" both edit "providers.ProviderId", and "PROP-201" is done and unmerged with a first-stage history entry whose recorded time is unreadable
+And "PROP-202" started its first stage before "PROP-201" and is otherwise ready for a file-changing stage
 When the session requests that stage through pipeline.StartStage
 Then the start fails with pipeline.StageRefused and the diagnostic "PROP-201: first-stage start evidence is unavailable" (PIP-002/R2)
 And `spec next PROP-202` reports cli.Next.action "error" with that diagnostic rather than delegating (CLI-009/R1)
 And no stage starts, neither branch moves and no ticket state changes (PIP-002/R2)
-And the same refusal holds if "PROP-201" has recorded an edit to that contract with a first-stage history entry whose recorded time is unreadable (PIP-002/R2)
-But if "PROP-202" is instead done and unmerged and the ordinary merge checks pass, `spec next PROP-202` offers cli.Next.action "merge" and workspace.Merge returns workspace.MergeResult.ok true in each of those cases, because "PROP-201" is not done (R1, R3)
+But while "PROP-201" is running a stage instead, whether that recorded time is unreadable or it is in its first stage with a missing or unreadable start record (PIP-025/R2), the start of "PROP-202" succeeds (PIP-002/R2)
+And if "PROP-202" is then done and unmerged and the ordinary merge checks pass, `spec next PROP-202` offers cli.Next.action "merge" and workspace.Merge returns workspace.MergeResult.ok true in each of those cases, because "PROP-201" is not done (R1, R3)
 And if both tickets are done and unmerged, share an edit, and the recorded time of the first stage of "PROP-201" is unreadable, `spec next PROP-202` reports cli.Next.action "error" and workspace.Merge returns workspace.MergeResult.ok false, each with the same diagnostic, and neither branch moves (R3, CLI-007/R5)
 
 ### S9: A review cannot start in another running ticket's worktree
@@ -100,10 +100,10 @@ But a positive whole number of milliseconds below 60,000 in `SPEC_START_LOCK_TIM
 And with a shortened wait and a held lock whose owner's PID cannot be read, the same refusal and wait print "pid ?" (PIP-002/R7, CLI-009/R1)
 
 ### S12: Losing admission after a sync preserves work
-Given the overlapping tester starts in S7, but "PROP-202" has answered a tester blocker, has saved work in "PROP-202 tester: blocked", and its clean branch is behind the base but can sync cleanly, bringing in a change to "src/app.ts"
+Given the tickets in S7, but "PROP-201" started after "PROP-202" and is on its last stage, and "PROP-202" has answered a tester blocker, has saved work in "PROP-202 tester: blocked", and its clean branch is behind the base but can sync cleanly, bringing in a change to "src/app.ts"
 And in a separate case a person makes an uncommitted edit to that same file after the sync and before admission
-When `spec ticket start PROP-202 tester` through pipeline.StartStage syncs its branch and "PROP-201" is admitted in its own worktree before "PROP-202" checks admission under the repository lock
-Then the start of "PROP-202" fails with pipeline.StageRefused naming the overlap, and without the later edit "ticket/PROP-202" returns to its pre-sync commit and the working tree is clean again with the pre-sync file contents (PIP-002/R6, PIP-002/R7)
+When `spec ticket start PROP-202 tester` through pipeline.StartStage syncs its branch and "PROP-201" is recorded done in its own worktree before "PROP-202" checks admission under the repository lock
+Then the start of "PROP-202" fails with pipeline.StageRefused and "PROP-201 is done; merge ticket/PROP-201 first", and without the later edit "ticket/PROP-202" returns to its pre-sync commit and the working tree is clean again with the pre-sync file contents (PIP-002/R6, PIP-002/R7)
 And no stage starts for "PROP-202", no saved work is applied, and its stash is unchanged (PIP-002/R4, PIP-002/R7)
 And `spec next PROP-202`, run instead in the same case, returns cli.Next.reason.kind "overlap" and preserves the same branch and stash state (PIP-002/R6, CLI-009/R1)
 But in the case with the later edit, the refusal leaves the sync commit in place, keeps the uncommitted edit and appends "Could not undo the sync of ticket/PROP-202; its work was kept." (PIP-002/R6)
@@ -123,24 +123,16 @@ When the session runs `spec plan --format json` through tickets.Plan and `spec n
 Then "PROP-202" is listed only under Needs a person in text and in tickets.PlanResult.blocked in JSON, with reason "PROP-201: first-stage start evidence is unavailable", the same diagnostic as in cli.Next.blockers (TKT-011/R8, CLI-009/R1)
 And no wave or merge is offered for "PROP-202" and nothing starts or merges (TKT-011/R8)
 
-### S15: A file-changing stage waits without a wave while an earlier review runs
-Given the proposals and recorded contract change in S3, but earlier-started "PROP-201" is running its reviewer and later-started "PROP-202" is ready for implementer with no other wait
-When the session runs `spec plan` through tickets.Plan and `spec next PROP-202`
-Then the plan lists "PROP-202" as waiting in Later without a wave, with a tickets.PlanEntry.after entry naming "PROP-201"; in JSON its tickets.PlanEntry.wave is null (TKT-011/R8)
-And `spec next PROP-202` reports cli.Next.reason.kind "overlap" naming "PROP-201", and the no-ID wave does not offer "PROP-202" (PIP-002/R2, CLI-009/R1, CLI-007/R3)
-But if an otherwise independent ticket depends on "PROP-202", the plan also lists that dependent in Later without a wave, waiting for "PROP-202" (TKT-011/R6, TKT-011/R8)
-
 ### S16: A repository-lock timeout undoes the sync
 Given the held repository lock in S11, but "TASK-101"'s clean branch is behind the base and can sync without conflicts
 When `spec next TASK-101 --format json` syncs the branch and then the repository-lock wait times out before admission
 Then it returns the "running" wait with the lock diagnostic as in S11; the branch returns to its pre-sync commit, the working tree is clean with its pre-sync contents, and no stage or start record is created (PIP-002/R6, PIP-002/R7, CLI-009/R1)
 
 ### S17: A recorded time is sufficient for legacy first-start evidence
-Given "PROP-201" and "PROP-202" both touch "providers.ProviderId" and their recorded spec diffs both edit it, and "PROP-202" has usable first-start evidence earlier than the time recorded for "PROP-201"'s first stage
+Given "PROP-201" and "PROP-202" both touch "providers.ProviderId" and their recorded spec diffs both edit it, "PROP-201" is done and unmerged, and "PROP-202" has usable first-start evidence earlier than the time recorded for "PROP-201"'s first stage
 And "PROP-201" has no stage start record from when it ran that first stage, and its first history entry has a readable recorded time but no duration
-When the session runs `spec next PROP-202` with that ticket otherwise ready for a file-changing stage while "PROP-201" runs a spec review, or, in a separate case with both tickets done, unmerged and sharing an edit, runs `spec merge PROP-202` through workspace.Merge with the ordinary merge checks passing
-Then the start is admitted or the merge succeeds, respectively, using the first stage's recorded time for "PROP-201" instead of refusing for missing evidence (PIP-002/R2, R1)
-But while "PROP-201" was still in its first stage with no start record and no first-stage history entry, S8's refusal of the start held only until the first stage had usable recorded timing (PIP-002/R2)
+When the session runs `spec next PROP-202` with that ticket otherwise ready for a file-changing stage, or, in a separate case with "PROP-202" done and unmerged too, runs `spec merge PROP-202` through workspace.Merge with the ordinary merge checks passing
+Then next waits with "PROP-201 is done; merge ticket/PROP-201 first" or the merge succeeds, respectively, using the first stage's recorded time for "PROP-201" instead of refusing for missing evidence (PIP-002/R2, R1)
 
 ### S18: Independent additions need no merge order
 Given two proposals with usable first-start evidence add different new features under the same ID on separate branches, neither makes any edit or reaches the other's work, and both proposals are done
@@ -195,8 +187,8 @@ Given the pre-merge state of "PROP-148" and "PROP-193" in S19
 When the session runs `spec plan` through tickets.Plan, with no arguments, with both IDs in either order, or with only one of the two IDs
 Then whenever "PROP-148" is requested it is in tickets.PlanResult.later at tickets.PlanEntry.wave 2, with a tickets.PlanEntry.after entry id "PROP-193" and reason "PROP-193 is done; merge ticket/PROP-193 first"; "PROP-193" takes no wave (R1, TKT-011/R1, TKT-011/R8, TKT-011/R9)
 And the text has no "Merge order" section and the JSON has no tickets.PlanResult.mergeNotes, because "PROP-148" is not done (TKT-011/R9)
-But if "PROP-147" is also running its reviewer, started before "PROP-148", and edits "PIP-009/S1" on its unmerged branch, which "PROP-148" also edits in this case, the tester is in Later at one more than the latest blocker wave; its tickets.PlanEntry.after names both "PROP-147" for the running overlap and "PROP-193" for the admission wait to merge (TKT-011/R8, TKT-011/R9)
-And if "PROP-148" also depends on a ticket in a later numbered wave, its own wave is one more than that dependency's wave, with a third after entry for the dependency and both overlap reasons kept (TKT-011/R6, TKT-011/R8)
+But if "PROP-147" is also running its reviewer, started before "PROP-148", and edits "PIP-009/S1" on its unmerged branch, which "PROP-148" also edits in this case, the wave and after entry stay the same, and tickets.PlanEntry.notes has one entry, id "PROP-147" and reason "both change PIP-009/S1" (TKT-011/R5, PIP-002/R9)
+And if "PROP-148" also depends on a ticket in a later numbered wave, its own wave is one more than that dependency's wave, with a second after entry for the dependency (TKT-011/R6, TKT-011/R8)
 And once "PROP-193" lands, its wait disappears; "PROP-148" is in Start now only when otherwise startable (TKT-011/R9)
 
 ### S24: The plan notes a done ticket that may merge before an earlier done one
@@ -208,7 +200,7 @@ But when "PROP-164" depends on "PROP-127" instead, or the earlier ticket is not 
 
 ### S25: A three-ticket wait loop does not hold a done ticket's merge
 Given "PROP-201" started before the done "PROP-203", and both have usable first-start evidence and recorded implementer stages that changed the same line of "src/app.ts" differently under format.Config.codeGlobs
-And "PROP-201" has tester next because its reviewer asked for test changes, and that code path is the only shared edit between "PROP-201" and "PROP-203"
+And "PROP-201" has implementer next because its reviewer asked for changes, and that code path is the only shared edit between "PROP-201" and "PROP-203"
 And the recorded spec diff of "PROP-201" edits "providers.ProviderId", and that of "PROP-203" edits "FMT-002/S12" and "FMT-002/S13"
 And the external ticket store now records a dependency from "PROP-201" to the idle proposal "PROP-202", which started between the two, has usable first-start evidence and has an approved spec review and tester next
 And the recorded spec diff of "PROP-202" adds "format.Config.testLoad" and edits the existing "FMT-002/S12", which it shares with "PROP-203"; "PROP-202" has no explicit dependency on "PROP-203"
@@ -226,19 +218,19 @@ But when "PROP-201" is not done, its unreadable diff does not matter: next offer
 Given "PROP-201" is running implementer and later-started "PROP-202" is otherwise ready for implementer, each in its own worktree with usable first-start evidence, and they have no dependency and share no edit but the ones below
 And both branches committed edits to "src/app.ts" under format.Config.codeGlobs and both recorded diffs edit the screen "UI-001", each time in separate parts of the file, so a trial merge of the two branch tips has no conflict in either file, only in "notes.txt", which both branches changed and which is outside format.Config.codeGlobs and format.Config.testGlobs
 When the session runs `spec plan` through tickets.Plan, or requests the implementer of "PROP-202" through pipeline.StartStage or, from the same initial state, `spec next PROP-202`
-Then the plan lists "PROP-202" in tickets.PlanResult.now with no after entry for "PROP-201", and each request starts its implementer (R4, TKT-011/R2, PIP-002/R2)
+Then the plan lists "PROP-202" in tickets.PlanResult.now with no after entry or note for "PROP-201", and each request starts its implementer, `spec next` without cli.Next.notes (R4, TKT-011/R2, PIP-002/R9)
 When both tickets are instead done and unmerged and the ordinary merge checks pass, and the session runs `spec plan`, `spec next PROP-202` or `spec merge PROP-202 --format json` through workspace.Merge
 Then the plan gives "PROP-202" no after entry, next offers cli.Next.action "merge", and workspace.MergeResult.ok is true while "PROP-201" stays unmerged (R1, R2, R4)
-But if both also edit the text of the existing contract "providers.ProviderId" in ways that merge cleanly, the plan, stage requests and merge give the waits and refusals of S30 with "both change providers.ProviderId" (R2, R4)
+But if both also edit the text of the existing contract "providers.ProviderId" in ways that merge cleanly, the plan, `spec next` and merge give the notes, waits and refusals of S30 with "both change providers.ProviderId" (R2, R4)
 
-### S30: Edits that clash in a trial merge hold the stage and the merge
+### S30: Edits that clash in a trial merge give a note and hold the merge
 Given the running and ready tickets in S29, but the two branches change the same line of "src/app.ts" differently, and both also change "src/api.ts" in ways that merge cleanly
 When the session makes the plan, stage and merge requests of S29, each from its own initial state
-Then the plan puts "PROP-202" in tickets.PlanResult.later after "PROP-201" with the reason "both change src/app.ts", the direct start refuses with pipeline.StageRefused and that reason, and `spec next PROP-202` returns cli.Next.reason.kind "overlap" with it (R4, TKT-011/R2, PIP-002/R2)
+Then the plan puts "PROP-202" in tickets.PlanResult.now with a tickets.PlanEntry.notes entry for "PROP-201", reason "both change src/app.ts", and each request starts its implementer, `spec next` with the same entry in cli.Next.notes (R4, TKT-011/R2, PIP-002/R9)
 And with both tickets done, next waits and the merge refuses, each with "merge PROP-201 first: both change src/app.ts" (R1, R2, R4)
 And when the branches instead change the same line of "UI-001" differently and nothing else clashes, the same responses name "UI-001" (R2, R4)
 And when "PROP-201" instead renames "src/app.ts" to "src/main.ts" and both branches change the same line of it differently, so the trial merge conflicts in "src/main.ts", the same responses name "src/main.ts"; when it instead deletes "src/app.ts" and "PROP-202" edits that file, they name "src/app.ts" (R4)
-And a ".gitattributes" with "src/app.ts merge=union" that is uncommitted in the checkout where `spec plan` runs, or committed only on a ticket branch, does not remove the plan's wait; committed on the base branch, it puts "PROP-202" in tickets.PlanResult.now with no after entry for "PROP-201" (R4, INV-022)
+And a ".gitattributes" with "src/app.ts merge=union" that is uncommitted in the checkout where `spec plan` runs, or committed only on a ticket branch, does not remove the plan's note; committed on the base branch, it does (R4, INV-022)
 
 ## Rules
 - R1: `spec plan`, `spec next` and `spec merge` use the same merge-order decision for a done, unmerged ticket (TKT-011/R9). An earlier-started ticket holds its merge only when that ticket is itself done and unmerged, the two branches share an edit (R2), and neither an explicit dependency nor this same merge order holds the earlier ticket's own merge. Use the first-stage order of PIP-002/R2. An open, blocked or running ticket never holds a merge: its next file-changing stage waits for the done ticket to land (PIP-002/R2), and its next sync brings that work in (PIP-002/R6). The done ticket's own explicit dependencies still have to land (TKT-011/R6). Merge refuses with "merge <ID> first: both change <unit-or-path>" for the earliest qualifying predecessor. Next reports that diagnostic as an overlap wait and the plan shows the order and reasons (TKT-011/R1, TKT-011/R9). The ordinary merge gate and subsequent branch sync still apply (INV-002, PIP-002/R6).

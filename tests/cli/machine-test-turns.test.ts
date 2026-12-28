@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { REPO } from '../helpers';
+import { AGENT_MARKERS } from '../person-terminal-helpers';
 import { writeLocalConfig } from './config-set-helpers';
 import { g } from './merge-candidate-fixture';
 import { limit, observed, passed, turnFixture, turnWait, type Cli, type TurnFixture } from './ordered-turn-fixture';
@@ -9,6 +10,8 @@ import { config, names, put } from './stage-selection-fixture';
 import { loadLines, testTimingLines } from './test-load-fixture';
 
 const inherited = { SPEC_TEST_MAX_WORKERS: '6', VITEST_MAX_WORKERS: '6' };
+// Read by ordered-turn-preload.mjs: the process then runs at a person's own terminal (INS-025/R4).
+const atTerminal = { SPEC_FIXTURE_PERSON: '1', ...Object.fromEntries(AGENT_MARKERS.map((name) => [name, undefined])) };
 const capped = { workers: '2', vitestWorkers: '2' };
 const timing = (runs: number, workers: number | 'off', load: string) =>
   `; maxTestRuns=${runs} maxWorkers=${workers} testLoad=${load}`;
@@ -117,7 +120,7 @@ it('PIP-054/S3 Merge waits for local load before the lock and still needs a turn
       await f.started('stage', holder);
       const clock = f.clock('merge');
       const lock = join(f.repo, '.git/spec/merge.lock');
-      const merge = f.start('merge', ['merge', 'TASK-103'], { env: { ...clock.env, ...inherited } });
+      const merge = f.start('merge', ['merge', 'TASK-103'], { env: { ...clock.env, ...inherited, ...atTerminal } });
 
       const loadNotice = 'waiting for load 8.00/9.00 to fall below 3.5/off';
       await observed(() => merge.stderr.includes(turnWait) || existsSync(lock) || existsSync(join(f.scratch, 'clock-merge.json.samples')) ? true : undefined,

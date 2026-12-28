@@ -15,7 +15,7 @@ import type { TestRun } from '../../src/core/test-report';
 import { git } from '../../src/io/git';
 import { proofTests } from '../../src/io/proof-tests';
 import { explore, type Action, type System, type Witness } from '../explore';
-import { invariants, probes, witnesses } from './stage_order.invariants';
+import { gaveUpBuild, invariants, probes, witnesses } from './stage_order.invariants';
 import { invariants as admissionInvariants, moreProbes, witnesses as admissionWitnesses } from './stage_order.admission.invariants';
 import { faultsOf, intakes, invalids, messages, offstageWriter, proofSourceCases, recordsOf, type Check, type Intake, type ProofSourceFixture } from './stage_order.faults';
 import { asTicket, at, context, documented, initial, proofRun, reports, type Evidence, type Input, type State } from './stage_order.inputs';
@@ -24,6 +24,7 @@ export const outside = [
   'PIP-002/R4, PIP-021/R1, R11: start locks, selecting a worktree and restoring stashes; supply the in-progress record after real gateTicket and nextStage.',
   'PIP-004/R10–R12, PIP-008/R7, R9, R12, PIP-018/R3, PIP-022/R1: file/stdin, git/delta/scope discovery, tests and command execution, kept runs, refusal persistence, CLI output, and writes/stash/commit; supply fixture evidence and keep finishReport counters in memory.',
   'PIP-021/R5–R6: docs-writer test/coverage probe and tests-writer changed-path widening depend on git and CLI execution; fixture writer changes do not exercise these widening decisions.',
+  'PIP-061/R1, R2: commits, the units a fix changed and its proof run depend on git and CLI execution; mirror passed: false while a review awaits a done implementer stage.',
   'PIP-021/R7, PIP-008/R14, PIP-024/R3, PIP-033/R1: supply completed test/check and pre-build proof evidence, and mirror when checkStage asks for it; the pure treePasses, testerClaims, writerClaims and proofProblems decide the result.',
   'TKT-006/R1, R2, R4: supply the answer patch, valid question selection and finished-role --back precondition; the real backRefusal decides the test-first refusal, nextStage and gateTicket consume the result.',
   'WSP-010/R1, R2, R6: supply the successful reopen write after a finished refused merge with a named failure, including eligibility, branch/worktree persistence, failure assembly and the lane marker; real pipelineOf and nextStage consume it.',
@@ -63,6 +64,18 @@ function runningRole(state: State): Role | null {
   return data.status === 'open' && 'stage' in route && ready(state) ? route.stage : null;
 }
 
+/** The review a fix stage answers: the last finished stage, testers and given-up builds aside (PIP-001/R3). */
+function reviewToFix(history: readonly HistoryEntry[]): HistoryEntry | undefined {
+  const done = history.findLast((h, i) => h.result === 'done' && h.role !== 'tester' && !gaveUpBuild(history, i));
+  return done?.role === 'reviewer' && done.verdict === 'changes' ? done : undefined;
+}
+
+/** Whether a reviewer's changes still await a done implementer stage; the CLI then records passed: false (PIP-061/R2). */
+function awaitsFix(history: readonly HistoryEntry[]): boolean {
+  const done = history.findLast((h, i) => h.result === 'done' && (h.role === 'reviewer' || (h.role === 'implementer' && !gaveUpBuild(history, i))));
+  return done?.role === 'reviewer' && done.verdict === 'changes';
+}
+
 /** States that judge a fault the same way: what a check reads of the ticket besides the report. */
 function leafKey(state: State): string {
   const { data: d } = state;
@@ -72,7 +85,9 @@ function leafKey(state: State): string {
     d.history.some((h) => h.role === 'implementer'), d.history.some((h) => h.role === 'tester' && h.result === 'done'),
     d.history.some((h) => h.mutations?.length), d.history.some((h) => h.role === 'spec-writer' && h.result === 'done'),
     d.changed.length > 0, d.history.some((h) => h.documents?.length), d.history.findLast((h) => h.role === 'spec-writer' && h.result === 'done')?.documents?.length ?? 0,
-    d.history.filter((h) => h.blockers?.length).length]);
+    d.history.filter((h) => h.blockers?.length).length,
+    // What a fix stage may change depends on the findings it answers (PIP-061/R1).
+    role === 'implementer' ? reviewToFix(d.history)?.findings?.map((f) => [f.spec, f.cites]) : undefined]);
 }
 
 function* leaves(state: State): Iterable<Action<Input>> {
@@ -235,7 +250,8 @@ function finish(state: State, input: Extract<Input, { kind: 'report' }>): { afte
     const testerDone = role === 'tester' && report.result === 'done';
     const followed = testerDone && followsHandoff(data.history);
     const testsLane = testerDone && lane(state) === 'tests';
-    const passed = (followed || testsLane) && treePasses(ctx.tests, ctx.stubsLeft, ctx.checkProblems ?? []);
+    const passed = (followed || testsLane) && treePasses(ctx.tests, ctx.stubsLeft, ctx.checkProblems ?? [])
+      && !(followed && awaitsFix(data.history));
     // The CLI excludes retired units from the tree delta and checks retained touches against the live index.
     const retired = new Set(input.record?.retired);
     const specChanged = (input.record?.specChanged ?? []).filter((id) => !retired.has(id));

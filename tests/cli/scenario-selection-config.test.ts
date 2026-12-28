@@ -196,6 +196,10 @@ it('PIP-017/S24 Opted-in tester and implementer prompts ask for the ticket\'s te
       expect.soft(workingInstruction).not.toMatch(/\bor\b[^.\n]*(?:test files|vitest|test runner)|\b(?:directly|via)\b[^.\n]*(?:test files|vitest|test runner)/i);
       expect.soft(prompt).not.toMatch(/^\s*-\s*(?:run|execute|use)\b[^.\n]*(?:\bvitest\b|\btest files\b|\btest runner\b)/im);
       expect.soft(prompt).toMatch(role === 'tester' ? /(?:fail|red)[^\n]*before[^\n]*(?:implement|code)/i : /(?:tests?[^\n]*pass|pass[^\n]*tests?)/i);
+      if (role === 'implementer') {
+        const repair = prompt.split('\n').find((line) => /\btestEdits\b/.test(line) && /\brepair\w*\b/i.test(line)) ?? '';
+        expect.soft(repair, 'the scoped implementer prompt lists test repairs under testEdits').toMatch(/\b(?:list|record)\b/i);
+      }
       expect.soft(prompt).not.toMatch(unfiltered);
     }
     const old = await delegatedPrompt(role, 'old installed');
