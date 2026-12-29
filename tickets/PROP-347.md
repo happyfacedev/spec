@@ -2,7 +2,7 @@
 id: PROP-347
 type: proposal
 title: A review that asks for changes is recorded at once, and its rounds are counted fairly
-status: open
+status: done
 stage: null
 touches: [PIP-001/R3, PIP-001/R7, PIP-006/R13, PIP-043]
 violates: []
