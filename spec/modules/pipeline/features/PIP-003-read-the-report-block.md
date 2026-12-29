@@ -141,6 +141,12 @@ When it is checked through pipeline.CheckReport
 Then the block runs to the end of the message: without other text below it the report is read as if closed, and with text below it that text is part of the block (R9)
 And a block that is only the opening fence "```report", or an opening and a closing fence, is an empty report, whose only problem is "report (root): Invalid input: expected object, received null" (R2, R9)
 
+### S23: A finding may give a spec text
+Given a spec-review's "report" block with verdict "approve" and one finding { cites: ["PRV-001/R2"], text: "Follow-up: name the limit", class: C1, newText: "- R2: One fallback per reply, within 5 seconds." }
+When it is checked through pipeline.CheckReport
+Then pipeline.ReportCheck.report has that text, unchanged, as the finding's pipeline.ReviewFinding.newText (R3)
+And a finding whose newText is true, or is empty, gives the only problem starting "report findings: " (R2, R3)
+
 ## Rules
 - R9: A "report" block whose closing fence is missing runs to the end of the message, as a fence does in CommonMark, and is read as a closed one: its body is every line after the opening fence. A block with no body, that is the opening fence alone or with its closing fence, is an empty report and is refused as R2 says.
 - R7: The report is read as YAML as written. Only when that fails, and the report has a summary written on one line without quotes, is that summary read as the text after "summary:", even when it holds ": ", and the report is read again with that line quoted and every other line as written, so comments on other lines stay comments. This holds when the value does not start with a quote, "|", ">", "[", "{", "&", "*" or "!" and the next line is another key; any other summary stays as YAML read it, so a quoted one with a colon is the same text, and an unclosed quote is still not valid YAML.
@@ -149,7 +155,7 @@ And a block that is only the opening fence "```report", or an opening and a clos
 - R6: A blocker may hold external as true or false; any other value is refused.
 - R4: documents is a list of scenario IDs; who may list what is checked once the report is read (PIP-006).
 - R1: The report holds exactly the keys of pipeline.Report; a list key left out or empty is []; verdict left out is null; summary is 1 to 500 characters.
-- R3: A finding holds cites, text and, optionally, spec and tests, each true or false, and class, one of pipeline.FindingClass; any other key or value is refused. Whether a finding needs a class is checked once the report is read (PIP-004).
+- R3: A finding holds cites, text and, optionally, spec and tests, each true or false, class, one of pipeline.FindingClass, and newText, a text that is not empty; any other key or value is refused. Whether a finding needs a class (PIP-004) or may give a text (PIP-072/R1) is checked once the report is read.
 - R2: A report that cannot be read gives one problem and no other check runs.
 
 ## Out of scope
