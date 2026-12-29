@@ -142,7 +142,7 @@ Then the block runs to the end of the message: without other text below it the r
 And a block that is only the opening fence "```report", or an opening and a closing fence, is an empty report, whose only problem is "report (root): Invalid input: expected object, received null" (R2, R9)
 
 ### S23: A finding may give a spec text
-Given a spec-review's "report" block with verdict "approve" and one finding { cites: ["PRV-001/R2"], text: "Follow-up: name the limit", class: C1, newText: "- R2: One fallback per reply, within 5 seconds." }
+Given a spec-review's "report" block with verdict "approve" and one finding { cites: ["PRV-001/R2"], text: "Follow-up: say it in one sentence", class: C1, newText: "- R2: At most one fallback per reply, so no chains." }
 When it is checked through pipeline.CheckReport
 Then pipeline.ReportCheck.report has that text, unchanged, as the finding's pipeline.ReviewFinding.newText (R3)
 And a finding whose newText is true, or is empty, gives the only problem starting "report findings: " (R2, R3)
