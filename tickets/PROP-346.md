@@ -2,7 +2,7 @@
 id: PROP-346
 type: proposal
 title: A merge stage may mend tests the base broke, and its review finishes no ticket with open work
-status: open
+status: done
 stage: null
 touches: [PIP-060]
 violates: []
