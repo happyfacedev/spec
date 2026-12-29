@@ -1,4 +1,4 @@
-import { realpathSync, renameSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Out } from '../../src/cli/output';
@@ -13,6 +13,7 @@ const OWN_ERROR = 'depends_on TASK-405, which is not a ticket';
 const FOREIGN_SUFFIX = "(another ticket; not this stage's problem)";
 const foreignWarning = (ticket: string, message: string) => `warning: ${ticket}: ${message} ${FOREIGN_SUFFIX}`;
 const REVIEW = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Review complete\nverdict: approve');
+const ASK = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: One defect\nverdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Keep the order, class: C6 }]');
 const IMPLEMENT = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Provider selection extracted\nchanged: [PRV-001/S1]');
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -109,6 +110,9 @@ it('PIP-030/S2 The stage still answers for its spec and its own ticket', async (
     });
     const dir = isTracker ? realpathSync(fx.repo) : tree(fx, OWN);
     if (!isTracker) addForeignError(fx, { dependsOnOwn: true });
+    // The errors hold an approval only: a review that asks for changes passes with the same ones (PIP-030/S8).
+    const asked = await invoke(dir, ['check-report', 'reviewer', OWN, '--format', 'json'], { stdin: ASK });
+    expect.soft(problemsOf(asked), source).toEqual([]);
 
     const checked = await check(dir, '--format', 'json');
     const advanced = await advance(dir);
@@ -172,8 +176,62 @@ it('PIP-030/S6 A ticket file named for the stage need not declare its ID', async
     expect.soft(refusal).toContain(error);
     expect.soft(refusal).not.toContain(FOREIGN_ERROR);
     expectForeignWarning(out);
+    // Only the approval is held by it (PIP-030/S8).
+    const asked = await invoke(realpathSync(fx.repo), ['check-report', 'reviewer', OWN, '--format', 'json'], { stdin: ASK });
+    expect.soft(problemsOf(asked)).toEqual([]);
   }
 });
+
+it.each(['reviewer', 'spec-review'] as const)('PIP-030/S8 A review that asks for changes is recorded while a check is red (%s)', async (role) => {
+  const id = 'PROP-201';
+  const allStage = 'touch .git/all-ran; exit 1';
+  const FEATURE = 'spec/modules/providers/features/PRV-001-stream-a-reply.md';
+  const stages = role === 'reviewer' ? ['spec-writer', 'spec-review', 'tester', 'implementer'] : ['spec-writer'];
+  const fx = gitFixture('spec-stage-red-review', {
+    setup(dir) {
+      config(dir, { budgets: { 'size.feature': 20 }, checkCommands: [
+        'touch .git/string-ran; exit 1',
+        { command: allStage, stages: 'all' },
+        { command: 'touch .git/intent-ran; exit 1', stages: 'intent', protocolGlobs: ['src/**'] },
+      ] });
+      replace(dir, ticketPath(id), 'history: []', `history:\n${stages.map((stage, i) =>
+        historyEntry(stage, `2026-10-28T10:0${i}:00.000Z`, stage === 'spec-review' ? 'approve' : 'null')).join('\n')}`);
+    },
+  });
+  const wt = tree(fx, id);
+  // Two paragraphs of Intent also keep the generated files from being built.
+  write(wt, FEATURE, read(wt, FEATURE).replace('## Behaviour', `${'More text of the feature. '.repeat(60)}\n\n## Behaviour`));
+  write(wt, 'src/committed.ts', 'export const committed = 1;\n');
+  g(wt, 'add', '-A');
+  g(wt, 'commit', '-qm', 'Grow the feature');
+  expect((await invoke(wt, ['ticket', 'start', id, role])).code).toBe(0);
+  const review = (verdict: string, finding = ', class: C6') => report(`role: ${role}\nticket: ${id}\nresult: done\nsummary: Read it\nverdict: ${verdict}`
+    + (verdict === 'changes' ? `\nfindings: [{ cites: [PRV-001/S1], text: Keep the order${finding} }]` : ''));
+  const send = (message: string) => invoke(wt, ['ticket', 'advance', id, '--report', '-', '--format', 'json'], { stdin: message });
+  const ran = () => ['string', 'all', 'intent'].filter((name) => existsSync(join(fx.repo, `.git/${name}-ran`)) || existsSync(join(wt, `.git/${name}-ran`)));
+  const before = read(wt, ticketPath(id));
+
+  expect((await invoke(wt, ['check-report', role, id, '--format', 'json'], { stdin: review('changes', '') })).stdout).toContain('has no class');
+  write(wt, 'src/a.ts', 'export const a = 1;\n');
+  const dirty = await send(review('changes'));
+  expect(dirty.code).toBe(1);
+  expect(problemsOf(dirty).join('\n')).toContain('src/a.ts');
+  rmSync(join(wt, 'src/a.ts'));
+
+  const approved = await send(review('approve'));
+  expect(approved.code).toBe(1);
+  expect(problemsOf(approved).join('\n')).toContain('L011');
+  expect(problemsOf(approved).join('\n')).toContain(`${allStage} fails (exit 1)`);
+  expect(read(wt, ticketPath(id))).toBe(before);
+
+  const recorded = await send(review('changes'));
+  expect(recorded.code, recorded.stdout + recorded.stderr).toBe(0);
+  expect(JSON.parse(recorded.stdout)).toMatchObject({ next: role === 'reviewer' ? 'implementer' : 'spec-writer' });
+  expect(parseTicket(ticketPath(id), read(wt, ticketPath(id))).ticket?.data.history.at(-1)).toMatchObject({
+    role, verdict: 'changes', findings: [{ cites: ['PRV-001/S1'], text: 'Keep the order' }],
+  });
+  expect(ran()).toEqual([]);
+}, 120_000);
 
 it("PIP-030/S7 A configured lint command still refuses on another ticket's error", async () => {
   const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";

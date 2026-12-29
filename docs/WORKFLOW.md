@@ -89,8 +89,13 @@ Everything below is what these commands do for you.
    reads the brief's spec delta, the spec-writer's checklist and the neighbouring features, changes no
    file, and reports `verdict: approve | changes` with findings that each cite existing IDs. `changes`
    sends the proposal back to the spec-writer, with the findings in its brief, and then to the spec
-   review again; after 3 rounds of `changes` the ticket blocks on a question for a person, and
-   answering it grants one more round. These rounds are counted apart from the reviewer's. The spec
+   review again; after 3 rounds of `changes` since its latest approval the ticket blocks on a question
+   for a person, and answering it grants one more round. These rounds are counted apart from the
+   reviewer's, which are counted the same way; the reviews of a merge stage have a count of their own.
+   A review that asks for changes is recorded even while lint or a check command is red, and starts no
+   check command; an approval never is. An approving spec review may give a unit's exact new text as a
+   finding's `newText`: the tester, or the implementer in the build lane, may write exactly that into
+   the spec, and the reviewer's brief says which texts were written. The spec
    review runs on `delegation.<harness>.spec-review`, else on that harness's reviewer model, so it is
    never in `missingModels`. A proposal recorded before the spec review existed, whose last done stage
    is the spec-writer, goes to the spec review next. `roles/spec-review.md` holds its prompt; a

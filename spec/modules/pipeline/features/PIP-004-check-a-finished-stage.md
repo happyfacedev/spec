@@ -8,7 +8,7 @@ invariants: [INV-003]
 decisions: [ADR-002, ADR-036]
 ---
 ## Intent
-`spec check-report <role> <TICKET> [--report-file <path>]` reads a stage's final message from the file, or else on stdin, and says whether the stage may be recorded: the report fits the ticket and its running stage, every ID it names exists, a blocked stage says why, a done stage passes the stage's lint (spec, own ticket file, ticket store) and fits its role, and a reviewer's approval names no gap. Errors in the spec or the stage's own ticket file, and a failed tickets command, prevent a done stage from being recorded. A blocked stage may leave its work in the tree: `ticket advance` keeps it (PIP-008). It does not record or refuse the stage, so a role or the finish hook can run it as often as it likes. The saved test result is a separate kept-run file (PIP-008/R12). The path, test and spec-stage checks are their own features (PIP-005, PIP-006, PIP-007); this one covers the rest and the output.
+`spec check-report <role> <TICKET> [--report-file <path>]` reads a stage's final message from the file, or else on stdin, and says whether the stage may be recorded: the report fits the ticket and its running stage, every ID it names exists, a blocked stage says why, a done stage passes the stage's lint (spec, own ticket file, ticket store) and fits its role, and a reviewer's approval names no gap. Errors in the spec or the stage's own ticket file, and a failed tickets command, prevent a done stage from being recorded; lint errors do not hold back a review that asks for changes (R4). A blocked stage may leave its work in the tree: `ticket advance` keeps it (PIP-008). It does not record or refuse the stage, so a role or the finish hook can run it as often as it likes. The saved test result is a separate kept-run file (PIP-008/R12). The path, test and spec-stage checks are their own features (PIP-005, PIP-006, PIP-007); this one covers the rest and the output.
 
 ## Behaviour
 ### S1: A valid stage
@@ -89,6 +89,7 @@ Given "PROP-201" is in its "spec-writer" stage and lint reports an error in the 
 When a done report is checked through pipeline.CheckReport
 Then the only problem starts "lint is not clean: " followed by up to 5 lint errors not downgraded under PIP-030/R1, each shown as "<file>:<line> <code> <message>", joined by "; ", then "; and <n> more" when there are more (R4)
 And lint warnings never refuse a stage (R4)
+And with the same errors a done reviewer or spec-review report is refused with verdict "approve" and not with verdict "changes" (R4, PIP-030/S8)
 
 ### S15: The reviewer's verdict
 Given "TASK-101" is in its "reviewer" stage with a clean tree
@@ -239,7 +240,7 @@ And a blocked spec-review report is refused the same way (R15, PIP-007/S21)
 - R2: A blocked stage has at least one blocker, and may leave uncommitted changes for `ticket advance` to keep, except the reviewer and the spec review (R15); a done stage has no blockers.
 - R5: A reviewer's report with verdict approve is refused when its summary or a finding holds, in any case, one of the words "does not", "doesn't", "not implemented", "missing" or "TODO", kept in one list: an approval means every checklist item holds and names no gap. The words match whole words: "does nothing wrong" does not hold "does not" and "dismissing" does not hold "missing". A finding whose text starts with "Follow-up:", after any leading whitespace, is optional by definition and is not checked for these words; every other finding is. A merge stage's approval that sends the ticket on for its open findings (PIP-060/R5) is not checked for them at all.
 - R3: Every ID in changed, in a blocker's cites or in a finding's cites is a unit of the spec, the ticket itself, or one of the ticket's questions, or a glossary term. A report holds only text in the shape of an ID, so a term counts only when it is spelled in one of those shapes, a lowercase single word such as "tombstone"; any other term, such as "Rate limit", is refused as not a valid ID (PIP-003/S9).
-- R4: Lint errors refuse a done stage unless they come from another ticket's file (PIP-030/R1); warnings do not.
+- R4: Lint errors refuse a done stage unless they come from another ticket's file (PIP-030/R1); warnings do not. They do not refuse a done review, of the reviewer or the spec review, whose verdict is "changes": it changed no file, and the stage that follows is held to them. An unusable config in the checked tree still refuses it (PIP-046/R3), and so does every other check of a review's report.
 
 ## Out of scope
 - Choosing a stage test command, which evidence it must give and when the full command still runs (PIP-026)

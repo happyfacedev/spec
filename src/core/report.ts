@@ -14,10 +14,13 @@ import { owningFeature, ticketScope } from './scope';
 import { type TestCase, type TestIdentity, type TestRun, claimedScenario, coversScenario, failedFileDiagnostic, terminalLine, testRunPassed } from './test-report';
 import { scenariosShowing } from './impact';
 import { ledgerProblem, neighbourProblem, reachedFeatures, unbackedChanges } from './stage-claims';
+import { isWholeText } from './unit-text';
 import { type UnitIndex, statusOf } from './units';
 
 export const SPEC_FINDING_FOLLOW_UP = 'a bug or task cannot change spec (PIP-005/R2): mark it a Follow-up and file a proposal';
 export const BLOCKED_REVIEW_JUDGES = 'a blocked review sets no verdict and no findings: the stage did not finish, so nothing is judged; drop them, or report done with a verdict';
+
+const NEW_TEXT_SHAPE = "newText needs verdict approve, one cited unit no other finding gives a text for, and that unit's whole text";
 
 export interface ReportCheck {
   ok: boolean;
@@ -155,6 +158,8 @@ export interface StageContext {
    * and whether the ticket's implementation is finished, so that its tests must pass.
    */
   readonly merge?: { readonly conflicts: readonly string[]; readonly finished: boolean };
+  /** The changed spec files where the stage only put texts its approving spec review gave in place (PIP-072/R2); null when Git could not tell. */
+  readonly givenPaths?: readonly string[] | null;
 }
 
 /**
@@ -193,6 +198,10 @@ export const needsTests = (role: Role): boolean => role === 'implementer' || rol
 
 /** PIP-021/R10: a build stage's report that asks for the full lane gives up the stage, done or blocked: no test or check command runs. */
 export const givesUpBuild = (ticket: Ticket, role: Role, report: Pick<Report, 'lane'>): boolean => report.lane === 'full' && isBuildStage(ticket.data, role);
+
+/** A done review that asks for changes: it changed no file, so neither lint nor a check command holds it back (PIP-004/R4, PIP-006/R13). */
+export const asksForChanges = ({ role, result, verdict }: Pick<Report, 'role' | 'result' | 'verdict'>): boolean =>
+  (role === 'reviewer' || role === 'spec-review') && result === 'done' && verdict === 'changes';
 
 /**
  * PIP-037/R1: how a problem found in a stage report is classed. A structural problem is about the
@@ -352,6 +361,8 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   // PIP-004/R8: every finding of a review names its class, whatever the verdict.
   if (role === 'reviewer' || role === 'spec-review') {
     for (const f of report.findings) if (f.class === undefined) add('findingClass', `finding "${f.text.slice(0, 60)}" has no class; add class: one of C1 to C9, or other`);
+    // A blocked review is refused for the finding itself.
+    if (report.result === 'done' && !newTextsFit(report, ctx)) add('findingShape', NEW_TEXT_SHAPE);
   }
   add('documents', ...documentProblems(report, ctx));
   if (role !== 'spec-writer' && (report.checklist?.length ?? 0) > 0) add('fieldOwner', `only the spec-writer gives a checklist; leave it out of the ${role}'s report`);
@@ -366,10 +377,11 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
 
   if (report.result === 'done' && !givesUpBuild(ticket, role, report)) {
     // 4. Lint is clean, and the changed paths fit the role.
-    // A spec review that left files changed is refused for them alone (PIP-007/S21); on a clean tree lint must be clean (PIP-004/R4).
-    const errors = role === 'spec-review' && paths.length > 0 ? [] : ctx.lint.filter((f) => f.severity === 'error');
+    // A spec review that left files changed is refused for them alone (PIP-007/S21); on a clean tree lint must be clean for an approval (PIP-004/R4).
+    const errors = asksForChanges(report) || (role === 'spec-review' && paths.length > 0) ? [] : ctx.lint.filter((f) => f.severity === 'error');
     if (countErrors(errors) > 0) add('lint', `lint is not clean: ${errors.slice(0, 5).map((f) => `${f.file}:${f.line} ${f.rule} ${f.message}`).join('; ')}${errors.length > 5 ? `; and ${errors.length - 5} more` : ''}`);
     const spec = paths.filter((path) => isStageSpecPath(ctx, path));
+    if (ctx.givenPaths === null) add('unavailableEvidence', "could not read the stage's spec changes and the texts its approving spec review gave");
     if (role === 'implementer') add('paths', ...implementerPathProblems(ctx, paths, testEdits));
     if (role === 'spec-writer' && !ctx.pathPolicyUnavailable) {
       const other = paths.filter((x) => !spec.includes(x));
@@ -380,7 +392,7 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
       const stubbable = ticket.data.type === 'proposal';
       const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
       const code = stubbable ? paths.filter((x) => !spec.includes(x) && !tests.includes(x) && matchesStageGlobs(x, ctx.codeGlobs)) : [];
-      const other = paths.filter((x) => !tests.includes(x) && !code.includes(x));
+      const other = paths.filter((x) => !tests.includes(x) && !code.includes(x) && !(spec.includes(x) && maySpec(ctx, x)));
       if (other.length > 0) add('paths', `the tester changes test files only${stubbable ? `, and code only to add stubs marked ${STUB_MARKER}` : ''}; revert ${other.join(', ')}`);
       for (const u of unmarkedChanges(ctx.codeChanges.filter((f) => code.includes(f.path)))) {
         add('stubs', `${u.path} changes code without the ${STUB_MARKER} marker ("${u.line.slice(0, 80)}"); the tester adds only stubs that throw, each marked ${STUB_MARKER} — revert anything else`);
@@ -446,13 +458,25 @@ function beyondMachinery(id: string, named: readonly string[], paths: readonly s
   return beyond.length === 0 ? [] : [`${id} changes only the machinery it names (${named.join(', ')}); revert ${beyond.join(', ')}`];
 }
 
-/** Spec files are not the implementer's, a fix of a spec finding aside (PIP-061/R1); on a ticket with a tester it lists the tests it changes (PIP-005/R1). */
+/** Whether the spec change is one PIP-072/R2 allows; with no answer from Git the check could not run, so the path is no problem of its own. */
+const maySpec = ({ givenPaths = [] }: StageContext, path: string): boolean => givenPaths === null || givenPaths.includes(path);
+
+/** PIP-072/R1: only an approving spec review gives texts, each the whole text of the one unit its finding cites, and one text for a unit. */
+function newTextsFit(report: Report, ctx: StageContext): boolean {
+  const given = report.findings.filter((f) => f.newText !== undefined);
+  const ids = given.flatMap((f) => f.cites);
+  return given.length === 0 || (ctx.role === 'spec-review' && report.verdict === 'approve' && new Set(ids).size === ids.length
+    && given.every(({ cites: [id, ...more], newText = '' }) => id !== undefined && more.length === 0 && isWholeText({ index: ctx.index, files: ctx.spec.files }, id, newText)));
+}
+
+/** Spec files are not the implementer's, a fix of a spec finding (PIP-061/R1) and a given text (PIP-072/R2) aside; on a ticket with a tester it lists the tests it changes (PIP-005/R1). */
 function ownershipProblems(ctx: StageContext, paths: readonly string[], testEdits: readonly TestEdit[]): string[] {
   const out: string[] = [];
   const { type, lane, history } = ctx.ticket.data;
   const spec = paths.filter((path) => isStageSpecPath(ctx, path));
   const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
-  if (spec.length > 0 && fixableSpec(ctx.ticket.data).length === 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
+  const closed = fixableSpec(ctx.ticket.data).length > 0 ? [] : spec.filter((path) => !maySpec(ctx, path));
+  if (closed.length > 0) out.push(`the implementer never changes spec files; revert ${closed.join(', ')}`);
   if (testerOwnsTests(type) && laneOf(type, lane, history) !== 'build') {
     // A merge stage also says why each one had to change (PIP-060/R2).
     const unlisted = tests.filter((path) => !testEdits.some((edit) => edit.path === path && (!ctx.merge || edit.reason !== undefined)));

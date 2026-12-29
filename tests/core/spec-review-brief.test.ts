@@ -52,6 +52,13 @@ describe('PIP-012 the spec review findings ride in the briefs', () => {
     for (const role of ['spec-writer', SPEC_REVIEW, 'tester', 'implementer', 'reviewer']) {
       expect(groupsOf(brief(role, again)), role).not.toContain('Spec review findings');
     }
+    // The texts of an approval are the exception, in the briefs of the stages after it (PIP-072/S5).
+    const finding = { cites: ['PRV-002/S1'], text: 'Follow-up: say it shorter' };
+    const givenTexts = [{ id: 'PRV-002/S1', text: '### S1: Shorter', finding }];
+    for (const [role, shown] of [['spec-writer', false], [SPEC_REVIEW, false], ['tester', true], ['implementer', true], ['reviewer', true]] as const) {
+      const text = buildBrief({ ...withHistory(again), role, id: 'PROP-201', givenTexts });
+      expect(text.includes('\n## Spec review findings\n'), role).toBe(shown);
+    }
     // A fresh "changes" lists only its own findings.
     const second = [...again, h('spec-writer'), h(SPEC_REVIEW, 'changes', { findings: [{ cites: ['PRV-002/S1'], text: 'second round finding' }] })];
     const text = group(brief('spec-writer', second), 'Spec review findings');

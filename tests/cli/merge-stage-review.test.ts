@@ -10,6 +10,7 @@ import {
   accepted, advance, answer, briefOf, clash, conflictsOf, groupNames, implemented, propClash, propTicket, records, refusal,
   resolve, reviewed, reviewedClash, startStage, stopped, type Clash,
 } from './merge-stage-fixture';
+import { history } from './overlap-fixture';
 import { commands, group, replay } from './reviewer-diff-helpers';
 
 const TIMEOUT = 300_000;
@@ -113,6 +114,28 @@ it('PIP-060/S16 Changes run the merge stage again', async () => {
   expect(g(s.wt, 'status', '--porcelain')).toBe('');
 }, TIMEOUT);
 
+it("PIP-060/S16 Changes run the merge stage again, whatever the ticket's own rounds are", async () => {
+  const own = ['implementer', 'reviewer', 'implementer', 'reviewer'].map((role, i) => ({
+    at: `2026-10-28T1${i + 2}:00:00.000Z`, role: role as HistoryEntry['role'], result: 'done' as const, summary: 'Own round',
+    verdict: role === 'reviewer' ? 'changes' as const : null, assumed: [],
+    ...(role === 'reviewer' ? { findings: [{ cites: ['SET-002/S1'], text: 'Fix this', class: 'C9' as const }] } : {}),
+  }));
+  const s = propClash('merge-s16-own', { tickets: { [PROP]: propTicket({ history: [
+    ...history(PROP, 'spec-writer', 'spec-review', 'tester'), ...own,
+  ] }) } });
+  await resolved(s);
+  await startStage(s.fx, PROP, 'reviewer');
+  expect(await accepted(s.fx, PROP, reviewed(PROP, 'changes'))).toMatchObject({ status: 'open', next: 'implementer' });
+  await startStage(s.fx, PROP, 'implementer');
+  write(s.wt, ONE, BOTH_LINES + 'corrected\n');
+  await accepted(s.fx, PROP, implemented(PROP, 'Corrected the resolution'));
+  await startStage(s.fx, PROP, 'reviewer');
+  expect(await accepted(s.fx, PROP, reviewed(PROP, 'approve'))).toMatchObject({ status: 'open', next: 'implementer' });
+  // The two of its own still count once it goes on: one more is the third.
+  const more = [...records(s.wt, PROP), ...own.slice(0, 2)];
+  expect(nextStage('proposal', more)).toMatchObject({ blocked: expect.stringContaining('asked for changes 3 times') as string });
+}, TIMEOUT);
+
 it('PIP-001/S41 A merge stage and its review leave the order as it was', async () => {
   const s = propClash('merge-pip001-s41');
   await resolved(s);
@@ -129,14 +152,20 @@ it('PIP-001/S41 A merge stage and its review leave the order as it was', async (
   await startStage(s.fx, PROP, 'reviewer');
   expect(await accepted(s.fx, PROP, reviewed(PROP, 'approve'))).toMatchObject({ next: 'tester' });
 
-  // The "changes" above still counts: it is one of the three that stop a ticket.
+  // Neither the "changes" above nor that approval alters the ticket's own count: only its own third round stops it.
   const recorded = records(s.wt, PROP);
   const later = (role: HistoryEntry['role'], verdict: 'changes' | null = null): HistoryEntry => ({
     at: '2026-12-23T10:00:00.000Z', role, result: 'done', summary: '', verdict, assumed: [],
   });
-  const once = [...recorded, later('tester'), later('implementer'), later('reviewer', 'changes')];
-  expect(nextStage('proposal', once)).toEqual({ stage: 'implementer' });
-  expect(nextStage('proposal', [...once, later('implementer'), later('reviewer', 'changes')])).toHaveProperty('blocked');
+  const round = [later('implementer'), later('reviewer', 'changes')];
+  const twice = [...recorded, later('tester'), ...round, ...round];
+  expect(nextStage('proposal', twice)).toEqual({ stage: 'implementer' });
+  expect(nextStage('proposal', [...twice, ...round])).toMatchObject({ blocked: expect.stringContaining('asked for changes 3 times') as string });
+  // Two rounds of the ticket's own before the clash still count after the merge review's approval.
+  const own = recorded.findIndex((h) => h.role === 'implementer' && h.result === 'reopened');
+  const before = [...recorded.slice(0, own), later('tester'), ...round, ...round, ...recorded.slice(own)];
+  expect(nextStage('proposal', before)).toEqual({ stage: 'implementer' });
+  expect(nextStage('proposal', [...before, ...round])).toMatchObject({ blocked: expect.stringContaining('asked for changes 3 times') as string });
 }, TIMEOUT);
 
 it('PIP-060/S21 A review that did not finish runs again', async () => {

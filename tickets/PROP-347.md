@@ -2,13 +2,13 @@
 id: PROP-347
 type: proposal
 title: A review that asks for changes is recorded at once, and its rounds are counted fairly
-status: open
+status: done
 stage: null
 touches: [PIP-001/R3, PIP-001/R7, PIP-006/R13, PIP-043]
 violates: []
 lane: build
 depends_on: []
-changed: []
+changed: [ADR-093, INS-001, INV-003, PIP-001, PIP-001/R3, PIP-001/R7, PIP-001/R13, PIP-001/S22, PIP-001/S41, PIP-001/S42, PIP-002/R8, PIP-002/S30, PIP-003/R3, PIP-003/S23, PIP-004, PIP-004/R4, PIP-004/S14, PIP-005, PIP-005/R5, PIP-005/R7, PIP-005/S17, PIP-006, PIP-006/R13, PIP-006/S22, PIP-012/R12, PIP-012/S2, PIP-012/S23, PIP-017/R21, PIP-017/S26, PIP-030/S2, PIP-030/S6, PIP-030/S8, PIP-036/R9, PIP-036/S21, PIP-037/S5, PIP-060/R2, PIP-060/R5, PIP-060/R6, PIP-060/S12, PIP-060/S16, PIP-061/R1, PIP-061/S3, PIP-072, PIP-072/R1, PIP-072/R2, PIP-072/R3, PIP-072/S1, PIP-072/S2, PIP-072/S3, PIP-072/S4, PIP-072/S5, PIP-072/S6, format.Config.checkCommands, format.ProtocolCheckCommand.stages, format.StageCheckCommand, pipeline.ReviewFinding.newText, pipeline.StageRecord.findings]
 questions: []
 ---
 Measured in Clustr over five days: 15 of 130 code reviews with `changes` only copied spec texts that the spec review had already given, and several tickets stood still on rules that caught nothing. Approved by Alex on 29 December.

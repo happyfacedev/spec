@@ -10,6 +10,7 @@ import { loadReportRefusals } from '../../src/io/report-store';
 import { snapshotTree, treeKey } from '../../src/io/test-run-store';
 import { REPO, gitFixture, report, tempDir, unlistedTests, validSpecWriterChecklist, validTesterMutations } from '../helpers';
 import { documentationStage, moveProviderTest, PRV, readCheck, SET, TICKET, unchangedSource } from './documents-fixture';
+import { protocolStage } from './protocol-check-fixture';
 import { append, cli, commit, config, gitOk, put, quote } from './stage-selection-fixture';
 
 type Fx = ReturnType<typeof gitFixture>;
@@ -81,6 +82,7 @@ const check = async (fx: Fx, role: string, ticket: string, message: string) =>
 const tester = report('role: tester\nticket: PROP-205\nresult: done\nsummary: Tests for CNV-001\n' + validTesterMutations('CNV-001/S1'));
 const implementer = report('role: implementer\nticket: TASK-101\nresult: done\nsummary: Extracted provider selection');
 const reviewerDone = report('role: reviewer\nticket: TASK-101\nresult: done\nsummary: Checked the extraction\nverdict: approve');
+const changesOf = (role: string, ticket: string) => report(`role: ${role}\nticket: ${ticket}\nresult: done\nsummary: One defect\nverdict: changes\nfindings: [{ cites: [PRV-001/S1], text: Keep the order, class: C6 }]`);
 const countCheck = 'echo "$SPEC_CHECK_BASE" >> .git/check-count';
 /** PIP-037/R1: the notice on the first refusing check when a refusing check skipped a full run. */
 const SKIPPED_TESTS = ' (tests did not run because this check failed)';
@@ -129,6 +131,9 @@ describe('PIP-037 stage check command reuse', () => {
     expect(counted(fx)).toHaveLength(1);
     expect((await fx.spec('', 'ticket', 'start', 'TASK-101', 'reviewer')).code).toBe(0);
     expect(treeKey(fx.repo)).not.toBe(before);
+    // Only the approval needs the command: a review that asks for changes starts none, whatever the cache.
+    expect(await check(fx, 'reviewer', 'TASK-101', changesOf('reviewer', 'TASK-101'))).toMatchObject({ ok: true });
+    expect(counted(fx)).toHaveLength(1);
     expect(await check(fx, 'reviewer', 'TASK-101', reviewerDone)).toMatchObject({ ok: true });
     const reviewed = await fx.spec(reviewerDone, 'ticket', 'advance', 'TASK-101', '--report', '-');
     expect(reviewed.code, reviewed.stderr).toBe(0);
@@ -431,5 +436,16 @@ describe('PIP-006: check commands', () => {
       expect(existsSync(join(fx.repo, 'string-check.marker'))).toBe(role === 'tester');
     }
   }, 120_000);
+
+  it.each([['reviewer', 'TASK-101'], ['spec-review', 'PROP-205']] as const)(
+    'PIP-006/S22 A %s that asks for changes starts no command and is accepted', async (role, ticket) => {
+      const command = 'touch .git/all-stage-ran; exit 1';
+      const f = protocolStage({ role, recordedBase: 'main', checks: () => [{ command, stages: 'all' }] });
+      expect(f.ticket).toBe(ticket);
+      const out = await f.fx.spec(changesOf(role, ticket), 'check-report', role, ticket, '--format', 'json');
+      expect(JSON.parse(out.stdout)).toMatchObject({ ok: true, problems: [] });
+      expect(existsSync(join(f.fx.repo, '.git/all-stage-ran'))).toBe(false);
+      expect(JSON.parse((await f.check()).stdout)).toMatchObject({ ok: false, problems: [expect.stringContaining(`${command} fails (exit 1)`)] });
+    }, 120_000);
 
 });
