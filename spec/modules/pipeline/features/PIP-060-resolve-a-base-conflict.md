@@ -153,12 +153,13 @@ Then pipeline.Advanced.status is "open" and pipeline.Advanced.next is "spec-writ
 And once that stage is done, the "spec-review" runs next, and its approval decides as in PIP-044/S1 and PIP-044/S2 whether a tester runs or the ticket is "done" (R5)
 
 ### S28: A correction may change what the review of the merge asks for
-Given the recorded merge stage of "PROP-201" in S25, except that it changed no test, and its review asked for "changes" with one finding with pipeline.ReviewFinding.spec true citing "SET-002/R1" and one with pipeline.ReviewFinding.tests true citing "SET-002/S4"
+Given the recorded merge stage of "PROP-201" in S25, except that "main" renamed no helper and the stage changed no test, and its review asked for "changes" with one finding with pipeline.ReviewFinding.spec true citing "SET-002/R1" and one with pipeline.ReviewFinding.tests true citing "SET-002/S4"
 And the merge stage that runs again changed the text of "SET-002/R1" in "spec/modules/settings/features/SET-002-keys.md" and the test of "SET-002/S4" in "tests/keys.test.ts"
 When its done report with pipeline.Report.testEdits [{path: "tests/keys.test.ts", scenario: "SET-002/S4"}] is recorded through pipeline.AdvanceTicket
 Then the report is accepted once the required tests pass, with no proof run, and pipeline.Advanced.next is "reviewer" (R4, R5, R10, INV-003, PIP-001/R3)
 And that stage's brief told it to answer the findings, named "SET-002/R1" as spec text it may change, and said that any other spec change outside the conflicting files is refused and that such a test edit needs no reason (R10, PIP-061/R4)
 And the "## Diff" of the next review shows the resolution and both edits, the test first with the line "- tests/keys.test.ts: SET-002/S4", and its brief says to judge a listed edit without a reason against its scenario (R3, R10)
+And the same report is accepted when "main" clashed anew in "src/keys.ts" before that stage and also changed "SET-002/R3" in that feature file, which did not conflict (R2, R10)
 But a report that does not list the test is refused with "test files changed but not listed under testEdits: tests/keys.test.ts; list each as { path, scenario }, or revert it" (R10, PIP-005/R1)
 And when the stage also edited "SET-002/R2", which no spec finding cites, added a scenario to "SET-002" or edited "spec/config.json", the report is refused with a problem that names the file, and no spec-writer stage follows (R10, PIP-061/R1)
 And when no finding of that review is a spec finding, the edit to "SET-002/R1" is refused as in PIP-061/S3 (R10, INV-003)

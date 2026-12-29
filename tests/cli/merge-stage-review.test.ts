@@ -168,7 +168,27 @@ it('PIP-001/S41 A merge stage and its review leave the order as it was', async (
   expect(nextStage('proposal', [...before, ...round])).toMatchObject({ blocked: expect.stringContaining('asked for changes 3 times') as string });
 }, TIMEOUT);
 
-it('PIP-060/S21 A review that did not finish runs again', async () => {
+it('PIP-001/S13 One fix stage takes findings of every kind, also those of a merge review', async () => {
+  const s = propClash('merge-pip001-s13');
+  await resolved(s);
+  await startStage(s.fx, PROP, 'reviewer');
+  const findings = [
+    { cites: ['SET-001/S1'], text: 'Name the provider', spec: true, class: 'C9' },
+    { cites: ['SET-002/S1'], text: 'Check the masked key', tests: true, class: 'C7' },
+    { cites: ['SET-002/S2'], text: 'Keep the base line', class: 'C6' },
+  ];
+  const review = reviewed(PROP, 'changes').replace(/^findings: .*$/m, () => `findings: ${JSON.stringify(findings)}`);
+  expect(await accepted(s.fx, PROP, review)).toMatchObject({ status: 'open', next: 'implementer' });
+
+  const brief = briefOf(await startStage(s.fx, PROP, 'implementer'));
+  expect(conflictsOf(brief)).toContain(ONE);
+  for (const { text } of findings) expect(group(brief, 'Review findings')).toContain(text);
+  const open = /may change the spec text of ([^.\n]*)/.exec(brief)?.[1];
+  expect(open).toContain('SET-001/S1');
+  expect(open).not.toContain('SET-002');
+}, TIMEOUT);
+
+it('PIP-060/S21 A review that did not finish runs again',async () => {
   const expectReviewAgain = async (s: Clash) => {
     expect(ticket(s.wt, PROP)).toMatchObject({ status: 'blocked' });
     await answer(s.wt, PROP);
