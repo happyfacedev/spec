@@ -18,13 +18,13 @@ const ORDER: Record<string, string[]> = {
   'spec-review': ['Ticket', 'Reopened by', 'Review findings', 'Spec review findings', 'Path guidance', 'Merge-base comparison',
     'Assume unless told otherwise', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Terms',
     "Spec-writer's checklist", 'Spec delta', 'Executable models', 'Neighbours', 'Expand'],
-  implementer: ['Ticket', 'Reopened by', 'Merge test failures', 'Review findings', 'Path guidance',
+  implementer: ['Ticket', 'Reopened by', 'Merge test failures', 'Review findings', 'Spec review findings', 'Path guidance',
     'Assume unless told otherwise', 'New in the spec', 'Features in scope', 'Contracts', 'Invariants', 'Decisions',
     'Screens', 'Terms', 'Executable models', 'Neighbours', 'Expand'],
-  tester: ['Ticket', 'Reopened by', "Implementer's test blockers", 'Review findings', 'Path guidance',
+  tester: ['Ticket', 'Reopened by', "Implementer's test blockers", 'Review findings', 'Spec review findings', 'Path guidance',
     'Assume unless told otherwise', 'New in the spec', 'Uncovered scenarios', 'Features in scope', 'Contracts',
     'Invariants', 'Terms', 'Executable models', 'Neighbours', 'Expand'],
-  reviewer: ['Ticket', 'Reopened by', 'Path guidance', 'Merge-base comparison', 'Assume unless told otherwise',
+  reviewer: ['Ticket', 'Reopened by', 'Spec review findings', 'Path guidance', 'Merge-base comparison', 'Assume unless told otherwise',
     'New in the spec', 'Features in scope', 'Contracts', 'Invariants', 'Decisions', 'Screens', 'Re-verify',
     'Review checklist', 'Diff', 'Executable models', 'Neighbours', 'Expand'],
 };
@@ -56,17 +56,18 @@ describe('PIP-012 briefs', () => {
       policy: { specPrefix: 'spec', config: { codeGlobs: ['src/**'], testGlobs: ['tests/**'], specGlobs: [], protectedGlobs: [] } },
     };
 
+    // The text of an approval, for the roles PIP-072/R3 names; the other two list the findings of a "changes".
+    const givenTexts = [{ id: 'SET-001/S1', text: '### S1: Given', finding }];
     for (const [role, order] of Object.entries(ORDER)) {
       const review = role === 'spec-review' || role === 'reviewer';
-      const text = buildBrief({ ...fx, tickets, role, id, pathPolicy,
+      const text = buildBrief({ ...fx, tickets, role, id, pathPolicy, givenTexts,
         ...(review ? { reviewComparisonCommand: 'git diff base head' } : { sharedConfigPath: 'spec/config.json' }),
       });
       expect(text.split('\n')[0], role).toMatch(new RegExp(`^# Brief · ${role} · ${id} · spec@[0-9a-f]{8}$`));
       const groups = groupsOf(text);
       expect.soft(groups, role).toEqual(order.filter((name) => groups.includes(name)));
-      const required = ['Ticket', 'Reopened by', 'Path guidance', 'Assume unless told otherwise'];
+      const required = ['Ticket', 'Reopened by', 'Path guidance', 'Assume unless told otherwise', 'Spec review findings'];
       if (role !== 'reviewer') required.push('Review findings');
-      if (role === 'spec-writer' || role === 'spec-review') required.push('Spec review findings');
       if (role === 'tester') required.push("Implementer's test blockers");
       if (review) required.push('Merge-base comparison');
       expect.soft(groups, role).toEqual(expect.arrayContaining(required));

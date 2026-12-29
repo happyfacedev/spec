@@ -9,7 +9,7 @@ import type { Ticket } from '../core/model';
 import { parseSpec } from '../core/parse/spec';
 import { parseTicket } from '../core/parse/tickets';
 import { DEFAULT_MAX_HANDOFFS, openMerge } from '../core/pipeline';
-import { ROLES } from '../core/schemas';
+import { ROLES, type Role } from '../core/schemas';
 import { bodyText } from '../core/ticket-edit';
 import { buildIndex } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
@@ -18,7 +18,8 @@ import { keptMerge, stageMerges } from '../io/merge-stage';
 import { unitClashes } from './unit-sync';
 import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
-import { committedSpec } from './committed-spec';
+import { committedSpec, specFolder } from './committed-spec';
+import { liveTexts, shownTexts } from './given-texts';
 import { generatedPaths, isGenerated } from './generated';
 import { type Out, ok } from './output';
 import { REVIEW_DIFF_FLAGS, mergeReviewDiff, reviewDiff, reviewReplay } from './reviewer-diff';
@@ -166,8 +167,12 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
   const handoffPolicy = r === 'implementer' && ticket !== undefined
     ? (prepared?.policy ?? resolveTicketPolicy(ws, ticket)) : null;
   const maxHandoffs = handoffPolicy && 'config' in handoffPolicy ? handoffPolicy.config.maxHandoffs ?? DEFAULT_MAX_HANDOFFS : undefined;
+  const { projectRoot } = baseWorkspace;
+  const givenTexts = !proposal || merging ? []
+    : r === 'reviewer' ? shownTexts(projectRoot, specFolder(baseWorkspace), ticket)
+      : liveTexts(projectRoot, specFolder(baseWorkspace), ticket, r as Role, policy?.base) ?? [];
   return buildBriefWithMeasure({
-    idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff,
+    givenTexts, idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff,
     reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query,
     deltaMemberOnly: edits?.memberOnly, pathPolicy, sharedConfigPath, reviewComparisonCommand,
     mergeStash: merging && r === 'implementer' ? keptMerge(ws.projectRoot, ticket.id, policy?.base ?? projectBaseBranch(ws)) : null,

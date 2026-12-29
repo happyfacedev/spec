@@ -1,5 +1,5 @@
 // The fixed pipeline per ticket type, and the next stage given a ticket's history.
-import { compareIds } from './ids';
+import { classifyId, compareIds } from './ids';
 import type { HistoryEntry, Lane, Question, Role, TicketFrontmatter, TicketType } from './schemas';
 
 /** Build stages use the implementer role. Both review roles are read-only. */
@@ -198,6 +198,34 @@ export function fixableSpec(ticket: Staged): readonly string[] {
   return [...new Set(findings.flatMap((f) => f.cites))];
 }
 
+/** A finding of an approving spec review that gives the exact new text of the one unit it cites (PIP-072/R1). */
+export interface GivenText {
+  readonly id: string;
+  readonly text: string;
+  readonly finding: NonNullable<HistoryEntry['findings']>[number];
+}
+
+/** The texts the ticket's latest done spec review gave, and that review; none unless it approved (PIP-072/R2). */
+export function givenTexts({ type, history }: Staged): { readonly approval: HistoryEntry; readonly texts: readonly GivenText[] } | null {
+  const approval = history.findLast((h) => h.role === 'spec-review' && h.result === 'done');
+  if (type !== 'proposal' || approval?.verdict !== 'approve') return null;
+  const texts = (approval.findings ?? []).flatMap((finding) => {
+    const { cites: [id, ...more], newText: text } = finding;
+    return typeof text !== 'string' || id === undefined || more.length > 0 ? [] : [{ id, text, finding }];
+  });
+  return texts.length === 0 ? null : { approval, texts };
+}
+
+/** Those a stage of this role may write, unless they lapsed: the stage that writes the ticket's tests, never a merge stage (PIP-072/R2). */
+export function writableTexts(ticket: Pick<TicketFrontmatter, 'type' | 'lane' | 'history'>, role: Role): ReturnType<typeof givenTexts> {
+  const { type, lane, history } = ticket;
+  const given = isBuildStage(ticket, role) || (role === 'tester' && pipelineOf(type, lane, history).includes('tester')) ? givenTexts(ticket) : null;
+  if (given === null || laneOf(type, lane, history) !== 'docs') return given;
+  // The docs lane's approval credited the tests of the other scenarios (PIP-044/R2).
+  const uncovered = uncoveredForDocs(ticket) ?? [];
+  return { ...given, texts: given.texts.filter(({ id }) => classifyId(id) === 'rule' || uncovered.includes(id)) };
+}
+
 /** The latest merge reopening still awaiting the reopened role's work (WSP-010/R4, R5). */
 export function activeMergeFailures(recorded: readonly HistoryEntry[], role: 'implementer' | 'spec-writer' = 'implementer'): readonly string[] | undefined {
   const history = ordinaryHistory(recorded);
@@ -220,10 +248,10 @@ export function pipelineOf(type: TicketType, frontmatter: Lane | undefined, hist
 /** In a pipeline with a tester stage, the tests are the tester's: the implementer lists each one it changes (PIP-005/R1). */
 export const testerOwnsTests = (type: TicketType): boolean => PIPELINES[type].includes('tester');
 
-/** Reviewer "changes" sends the ticket back to the implementer at most this many times. */
+/** Reviewer "changes" sends the ticket back to the implementer at most this many times since its latest approval (PIP-001/R3). */
 export const MAX_REVIEW_ROUNDS = 2;
 
-/** Spec-review "changes" sends the proposal back to the spec-writer at most this many times; counted apart from the reviewer's (PIP-001/R7). */
+/** Spec-review "changes" sends the proposal back to the spec-writer at most this many times since its latest approval; counted apart from the reviewer's (PIP-001/R7). */
 export const MAX_SPEC_ROUNDS = 2;
 
 export type Next = { stage: Role } | { done: true } | { blocked: string };
@@ -232,15 +260,33 @@ export type Next = { stage: Role } | { done: true } | { blocked: string };
 const answeredRoundQuestions = (questions: readonly Question[], who: 'reviewer' | 'spec-review'): number =>
   questions.filter((q) => q.kind === 'blocker' && q.raised_by === 'overseer' && q.answer !== null && q.text.startsWith(`the ${who} asked for changes `)).length;
 
-/** Only a finished review is a round: a blocked one did not judge anything (PIP-001/R3, R7). */
-const roundsOf = (history: readonly HistoryEntry[], who: 'reviewer' | 'spec-review'): number =>
-  history.filter((h) => h.role === who && h.result === 'done' && h.verdict === 'changes').length;
+/**
+ * The "changes" of this review in the count that is running, and in each other one. Its "approve" starts a new count (PIP-001/R3,
+ * R7), and the reviews of a merge stage have one of their own (PIP-060/R5). Only a finished review is a round: a blocked one did
+ * not judge anything.
+ */
+function roundCounts(history: readonly HistoryEntry[], who: 'reviewer' | 'spec-review'): { readonly current: number; readonly others: readonly number[] } {
+  const { seen, open } = mergeStages(history);
+  const own = [0];
+  const merge = [0];
+  history.forEach((h, i) => {
+    const ordinary = seen[i] === h;
+    if (ordinary) merge.push(0);
+    if (h.role !== who || h.result !== 'done') return;
+    const counts = ordinary ? own : merge;
+    if (h.verdict === 'approve') counts.push(0);
+    else if (h.verdict === 'changes') counts.push((counts.pop() ?? 0) + 1);
+  });
+  const current = (open === null ? own : merge).pop() ?? 0;
+  return { current, others: [...own, ...merge] };
+}
 
-/** Why no further round of this review may follow, or null when one may. */
+/** Why no further round of this review may follow, or null when one may. Each "changes" over the limit in another count used up one answer (PIP-002/R8). */
 function roundLimit(history: readonly HistoryEntry[], questions: readonly Question[], who: 'reviewer' | 'spec-review'): { blocked: string } | null {
-  const rounds = roundsOf(history, who);
+  const { current, others } = roundCounts(history, who);
   const most = who === 'reviewer' ? MAX_REVIEW_ROUNDS : MAX_SPEC_ROUNDS;
-  return rounds > most + answeredRoundQuestions(questions, who) ? { blocked: `the ${who} asked for changes ${rounds} times; a person must decide` } : null;
+  const granted = answeredRoundQuestions(questions, who) - others.reduce((used, n) => used + Math.max(0, n - most), 0);
+  return current > most + granted ? { blocked: `the ${who} asked for changes ${current} times; a person must decide` } : null;
 }
 
 /** An implementer record that handed its work to the tester: blocked, with its blockers kept (PIP-008/R13). */
@@ -313,7 +359,7 @@ function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: 
     return roundLimit(history, questions, 'reviewer') ?? { stage: 'implementer' };
   }
   // After a review round the fix goes straight back to review.
-  if (last.role === 'implementer' && roundsOf(ordinaryHistory(history), 'reviewer') > 0) return { stage: 'reviewer' };
+  if (last.role === 'implementer' && ordinaryHistory(history).some((h) => h.role === 'reviewer' && h.result === 'done' && h.verdict === 'changes')) return { stage: 'reviewer' };
   if (last.role === 'implementer' && last.reviewRequired === false) return { done: true };
   const after = pipeline[pipeline.indexOf(last.role) + 1];
   return after ? { stage: after } : { done: true };

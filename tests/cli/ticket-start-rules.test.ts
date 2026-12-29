@@ -154,6 +154,18 @@ describe('PIP-002 start a stage on the ticket branch', () => {
     const reviewer = await other.spec('', 'ticket', 'start', 'PROP-201', 'implementer');
     expect(reviewer.code).toBe(1);
     expect(reviewer.stderr).toContain('PROP-201 is blocked: the reviewer asked for changes 3 times; a person must decide');
+
+    // An answer used up before the latest approval grants no round after it.
+    const approved = [...three, entry('spec-writer', 'done'), entry('spec-review', 'done', 'approve'),
+      entry('spec-writer', 'reopened'), ...specRound, ...specRound];
+    const question = (t: string) => t.replace('questions: []', answered('spec-review', 3, 'PROP-201'));
+    const second = fresh(prepare('PROP-201', approved, question));
+    const goesOn = await second.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
+    expect(goesOn.code, goesOn.stderr).toBe(0);
+    const third = fresh(prepare('PROP-201', [...approved, ...specRound], question));
+    const again = await third.spec('', 'ticket', 'start', 'PROP-201', 'spec-writer');
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain('PROP-201 is blocked: the spec-review asked for changes 3 times; a person must decide');
   });
 
   it('PIP-002/S31 A spec review in progress holds the tester back', async () => {

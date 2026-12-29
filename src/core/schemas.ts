@@ -314,7 +314,7 @@ export const FINDING_CLASS_LABELS: Readonly<Record<Exclude<FindingClass, 'other'
 };
 
 /** One thing the reviewer found; `spec: true` marks a gap in the spec rather than in the code. */
-const ReviewFindingSchema = z.strictObject({ cites: list(anyId), text: z.string().min(1), spec: z.boolean().optional(), tests: z.boolean().optional(), class: z.enum(FINDING_CLASSES).optional() });
+const ReviewFindingSchema = z.strictObject({ cites: list(anyId), text: z.string().min(1), spec: z.boolean().optional(), tests: z.boolean().optional(), newText: z.string().min(1).optional(), class: z.enum(FINDING_CLASSES).optional() });
 export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
 
 export const CASE_ITEMS = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C8'] as const;
@@ -418,7 +418,7 @@ export type TicketFrontmatter = z.infer<typeof TicketFrontmatter>;
 const TICKET_KEYS = new Set(Object.keys(TicketFrontmatter.shape));
 const QUESTION_KEYS = new Set(Object.keys(questionShape));
 const HISTORY_KEYS = new Set(Object.keys(HistoryEntry.shape));
-const FINDING_KEYS = new Set(['cites', 'text', 'spec', 'tests', 'class']);
+const FINDING_KEYS = new Set(['cites', 'text', 'spec', 'tests', 'newText', 'class']);
 const ASSUMED_KEYS = new Set(['question', 'new', 'value']);
 const BLOCKER_KEYS = new Set(['text', 'cites', 'external', 'tests']);
 const NESTED_HISTORY_KEYS = new Map([

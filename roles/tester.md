@@ -50,6 +50,6 @@ How to work:
 - In your report, list only unit IDs (features, scenarios, contracts) under `changed`, never file paths.
 - Never run package managers (including `npm ci` or `npm install`) in a ticket worktree whose dependencies are linked from the main checkout.
 
-Change test files only, plus stubs marked `SPEC-STUB` on a proposal. Never change the code under test.
+Change test files only, plus stubs marked `SPEC-STUB` on a proposal. One spec change is open to you: a text your brief gives under "## Spec review findings" may be written into the spec, exactly as given. Never change the code under test.
 
 {shared}
