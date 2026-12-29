@@ -6,7 +6,7 @@ import { scopeQuestions } from './gate';
 import { isSpecPath, matchesAny, coversPath } from './glob';
 import type { Spec, Ticket } from './model';
 import { parseMarkdown } from './markdown';
-import { DEFAULT_MAX_HANDOFFS, fixableSpec, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, isMergeStage, isOpenFinding, laneOf, mergeOfFinished, ordinaryHistory, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
+import { DEFAULT_MAX_HANDOFFS, fixReview, fixableSpec, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, isMergeStage, isOpenFinding, laneOf, mergeOfFinished, ordinaryHistory, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
 import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role, type TestEdit } from './schemas';
 import { classifyId, sortIds } from './ids';
@@ -158,7 +158,10 @@ export interface StageContext {
    * and whether the ticket's implementation is finished, so that its tests must pass.
    */
   readonly merge?: { readonly conflicts: readonly string[]; readonly finished: boolean };
-  /** The changed spec files where the stage only put texts its approving spec review gave in place (PIP-072/R2); null when Git could not tell. */
+  /**
+   * The changed spec files where the stage only put texts its approving spec review gave in place (PIP-072/R2) or, for a merge stage,
+   * only edited the units its review's spec findings cite (PIP-060/R10); null when Git could not tell.
+   */
   readonly givenPaths?: readonly string[] | null;
 }
 
@@ -458,7 +461,7 @@ function beyondMachinery(id: string, named: readonly string[], paths: readonly s
   return beyond.length === 0 ? [] : [`${id} changes only the machinery it names (${named.join(', ')}); revert ${beyond.join(', ')}`];
 }
 
-/** Whether the spec change is one PIP-072/R2 allows; with no answer from Git the check could not run, so the path is no problem of its own. */
+/** Whether the spec change is one PIP-072/R2 or PIP-060/R10 allows; with no answer from Git the check could not run, so the path is no problem of its own. */
 const maySpec = ({ givenPaths = [] }: StageContext, path: string): boolean => givenPaths === null || givenPaths.includes(path);
 
 /** PIP-072/R1: only an approving spec review gives texts, each the whole text of the one unit its finding cites, and one text for a unit. */
@@ -475,12 +478,18 @@ function ownershipProblems(ctx: StageContext, paths: readonly string[], testEdit
   const { type, lane, history } = ctx.ticket.data;
   const spec = paths.filter((path) => isStageSpecPath(ctx, path));
   const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
-  const closed = fixableSpec(ctx.ticket.data).length > 0 ? [] : spec.filter((path) => !maySpec(ctx, path));
-  if (closed.length > 0) out.push(`the implementer never changes spec files; revert ${closed.join(', ')}`);
+  const fixable = fixableSpec(ctx.ticket.data);
+  // Any other spec change of an ordinary fix goes to the spec-writer; a merge stage's is refused (PIP-060/R10).
+  const closed = fixable.length > 0 && !ctx.merge ? [] : spec.filter((path) => !maySpec(ctx, path));
+  if (closed.length > 0) {
+    out.push(fixable.length === 0 ? `the implementer never changes spec files; revert ${closed.join(', ')}`
+      : `outside the conflicting files this stage may change only the spec text of ${fixable.join(', ')}; revert every other spec change in ${closed.join(', ')}`);
+  }
   if (testerOwnsTests(type) && laneOf(type, lane, history) !== 'build') {
-    // A merge stage also says why each one had to change (PIP-060/R2).
-    const unlisted = tests.filter((path) => !testEdits.some((edit) => edit.path === path && (!ctx.merge || edit.reason !== undefined)));
-    if (unlisted.length > 0) out.push(`test files changed but not listed under testEdits: ${unlisted.join(', ')}; list each as { path, scenario${ctx.merge ? ', reason' : ''} }, or revert it`);
+    // A merge stage also says why each one had to change (PIP-060/R2), unless it answers a review of its merge (PIP-060/R10).
+    const needsReason = ctx.merge !== undefined && fixReview(ctx.ticket.data) === undefined;
+    const unlisted = tests.filter((path) => !testEdits.some((edit) => edit.path === path && (!needsReason || edit.reason !== undefined)));
+    if (unlisted.length > 0) out.push(`test files changed but not listed under testEdits: ${unlisted.join(', ')}; list each as { path, scenario${needsReason ? ', reason' : ''} }, or revert it`);
   }
   return out;
 }

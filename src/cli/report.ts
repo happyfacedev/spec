@@ -49,7 +49,7 @@ import { type Args, USAGE } from './args';
 import { writeGenerated } from './commands';
 import { type Out, json, ok, usageError } from './output';
 import { takenNumberProblems } from './lint-base';
-import { onlyEditsCited, recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
+import { citedPaths, onlyEditsCited, recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
 import { committedSpec, specFolder } from './committed-spec';
 import { givenPaths, writtenTexts } from './given-texts';
@@ -585,7 +585,7 @@ export async function checkStage(ws: Workspace, live: Ticket, role: Role, messag
   // The branch delta is needed for changed-list, C1 and mutation checks before any project command. A merge stage has none of them.
   const gather = (work: ReturnType<typeof mergeStageFacts> | null): StageContext => {
     const context = stageContext(stage, ticket, role, done && merging === null, lint, config, baseRef);
-    return work === null || 'error' in work ? context : { ...context, changedPaths: work.changedPaths, merge: work.merge };
+    return work === null || 'error' in work ? context : { ...context, changedPaths: work.changedPaths, merge: work.merge, givenPaths: work.citedPaths };
   };
   let facts = gather(merging);
   const structure = () => checkReportStructure(extracted, facts);
@@ -803,8 +803,8 @@ export async function checkStage(ws: Workspace, live: Ticket, role: Role, messag
 }
 
 /**
- * PIP-060/R2, R4: what a merge stage changed, which paths it may change whoever owns them, and what it left unresolved. All of it
- * comes from Git, never from the ticket's file or the report.
+ * PIP-060/R2, R4, R10: what a merge stage changed, which paths it may change whoever owns them, in which spec files it only edited
+ * what its review cites, and what it left unresolved. All of it comes from Git, never from the ticket's live file or the report.
  */
 function mergeStageFacts(ws: Workspace, ticket: Ticket, policy: TicketPolicy) {
   const root = ws.projectRoot;
@@ -817,14 +817,16 @@ function mergeStageFacts(ws: Workspace, ticket: Ticket, policy: TicketPolicy) {
   const rebuilt = (path: string) => (clashing.includes(path) ? isGenerated(ws, path) : specGenerated(ws).some((g) => path.startsWith(g)));
   const { type, history, questions, lane } = ticket.data;
   const next = ordinaryStage(type, history, questions, lane, policy.start?.routingBase);
+  const changed = projectRelative(root, work.changed).filter((path) => !rebuilt(path));
+  const conflicts = [...clashing, ...projectRelative(root, steps.flatMap((step) => step.conflicts))];
+  const folder = specFolder(ws);
+  const spec = changed.filter((path) => !conflicts.includes(path) && isSpecPath(path, folder, ws.config?.specGlobs));
   return {
     clashing,
-    changedPaths: projectRelative(root, work.changed).filter((path) => !rebuilt(path)),
+    changedPaths: changed,
     unfinished: unfinishedMerge(root, policy.baseBranch, policy.start?.mergeTip ?? policy.base, work.changed),
-    merge: {
-      conflicts: [...clashing, ...projectRelative(root, steps.flatMap((step) => step.conflicts))],
-      finished: 'stage' in next ? next.stage === 'reviewer' : 'done' in next,
-    },
+    merge: { conflicts, finished: 'stage' in next ? next.stage === 'reviewer' : 'done' in next },
+    citedPaths: citedPaths(root, folder, fixableSpec(ticket.data), work, conflicts, spec),
   };
 }
 
@@ -1591,8 +1593,8 @@ async function advanceStage(
 function fixReopensSpec(ws: Workspace, live: Ticket, policy: TicketPolicy | undefined): boolean | null {
   const ticket = committedTicket(ws, live);
   if (!ticket) return null;
-  // The path rules let no other stage change the spec.
-  if (fixableSpec(ticket.data).length === 0) return false;
+  // The path rules let no other stage change the spec, and refuse any other spec change of a merge stage (PIP-060/R10).
+  if (fixableSpec(ticket.data).length === 0 || isMergeStage(ticket.data, 'implementer')) return false;
   const root = ws.projectRoot;
   const folder = specFolder(ws);
   const stage = policy === undefined ? ws : { ...ws, config: policy.config };
