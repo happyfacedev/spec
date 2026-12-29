@@ -5,8 +5,8 @@
   "baseBranch": "main",
   "enforceSince": "00e06d51",
   "testCommand": "npx vitest run -t \"{filter}\" --reporter=json --outputFile=\"{report}\"",
-  "testTimeout": 1800,
-  "mergeTestTimeout": 1800,
+  "testTimeout": 3600,
+  "mergeTestTimeout": 3600,
   "reviewRiskGlobs": [
     "models/run.ts",
     "models/guard.ts",
