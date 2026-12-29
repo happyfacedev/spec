@@ -2,7 +2,7 @@
 id: PROP-350
 type: proposal
 title: A fix after the review of a join may change what that review asks for
-status: open
+status: done
 stage: null
 touches: [PIP-060, PIP-061]
 violates: []
