@@ -72,6 +72,9 @@ The file, relative to the project root. Type: string
 #### pipeline.TestEdit.scenario
 The scenario, as `<feature ID>/S<n>`; for a helper or fixture, one whose test uses it. Type: string
 
+#### pipeline.TestEdit.reason
+What in the base broke the test, on one line and not empty. A merge stage gives it for each test file that did not conflict (PIP-060/R2); any other entry may leave it out. Type: string?
+
 ### pipeline.Mutation
 Kind: type · Status: active
 A wrong implementation a test is written to catch. Any other key is refused.

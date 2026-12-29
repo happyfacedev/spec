@@ -62,7 +62,7 @@ Given the reviewer's findings of S1, and a clash with the base in "src/one.ts" t
 When the merge stage's done report is recorded through pipeline.AdvanceTicket
 Then no proof run is made, and pipeline.Advanced.next is "reviewer", whose "## Diff" is that of PIP-060/S15 (PIP-001/R3, PIP-016/R7)
 And once that review approves, the next "implementer" stage is the fix stage of S1 (PIP-001/R3, PIP-060/R6)
-But when the merge stage also changed "tests/other.test.ts", which did not conflict, and lists it under testEdits, the report is refused with "a merge stage changes only the tests that conflict; revert tests/other.test.ts" (PIP-005/R1, INV-003)
+And when the merge stage also changed "tests/other.test.ts", which did not conflict, and lists it with a scenario and a reason, the report is accepted, still with no proof run (PIP-060/R2)
 
 ### S8: A finding that asks for a test names its scenario
 Given "PROP-201" is in its "reviewer" stage
