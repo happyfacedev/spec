@@ -391,7 +391,7 @@ describe('PIP-013 the scenarios and rules that are not kept are listed by title'
     expect(text).not.toContain('> Warning');
   });
 
-  it('PIP-013/S11 What the ticket\'s branch changed is the last text to go in every role\'s brief', () => {
+  it('PIP-013/S11 What the ticket\'s branch changed is never dropped from any role\'s brief', () => {
     const feature = fixtureFile('modules/providers/features/PRV-001-stream-a-reply.md');
     const added = '### S4: Streams from gemini\nGiven providers.ProviderConfig has "gemini" as the active and enabled provider\nWhen providers.StreamReply runs for a message and "gemini" streams "Hi"\nThen providers.TokenStreamed is emitted once, with "Hi"\n\n## Rules';
     const changedSpec = fixtureWith({ 'modules/providers/features/PRV-001-stream-a-reply.md': feature.replace('## Rules', added) });
@@ -401,16 +401,18 @@ describe('PIP-013 the scenarios and rules that are not kept are listed by title'
     const ask = (role: string, d: ReturnType<typeof delta> | null, n: number) => buildBrief({ ...fx, ...changedSpec, role, id: 'PROP-201', budgets: budgetsOf(n), delta: d, diff, specDiff });
     const WHOLE = '##### S4: Streams from gemini\nGiven providers.ProviderConfig has "gemini" as the active and enabled provider\nWhen providers.StreamReply runs for a message and "gemini" streams "Hi"\nThen providers.TokenStreamed is emitted once, with "Hi"';
     for (const role of ['spec-writer', 'spec-review', 'tester', 'implementer', 'reviewer']) {
-      // With a budget of 1 token every step is made, and the branch's unit still has its ID and title (R3, R9).
+      // With a budget of 1 token every step is made: the branch's unit is whole for every role but the spec-writer, which has its ID and title (R3, R9).
       const floor = ask(role, delta({ added: ['PRV-001/S4'] }), 1);
-      expect(floor, role).not.toContain('##### S4: Streams from gemini');
+      if (role === 'spec-writer') expect(floor).not.toContain('##### S4: Streams from gemini');
+      else expect(floor, role).toContain(WHOLE);
       if (role === 'spec-writer') expect(group(floor, 'Features in scope')).toContain('- PRV-001/S4 Streams from gemini');
       else if (role !== 'spec-review') expect(group(floor, 'New in the spec')).toContain('- PRV-001/S4 Streams from gemini (added)');
       if (role === 'spec-review') expect(floor).toContain('+SPEC-DELTA-LINE');
       if (role === 'reviewer') expect(floor).toContain('+const gemini = 1;');
-      // The last budget at which the scenario is cut: one token more keeps it whole, after every cut before step 12 (R5, R9).
-      const cutAt = threshold((n) => ask(role, delta({ added: ['PRV-001/S4'] }), n), (x) => !x.includes('##### S4: Streams from gemini'));
-      const kept = ask(role, delta({ added: ['PRV-001/S4'] }), cutAt + 1);
+      // The last budget at which step 11 is made: every decision is a title, or for the tester, whose brief has none, INV-001 is one (R5, R9).
+      const step11 = threshold((n) => ask(role, delta({ added: ['PRV-001/S4'] }), n), (x) => (role === 'tester' ? !x.includes('### INV-001') : x.includes('- ADR-002 Fallback is opt-in per workspace')));
+      expect(step11, role).toBeGreaterThan(0);
+      const kept = ask(role, delta({ added: ['PRV-001/S4'] }), step11);
       expect(kept, role).toContain(WHOLE);
       expect(kept, role).not.toContain('##### S1: Streams tokens');
       expect(group(kept, 'Features in scope'), role).not.toContain('- PRV-001/S4 Streams from gemini');
@@ -521,40 +523,49 @@ describe('PIP-013 the branch changed is the work', () => {
     expect(group(writer(ring), 'Re-verify')).toMatch(/^\d+ features depend on what changes; run `spec impact PROP-294`/);
   });
 
-  it('PIP-013/S17 The text of what the branch changed goes last, the last feature first', () => {
+  it('PIP-013/S17 What the branch changed stays whole for every role but the spec-writer', () => {
+    const entry = (role: string, summary: string) => `  - { at: "2026-10-28T10:00:00.000Z", role: ${role}, result: done, summary: ${summary}, verdict: null, assumed: [] }\n`;
+    const t = ticketOf('PROP-293', { touches: ['PRV-001', 'PRV-002'], history: `history:\n${entry('spec-writer', 'Added two scenarios')}` });
+    const spec = withNewScenarios();
+    const at = (role: string, budget: number) => buildBrief({ ...fx, ...spec, ...t, role, id: 'PROP-293', delta: delta({ added: ['PRV-001/S4', 'PRV-002/S5'] }), budgets: { [`brief.${role}`]: budget } });
+    const budget = 100;
+    expect(budget).toBeLessThan(estimateTokens(S4 + S5));
+    for (const role of ['spec-review', 'tester', 'implementer', 'reviewer']) {
+      const text = at(role, budget);
+      expect(text, role).toContain(S4);
+      expect(text, role).toContain(S5);
+      expect(text.split('\n')[1], role).toMatch(new RegExp(`^> Warning: this brief is about \\d+ tokens, over the ${role} budget of ${budget}\\. Nothing required was dropped\\.$`));
+      // All that can be cut is cut: contracts by ID or count, invariants by title, stage records by one line.
+      const contracts = group(text, 'Contracts');
+      expect(contracts, role).not.toContain('Kind: ');
+      for (const id of ['providers.ProviderConfig', 'providers.StreamReply', 'providers.TokenStreamed', 'providers.FallbackTriggered']) expect(byId(contracts, id), `${role} ${id}`).toBe(true);
+      expect(byId(contracts, 'conversation.DeliveryMeta'), role).toBe(false);
+      expect(contracts, role).toMatch(/\d+ more contracts that the features in scope cite are not listed/);
+      expect(group(text, 'Invariants'), role).not.toContain('### INV-');
+      for (const line of ['- INV-001 A conversation goes only to enabled providers', '- INV-002 API keys never appear in logs, exports or error messages']) expect(group(text, 'Invariants'), role).toContain(line);
+      expect(text, role).not.toContain('Latest done record of each role:');
+      expect(text, role).toContain('- spec-writer done: Added two scenarios');
+    }
+  });
+
+  it('PIP-013/S17 The spec-writer\'s brief lists what the branch changed, the last feature first', () => {
     const t = ticketOf('PROP-293', { touches: ['PRV-001', 'PRV-002'] });
     const spec = withNewScenarios();
-    const at = (budget: number) => buildBrief({ ...fx, ...spec, ...t, role: 'implementer', id: 'PROP-293', delta: delta({ added: ['PRV-001/S4', 'PRV-002/S5'] }), budgets: { 'brief.implementer': budget } });
+    const at = (budget: number) => buildBrief({ ...fx, ...spec, ...t, role: 'spec-writer', id: 'PROP-293', delta: delta({ added: ['PRV-001/S4', 'PRV-002/S5'] }), budgets: { 'brief.spec-writer': budget } });
     const s5Cut = threshold(at, (x) => !x.includes(S5));
-    const step13at = threshold(at, (x) => !x.includes('Kind: '));
+    const noContract = threshold(at, (x) => !group(x, 'Contracts').includes('Kind: '));
     const bare = threshold(at, (x) => !x.includes('### INV-'));
     const s4Cut = threshold(at, (x) => !x.includes(S4));
-    expect(s4Cut).toBeGreaterThan(0);
     // Step 12 comes first, steps 13 and 14 next and step 15 last.
-    expect(s5Cut).toBeGreaterThan(step13at);
-    expect(step13at).toBeGreaterThan(bare);
+    expect(s4Cut).toBeGreaterThan(0);
     expect(bare).toBeGreaterThan(s4Cut);
-    const step12 = at(s5Cut + 1);
-    expect(step12).toContain(S5);
-    const afterStep12 = at(s5Cut);
-    expect(afterStep12).not.toContain(S5);
-    expect(afterStep12).toContain(S4);
-    expect(group(afterStep12, 'New in the spec')).toContain('- PRV-002/S5 Falls back to gemini (added)');
-    expect(group(afterStep12, 'Contracts')).toContain('Kind: ');
-    // Steps 13 and 14: every contract by ID, every invariant by title, and S4 whole.
-    const step13 = at(bare);
-    expect(group(at(step13at), 'Contracts')).not.toContain('Kind: ');
-    expect(group(step13, 'Contracts')).not.toContain('Kind: ');
-    expect(group(step13, 'Contracts')).toMatch(/Listed by ID to fit the budget; run `spec show <ID>` for the full text: .*providers\.ProviderConfig/);
-    expect(group(step13, 'Contracts')).toMatch(/\d+ more contracts that the features in scope cite are not listed/);
-    expect(group(step13, 'Invariants')).not.toContain('### INV-');
-    expect(group(step13, 'Invariants')).toContain('- INV-002 API keys never appear in logs, exports or error messages');
-    expect(step13).toContain(S4);
-    // Step 15: the first feature's unit is a line too, and both units keep their title in "New in the spec".
-    const step14 = at(s4Cut);
-    expect(step14).not.toContain(S4);
-    expect(group(step14, 'New in the spec')).toContain('- PRV-001/S4 Streams from gemini (added)');
-    expect(group(step14, 'New in the spec')).toContain('- PRV-002/S5 Falls back to gemini (added)');
+    expect(noContract).toBeGreaterThan(bare);
+    expect(s5Cut).toBeGreaterThan(noContract);
+    expect(group(at(s5Cut), 'Features in scope')).toContain('- PRV-002/S5 Falls back to gemini');
+    expect(at(s5Cut)).toContain(S4);
+    expect(at(bare)).toContain(S4);
+    expect(group(at(bare), 'Invariants')).toContain('- INV-002 API keys never appear in logs, exports or error messages');
+    expect(group(at(s4Cut), 'Features in scope')).toContain('- PRV-001/S4 Streams from gemini');
   });
 
   it('PIP-013/S17 Step 14 lists every stage record in the ticket by one line', () => {
@@ -576,15 +587,14 @@ describe('PIP-013 the branch changed is the work', () => {
     const at = (budget: number) => buildBrief({ ...fx, ...spec, ...t, role: 'implementer', id: 'PROP-290', delta: delta({ added: ['PRV-001/S4'] }), budgets: { 'brief.implementer': budget } });
     const allById = threshold(at, (x) => byId(x, 'providers.ProviderId'));
     expect(allById).toBeGreaterThan(0);
-    const s4Cut = threshold(at, (x) => !x.includes(S4));
-    // Step 16 is made only below the budget at which step 15 has listed the first feature's unit.
-    expect(allById).toBeLessThan(s4Cut);
     const before = at(allById + 1);
     expect(section(group(before, 'Contracts'), 'providers.ProviderId')).toContain('Kind: type · Status: active');
     // The contract the work cites but does not touch is no longer quoted.
-    expect(group(before, 'Contracts')).not.toContain('#### providers.ProviderConfig');
+    expect(byId(before, 'providers.ProviderConfig')).toBe(true);
     expect(section(group(before, 'Contracts'), 'providers.ProviderConfig')).not.toContain('Kind: ');
-    expect(byId(at(allById), 'providers.ProviderId')).toBe(true);
+    // Step 16 is the last cut, and the unit the branch added outlasts it.
+    expect(at(allById)).toContain(S4);
+    expect(at(1)).toContain(S4);
   });
 
   it('PIP-013/S18 A contract changed only through its members is quoted by those members', () => {
@@ -596,5 +606,86 @@ describe('PIP-013 the branch changed is the work', () => {
     expect(members).toContain('#### providers.RateLimited.retryAfterMs');
     expect(members).not.toContain('#### providers.RateLimited.providerId');
     expect(group(ask({}), 'Contracts')).toContain('#### providers.RateLimited.providerId');
+  });
+
+  /** Screen texts: the layout tells a full screen from a line by title. */
+  const screenFile = (n: number) => `---\nid: UI-00${n}\ntitle: Screen ${n}\nstatus: active\nshows: []\n---\n## Layout\nLAYOUT-${n}: ${'one line of text, placed above the reply it belongs to. '.repeat(4).trim()}\n\n## Copy\n- Notice: "Copy ${n}"\n`;
+  const screenPath = (n: number) => `ui/UI-00${n}-screen.md`;
+  const quoted = (text: string, n: number) => text.includes(`### UI-00${n}: Screen ${n}\n#### Layout\nLAYOUT-${n}: `);
+  const titled = (text: string, n: number) => new RegExp(`\\nListed by title; run \`spec show <ID>\` for the full text:\n(- UI-\\d+ .*\\n)*- UI-00${n} Screen ${n}(\\n|$)`).test(group(text, 'Screens'));
+  /** chat-mini with UI-001 to UI-00<count> as screens of this test, and PRV-002 rewritten. */
+  const withScreens = (count: number, linked: number, edit: (feature: string) => string) => fixtureWith({
+    'ui/UI-001-fallback-notice.md': screenFile(1),
+    ...Object.fromEntries(Array.from({ length: count - 1 }, (_, i) => [screenPath(i + 2), screenFile(i + 2)])),
+    [PRV002]: edit(fixtureFile(PRV002).replace('ui: [UI-001]', `ui: [${Array.from({ length: linked }, (_, i) => `UI-00${i + 1}`).join(', ')}]`)),
+  });
+  const S5_SCREEN = '### S5: Falls back to gemini\nGiven providers.ProviderConfig has "claude" active and "gemini" as fallback\nWhen providers.StreamReply runs and "claude" is rate-limited\nThen UI-002 is shown without the key (R2, INV-002)';
+  /** PROP-289 of S20: names PRV-002/S1 and UI-001; its branch added PRV-002/S5, which cites UI-002, changed UI-003 and the layout of UI-004. */
+  function screenBrief() {
+    // PRV-002/S2, which nothing keeps, alone cites providers.TokenStreamed: a contract for step 7.
+    const spec = withScreens(4, 4, (f) => f.replace('And "gpt" is never called\n', 'And no providers.TokenStreamed is emitted\n').replace('## Rules', `${S5_SCREEN}\n\n## Rules`));
+    const t = ticketOf('PROP-289', { touches: ['PRV-002'], body: 'Keep PRV-002/S1 and UI-001.' });
+    const d = { ...delta({ added: ['PRV-002/S5'], changed: ['UI-003'] }), reworded: ['UI-004'] };
+    return (budget: number, id = 'PROP-289') => buildBrief({ ...fx, ...spec, ...t, role: 'implementer', id, delta: id === 'PROP-289' ? d : null, budgets: { 'brief.implementer': budget } });
+  }
+
+  it('PIP-013/S4 The order things are cut in: the screens after the contracts of step 7, before what step 9 cuts', () => {
+    const at = screenBrief();
+    const step6 = threshold(at, (x) => !x.includes('##### S2: Fallback disabled'));
+    const contract = threshold(at, (x) => !group(x, 'Contracts').includes('### providers.TokenStreamed'));
+    const screens = threshold(at, (x) => !quoted(x, 1));
+    const step9 = threshold(at, (x) => !x.includes('##### S1: Fallback enabled'));
+    expect(step9).toBeGreaterThan(0);
+    expect(screens).toBeGreaterThan(step9);
+    expect(contract).toBeGreaterThan(screens);
+    expect(step6).toBeGreaterThan(contract);
+  });
+
+  it("PIP-013/S20 Screens give way before the ticket's own text", () => {
+    const at = screenBrief();
+    const first = threshold(at, (x) => titled(x, 1));
+    const both = threshold(at, (x) => titled(x, 2));
+    expect(both).toBeGreaterThan(0);
+    expect(first).toBeGreaterThan(both);
+    expect(quoted(at(first), 1)).toBe(false);
+    expect(quoted(at(first), 2)).toBe(true);
+    // A brief that fits once the contracts are listed keeps both.
+    const contracts = at(first + 1);
+    expect(byId(contracts, 'providers.TokenStreamed')).toBe(true);
+    for (const n of [1, 2, 3, 4]) expect(quoted(contracts, n), `UI-00${n}`).toBe(true);
+    expect(contracts).not.toContain('Listed by title; run');
+
+    // Both are lines, and all that the two scenarios say and cite is whole.
+    const text = at(both);
+    expect(group(text, 'Screens').trimEnd().endsWith('Listed by title; run `spec show <ID>` for the full text:\n- UI-001 Screen 1\n- UI-002 Screen 2')).toBe(true);
+    expect(text).toContain(scenario('providers/features/PRV-002-fall-back-on-rate-limit.md', 1));
+    expect(text).toContain(`##${S5_SCREEN}`);
+    for (const id of ['providers.ProviderConfig', 'providers.RateLimited', 'providers.FallbackTriggered', 'providers.StreamReply']) expect(section(group(text, 'Contracts'), id), id).toContain('Kind: ');
+    expect(group(text, 'Contracts')).toContain('#### conversation.Message.meta');
+    expect(group(text, 'Invariants')).toContain('### INV-002: API keys never appear in logs, exports or error messages');
+
+    // The ticket's own screens and scenario outlast every cut, as does the screen a unit brief is for.
+    const floor = at(1);
+    expect(floor).toContain(`##${S5_SCREEN}`);
+    expect([1, 2, 3, 4].filter((n) => quoted(floor, n))).toEqual([3, 4]);
+    expect(quoted(at(1, 'UI-001'), 1)).toBe(true);
+  });
+
+  it('PIP-013/S21 Screens are whole when the ticket or a quoted unit needs them, else listed by title', () => {
+    const spec = withScreens(6, 5, (f) => f.replace('- R1: The fallback is used only when it is enabled in this workspace (INV-001)', '- R1: The fallback is used only when it is enabled in this workspace (INV-001), as UI-002 shows'));
+    const t = ticketOf('PROP-288', { touches: ['PRV-002'], body: 'Follow UI-003 and UI-006.' });
+    const LISTED = 'Listed by title; run `spec show <ID>` for the full text:\n';
+    for (const role of ['spec-writer', 'spec-review', 'implementer', 'reviewer']) {
+      const at = (budget: number) => buildBrief({ ...fx, ...spec, ...t, role, id: 'PROP-288', delta: delta({ changed: ['UI-004'] }), budgets: { [`brief.${role}`]: budget } });
+      const full = at(1_000_000);
+      expect([1, 2, 3, 4, 5, 6].filter((n) => quoted(full, n)), role).toEqual([1, 2, 3, 4, 6]);
+      expect(group(full, 'Screens').trimEnd().endsWith(`\n\n${LISTED}- UI-005 Screen 5`), role).toBe(true);
+      // Step 6 lists S1 and R1 by title, so the screens only they cite follow them.
+      const step6 = at(threshold(at, (x) => !x.includes('##### S1: Fallback enabled')));
+      expect(step6, role).toContain('- PRV-002/S1 Fallback enabled');
+      expect(step6, role).toContain('- PRV-002/R1 The fallback is used only when');
+      expect([1, 2, 3, 4, 5, 6].filter((n) => quoted(step6, n)), role).toEqual([3, 4, 6]);
+      expect(group(step6, 'Screens').trimEnd().endsWith(`\n\n${LISTED}- UI-001 Screen 1\n- UI-002 Screen 2\n- UI-005 Screen 5`), role).toBe(true);
+    }
   });
 });
