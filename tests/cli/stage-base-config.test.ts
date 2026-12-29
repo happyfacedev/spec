@@ -98,6 +98,22 @@ it('PIP-036/S21 A stage check cannot run without readable base config (outside G
   expect(f.events()).toHaveLength(1);
 }, TIMEOUT);
 
+it('PIP-036/S21 A stage check cannot run without readable base config (with one, a review that asks for changes starts none)', async () => {
+  const f = protocolStage({ role: 'reviewer', recordedBase: 'main', checks: (marker) => [
+    { command: marker('all'), stages: 'all' },
+    { command: marker('intent'), stages: 'intent', protocolGlobs: ['models/**'] },
+  ] });
+  put(f.fx.repo, 'models/workspace/turns.gate.json', '{ "witnesses": [ ] }\n');
+  commit(f.fx, 'Change a file the intent entry names');
+  const message = f.message().replace('verdict: approve', 'verdict: changes\nfindings: [{ cites: [CNV-001/S1], text: Keep the order, class: C6 }]');
+  const out = await f.fx.spec(message, 'check-report', 'reviewer', f.ticket, '--format', 'json');
+  expect.soft(safeJson(out.stdout), output(out)).toMatchObject({ ok: true, problems: [] });
+  expect(f.events()).toEqual([]);
+  // The approval of the same tree starts both.
+  expect(safeJson((await f.check()).stdout)).toMatchObject({ ok: true });
+  expect(f.events().map((line) => line.split(':')[0])).toEqual(['all', 'intent']);
+}, TIMEOUT);
+
 it('PIP-036/R4 An older CLI refuses a committed config with an intent check without counting a refusal', () => {
   const f = protocolStage({
     role: 'reviewer', recordedBase: 'main', checks: (marker) => [marker('legacy'), { command: marker('all'), stages: 'all' }],

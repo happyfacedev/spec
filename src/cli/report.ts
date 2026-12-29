@@ -13,7 +13,7 @@ import type { Ticket } from '../core/model';
 import { parseTicket } from '../core/parse/tickets';
 import { patchTicketText } from '../core/ticket-edit';
 import { DEFAULT_MAX_HANDOFFS, activeMergeFailures, fixableSpec, implementerRan, implementerStages, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, ordinaryStage, sinceReview, testerDocuments, unansweredReview, uncoveredForDocs, usesShortRoutes, writerDocuments } from '../core/pipeline';
-import { type ProofTests, type ReportCheck, type StageContext, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
+import { type ProofTests, type ReportCheck, type StageContext, asksForChanges, checkReportEvidence, checkReportStructure, couldNotRun, documentationSourceProblem, hasStructuralProblem, refuseWith, extractReport, failedRunProblem, followsHandoff, givesUpBuild, handoffCandidate, handoffProblems, hasReportBlock, needsTests, noResults, proofProblems, renderReportCheck, testerClaims, treePasses, uncheckedDiagnostic, writerClaims } from '../core/report';
 import { ROLES, type Config, type Report, type Role } from '../core/schemas';
 import { type FullRunReason, type TestCase, type TestIdentity, type TestRun, coversScenario, displaySeconds, failedFileDiagnostic, failedWhole, flakyNotices, isFullRunReason, terminalLine, testRunPassed, testStartLoadLine, testTimingLine } from '../core/test-report';
 import { failureExplainer, plainText } from '../io/failure-detail';
@@ -52,6 +52,7 @@ import { takenNumberProblems } from './lint-base';
 import { onlyEditsCited, recordedSpecUnits, ticketDelta, ticketSpecEdits } from './spec-delta';
 import { worktreeProjectPath } from './worktree';
 import { committedSpec, specFolder } from './committed-spec';
+import { givenPaths, writtenTexts } from './given-texts';
 import { docsApproval, docsTestPattern, NO_BASE_COVERAGE, renamedTests } from './docs-coverage';
 import { reportBinding, type ReportBindingRefusal } from './report-binding';
 import { compareTicket, configAt, firstRoutingBase, requiresFinalReview, resolveTicketPolicy, type TicketComparison, type TicketPolicy, type TicketPolicyFailure } from './ticket-comparison';
@@ -666,7 +667,8 @@ export async function checkStage(ws: Workspace, live: Ticket, role: Role, messag
   }
   // PIP-057/R2: for a tester after a hand-off, the live stage tree includes the kept code and the repair.
   // Before the ticket's implementation is finished, a merge stage's string checks refuse only as a tester's do (PIP-060/R4).
-  const checks = merging?.merge.finished === false ? stageCheckCommands(stage, ticket, 'tester', use, policy)
+  const checks = asksForChanges(parsed) ? { problems: [], unavailable: [], passed: true, failed: [] }
+    : merging?.merge.finished === false ? stageCheckCommands(stage, ticket, 'tester', use, policy)
     : stageCheckCommands(stage, ticket, role, use, policy, { report: parsed, index: facts.index });
   let checkProblems = checks.problems;
   const checkDiagnostics = [...checkProblems, ...checks.unavailable];
@@ -1092,6 +1094,7 @@ function stageContext(
     takenNumbers: delta && role === 'spec-writer' && base !== undefined ? takenNumberProblems(ws, ticket.id, base) : [],
     codeChanges,
     stubsLeft,
+    givenPaths: givenPaths(ws.projectRoot, specFolder(ws), ticket, role, base, paths.filter((path) => isSpecPath(path, specPrefix, specGlobs))),
   };
 }
 
@@ -1598,8 +1601,9 @@ function fixReopensSpec(ws: Workspace, live: Ticket, policy: TicketPolicy | unde
   const tree = treeKey(root);
   const before = committedSpec(root, folder, 'HEAD');
   const after = tree === null ? null : committedSpec(root, folder, tree);
-  if (!before || !after) return null;
-  return !onlyEditsCited(fixableSpec(ticket.data), paths.map((path) => toPosix(relative(folder, path))), before, after);
+  const given = before && after && writtenTexts(root, folder, ticket, 'implementer', policy?.base, after);
+  if (!before || !after || !given) return null;
+  return !onlyEditsCited(fixableSpec(ticket.data), given, paths.map((path) => toPosix(relative(folder, path))), before, after);
 }
 
 /** The checked stage's record, build and commit, under the ticket's start lock. */
@@ -1692,7 +1696,8 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
     return args.format === 'json' ? json(result, 1) : { stdout: '', stderr: `${attemptLine}${renderReportCheck(c)}${ticket.id} is blocked; nothing was committed.\n${stashLine}`, code: 1 };
   }
   const built = await writeGenerated(ws);
-  if (!built.ok) return fail(`build failed after the ${role} stage: ${built.errors.join('; ')}`);
+  // A review that asks for changes is recorded over a spec that does not parse: the stage that follows mends it (PIP-004/R4).
+  if (!built.ok && !(c.report && asksForChanges(c.report))) return fail(`build failed after the ${role} stage: ${built.errors.join('; ')}`);
   // Only this ticket's file: another ticket's uncommitted edit must not ride along, and neither does
   // what the worktree's setup made (PIP-008/R6). A tracker's tickets are not in the repository; the
   // store has already saved this one.

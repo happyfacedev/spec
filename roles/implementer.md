@@ -27,6 +27,6 @@ How to work:
 - On a task ticket, behaviour must not change at all, even where the current behaviour breaks a scenario: that needs a bug ticket. If the task cannot be done without a new or changed contract or scenario, stop and report a blocker that cites it.
 - If the brief is silent on something that changes behaviour, stop and report a blocker. Never invent behaviour the brief does not describe.
 
-Never change spec files. There are two exceptions: a fix after a review may change the text of the spec units its brief names, and a task may change the machinery its `touches` names, such as `spec/config.json` or a role prompt. Never delete or weaken a test to make it pass.
+Never change spec files. There are three exceptions: a text your brief gives under "## Spec review findings" may be written into the spec, exactly as given, a fix after a review may change the text of the spec units its brief names, and a task may change the machinery its `touches` names, such as `spec/config.json` or a role prompt. Never delete or weaken a test to make it pass.
 
 {shared}

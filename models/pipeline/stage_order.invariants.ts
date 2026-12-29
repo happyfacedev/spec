@@ -47,10 +47,22 @@ const roles = (type: TicketType, current: Lane) => current === 'full' ? full[typ
 const reviewQuestions = (state: State) => state.data.questions.filter((q) => q.raised_by === 'overseer');
 const roundQuestion = (state: State, role: Role) =>
   reviewQuestions(state).findLast((q) => q.text.startsWith('the ' + role + ' asked for changes '));
+/** The done "changes" of a review in each of its counts, the current one last: an approval starts a new one (PIP-001/R3, R7). */
+const counts = (state: State, role: Role): readonly number[] => {
+  const list = [0];
+  for (const h of state.data.history) {
+    if (h.role !== role || h.result !== 'done') continue;
+    if (h.verdict === 'approve') list.push(0);
+    else if (h.verdict === 'changes') list.push((list.pop() ?? 0) + 1);
+  }
+  return list;
+};
+const changes = (state: State, role: Role) => counts(state, role).at(-1) ?? 0;
+const allChanges = (state: State, role: Role) => counts(state, role).reduce((sum, n) => sum + n, 0);
+/** The rounds granted in the current count: each "changes" past the second in an earlier count used up one answer (PIP-002/R8). */
 const granted = (state: State, role: Role) =>
-  reviewQuestions(state).filter((q) => q.answer !== null && q.text.startsWith('the ' + role + ' asked for changes ')).length;
-const changes = (state: State, role: Role) =>
-  state.data.history.filter((h) => h.role === role && h.verdict === 'changes').length;
+  reviewQuestions(state).filter((q) => q.answer !== null && q.text.startsWith('the ' + role + ' asked for changes ')).length
+    - counts(state, role).slice(0, -1).reduce((used, n) => used + Math.max(0, n - 2), 0);
 function stuckAfterAnswer({ before, after, action }: Step): string {
   const role = last(before)?.role;
   if ((role === 'reviewer' || role === 'spec-review') && action.input.kind === 'answer' && !action.input.back
@@ -266,12 +278,11 @@ export const invariants: readonly Invariant<State, Input, Output>[] = [
     // A report that sets a verdict or findings on a blocked review is refused and records nothing.
     if (judges && !(output.kind === 'refused' || output.kind === 'invalid' && last(after)?.verdict === null && last(after)?.findings === undefined)) return false;
     // Only a finished review is a round: no recorded blocked review changes the round counts.
-    const rounds = (state: State, role: Role) => state.data.history.filter((h) => h.role === role && h.result === 'done' && h.verdict === 'changes').length;
     const route = next(after);
     if ('blocked' in route) {
       const role = last(after)?.role;
       if (role !== 'reviewer' && role !== 'spec-review') return false;
-      return rounds(after, role) > 2 + granted(after, role);
+      return changes(after, role) > 2 + granted(after, role);
     }
     return true;
   }),
@@ -359,8 +370,11 @@ export const witnesses: readonly Witness<State, Input, Output>[] = [
     edge.output.kind === 'answered' && roundQuestion(edge.before, 'spec-review')?.answer === null
     && changes(edge.before, 'spec-review') === 3 && !ready(edge.before) && ready(edge.after) && nextIs(edge.after, 'spec-writer')),
   seen('review limit ignores spec-review rounds', 'PIP-001/R3, R7', (edge) =>
-    review(edge, 'reviewer', 'changes') && changes(edge.after, 'spec-review') >= 2 && changes(edge.after, 'reviewer') === 1
+    review(edge, 'reviewer', 'changes') && allChanges(edge.after, 'spec-review') >= 2 && changes(edge.after, 'reviewer') === 1
     && edge.after.data.status === 'open'),
+  seen('an approval starts the count of rounds anew', 'PIP-001/R3, S42', (edge) =>
+    review(edge, 'reviewer', 'changes') && allChanges(edge.after, 'reviewer') === 3 && changes(edge.after, 'reviewer') === 1
+    && edge.after.data.status === 'open' && nextIs(edge.after, 'implementer')),
   seen('second hand-off accepted', 'PIP-001/R8, PIP-008/R13', (edge) => accepted(edge) && handoff(last(edge.after))
     && edge.after.data.history.filter(handoff).length === 2 && nextIs(edge.after, 'tester')),
   seen('third hand-off needs a person', 'PIP-008/R13', (edge) =>
@@ -480,6 +494,8 @@ export const probes: readonly Probe<State>[] = [
   { initial: initial('proposal'), actions: ['spec-writer done', 'spec-review blocked changes', 'spec-review blocked', 'answer Q1', 'spec-review blocked', 'answer Q2', 'spec-review blocked', 'answer Q3', 'spec-review changes', 'spec-writer done', 'spec-review approve'] },
   { initial: initial('task'), actions: ['implementer done', 'reviewer blocked changes', 'reviewer blocked', 'answer Q1', 'reviewer blocked', 'answer Q2', 'reviewer blocked', 'answer Q3', 'reviewer changes', 'implementer done', 'reviewer approve'] },
   { initial: initial('task'), actions: ['implementer done', 'reviewer blocked', 'answer Q1', 'reviewer blocked', 'answer Q2', 'reviewer blocked', 'answer Q3', 'reviewer changes', 'implementer done', 'reviewer changes', 'implementer done', 'reviewer changes', 'answer Q4', 'implementer done'] },
+  // The reviewer's approval ends a count of two; the merge refusal reopens the ticket and the next "changes" is the first of a new count.
+  { initial: initial('task'), actions: ['implementer done', ...fix, ...fix, 'reviewer approve', 'refused merge', 'implementer done', 'reviewer changes'] },
   // Histories recorded before a blocked review's verdict was refused: those records are not rounds.
   { initial: legacy('task', [oldDone('implementer'), ...oldBlockedReviews(3, 'reviewer'), oldChanges('reviewer')]), actions: ['implementer done', 'reviewer approve'] },
   { initial: legacy('proposal', [oldDone('spec-writer'), ...oldBlockedReviews(3, 'spec-review'), oldChanges('spec-review')]), actions: ['spec-writer done', 'spec-review approve'] },

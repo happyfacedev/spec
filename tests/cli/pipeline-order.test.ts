@@ -106,6 +106,24 @@ describe('PIP-001 stage order', () => {
     });
   });
 
+  it('PIP-001/S42 An approval starts the count of rounds anew', () => {
+    const asked = [h('implementer'), h('reviewer', 'done', 'changes')];
+    const approved = [...asked, ...asked, h('implementer'), h('reviewer', 'done', 'approve')];
+    const reopened = { ...h('implementer'), result: 'reopened' as const, mergeFailures: ['PRV-001/S1 Streams tokens'] };
+    const again = [...approved, reopened];
+    const review = (history: HistoryEntry[]) => planAdvance(running('TASK-101', 'reviewer', [...history, h('implementer')]),
+      report({ role: 'reviewer', ticket: 'TASK-101', verdict: 'changes', findings: [{ cites: ['PRV-001/S1'], text: 'x' }] }), NOW);
+    expect(review(again)).toMatchObject({ status: 'open', next: 'implementer' });
+    expect(review([...again, ...asked])).toMatchObject({ status: 'open', next: 'implementer' });
+    const third = review([...again, ...asked, ...asked]);
+    expect(third.status).toBe('blocked');
+    expect(third.patch.questions?.at(-1)?.text).toBe('the reviewer asked for changes 3 times; a person must decide. How should TASK-101 proceed?');
+    // A blocked review judged nothing, whatever verdict it carries: the two rounds around it and this one are three.
+    const between = review([...again, ...asked, h('implementer'), h('reviewer', 'blocked', 'approve'), h('reviewer', 'done', 'changes')]);
+    expect(between.status).toBe('blocked');
+    expect(between.patch.questions?.at(-1)?.text).toContain('asked for changes 3 times');
+  });
+
   it('PIP-001/S9 A ticket past its last stage cannot start again', async () => {
     setHistory('TASK-103', 'open', [entry('implementer', 'done'), entry('reviewer', 'done', 'approve')]);
     const out = await fx.spec('', 'ticket', 'start', 'TASK-103', 'reviewer');
@@ -261,13 +279,16 @@ describe('PIP-001 stage order', () => {
       const reviewer = planAdvance(running('PROP-201', 'reviewer', history), report({ role: 'reviewer', ticket: 'PROP-201', verdict: 'changes', findings: [gap] }), NOW);
       expect(reviewer.next).toBe('implementer');
       expect(reviewer.status).toBe('open');
-      // A scenario its fix stage adds sends it back to the spec-writer (PIP-061/R1); the spec review's earlier two rounds still count.
+      // A scenario its fix stage adds sends it back to the spec-writer (PIP-061/R1); the spec review's approval started its count anew.
       const reopened: HistoryEntry = { ...sw, result: 'reopened' };
       expect(nextStage('proposal', [...history, reviewerChanges([gap]), h('implementer'), reopened])).toEqual({ stage: 'spec-writer' });
       const again = [...history, reviewerChanges([gap]), h('implementer'), reopened, sw];
       expect(nextStage('proposal', again)).toEqual({ stage: SPEC_REVIEW });
       expect(nextStage('proposal', [...again, approve])).toEqual({ stage: 'tester' });
-      const third = planAdvance(running('PROP-201', SPEC_REVIEW, again), asSpecReview('changes'), NOW);
+      for (const rounds of [again, [...again, changes, sw]]) {
+        expect(planAdvance(running('PROP-201', SPEC_REVIEW, rounds), asSpecReview('changes'), NOW)).toMatchObject({ status: 'open', next: 'spec-writer' });
+      }
+      const third = planAdvance(running('PROP-201', SPEC_REVIEW, [...again, changes, sw, changes, sw]), asSpecReview('changes'), NOW);
       expect(third.status).toBe('blocked');
       expect(third.patch.questions?.at(-1)?.text).toBe('the spec-review asked for changes 3 times; a person must decide. How should PROP-201 proceed?');
       // The reviewer's rounds do not count toward the spec review's limit.

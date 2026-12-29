@@ -21,7 +21,7 @@ And the check gives "report ok" and exit code 0; with `--format json`, stdout re
 And advance records the stage without adding a refusal to pipeline.StageRecord.refusals
 
 ### S2: The stage still answers for its spec and its own ticket
-Given the report and foreign ticket error of S1
+Given the report of S1, an approval, and its foreign ticket error
 And the committed spec has a lint error and "TASK-101" has a lint error for depending on a missing ticket
 When the caller names "TASK-101" in pipeline.CheckReport or pipeline.AdvanceTicket
 Then the refusal lists both the spec error and the dependency error for "TASK-101", and no done stage is recorded (R1)
@@ -41,11 +41,21 @@ Then stderr starts with "Unknown TASK-101." and the exit code is 2 (R1, PIP-004/
 And the failed command does not get an "(another ticket; not this stage's problem)" warning (R1)
 
 ### S6: A ticket file named for the stage need not declare its ID
-Given "TASK-101" is in its reviewer stage with a valid done report, and the store reads that stage from "tickets/old-ticket.md", a misnamed file declaring "TASK-101" as in LNT-014/S5
+Given "TASK-101" is in its reviewer stage with a valid done report that approves, and the store reads that stage from "tickets/old-ticket.md", a misnamed file declaring "TASK-101" as in LNT-014/S5
 And "tickets/TASK-101.md" has no frontmatter as in LNT-014/S4, and "TASK-102" has the dependency error of S1
 When the caller names "TASK-101" in pipeline.CheckReport
 Then the refusal includes the "L020" error "ticket has no YAML frontmatter" for "tickets/TASK-101.md" (R1, PIP-004/R4)
 And the error for "TASK-102" is downgraded as in S1 (R1)
+
+### S8: A review that asks for changes is recorded while a check is red
+Given "PROP-201" is in its "reviewer" stage and, in a separate run, in its "spec-review" stage, with a clean tree
+And a committed feature file is over its size budget, an error of rule L011, and an all-stage check command would exit 1
+When a done report with verdict "changes" and one valid finding is recorded through pipeline.AdvanceTicket
+Then the exit code is 0, the new pipeline.StageRecord has verdict "changes" and the finding, no check command starts, an "intent" entry included, and pipeline.Advanced.next is "implementer" after the reviewer and "spec-writer" after the spec review (PIP-004/R4, PIP-006/R13, PIP-036/R9)
+And the review of a merge stage is recorded the same way (PIP-060/R5)
+But with verdict "approve" the report is refused with the lint error and the command's failure, and nothing is recorded (PIP-004/R4, PIP-006/R13)
+And the done report of the stage that follows is refused while either is still red (PIP-004/R4, PIP-006/R13)
+And a "changes" report with a finding that names no class, or with an uncommitted "src/a.ts", is refused as before (PIP-004/R8, PIP-004/R15, PIP-007/S21)
 
 ### S7: A configured lint command still refuses on another ticket's error
 Given "TASK-101" is in its implementer stage with a valid done report and passing tests

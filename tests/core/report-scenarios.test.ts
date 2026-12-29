@@ -172,6 +172,16 @@ describe('check-report problems', () => {
     expect(warning.problems).toEqual([]);
   });
 
+  it('PIP-004/S14 Lint must be clean when done, but not for a review that asks for changes', () => {
+    const finding = '\nfindings: [{ cites: [PRV-001/S3], text: "one case is missing", class: C1 }]';
+    for (const role of ['reviewer', SPEC_REVIEW] as const) {
+      const review = (verdict: string) => check('PROP-201', role,
+        report(`role: ${role}\nticket: PROP-201\nresult: done\nsummary: ok\nverdict: ${verdict}`), { lint: [lintError(3)] });
+      expect.soft(review(`changes${finding}`).problems, role).toEqual([]);
+      expect.soft(review('approve').problems, role).toEqual(['lint is not clean: modules/x.md:3 L008 broken 3']);
+    }
+  });
+
   it("PIP-004/S15 The reviewer's verdict", () => {
     expect(check('TASK-101', 'reviewer', reviewer('')).problems).toEqual(['the reviewer sets verdict: approve or changes']);
     expect(check('TASK-101', 'reviewer', reviewer('verdict: changes')).problems).toEqual(['verdict changes needs at least one finding: { cites, text }']);

@@ -85,6 +85,11 @@ export interface Options {
   branch?: Record<string, string>;
   /** The last recorded stage: the reviewer's by default. */
   until?: 'spec-review' | 'tester';
+  /** The lane of PROP-201, full by default. With 'build' its first implementer stage is recorded with the tests, and no tester's. */
+  lane?: 'build' | 'docs';
+  /** What the spec review's record holds besides its approval, and a further edit of the spec-writer's. */
+  approval?: object;
+  written?: (text: string) => string;
 }
 
 /** The ticket with every stage up to the reviewer's "changes" recorded and committed. */
@@ -96,7 +101,8 @@ export function reviewRound(prefix: string, options: Options = {}) {
   const runner = join(scratch, 'runner.mjs');
   writeFileSync(runner, RUNNER);
   const command = `${quote(process.execPath)} ${quote(runner)} ${quote(log)} "{report}"`;
-  const about = proposal ? { touches: ['PRV-002'] } : { touches: [], violates: [SET] };
+  const { lane } = options;
+  const about = proposal ? { touches: ['PRV-002'], ...(lane ? { lane } : {}) } : { touches: [], violates: [SET] };
   let written = '';
   const fx = fixture(prefix, [id], (dir) => {
     pinnedLayout(dir);
@@ -135,18 +141,23 @@ export function reviewRound(prefix: string, options: Options = {}) {
 
   const title = proposal ? S4_TITLE : SET_TITLE;
   if (proposal) {
-    record('spec-writer', {}, { [FALLBACK]: written });
-    record('spec-review', { verdict: 'approve' });
+    record('spec-writer', lane ? { lane, documents: ['PRV-002/S3'] } : {}, { [FALLBACK]: options.written?.(written) ?? written });
+    record('spec-review', { verdict: 'approve', ...options.approval });
   }
-  if (options.until !== 'spec-review') {
-    record('tester', proposal ? { documents: ['PRV-002/S3'], mutations: [{ scenario: S4, wrong: 'calls gpt' }] } : { mutations: [{ scenario: SET, wrong: 'disables gpt' }] }, {
-      [TEST]: testFile(testOf(title, [CODE, DELAY]), ...(options.secondTest ? [testOf(`${title} later`, [CODE, DELAY])] : [])),
-      ...(proposal ? { [CHAIN_TEST]: testFile(testOf('PRV-002/S3 Fallback provider also rate-limits', ['src/app.ts', ''])) } : {}),
-      ...(options.stub ? { [CODE]: "throw new Error('SPEC-STUB PROP-201');\n" } : {}),
+  const mutations = [{ scenario: proposal ? S4 : SET, wrong: proposal ? 'calls gpt' : 'disables gpt' }];
+  const tests = {
+    [TEST]: testFile(testOf(title, [CODE, DELAY]), ...(options.secondTest ? [testOf(`${title} later`, [CODE, DELAY])] : [])),
+    ...(proposal ? { [CHAIN_TEST]: testFile(testOf('PRV-002/S3 Fallback provider also rate-limits', ['src/app.ts', ''])) } : {}),
+  };
+  if (options.until !== 'spec-review' && lane !== 'build') {
+    record('tester', { ...(proposal ? { documents: ['PRV-002/S3'] } : {}), mutations }, {
+      ...tests, ...(options.stub ? { [CODE]: "throw new Error('SPEC-STUB PROP-201');\n" } : {}),
     });
   }
   if (options.until === undefined) {
-    record('implementer', { reviewRequired: true }, { [CODE]: `export const ${DELAY};\n`, ...options.branch });
+    record('implementer', { reviewRequired: true, ...(lane === 'build' ? { mutations } : {}) }, {
+      ...(lane === 'build' ? tests : {}), [CODE]: `export const ${DELAY};\n`, ...options.branch,
+    });
     record('reviewer', { verdict: 'changes', findings: (options.findings ?? FINDINGS).map(finding) });
   }
 
@@ -173,6 +184,11 @@ export function reviewRound(prefix: string, options: Options = {}) {
     strengthen(...reads: Reads[]) {
       write(wt, TEST, testFile(testOf(title, ...(reads.length > 0 ? reads : [[CODE, DELAY], [CODE, STOPPED]] as Reads[])),
         ...(options.secondTest ? [testOf(`${title} later`, [CODE, DELAY])] : [])));
+    },
+    /** The first build stage's tests and code. */
+    build: () => {
+      for (const [path, text] of Object.entries(tests)) write(wt, path, text);
+      write(wt, CODE, `export const ${DELAY};\n`);
     },
     /** The code of a fix. */
     code: () => { write(wt, CODE, `export const ${DELAY};\nexport const ${STOPPED};\n`); },

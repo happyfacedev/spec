@@ -2,7 +2,8 @@
 id: PROP-316
 type: proposal
 title: Reset the spec-review round limit after approval
-status: open
+status: absorbed
+resolved_by: a309c9beb1124557f375fc9782a567d57f4cb4b0
 stage: null
 touches: [PIP-001/R7, PIP-001/R13]
 violates: []

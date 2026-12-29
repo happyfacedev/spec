@@ -40,7 +40,7 @@ But for the tester report of PIP-048/S1 with an additional code edit forbidden b
 
 ### S5: Ticket bookkeeping does not invalidate stage check commands by default
 Given a done implementer report passes an all-stage format.Config.checkCommands entry, and the project's file ticket store is configured in a subdirectory of the repository
-When pipeline.AdvanceTicket records the implementer report and the reviewer starts, checks and records its report, with only files in the ticket directory changed
+When pipeline.AdvanceTicket records the implementer report and the reviewer starts, checks and records its approval, with only files in the ticket directory changed
 Then the command runs once across all four checks under the default format.Config.checkCache policy (R2, PIP-008/R12)
 But with format.Config.checkCache set to "strict", the reviewer check runs the command again and the reviewer advance reuses that success (R2)
 

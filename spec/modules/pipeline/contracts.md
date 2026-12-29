@@ -165,6 +165,9 @@ True when the finding is a gap in the spec: a scenario, rule or invariant the di
 #### pipeline.ReviewFinding.tests
 True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. It cites that scenario (PIP-061/R5). The fix stage's test must then fail without the implementation, unless that stage is a merge stage (PIP-061/R2, PIP-060/R10). Left out, or false, otherwise. Only a verdict "changes", or an open finding on a merge stage's approval with no ordinary stage left (PIP-060/R5), may carry it. Type: bool?
 
+#### pipeline.ReviewFinding.newText
+The whole new text of the one unit the finding cites, which the stage after an approving spec review may write into the spec as it stands (PIP-072). Only a spec review's "approve" may carry it. Type: string?
+
 #### pipeline.ReviewFinding.class
 The class of case the finding is about, as the conventions define the finding classes. A reviewer's or spec review's report needs it on every finding (PIP-004); a finding recorded before classes existed has none. Type: pipeline.FindingClass?
 
@@ -193,7 +196,7 @@ The report's summary on one line, or "invalid report". Type: string
 Reviewer and spec-review stages only. Type: pipeline.Verdict | null
 
 #### pipeline.StageRecord.findings
-Reviewer and spec-review stages only: the report's findings, kept whole including pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests and pipeline.ReviewFinding.class; left out when the report has none. Type: pipeline.ReviewFinding[]?
+Reviewer and spec-review stages only: the report's findings, kept whole including pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests, pipeline.ReviewFinding.newText and pipeline.ReviewFinding.class; left out when the report has none. Type: pipeline.ReviewFinding[]?
 
 #### pipeline.StageRecord.checklist
 Done spec-writer stages only: the report's checklist, kept whole, so the spec review's brief can show the spec-writer's answers (PIP-012/R11); only the latest done spec-writer stage's checklist counts. Left out when the report has none. Type: pipeline.ChecklistItem[]?
