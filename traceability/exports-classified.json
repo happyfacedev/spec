@@ -2853,10 +2853,6 @@
       "class": "internal-helper",
       "reason": "reached from advanceStage (pipeline.Advanced, pipeline.InvalidReport)"
     },
-    "src/io/stash.ts#hasStash": {
-      "class": "internal-helper",
-      "reason": "no caller in src/: exported for tests or unused"
-    },
     "src/io/stash.ts#pendingCloseStash": {
       "class": "internal-helper",
       "reason": "no caller in src/: exported for tests or unused"

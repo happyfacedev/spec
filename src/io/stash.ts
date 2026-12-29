@@ -240,14 +240,11 @@ export function findStash(root: string, name: string, strict = false): string | 
 const lines = (s: string) => s.split('\0').filter((p) => p !== '');
 
 /** The paths a stash entry changes in tracked files. */
-const trackedPaths = (root: string, sha: string): string[] => lines(git(root, ['diff', '--name-only', '--no-renames', '-z', `${sha}^1`, sha]).stdout);
+export const trackedPaths = (root: string, sha: string): string[] => lines(git(root, ['diff', '--name-only', '--no-renames', '-z', `${sha}^1`, sha]).stdout);
 
 /** The new files a stash entry holds, which only `git stash show --include-untracked` lists. */
-const addedPaths = (root: string, sha: string): string[] =>
+export const addedPaths = (root: string, sha: string): string[] =>
   git(root, ['rev-parse', '--verify', '--quiet', `${sha}^3`]).code === 0 ? lines(git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', `${sha}^3`]).stdout) : [];
-
-/** Whether a stash entry named `name` exists. */
-export const hasStash = (root: string, name: string): boolean => findStash(root, name) !== null;
 
 /** Every path a stash entry holds: its tracked changes and its untracked files. */
 const stashPaths = (root: string, sha: string): string[] => [...new Set([...trackedPaths(root, sha), ...addedPaths(root, sha)])].sort();

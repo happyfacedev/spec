@@ -155,8 +155,12 @@ in its own worktree in the background. As each finishes, pass its final message 
   sync commit names the units. When anything else conflicts outside generated files,
   `spec next` starts a merge stage in place of the next one: an implementer resolves only the
   conflict, with the merge in progress in the worktree, and spec commits it. A reviewer then reads
-  only the resolution, and the ticket goes on with the stage it was about to start. A person decides
-  when the stage reports blocked, or when the ticket's own file or `spec/config.json` conflicts.
+  only the resolution, and the ticket goes on with the stage it was about to start. The merge stage
+  may also mend a test the base broke, which it lists under `testEdits` with a `reason`. When the
+  ticket was already done, open findings on the review's approval send it on to be fixed: to the
+  implementer, or to the spec-writer in the docs lane. A person decides when the stage reports
+  blocked, or when the ticket's own file or `spec/config.json` conflicts. The next merge stage's
+  brief then gives a command for each file the blocked one left.
 - `spec merge <ID>` merges a finished branch when lint and every test pass on the merged result. If
   the branch conflicts with the base, nothing is merged; run `spec next <ID>` to resolve it.
   Merge rebuilds the conflicted `index.md`; `_generated/` is not committed. One merge runs at a

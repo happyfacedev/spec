@@ -1,7 +1,7 @@
 import type { ReviewDiff, ReviewOmission } from '../core/brief';
 import { coversPath, globToRegExp, isSpecPath, matchesAny } from '../core/glob';
 import { PATTERNS, compareStrings } from '../core/ids';
-import { isHandoff, ordinaryHistory, sinceReview } from '../core/pipeline';
+import { isHandoff, openMerge, ordinaryHistory, sinceReview } from '../core/pipeline';
 import type { HistoryEntry } from '../core/schemas';
 import { realPath, relativeInside } from '../io/fs';
 import type { Ticket } from '../core/model';
@@ -59,7 +59,7 @@ export function reviewReplay(root: string, from: string, tip: string): string {
   return `git -C ${quote(root)} --literal-pathspecs diff ${REVIEW_DIFF_FLAGS.join(' ')} ${from} ${tip}`;
 }
 
-const REPAIRED = 'Tests the implementer changed';
+const REPAIRED = 'Tests the implementer changed' as const;
 /** The groups of a fix, in the order they are shown (PIP-016/R7). */
 const FIX_GROUPS = ['Spec', REPAIRED, 'Tests the tester changed', 'Code'] as const;
 type FixGroup = (typeof FIX_GROUPS)[number];
@@ -166,6 +166,7 @@ export function mergeReviewDiff(ws: Workspace, ticket: Ticket, policy: TicketPol
   const steps = resolutionSteps(project, ticket, policy.base);
   if (steps === null) return unavailable('git could not read the committed merge or rebuild its automatic merge', budget);
   const stage = { ...ws, projectRoot: project, config };
+  const edits = openMerge(ticket.data.history).flatMap((h) => h.testEdits ?? []);
   const patches: Patch[] = [];
   for (const { from, tip } of steps) {
     const read = readComparison(root, '', from, tip, (all) => {
@@ -173,9 +174,11 @@ export function mergeReviewDiff(ws: Workspace, ticket: Ticket, policy: TicketPol
       return { shown: all.filter((_, i) => !(local[i] ?? '').startsWith(`${ws.ticketsRel}/`) && !isGenerated(stage, local[i] ?? '')), listed: [] };
     });
     if ('error' in read) return unavailable(read.error, budget);
-    patches.push(...read);
+    const local = projectRelative(project, read.map(({ path }) => path));
+    patches.push(...read.map((patch, i) => (edits.some(({ path }) => path === local[i]) ? { ...patch, group: REPAIRED } : patch)));
   }
-  return { base, paths: [], scope: MERGE_SCOPE, error: null, budget, ...withinBudget(patches, config.budgets['brief.reviewer.diff'] ?? DEFAULT_DIFF_BUDGET) };
+  const lines = edits.map(({ path, scenario, reason }) => `- ${path}: ${scenario}${reason === undefined ? '' : `: ${reason}`}`);
+  return { base, paths: [], scope: MERGE_SCOPE, error: null, budget, ...withinBudget(patches, config.budgets['brief.reviewer.diff'] ?? DEFAULT_DIFF_BUDGET, lines) };
 }
 
 /** One changed file of a comparison; `text` is null for a file that is only listed. */

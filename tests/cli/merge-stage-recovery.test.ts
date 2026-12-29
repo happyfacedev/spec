@@ -1,17 +1,19 @@
 // PIP-060: a merge stage that stops, restarts, meets other clashes or is closed loses no work.
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import * as locks from '../../src/io/lock';
+import { tempDir } from '../helpers';
 import {
   JSON_ARGS, commit, entry, g, gitAt, invoke, mergeHead, read, ticket, ticketPath, wait, write,
 } from './next-waits-fixture';
 import {
   BOTH_LINES, DONE, EXPORT, INDEX, NAMES, NEWER, ONE, OTHER, PROP, SET_TWO, TASK,
-  accepted, advance, answer, baseOne, branchOne, briefOf, clash, doneClash, exportLine, expectMergeStage, holds, implemented,
+  accepted, advance, answer, baseOne, branchOne, briefOf, clash, conflictsOf, doneClash, exportLine, expectMergeStage, holds, implemented,
   oneFiles, propClash, propTicket, refusal, resolve, reviewed, revision, start, startStage, stashFiles, stashed, stashes,
   stopped, taskClash, taskTicket, unmerged, withOldGit, work, type Clash,
 } from './merge-stage-fixture';
+import { replay } from './reviewer-diff-helpers';
 
 const TIMEOUT = 300_000;
 const STASH = 'TASK-101 merge: blocked';
@@ -61,6 +63,69 @@ it('PIP-060/S17 A blocked merge stage asks a person', async () => {
   for (let attempt = 1; attempt <= 3; attempt += 1) refusal(await advance(refused.fx, TASK, implemented(TASK)));
   expectStopped(refused, TASK);
   expect(stashed(refused.wt, NAMES)).toBe('kept\n');
+}, TIMEOUT);
+
+/** What the brief of the next merge stage says of one kept file: its line, and the command in it. */
+function keptIn(brief: string, path: string): { line: string; command: string } {
+  const line = conflictsOf(brief).split('\n').find((text) => text.startsWith(`- \`${path}\`: `)) ?? '';
+  return { line, command: /`([^`]+)`$/.exec(line)?.[1] ?? '' };
+}
+
+it('PIP-060/S17 A blocked merge stage asks a person, and the next one gets a command for each kept file', async () => {
+  const REMOVED = 'src/removed.ts';
+  const blockedOn = async (prefix: string) => {
+    const s = taskClash(prefix, { files: { ...oneFiles, [REMOVED]: 'original\n' } });
+    await startStage(s.fx, TASK, 'implementer');
+    write(s.wt, ONE, 'half\n');
+    write(s.wt, NAMES, 'half done\n');
+    rmSync(join(s.wt, REMOVED));
+    await accepted(s.fx, TASK, stopped(TASK));
+    await answer(s.wt, TASK);
+    return s;
+  };
+  const elsewhere = tempDir('merge-s17-elsewhere-');
+
+  const s = await blockedOn('merge-s17-commands');
+  const kept = stashes(s.wt);
+  const brief = briefOf(await startStage(s.fx, TASK, 'implementer'));
+  expect(keptIn(brief, ONE).command).toContain(' restore ');
+  // spec itself applied nothing.
+  expect(read(s.wt, ONE)).toContain('<<<<<<< ');
+  expect(existsSync(join(s.wt, NAMES))).toBe(false);
+  expect(existsSync(join(s.wt, REMOVED))).toBe(true);
+  for (const path of [ONE, NAMES, REMOVED]) replay(keptIn(brief, path).command, elsewhere);
+  expect(read(s.wt, ONE)).toBe('half\n');
+  expect(read(s.wt, NAMES)).toBe('half done\n');
+  expect(existsSync(join(s.wt, REMOVED))).toBe(false);
+  expect(unmerged(s.wt)).toEqual([ONE]);
+  expect(stashes(s.wt)).toBe(kept);
+  expect(refusal(await advance(s.fx, TASK, implemented(TASK))).text).toContain(`still unmerged: ${ONE}`);
+
+  const moved = await blockedOn('merge-s17-moved');
+  work(moved.fx.repo, 'Main changes the file again', { [ONE]: 'base again\n' });
+  const later = briefOf(await startStage(moved.fx, TASK, 'implementer'));
+  const shown = keptIn(later, ONE);
+  expect(shown.line).toContain('a side has changed it since');
+  const marked = read(moved.wt, ONE);
+  expect(marked).toContain('base again');
+  expect(replay(shown.command, elsewhere)).toBe('half\n');
+  expect(read(moved.wt, ONE)).toBe(marked);
+  replay(keptIn(later, NAMES).command, elsewhere);
+  expect(read(moved.wt, NAMES)).toBe('half done\n');
+
+  // The ticket's side counts as well, and without the record of the base tip spec cannot tell.
+  const own = await blockedOn('merge-s17-own');
+  work(own.wt, 'The person edits the file', { [ONE]: 'ticket again\n' });
+  expect(keptIn(briefOf(await startStage(own.fx, TASK, 'implementer')), ONE).line).toContain('a side has changed it since');
+  const unknown = await blockedOn('merge-s17-unknown');
+  rmSync(join(unknown.fx.repo, '.git/spec/stages', `${TASK}.kept`));
+  const unsure = briefOf(await startStage(unknown.fx, TASK, 'implementer'));
+  for (const [path, text] of [[ONE, 'half\n'], [NAMES, 'half done\n'], [REMOVED, '-original\n']] as const) {
+    expect(keptIn(unsure, path).line).toContain('spec cannot tell');
+    expect(replay(keptIn(unsure, path).command, elsewhere)).toContain(text);
+  }
+  expect(existsSync(join(unknown.wt, NAMES))).toBe(false);
+  expect(existsSync(join(unknown.wt, REMOVED))).toBe(true);
 }, TIMEOUT);
 
 it('PIP-060/S17 A blocked merge stage asks a person, and a clash that went away leaves no stage to run', async () => {
