@@ -193,6 +193,10 @@ interface Scope {
   readonly pinned: ReadonlySet<string>;
   readonly decisions: readonly string[];
   readonly screens: readonly string[];
+  /** PIP-013/R11: the screens the ticket touches or violates or its branch changed, or the one a unit brief is for: never cut. */
+  readonly ownScreens: ReadonlySet<string>;
+  /** The screens the ticket names, its own included: listed by title only over the budget (step 7). */
+  readonly namedScreens: ReadonlySet<string>;
   readonly modules: readonly string[];
   readonly reverify: readonly ImpactItem[];
   /** PIP-012/R10: features the ticket's impact reaches at depth 1 that it does not touch, with the scenarios flagged. */
@@ -324,6 +328,11 @@ function scopeFor(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | nul
   }
   for (const u of named) take(u);
   if (!ticket) take(id);
+  const ticketIds = ticket ? ticketCites(ticket, own) : [id];
+  const isScreen = (x: string) => isUnitKind(x, 'screen');
+  const ownScreens = new Set([...(ticket ? [...ticket.data.touches, ...ticket.data.violates] : [id]), ...dl.added, ...dl.changed, ...dl.reworded].filter(isScreen));
+  const namedScreens = new Set([...ownScreens, ...ticketIds.filter(isScreen)]);
+  namedScreens.forEach(take);
   // A quoted contract brings the types and errors it uses: "Type: providers.ProviderId" means
   // nothing alone, and an operation's "Output: … | cart.InvalidQuantity" names how it fails. An
   // entity it uses is not quoted whole; it is listed by name like any other unit (Expand).
@@ -355,7 +364,6 @@ function scopeFor(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | nul
   const kept = keptUnits(features, id, ticket, delta);
   const isRef = (x: string) => isUnitKind(x, 'contract', 'field');
   // PIP-013/R5: the ticket cites a contract by naming it anywhere in its file; the branch changed it by the delta.
-  const ticketIds = ticket ? ticketCites(ticket, own) : [id];
   const cited = [...ticketIds, ...(delta ? (own ? deltaRefs : [...dl.added, ...dl.changed, ...dl.reworded]) : [])].filter(isRef);
   // PIP-012/R5: an invariant is quoted in full when the work names it or it applies to a contract the work cites; the rest are listed by title.
   const full = new Set<string>();
@@ -395,6 +403,8 @@ function scopeFor(spec: Spec, index: UnitIndex, id: string, ticket: Ticket | nul
     pinned,
     decisions: sortIds(decisions),
     screens: sortIds(screens),
+    ownScreens,
+    namedScreens,
     modules: [...modules].sort(compareStrings),
     reverify: impact.reverify,
     neighbours: neighboursOf(spec, ticket, features, impact.reverify),
@@ -421,12 +431,14 @@ interface Shrink {
   featuresListed: number;
   /** How many contracts no kept unit needs, in the group's order, are cut to a title (step 7). */
   contractsListed: number;
+  /** How many screens that are not the brief's own, in the group's order, are cut to a title, after the contracts (step 7, PIP-013/R11). */
+  screensListed: number;
   mergeFailuresCut: number;
   /** Step 9: a kept unit that is not core is listed by title (PIP-013/R9). */
   contextListed: boolean;
   /** Step 10: the listing of units that are not kept is one count line per feature. */
   listingCounted: boolean;
-  /** Step 11: how many features, counted from the last, list their core units by title too. */
+  /** Steps 12 and 15, the spec-writer's brief only: how many features, counted from the last, list their core units by title too. */
   coreListed: number;
   /** Step 12: what the ticket's text merely names is listed by ID or title: invariants, decisions, contracts, the re-verify ring and answered questions (PIP-013/R9). */
   floor: boolean;
@@ -438,7 +450,7 @@ interface Shrink {
   allById: boolean;
 }
 
-const SHRINK_ORDER: readonly Exclude<keyof Shrink, 'neighboursCut' | 'featuresListed' | 'contractsListed' | 'mergeFailuresCut' | 'contextListed' | 'listingCounted' | 'coreListed' | 'floor' | 'needsListed' | 'bare' | 'allById'>[] = ['modulesFirstParagraph', 'decisionsOnly', 'uncitedContractsTitleOnly', 'laterFeaturesScenariosOnly'];
+const SHRINK_ORDER: readonly Exclude<keyof Shrink, 'neighboursCut' | 'featuresListed' | 'contractsListed' | 'screensListed' | 'mergeFailuresCut' | 'contextListed' | 'listingCounted' | 'coreListed' | 'floor' | 'needsListed' | 'bare' | 'allById'>[] = ['modulesFirstParagraph', 'decisionsOnly', 'uncitedContractsTitleOnly', 'laterFeaturesScenariosOnly'];
 
 type Group = 'ticket' | 'mergeConflicts' | 'reopened' | 'mergeFailures' | 'handoff' | 'findings' | 'specFindings' | 'assume' | 'delta' | 'uncovered' | 'testerDocuments' | 'wordingOnly' | 'writerChecklist' | 'specDelta' | 'features' | 'idsInFlight' | 'contracts' | 'invariants' | 'decisions' | 'screens' | 'terms' | 'reverify' | 'modules' | 'conventions' | 'checklist' | 'diff' | 'models' | 'neighbours' | 'expand';
 
@@ -672,7 +684,7 @@ const needCandidates = (scope: Scope, shrink: Shrink): string[] => {
   return scope.contracts.filter((ref) => covers(needed, ref) && !covers(scope.citedCore, ref));
 };
 
-/** The kept units that still show their text: steps 9 and 11 take context and then core units out, the last features first. */
+/** The kept units that still show their text: steps 9, 12 and 15 take context and then core units out, the last features first. */
 function keptNow(scope: Scope, shrink: Shrink): ReadonlySet<string> {
   if (!shrink.contextListed) return scope.kept;
   const out = new Set<string>();
@@ -683,6 +695,23 @@ function keptNow(scope: Scope, shrink: Shrink): ReadonlySet<string> {
   });
   return out;
 }
+
+/** The scenarios and rules of one feature that "## Features in scope" quotes in full, after steps 5, 6 and those that change `keptNow`. */
+function quotedUnits(f: Feature, i: number, scope: Scope, shrink: Shrink): (Feature['scenarios'][number] | Feature['rules'][number])[] {
+  const kept = keptNow(scope, shrink);
+  const listed = i < shrink.featuresListed || shrink.contextListed;
+  const later = shrink.laterFeaturesScenariosOnly && i > 0;
+  return [...f.scenarios.filter((s) => !listed || kept.has(s.id)), ...f.rules.filter((r) => !(listed || later) || kept.has(r.id))];
+}
+
+/** The screens quoted in full before step 7 cuts any: the ticket's, and those a quoted scenario or rule cites (PIP-013/R11). */
+function neededScreens(scope: Scope, shrink: Shrink): string[] {
+  const cites = new Set(scope.features.flatMap((f, i) => quotedUnits(f, i, scope, shrink)).flatMap((u) => u.cites.map((c) => c.id)));
+  return scope.screens.filter((id) => scope.namedScreens.has(id) || cites.has(id));
+}
+
+/** Step 7's screens, in the group's order: the ones quoted in full that are not the brief's own. */
+const screenCandidates = (scope: Scope, shrink: Shrink): string[] => neededScreens(scope, shrink).filter((id) => !scope.ownScreens.has(id));
 
 const LISTED_HINT = 'Listed by title to fit the budget; run `spec show <ID>` for the full text:';
 const firstSentence = (text: string): string => {
@@ -712,8 +741,8 @@ function featureText(f: Feature, i: number, role: Role, scope: Scope, shrink: Sh
   const later = shrink.laterFeaturesScenariosOnly && i > 0;
   // Step 11 lists a feature's core units too; step 6 lists the units that are not kept, one feature at a time from the first.
   const listed = i < shrink.featuresListed || shrink.contextListed;
-  const stillKept = keptNow(scope, shrink);
-  const keep = (id: string) => stillKept.has(id);
+  const quoted = new Set(quotedUnits(f, i, scope, shrink).map((u) => u.id));
+  const keep = (id: string) => quoted.has(id);
   let behaviour = f.behaviourText;
   let rules = f.rulesText;
   if (listed) {
@@ -932,10 +961,17 @@ function renderGroup(g: Group, role: Role, spec: Spec, scope: Scope, shrink: Shr
       return parts.length === 0 ? null : `## Decisions\n${parts.join('\n\n')}`;
     }
     case 'screens': {
-      const parts = scope.screens.flatMap((id) => {
+      const cut = screenCandidates(scope, shrink).slice(0, shrink.screensListed);
+      const whole = neededScreens(scope, shrink).filter((id) => !cut.includes(id));
+      const parts: string[] = [];
+      const listed: string[] = [];
+      for (const id of scope.screens) {
         const s = spec.screens.find((x) => x.id === id);
-        return s ? [`### ${s.id}: ${s.title}\n${demote(stripFrontmatter(s.text))}`] : [];
-      });
+        if (!s) continue;
+        if (whole.includes(id)) parts.push(`### ${s.id}: ${s.title}\n${demote(stripFrontmatter(s.text))}`);
+        else listed.push(`- ${s.id} ${s.title}`);
+      }
+      if (listed.length > 0) parts.push(`Listed by title; run \`spec show <ID>\` for the full text:\n${listed.join('\n')}`);
       return parts.length === 0 ? null : `## Screens\n${parts.join('\n\n')}`;
     }
     case 'terms': {
@@ -1171,7 +1207,7 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
   const diff = role === 'reviewer' ? (input.diff ?? null) : null;
   const specDiff = role === 'spec-review' ? (input.specDiff ?? null) : null;
   const extras: Extras = { diff, specDiff, reverifyEvidence: input.reverifyEvidence ?? null, delta: input.delta ?? null, wordingOnly: input.wordingOnly ?? [], idsInFlight: input.idsInFlight ?? [], index, models: input.models ?? null, mergeStash: input.mergeStash ?? null, mergeClashes: input.mergeClashes ?? new Map() };
-  const shrink: Shrink = { neighboursCut: 0, modulesFirstParagraph: false, decisionsOnly: false, uncitedContractsTitleOnly: false, laterFeaturesScenariosOnly: false, featuresListed: 0, contractsListed: 0, mergeFailuresCut: 0, contextListed: false, listingCounted: false, coreListed: 0, floor: false, needsListed: 0, bare: false, allById: false };
+  const shrink: Shrink = { neighboursCut: 0, modulesFirstParagraph: false, decisionsOnly: false, uncitedContractsTitleOnly: false, laterFeaturesScenariosOnly: false, featuresListed: 0, contractsListed: 0, screensListed: 0, mergeFailuresCut: 0, contextListed: false, listingCounted: false, coreListed: 0, floor: false, needsListed: 0, bare: false, allById: false };
   // Neither comparison affects cuts. Only the reviewer's listing affects its warning.
   const comparison = role === 'reviewer' ? 'diff' : role === 'spec-review' ? 'specDelta' : null;
   const guidance = ticket && input.pathPolicy ? pathGuidance(role, ticket, input.pathPolicy) : null;
@@ -1218,7 +1254,7 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     shrink.featuresListed++;
     text = render();
   }
-  // Step 7: then the contracts no kept scenario or rule needs, one at a time.
+  // Step 7: then the contracts no kept scenario or rule needs, one at a time, and after them the screens that are not the brief's own.
   const contracts = (): boolean => {
     while (shrink.contractsListed < cutCandidates(scope, shrink).length) {
       if (estimateTokens(text) <= budget) return true;
@@ -1228,13 +1264,20 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     return false;
   };
   if (contracts()) return finish(text);
+  while (shrink.screensListed < screenCandidates(scope, shrink).length) {
+    if (estimateTokens(text) <= budget) return finish(text);
+    shrink.screensListed++;
+    text = render();
+  }
   const failures = ticket ? briefMergeFailures(ticket, role) : undefined;
   while (shrink.mergeFailuresCut < (failures?.length ?? 0) - 3 && estimateTokens(text) > budget) {
     shrink.mergeFailuresCut++;
     text = render();
   }
-  // PIP-013/R9, steps 9 to 14: the text of what the ticket merely cites, the listing of what it leaves alone, what its text merely names,
-  // the core units of every feature but the first (the last first), every contract and invariant by ID, and last the first feature's core units.
+  // PIP-013/R9, steps 9 to 16: the text of what the ticket merely cites, the listing of what it leaves alone, what its text merely names,
+  // the core units of every feature but the first (the last first), the contracts they need, every invariant and stage record, the first feature's core units, and the contracts left.
+  // Only the spec-writer's brief ever lists core units: every other role would fetch them anyway (PIP-013/R3).
+  const cutsCore = role === 'spec-writer';
   const last = (): boolean => estimateTokens(text) <= budget;
   const apply = (set: () => void): boolean => {
     if (last()) return false;
@@ -1244,10 +1287,10 @@ function unitBrief(input: BriefInput, role: Role, ticket: Ticket | null, prefere
     return true;
   };
   for (const set of [() => { shrink.contextListed = true; }, () => { shrink.listingCounted = true; }, () => { shrink.floor = true; }]) if (!apply(set)) return finish(text);
-  while (shrink.coreListed < scope.features.length - 1) if (!apply(() => { shrink.coreListed++; })) return finish(text);
+  while (cutsCore && shrink.coreListed < scope.features.length - 1) if (!apply(() => { shrink.coreListed++; })) return finish(text);
   while (shrink.needsListed < needCandidates(scope, shrink).length) if (!apply(() => { shrink.needsListed++; })) return finish(text);
   if (!apply(() => { shrink.bare = true; })) return finish(text);
-  if (!apply(() => { shrink.coreListed = scope.features.length; })) return finish(text);
+  if (cutsCore && !apply(() => { shrink.coreListed = scope.features.length; })) return finish(text);
   apply(() => { shrink.allById = true; });
   return finish(text);
 }

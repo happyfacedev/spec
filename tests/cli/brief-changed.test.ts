@@ -64,16 +64,17 @@ function expectBriefWithoutBase(text: string, role: string): void {
   expect(features, role).not.toContain(WHOLE);
 }
 
-describe('PIP-013 what the ticket\'s branch changed is the last text to go', () => {
-  it("PIP-013/S11 What the ticket's branch changed is the last text to go in every role's brief", async () => {
+describe('PIP-013 what the ticket\'s branch changed is never dropped', () => {
+  it("PIP-013/S11 What the ticket's branch changed is never dropped from any role's brief", async () => {
     const fx = fresh('spec-brief-changed', { onBranch: true });
     const base = rev(fx.repo, 'main');
     const tip = rev(fx.repo, 'HEAD');
     for (const role of ROLES) {
       const out = await fx.spec('', 'brief', role, 'PROP-201');
       expect(out.code, role).toBe(0);
-      // With a budget of 1 token the unit keeps its ID and title: in "New in the spec", or for the spec-writer in its feature.
-      expect(out.stdout, role).not.toContain(WHOLE);
+      // With a budget of 1 token the unit keeps its ID and title: in "New in the spec", or for the spec-writer in its feature. Every other role has it whole.
+      if (role === 'spec-writer') expect(out.stdout).not.toContain(WHOLE);
+      else expect(group(out.stdout, 'Features in scope'), role).toContain(WHOLE);
       expect(out.stdout, role).not.toContain('##### S1: Streams tokens');
       if (role === 'spec-writer') expect(group(out.stdout, 'Features in scope'), role).toContain('- PRV-001/S4 Streams from gemini');
       else if (role !== 'spec-review') expect(group(out.stdout, 'New in the spec'), role).toContain('- PRV-001/S4 Streams from gemini (added)');
