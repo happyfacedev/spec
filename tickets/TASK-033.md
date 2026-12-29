@@ -2,7 +2,8 @@
 id: TASK-033
 type: task
 title: This repository's installed role prompts are the ones it ships
-status: open
+status: absorbed
+absorbed_into: TASK-035
 stage: null
 touches: [PIP-072]
 violates: []
