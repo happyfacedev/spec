@@ -8,7 +8,7 @@ touches: [PIP-060]
 violates: []
 lane: build
 depends_on: []
-changed: [PIP-001/R4, PIP-001/S39, PIP-004/R5, PIP-004/R6, PIP-004/S18, PIP-004/S20, PIP-005/R1, PIP-005/S5, PIP-060, PIP-060/R2, PIP-060/R3, PIP-060/R5, PIP-060/R6, PIP-060/S12, PIP-060/S17, PIP-060/S25, PIP-060/S26, PIP-061/S7, pipeline.TestEdit.reason]
+changed: [PIP-001/R4, PIP-001/S39, PIP-004/R5, PIP-004/R6, PIP-004/S18, PIP-004/S20, PIP-005/R1, PIP-005/S5, PIP-060, PIP-060/R2, PIP-060/R3, PIP-060/R5, PIP-060/R6, PIP-060/S12, PIP-060/S17, PIP-060/S25, PIP-060/S26, PIP-060/S27, PIP-061/S7, pipeline.ReviewFinding.spec, pipeline.ReviewFinding.tests, pipeline.TestEdit.reason]
 questions: []
 ---
 Seen in Clustr on 28 and 29 December in seven tickets (PROP-341, 349, 372, 373, 380, 391, 398): each stood still until a person or an overseer found a way around. Approved by Alex on 29 December.
