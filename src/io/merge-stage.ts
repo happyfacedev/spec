@@ -46,18 +46,18 @@ export function stageMerges(root: string, ticket: Ticket, base: string): [string
 
 export const holdsCommit = (root: string, commit: string): boolean => git(root, ['merge-base', '--is-ancestor', commit, 'HEAD']).code === 0;
 
-/** PIP-060/R2: the paths that differ from the automatic merge, or from HEAD once the merge is committed, and those that clash now. */
-export function mergeStageWork(root: string, id: string): { changed: string[]; conflicts: string[]; tree: string } | { error: string } {
+/** PIP-060/R2: the paths where `tree` differs from `from`, the automatic merge, or HEAD once the merge is committed, and those that clash now. */
+export function mergeStageWork(root: string, id: string): { changed: string[]; conflicts: string[]; from: string; tree: string } | { error: string } {
   const tree = snapshotTree(root)?.checkedTree;
   if (tree === undefined) return { error: "git could not read the merge stage's changes" };
   const setup = new Set(loadSetupPaths(root, id));
   const own = (paths: readonly string[]) => paths.filter((p) => !setup.has(p));
   const theirs = mergingTip(root);
-  if (theirs === null) return { changed: own(changedPaths(root)), conflicts: [], tree };
+  if (theirs === null) return { changed: own(changedPaths(root)), conflicts: [], from: 'HEAD', tree };
   const merge = automaticMerge(root, 'HEAD', theirs);
   const diff = merge && git(topOf(root), ['diff-tree', '-r', '-z', '--name-only', '--no-renames', merge.tree, tree]);
   if (merge === null || diff?.code !== 0) return { error: "git could not compare the merge stage's changes with its automatic merge" };
-  return { changed: own([...new Set([...list(diff.stdout), ...merge.conflicts])].sort()), conflicts: [...merge.conflicts], tree };
+  return { changed: own([...new Set([...list(diff.stdout), ...merge.conflicts])].sort()), conflicts: [...merge.conflicts], from: merge.tree, tree };
 }
 
 const MARKER = /^(?:<<<<<<<|>>>>>>>) /;

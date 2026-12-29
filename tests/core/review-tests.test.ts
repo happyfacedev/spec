@@ -5,7 +5,7 @@ import { buildBrief } from '../../src/core/brief';
 import type { Ticket } from '../../src/core/model';
 import { type StageContext, checkReport, extractReport } from '../../src/core/report';
 import type { HistoryEntry, Role } from '../../src/core/schemas';
-import { loadFixture, report, testEdits, ticketOf, unlistedMergeTests } from '../helpers';
+import { loadFixture, report, testEdits, ticketOf, unlistedMergeTests, unlistedTests } from '../helpers';
 
 const fx = loadFixture();
 const NEEDS = 'no test checks the second rate limit';
@@ -87,6 +87,24 @@ it('PIP-005/S5 On a proposal or a bug a merge stage lists the tests it changes t
     expect(problems(), id).toEqual([unlistedMergeTests('tests/old.test.ts')]);
     expect(problems(`\n${testEdits(['tests/old.test.ts', 'PRV-001/S1'])}`), id).toEqual([unlistedMergeTests('tests/old.test.ts')]);
     expect(problems(`\n${testEdits(['tests/old.test.ts', 'PRV-001/S1', 'main renamed a helper'])}`), id).toEqual([]);
+  }
+});
+
+it('PIP-005/S5 On a proposal or a bug a merge stage that answers a review of its merge lists them without a reason', () => {
+  const path = 'tests/old.test.ts';
+  for (const id of ['PROP-201', 'BUG-301']) {
+    const asked = [clash, h('implementer'), changes([tests])];
+    const problems = (history: HistoryEntry[], listing = '') => check('implementer', report(`role: implementer\nticket: ${id}\nresult: done\nsummary: ok${listing}`), {
+      id, history, changedPaths: [path], merge: { conflicts: ['tests/keys.test.ts'], finished: false },
+    }).problems;
+    const listed = `\n${testEdits([path, 'PRV-001/S1'])}`;
+    // The same clash, and one that began anew after that review.
+    for (const history of [asked, [...asked, clash]]) {
+      expect.soft(problems(history), id).toEqual([unlistedTests(path)]);
+      expect.soft(problems(history, listed), id).toEqual([]);
+    }
+    // A review of the ticket's own work, before the merge stage began, is not a review of its merge.
+    expect.soft(problems([h('tester'), h('implementer'), changes([tests]), clash], listed), id).toEqual([unlistedMergeTests(path)]);
   }
 });
 

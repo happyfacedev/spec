@@ -102,3 +102,25 @@ export function onlyEditsCited(cited: readonly string[], given: ReadonlyMap<stri
   const from = given.size === 0 ? before.index : buildIndex(parseSpec(withTexts(before, given)));
   return live(from) === live(after.index) && paths.every((path) => editsOnlyCited(units, path, before, after));
 }
+
+/**
+ * PIP-060/R10: the changed spec files, relative to the project, in which a merge stage only edited the own text of `cited` units; null
+ * when Git cannot tell. A conflicting file is the stage's to change, and Git's automatic merge of it does not parse, so it counts as unchanged.
+ */
+export function citedPaths(root: string, folder: string, cited: readonly string[], { from, tree }: { readonly from: string; readonly tree: string }, conflicts: readonly string[], changed: readonly string[]): readonly string[] | null {
+  if (cited.length === 0 || changed.length === 0) return [];
+  const was = filesAt(root, from, folder);
+  const now = filesAt(root, tree, folder);
+  if (!was || !now) return null;
+  const inSpec = (path: string) => toPosix(relative(folder, path));
+  const clashing = new Set(conflicts.map(inSpec));
+  const read = (files: CommittedSpec['files']): CommittedSpec => {
+    const spec = parseSpec(files);
+    return { spec, index: buildIndex(spec), files };
+  };
+  const after = read(now);
+  // A stage tree that does not parse holds more than an edit of a unit's text.
+  if (after.spec.parseFindings.some((f) => f.severity === 'error')) return [];
+  const before = read([...was.filter(({ path }) => !clashing.has(path)), ...now.filter(({ path }) => clashing.has(path))]);
+  return changed.filter((path) => onlyEditsCited(cited, new Map(), [inSpec(path)], before, after));
+}

@@ -152,7 +152,7 @@ it('PIP-061/S5 An implementer repairs a wrong test in its first stage', async ()
 
 const OTHER_TEST = 'tests/other.test.ts';
 
-it('PIP-061/S7 A merge stage is not a fix stage', async () => {
+it('PIP-061/S7 A merge stage that starts in place of a fix stage is not one',async () => {
   const s = reviewRound('proof-s7', { files: { [ONE]: 'original\n', [OTHER_TEST]: '// other\n' }, branch: { [ONE]: 'ticket\n' } });
   work(s.fx.repo, 'Main moves on', { [ONE]: 'base\n' });
   await s.start();

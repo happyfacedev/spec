@@ -8,7 +8,8 @@ import {
   BUG, CHAIN_TEST, CODE, DELAY, FALLBACK, FINDINGS, LISTED, NOTES, PROP, R1, R2, S3_DELAY, S4, STOPPED, TEST, TIMEOUT, PROOF,
   fixStage, reviewRound, testFile, testOf, type Options, type Round,
 } from './fix-stage-fixture';
-import { commit, config, g, read, replace, ticketPath, write } from './next-waits-fixture';
+import { BOTH_LINES, ONE, refusal, resolve, work } from './merge-stage-fixture';
+import { commit, config, g, read,replace, ticketPath, write } from './next-waits-fixture';
 import { CONTRACTS } from './short-route-fixture';
 
 const S5 = 'PRV-002/S5';
@@ -85,6 +86,26 @@ it('PIP-061/S2 Any other spec change goes to the spec-writer: it ended as a hand
   expect(await s.accept(s.handoff(WITH_S5))).toMatchObject({ status: 'open', next: 'spec-writer' });
   expect(s.committed()).toEqual(expect.arrayContaining([CODE, FALLBACK, TEST, S5_TEST]));
   expect(s.history().slice(-2)).toMatchObject([{ role: 'implementer', result: 'blocked' }, { role: 'spec-writer', result: 'reopened' }]);
+}, TIMEOUT);
+
+it('PIP-061/S2 Any other spec change goes to the spec-writer, but is refused in a merge stage that answers a review of its merge', async () => {
+  const s = reviewRound('fix-s2-merge', { files: { [ONE]: 'original\n' }, branch: { [ONE]: 'ticket\n' } });
+  work(s.fx.repo, 'Main moves on', { [ONE]: 'base\n' });
+  await s.start();
+  resolve(s.wt, ONE, BOTH_LINES);
+  expect(await s.accept(s.done())).toMatchObject({ next: 'reviewer' });
+  await s.start('reviewer');
+  const finding = '[{ cites: [PRV-002/R1], text: "Name the workspace", spec: true, class: C9 }]';
+  expect(await s.accept(s.done(`verdict: changes\nfindings: ${finding}`, 'reviewer'))).toMatchObject({ next: 'implementer' });
+  await s.start();
+  // The cited text alone is allowed, so the refusal is about the added scenario.
+  s.spec(R1, `${R1}, and never otherwise`);
+  expect((await s.check(s.done())).problems).toEqual([]);
+  addScenario(s);
+  const refused = refusal(await s.advance(s.done(testEdits([S5_TEST, S5]))));
+  expect(refused.text).toContain(FALLBACK);
+  expect(refused.text).not.toContain(S5_TEST);
+  expect(s.history()).not.toContainEqual(expect.objectContaining({ role: 'spec-writer', result: 'reopened' }));
 }, TIMEOUT);
 
 const INVARIANTS = 'spec/core/invariants.md';

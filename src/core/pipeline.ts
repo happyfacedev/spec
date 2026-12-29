@@ -186,9 +186,15 @@ function lastChanges({ type, history }: Staged, counts: (role: Role) => boolean)
 /** The review no done implementer stage has answered yet, whatever stages ran since (PIP-061/R2, PIP-008/R14). */
 export const unansweredReview = (ticket: Staged): ReviewAt | undefined => lastChanges(ticket, (role) => role === 'implementer' || role === 'reviewer');
 
-/** The review the ticket's next implementer stage answers when it is a fix stage (PIP-001/R3). */
-export const fixReview = (ticket: Staged): ReviewAt | undefined =>
-  isMergeStage(ticket, 'implementer') ? undefined : lastChanges(ticket, (role) => role !== 'tester');
+/** The review the ticket's next implementer stage answers when it is a fix stage (PIP-001/R3); a merge stage's is the last done one of its merge (PIP-060/R10). */
+export function fixReview(ticket: Staged): ReviewAt | undefined {
+  const { history } = ticket;
+  const { open } = mergeStages(history);
+  if (open === null) return lastChanges(ticket, (role) => role !== 'tester');
+  const at = history.findLastIndex((h, i) => i > open && h.role === 'reviewer' && h.result === 'done');
+  const review = history[at];
+  return review?.verdict === 'changes' ? { at, findings: review.findings ?? [] } : undefined;
+}
 
 /** The units whose text the ticket's fix stage may change: what its spec findings cite; empty while the spec is closed to it (PIP-061/R1). */
 export function fixableSpec(ticket: Staged): readonly string[] {

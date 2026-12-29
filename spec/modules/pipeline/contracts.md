@@ -73,7 +73,7 @@ The file, relative to the project root. Type: string
 The scenario, as `<feature ID>/S<n>`; for a helper or fixture, one whose test uses it. Type: string
 
 #### pipeline.TestEdit.reason
-What in the base broke the test, on one line and not empty. A merge stage gives it for each test file that did not conflict (PIP-060/R2); any other entry may leave it out. Type: string?
+What in the base broke the test, on one line and not empty. A merge stage gives it for each test file that did not conflict (PIP-060/R2), unless it answers a review of its merge (PIP-060/R10); any other entry may leave it out. Type: string?
 
 ### pipeline.Mutation
 Kind: type · Status: active
@@ -163,7 +163,7 @@ What is wrong. Type: string
 True when the finding is a gap in the spec: a scenario, rule or invariant the diff needs is missing or wrong. The fix stage may change the text of the units it cites (PIP-061/R1). Left out, or false, when the finding is about the code. Only a verdict "changes", or an open finding on a merge stage's approval with no ordinary stage left (PIP-060/R5), may carry it, and only on a proposal in a new reviewer or spec-review report (PIP-004/R13). Type: bool?
 
 #### pipeline.ReviewFinding.tests
-True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. It cites that scenario (PIP-061/R5). The fix stage's test must then fail without the implementation (PIP-061/R2). Left out, or false, otherwise. Only a verdict "changes", or an open finding on a merge stage's approval with no ordinary stage left (PIP-060/R5), may carry it. Type: bool?
+True when the finding needs only new or stronger tests: the spec already states the behaviour, and a test is missing or does not check what its scenario says. It cites that scenario (PIP-061/R5). The fix stage's test must then fail without the implementation, unless that stage is a merge stage (PIP-061/R2, PIP-060/R10). Left out, or false, otherwise. Only a verdict "changes", or an open finding on a merge stage's approval with no ordinary stage left (PIP-060/R5), may carry it. Type: bool?
 
 #### pipeline.ReviewFinding.newText
 The whole new text of the one unit the finding cites, which the stage after an approving spec review may write into the spec as it stands (PIP-072). Only a spec review's "approve" may carry it. Type: string?
