@@ -6,7 +6,7 @@ import { scopeQuestions } from './gate';
 import { isSpecPath, matchesAny, coversPath } from './glob';
 import type { Spec, Ticket } from './model';
 import { parseMarkdown } from './markdown';
-import { DEFAULT_MAX_HANDOFFS, fixableSpec, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, isMergeStage, laneOf, ordinaryHistory, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
+import { DEFAULT_MAX_HANDOFFS, fixableSpec, hasImplementerRecord, implementerRan, isBuildRecord, isBuildStage, isHandoff, isMergeStage, isOpenFinding, laneOf, mergeOfFinished, ordinaryHistory, pipelineOf, testerOwnsTests, writerDocuments } from './pipeline';
 import { type FileHunks, STUB_MARKER, unmarkedChanges } from './stubs';
 import { CASE_ITEMS, CHECKLIST_LABELS, type ChecklistItem, type HistoryEntry, type Mutation, type Report, ReportSchema, type Role, type TestEdit } from './schemas';
 import { classifyId, sortIds } from './ids';
@@ -169,7 +169,7 @@ export const APPROVAL_GAP_WORDS: readonly string[] = ['does not', "doesn't", 'no
  * The words match as whole words: "does nothing" is not "does not", "dismissing" is not "missing" (PIP-004/R5).
  */
 export function approvalGap(report: Pick<Report, 'summary' | 'findings'>): string | null {
-  const findings = report.findings.map((f) => f.text).filter((t) => !t.trimStart().startsWith('Follow-up:'));
+  const findings = report.findings.filter(isOpenFinding).map((f) => f.text);
   const text = [report.summary, ...findings].join('\n').toLowerCase();
   return APPROVAL_GAP_WORDS.find((w) => holdsWord(text, w.toLowerCase())) ?? null;
 }
@@ -334,13 +334,17 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
   }
   // PIP-004/R15: a blocked reviewer, like a blocked spec review, leaves nothing to keep (a done one is refused with the path rules below).
   if (role === 'reviewer' && report.result === 'blocked' && paths.length > 0) add('paths', `the reviewer edits no files; revert ${paths.join(', ')}`);
-  if (role === 'reviewer' && report.findings.some((f) => f.spec === true)) {
+  // PIP-060/R5: this approval sends the ticket on for its open findings, so they may name a gap and carry either mark.
+  const sendsOn = role === 'reviewer' && report.verdict === 'approve' && report.findings.some(isOpenFinding) && mergeOfFinished(ticket.data.history);
+  const needsChanges = (f: Report['findings'][number]) => report.verdict !== 'changes' && !(sendsOn && isOpenFinding(f));
+  const specFindings = role === 'reviewer' ? report.findings.filter((f) => f.spec === true) : [];
+  if (specFindings.length > 0) {
     // PIP-004/R6, R13: only proposals can send a spec finding back, and only with verdict changes.
-    if (report.verdict !== 'changes') add('findingShape', 'a finding marked spec: true needs verdict changes');
+    if (specFindings.some(needsChanges)) add('findingShape', 'a finding marked spec: true needs verdict changes');
     if (ticket.data.type !== 'proposal') add('findingShape', SPEC_FINDING_FOLLOW_UP);
   }
   const testFindings = role === 'reviewer' ? report.findings.filter((f) => f.tests === true) : [];
-  if (report.verdict !== 'changes' && testFindings.length > 0) add('findingShape', 'a finding marked tests: true needs verdict changes');
+  if (testFindings.some(needsChanges)) add('findingShape', 'a finding marked tests: true needs verdict changes');
   // PIP-061/R5: the scenario is what the fix stage has to prove.
   if (testFindings.some((f) => !f.cites.some((id) => classifyId(id) === 'scenario'))) {
     add('findingShape', 'a finding marked tests: true cites no scenario; cite the scenario whose test is missing or weak');
@@ -404,7 +408,7 @@ export function checkReportStructure({ report, problems }: ReturnType<typeof ext
       if (report.verdict === null) add('verdict', 'the reviewer sets verdict: approve or changes');
       if (report.verdict === 'changes' && report.findings.length === 0) add('verdict', 'verdict changes needs at least one finding: { cites, text }');
       for (const f of report.findings) if (f.cites.length === 0) add('verdict', `finding "${f.text.slice(0, 60)}" cites no ID`);
-      if (report.verdict === 'approve' && approvalGap(report) !== null) add('verdict', 'an approval names a gap; give changes, or reword if it is not one');
+      if (report.verdict === 'approve' && !sendsOn && approvalGap(report) !== null) add('verdict', 'an approval names a gap; give changes, or reword if it is not one');
     }
     // Spec review verdict: no gap-word check, that stays the reviewer's (PIP-004/R5).
     if (role === 'spec-review') {
@@ -450,9 +454,9 @@ function ownershipProblems(ctx: StageContext, paths: readonly string[], testEdit
   const tests = paths.filter((x) => !spec.includes(x) && matchesStageGlobs(x, ctx.testGlobs));
   if (spec.length > 0 && fixableSpec(ctx.ticket.data).length === 0) out.push(`the implementer never changes spec files; revert ${spec.join(', ')}`);
   if (testerOwnsTests(type) && laneOf(type, lane, history) !== 'build') {
-    const unlisted = tests.filter((path) => !testEdits.some((edit) => edit.path === path));
-    if (ctx.merge && tests.length > 0) out.push(`a merge stage changes only the tests that conflict; revert ${tests.join(', ')}`);
-    else if (unlisted.length > 0) out.push(`test files changed but not listed under testEdits: ${unlisted.join(', ')}; list each as { path, scenario }, or revert it`);
+    // A merge stage also says why each one had to change (PIP-060/R2).
+    const unlisted = tests.filter((path) => !testEdits.some((edit) => edit.path === path && (!ctx.merge || edit.reason !== undefined)));
+    if (unlisted.length > 0) out.push(`test files changed but not listed under testEdits: ${unlisted.join(', ')}; list each as { path, scenario${ctx.merge ? ', reason' : ''} }, or revert it`);
   }
   return out;
 }

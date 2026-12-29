@@ -271,7 +271,7 @@ export const HistoryEntry = z.looseObject({
   /** Done tester stages that follow a hand-off only: whether the combined tree passes every done-implementer check (PIP-008/R14). */
   passed: z.boolean().optional(),
   /** Done implementer stages and hand-offs only: the report's test edits, for the reviewer to rule on (PIP-016/R7). */
-  testEdits: z.array(z.looseObject({ path: z.string(), scenario: z.string() })).optional(),
+  testEdits: z.array(z.looseObject({ path: z.string(), scenario: z.string(), reason: z.string().optional() })).optional(),
   reviewRequired: z.boolean().optional(),
   uncoveredScenarios: z.array(scenarioId).optional(),
   /** The first record holds the light lane the ticket started in; any record holds "full" when it moved the ticket out of one (PIP-021/R2, R3). */
@@ -346,8 +346,10 @@ export const MutationSchema = z.strictObject({
 });
 export type Mutation = z.infer<typeof MutationSchema>;
 
-/** A test file an implementer changed and a scenario it checks (PIP-061/R3). */
-export const TestEditSchema = z.strictObject({ path: z.string().min(1), scenario: scenarioId });
+/** A test file an implementer changed and a scenario it checks (PIP-061/R3); a merge stage also says why (PIP-060/R2). */
+export const TestEditSchema = z.strictObject({
+  path: z.string().min(1), scenario: scenarioId, reason: z.string().regex(/^[^\r\n]*\S[^\r\n]*$/, 'must be one line that is not empty').optional(),
+});
 export type TestEdit = z.infer<typeof TestEditSchema>;
 
 /** The one fenced `report` block a role ends its final message with. */

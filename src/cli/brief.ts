@@ -14,8 +14,7 @@ import { bodyText } from '../core/ticket-edit';
 import { buildIndex } from '../core/units';
 import { realPath, toPosix } from '../io/fs';
 import { catFiles, filesAt, git, gitContext, mergeBase, resolveCommit } from '../io/git';
-import { hasStash, mergeStashName } from '../io/stash';
-import { stageMerges } from '../io/merge-stage';
+import { keptMerge, stageMerges } from '../io/merge-stage';
 import { unitClashes } from './unit-sync';
 import type { Workspace } from '../io/workspace';
 import type { Args } from './args';
@@ -171,7 +170,7 @@ export function briefFor(ws: Workspace, role: string, id: string, base: string |
     idsInFlight: advice, spec: ws.spec, index: buildIndex(ws.spec), tickets, role, id, budgets, maxHandoffs, diff, specDiff,
     reverifyEvidence, delta, wordingOnly, deps: depsOf(ws), memberOnly: memberOnlyFor(ws), models, query,
     deltaMemberOnly: edits?.memberOnly, pathPolicy, sharedConfigPath, reviewComparisonCommand,
-    mergeStash: merging && r === 'implementer' && hasStash(ws.projectRoot, mergeStashName(ticket.id)) ? mergeStashName(ticket.id) : null,
+    mergeStash: merging && r === 'implementer' ? keptMerge(ws.projectRoot, ticket.id, policy?.base ?? projectBaseBranch(ws)) : null,
     mergeClashes: merging && r === 'implementer'
       ? unitClashes(baseWorkspace, stageMerges(ws.projectRoot, ticket, policy?.base ?? projectBaseBranch(ws))) : undefined,
   });

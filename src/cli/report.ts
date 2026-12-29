@@ -30,7 +30,7 @@ import { automaticMerge, mergeStageWork, mergingTip, resolutionSteps, setMergeAs
 import { proofTests } from '../io/proof-tests';
 import { makeProofFolder, removeProofFolder, writeProofTree } from '../io/proof-tree';
 import { bumpReportRefusal, clearReport, clearSavedReport, loadReport, loadReportRefusals, loadTranscriptPath, saveReport } from '../io/report-store';
-import { forgetStageStartMeasures, forgetStageWaits, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel, rememberedWaits, rememberRecordedRouting } from '../io/ticket-state';
+import { forgetStageStartMeasures, forgetStageWaits, loadSetupPaths, loadStageStartRecord, rememberedBrief, rememberedModel, rememberedWaits, rememberKeptMerge, rememberRecordedRouting } from '../io/ticket-state';
 import { runCheckCommands } from '../io/check-commands';
 import { blockedStashName, closeStashName, findStash, restoreStashAdvice, stageExcludes, stashStage } from '../io/stash';
 import { isGenerated, projectGlobs, rebuildProjectGenerated, specGenerated, stageGeneratedProblem } from './generated';
@@ -428,15 +428,16 @@ function fixProof(root: string, ticket: Ticket, newScenarios: readonly string[],
   const { type, history, violates } = ticket.data;
   const review = unansweredReview(ticket.data);
   if (!review) return null;
-  const cited = new Set(review.findings?.filter((f) => f.tests === true).flatMap((f) => f.cites));
-  const judged = history.slice(0, history.indexOf(review));
+  const cited = new Set(review.findings.filter((f) => f.tests === true).flatMap((f) => f.cites));
+  const judged = history.slice(0, review.at);
   const documented = new Set([...writerDocuments(judged), ...testerDocuments(type, judged)]);
   const scenarios = [...new Set([...newScenarios, ...(type === 'bug' ? violates : [])])].filter((id) => cited.has(id) && !documented.has(id));
   if (scenarios.length === 0) return null;
   const commits = stageCommits(root, ticket, policy.base);
   const first = implementerStages(type, history).map((h) => commits?.get(h)).find((commit) => commit !== undefined)?.from;
   const fork = mergeBase(root, policy.base, 'HEAD');
-  const reviewed = commits?.get(review)?.tip;
+  const judging = history[review.at];
+  const reviewed = judging && commits?.get(judging)?.tip;
   const before = first === undefined || fork === null ? null
     : build ? { tree: fork } : mergeBase(root, policy.base, first) === fork ? { tree: first } : automaticMerge(root, first, fork);
   if (before === null || reviewed === undefined) return { error: 'git could not find the commits of the review and the first implementer stage' };
@@ -1659,6 +1660,8 @@ async function recordStage(ws: Workspace, args: Args, ticket: Ticket, role: Role
     const s = stashStage(ws.projectRoot, ws.ticketsRel, ticket.id, name, projectGlobs(stage));
     if ('error' in s) return fail(`${s.error}; nothing was recorded, the stage is still running`);
     if (s.stashed) stash = name;
+    const kept = s.stashed && isMergeStage(ticket.data, role) ? findStash(ws.projectRoot, name) : null;
+    if (kept !== null && stageStart?.mergeTip !== undefined) rememberKeptMerge(ws.projectRoot, ticket.id, kept, stageStart.mergeTip);
   }
   clearReport(ws.projectRoot, ticket.id);
   const widen = c.ok && c.report?.result === 'done' ? checkedWiden ?? c.widensLane ?? await laneWidens(ws, ticket, role, use) : false;

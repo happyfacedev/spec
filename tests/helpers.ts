@@ -178,9 +178,12 @@ export function validTesterMutations(...scenarios: string[]): string {
 export const unlistedTests = (...files: string[]): string =>
   `test files changed but not listed under testEdits: ${files.join(', ')}; list each as { path, scenario }, or revert it`;
 
-/** An implementer report's testEdits line: each file with a scenario it checks. */
-export const testEdits = (...edits: (readonly [path: string, scenario: string])[]): string =>
-  'testEdits: ' + JSON.stringify(edits.map(([path, scenario]) => ({ path, scenario })));
+/** The same problem of a merge stage, which also says why (PIP-060/R2). */
+export const unlistedMergeTests = (...files: string[]): string => unlistedTests(...files).replace('scenario }', 'scenario, reason }');
+
+/** An implementer report's testEdits line: each file with a scenario it checks, and in a merge stage the reason. */
+export const testEdits = (...edits: (readonly [path: string, scenario: string, reason?: string])[]): string =>
+  'testEdits: ' + JSON.stringify(edits.map(([path, scenario, reason]) => ({ path, scenario, reason })));
 
 /** The mutations `validTesterMutations` reports, as the stage record keeps them. */
 export function testerMutations(...scenarios: string[]): { scenario: string; wrong: string }[] {

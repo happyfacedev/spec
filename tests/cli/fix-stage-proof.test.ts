@@ -8,7 +8,7 @@ import {
   BUG, CODE, DELAY, FALLBACK, LISTED, NOT_PROVED, PROOF, PROP, R1, S4, SET, STOPPED, TEST, TESTER_DONE, TIMEOUT,
   fixStage, reviewRound, S4_TITLE, testFile, testOf, type Round,
 } from './fix-stage-fixture';
-import { ONE, briefOf, refusal, resolve, reviewed, work } from './merge-stage-fixture';
+import { ONE, briefOf, resolve, reviewed, work } from './merge-stage-fixture';
 import { g, read, replace, ticketPath, write } from './next-waits-fixture';
 import { group } from './reviewer-diff-helpers';
 
@@ -158,10 +158,7 @@ it('PIP-061/S7 A merge stage is not a fix stage', async () => {
   await s.start();
   resolve(s.wt, ONE, 'ticket\nbase\n');
   write(s.wt, OTHER_TEST, '// edited by the stage\n');
-  const refused = refusal(await s.advance(s.done(testEdits([OTHER_TEST, S4]))));
-  expect(refused.problems).toEqual([`a merge stage changes only the tests that conflict; revert ${OTHER_TEST}`]);
-  write(s.wt, OTHER_TEST, '// other\n');
-  const merged = await s.advance(s.done());
+  const merged = await s.advance(s.done(testEdits([OTHER_TEST, S4, 'main moved what it reads'])));
   expect(JSON.parse(merged.stdout), merged.stderr).toMatchObject({ next: 'reviewer', problems: [] });
   expect(merged.stderr).not.toContain(PROOF);
 

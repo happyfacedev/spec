@@ -5,7 +5,7 @@ import { buildBrief } from '../../src/core/brief';
 import type { Ticket } from '../../src/core/model';
 import { type StageContext, checkReport, extractReport } from '../../src/core/report';
 import type { HistoryEntry, Role } from '../../src/core/schemas';
-import { loadFixture, report, ticketOf } from '../helpers';
+import { loadFixture, report, testEdits, ticketOf, unlistedMergeTests } from '../helpers';
 
 const fx = loadFixture();
 const NEEDS = 'no test checks the second rate limit';
@@ -37,12 +37,12 @@ describe('PIP-003 reading a finding that asks for tests', () => {
   });
 });
 
-function check(role: Role, message: string) {
-  const t = ticketOf(fx.tickets, 'PROP-201');
+function check(role: Role, message: string, { id = 'PROP-201', history, ...rest }: Partial<StageContext> & { id?: string; history?: HistoryEntry[] } = {}) {
+  const t = ticketOf(fx.tickets, id);
   const ctx: StageContext = {
     spec: fx.spec,
     index: fx.index,
-    ticket: { ...t, data: { ...t.data, status: 'in_progress', stage: role } },
+    ticket: { ...t, data: { ...t.data, status: 'in_progress', stage: role, ...(history ? { history } : {}) } },
     role,
     changedPaths: [],
     specPrefix: 'spec',
@@ -58,9 +58,37 @@ function check(role: Role, message: string) {
     specChanged: [],
     codeChanges: [],
     stubsLeft: [],
+    ...rest,
   };
   return checkReport(message, ctx);
 }
+
+const clash = h('implementer', null, { result: 'reopened', conflicts: ['src/keys.ts'] });
+/** The review of a merge stage: `finished` when the ticket had no stage left before it. */
+const merged = (finished: boolean) => [...prop, ...(finished ? [h('reviewer', 'approve')] : []), clash, h('implementer')];
+const GAP = 'an approval names a gap; give changes, or reword if it is not one';
+
+it('PIP-004/S18 An approval that names a gap is refused, a finished ticket\'s merge review with an open finding aside', () => {
+  const approve = (finished: boolean, findings: string) =>
+    check('reviewer', reviewerMsg(`verdict: approve\nfindings: ${findings}`).replace('summary: ok', 'summary: A test is missing'), { history: merged(finished) }).problems;
+  const open = '[{ cites: [PRV-001/S3], text: "The code does not do it", class: C7 }]';
+  expect(approve(true, open)).toEqual([]);
+  expect(approve(false, open)).toEqual([GAP]);
+  // Without an open finding the ticket would be done, so the summary is still read.
+  expect(approve(true, '[]')).toEqual([GAP]);
+  expect(approve(true, '[{ cites: [PRV-001/S3], text: "Follow-up: later", class: C7 }]')).toEqual([GAP]);
+});
+
+it('PIP-005/S5 On a proposal or a bug a merge stage lists the tests it changes that did not conflict, with a reason', () => {
+  for (const id of ['PROP-201', 'BUG-301']) {
+    const problems = (listing = '') => check('implementer', report(`role: implementer\nticket: ${id}\nresult: done\nsummary: ok${listing}`), {
+      id, history: [clash], changedPaths: ['tests/old.test.ts', 'tests/keys.test.ts'], merge: { conflicts: ['tests/keys.test.ts'], finished: false },
+    }).problems;
+    expect(problems(), id).toEqual([unlistedMergeTests('tests/old.test.ts')]);
+    expect(problems(`\n${testEdits(['tests/old.test.ts', 'PRV-001/S1'])}`), id).toEqual([unlistedMergeTests('tests/old.test.ts')]);
+    expect(problems(`\n${testEdits(['tests/old.test.ts', 'PRV-001/S1', 'main renamed a helper'])}`), id).toEqual([]);
+  }
+});
 
 describe('PIP-004 who may ask for tests', () => {
   it('PIP-004/S20 Only a verdict of changes asks for tests', () => {
@@ -72,6 +100,14 @@ describe('PIP-004 who may ask for tests', () => {
     expect(changesR.ok).toBe(true);
     const both = check('reviewer', reviewerMsg(`verdict: changes\nfindings: [{ cites: [PRV-001/S3], text: "${NEEDS}", tests: true, spec: true, class: C7 }]`));
     expect(both.problems).toEqual([]);
+    // The approval of a merge stage sends a ticket with no stage left on for its open findings (PIP-060/R5).
+    for (const [mark, id] of [['tests', 'PROP-201'], ['spec', 'PROP-201'], ['tests', 'TASK-101']] as const) {
+      const marked = (text: string, finished: boolean) => check('reviewer',
+        reviewerMsg(`verdict: approve\nfindings: [{ cites: [PRV-001/S3], text: "${text}", ${mark}: true, class: C7 }]`).replace('PROP-201', id), { id, history: merged(finished) }).problems;
+      expect(marked(NEEDS, true), mark).toEqual([]);
+      expect(marked(NEEDS, false), mark).toEqual([`a finding marked ${mark}: true needs verdict changes`]);
+      expect(marked(`Follow-up: ${NEEDS}`, true), mark).toEqual([`a finding marked ${mark}: true needs verdict changes`]);
+    }
     const other = check('implementer', report(`role: implementer\nticket: PROP-201\nresult: done\nsummary: ok\n${f}`));
     expect(other.problems).toContain('only the reviewer and the spec review set verdict and findings');
   });

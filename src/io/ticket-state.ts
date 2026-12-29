@@ -288,6 +288,34 @@ export function forgetStageStartMeasures(cwd: string, ticket: string, record: St
   }
 }
 
+const keptFile = (cwd: string, ticket: string): string | null => {
+  const dir = stateDir(cwd, 'stages');
+  return dir === null ? null : join(dir, `${ticket}.kept`);
+};
+
+/** Remembers the base tip a blocked merge stage worked on, for the stash that keeps its work (PIP-060/R3). */
+export function rememberKeptMerge(cwd: string, ticket: string, stash: string, tip: string): void {
+  const file = keptFile(cwd, ticket);
+  if (file === null) return;
+  try {
+    mkdirSync(join(file, '..'), { recursive: true });
+    replaceFileSync(file, `${stash} ${tip}\n`);
+  } catch {
+    // Without it the next merge stage's brief says that spec cannot tell what changed since.
+  }
+}
+
+/** The base tip remembered for this stash, or null when there is none. */
+export function keptMergeTip(cwd: string, ticket: string, stash: string): string | null {
+  const file = keptFile(cwd, ticket);
+  try {
+    const [of, tip] = file === null ? [] : readFileSync(file, 'utf8').trim().split(' ');
+    return of === stash && tip !== undefined ? tip : null;
+  } catch {
+    return null;
+  }
+}
+
 const waitsFile = (cwd: string, ticket: string): string | null => {
   const dir = stateDir(cwd, 'stages');
   return dir === null ? null : join(dir, `${ticket}.waits`);

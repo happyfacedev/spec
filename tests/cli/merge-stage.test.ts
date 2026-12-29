@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { testEdits } from '../helpers';
+import { testEdits, unlistedMergeTests } from '../helpers';
 import { stageRecord } from './model-lists-helpers';
 import {
   JSON_ARGS, entries, entry, g, hook, invoke, mergeHead, read, ticket, ticketPath, write,
@@ -145,20 +145,21 @@ it('PIP-060/S12 The merge stage may change the conflicting files, whoever owns t
 
   const refused = await begin('merge-s12-other');
   write(refused.wt, OTHER_TEST, '// edited by the stage\n');
+  write(refused.wt, THEME, read(refused.wt, SET_ONE).replaceAll('SET-001', 'SET-003'));
   // Neither the ticket file's list nor the report's words allow one more path.
   const listed = read(refused.wt, ticketPath(PROP));
-  write(refused.wt, ticketPath(PROP), listed.replace(/conflicts"?:\s*\[/, `$&${OTHER_TEST}, `).replace(/(conflicts"?:)(\n\s*- )/, `$1$2${OTHER_TEST}$2`));
-  expect((records(refused.wt, PROP).at(-1) as { conflicts?: string[] } | undefined)?.conflicts).toContain(OTHER_TEST);
-  // Listing the test under testEdits does not allow it either.
-  for (const edits of [[], [OTHER_TEST]]) {
-    const listing = edits.length === 0 ? '' : `\n${testEdits(...edits.map((path) => [path, 'SET-002/S1'] as const))}`;
-    const test = refusal(await advance(refused.fx, PROP, implemented(PROP, `Also resolved ${OTHER_TEST}${listing}`)));
-    expect(test.problems, edits.join()).toEqual([`a merge stage changes only the tests that conflict; revert ${OTHER_TEST}`]);
-  }
-  write(refused.wt, OTHER_TEST, '// main only\n');
-  write(refused.wt, THEME, read(refused.wt, SET_ONE).replaceAll('SET-001', 'SET-003'));
-  const theme = refusal(await advance(refused.fx, PROP, implemented(PROP)));
-  expect(theme.text).toContain(THEME);
+  const more = `${OTHER_TEST}, ${THEME}`;
+  write(refused.wt, ticketPath(PROP), listed.replace(/conflicts"?:\s*\[/, `$&${more}, `).replace(/(conflicts"?:)(\n\s*- )/, `$1$2${OTHER_TEST}$2${THEME}$2`));
+  expect((records(refused.wt, PROP).at(-1) as { conflicts?: string[] } | undefined)?.conflicts).toEqual(expect.arrayContaining([OTHER_TEST, THEME]));
+  const spec = `the implementer never changes spec files; revert ${THEME}`;
+  const unlisted = refusal(await advance(refused.fx, PROP, implemented(PROP, `Also resolved ${THEME}`)));
+  expect(unlisted.text).toContain(spec);
+  expect(unlisted.text).toContain(unlistedMergeTests(OTHER_TEST));
+  // A list under testEdits, with a reason, allows the test and never the spec file.
+  const edits = testEdits([OTHER_TEST, 'SET-002/S1', 'main moved it'], [THEME, 'SET-002/S1', 'main moved it']);
+  const theme = refusal(await advance(refused.fx, PROP, implemented(PROP, `Also resolved ${THEME}\n${edits}`)));
+  expect(theme.text).toContain(spec);
+  expect(theme.text).not.toContain(OTHER_TEST);
   expect(theme.text).not.toContain(SET_TWO);
   expect(revision(refused.wt)).toBe(refused.head);
 

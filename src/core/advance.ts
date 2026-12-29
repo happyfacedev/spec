@@ -163,11 +163,11 @@ export const withBlocker = (qs: readonly Question[], text: string, raisedBy: str
 /**
  * What a blocked stage's question says about the work it left: where it is kept, or nothing. `lane` is a build stage's:
  * only the next build stage gets its work back, and none once its record left the lane (PIP-021/R11). A merge stage's work is
- * only read again, never applied (PIP-060/R3).
+ * never applied: the next one's brief gives a command for each file (PIP-060/R3).
  */
 export const stashNote = (role: Role, stash: string | null, lane?: Lane, merge = false): string => {
   if (stash === null) return '';
-  if (merge) return ` Its changes are kept in git stash "${stash}"; the next merge stage can read them, and no stage applies them.`;
+  if (merge) return ` Its changes are kept in git stash "${stash}"; the next merge stage's brief says how to take each file back.`;
   const back = lane === 'full' ? 'no later stage gets them back' : `the next ${lane === 'build' ? 'build' : role} stage gets them back`;
   return ` Its changes are kept in git stash "${stash}"; ${back}.`;
 };

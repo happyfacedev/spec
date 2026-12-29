@@ -35,35 +35,44 @@ const LIGHT_PIPELINES: typeof LEGACY_LIGHT_PIPELINES = {
 /** The entry that starts a merge stage (PIP-060/R1). */
 const startsMerge = (h: HistoryEntry): boolean => h.role === 'implementer' && h.result === 'reopened' && (h.conflicts?.length ?? 0) > 0;
 
+/** A finding on an approval that is work to do; one that starts "Follow-up:" is optional by definition (PIP-004/R5). */
+export const isOpenFinding = ({ text }: { readonly text: string }): boolean => !text.trimStart().startsWith('Follow-up:');
+
+/** Whether no ordinary stage is left after this history. The answer is the same for every type, whose pipelines end alike. */
+const noStageLeft = (history: readonly HistoryEntry[]): boolean =>
+  'done' in ordinaryStage('proposal', history, [], undefined, routingBase(history));
+
 /**
- * Where the history's merge stages and their reviews are (PIP-060/R5 to R7). `open` is the index the unsettled one starts at, or
- * null: a review's "approve" settles it, and so does a blocked stage while no resolution is committed.
+ * The history without merge stages and their reviews (PIP-060/R5 to R7): `seen` holds null for each of their entries, except an
+ * approval that sends the ticket on for its open findings, which reads as "changes" with these (R6). `open` is the index the
+ * unsettled one starts at, or null: a review's "approve" settles it, and so does a blocked stage while no resolution is committed.
  */
-function mergeStages(history: readonly HistoryEntry[]): { readonly inside: readonly boolean[]; readonly open: number | null } {
+function mergeStages(history: readonly HistoryEntry[]): { readonly seen: readonly (HistoryEntry | null)[]; readonly open: number | null } {
   let open: number | null = null;
   let committed = false;
-  const inside = history.map((h, i) => {
+  const seen = history.map((h, i) => {
     if (startsMerge(h)) {
       open ??= i;
-      return true;
+      return null;
     }
     if (open !== null && h.role === 'implementer' && h.result !== 'reopened') {
       committed ||= h.result === 'done';
       if (!committed) open = null;
-      return true;
+      return null;
     }
     if (open !== null && committed && h.role === 'reviewer' && h.result !== 'reopened') {
-      if (h.result === 'done' && h.verdict !== 'changes') {
-        open = null;
-        committed = false;
-      }
-      return true;
+      if (h.result !== 'done' || h.verdict === 'changes') return null;
+      const before = history.slice(0, open);
+      open = null;
+      committed = false;
+      const findings = (h.findings ?? []).filter(isOpenFinding);
+      return findings.length > 0 && noStageLeft(before) ? { ...h, verdict: 'changes' as const, findings } : null;
     }
     open = null;
     committed = false;
-    return false;
+    return h;
   });
-  return { inside, open };
+  return { seen, open };
 }
 
 /** The entries of the merge stage that is not settled yet, its reviews included; empty when there is none. */
@@ -72,10 +81,16 @@ export function openMerge(history: readonly HistoryEntry[]): readonly HistoryEnt
   return open === null ? [] : history.slice(open);
 }
 
+/** Whether the unsettled merge stage began when no ordinary stage was left, so its review's approval may leave work open (PIP-060/R5). */
+export function mergeOfFinished(history: readonly HistoryEntry[]): boolean {
+  const { open } = mergeStages(history);
+  return open !== null && noStageLeft(history.slice(0, open));
+}
+
 /** The history as the rules that read it see it: without merge stages and their reviews (PIP-060/R6). */
 export function ordinaryHistory(history: readonly HistoryEntry[]): readonly HistoryEntry[] {
-  const { inside } = mergeStages(history);
-  return inside.includes(true) ? history.filter((_, i) => !inside[i]) : history;
+  const { seen } = mergeStages(history);
+  return seen.includes(null) ? seen.filter((h) => h !== null) : history;
 }
 
 /** Whether a stage of this role resolves a clash with the base (PIP-060). */
@@ -118,15 +133,15 @@ export const isBuildStage = (ticket: { readonly type: TicketType; readonly lane?
 
 /** Whether the history's record at `i` is a build stage's: the ticket was in the build lane when that stage ran. */
 export const isBuildRecord = (type: TicketType, history: readonly HistoryEntry[], i: number): boolean =>
-  i > 0 && history[i]?.role === 'implementer' && !mergeStages(history).inside[i] && laneOf(type, undefined, history.slice(0, i)) === 'build';
+  i > 0 && mergeStages(history).seen[i]?.role === 'implementer' && laneOf(type, undefined, history.slice(0, i)) === 'build';
 
 /**
  * The implementer stages after which test first no longer binds a tester stage (PIP-006/R9): any record of one, except that a
  * build stage's counts only when it ended done in its lane; any other left no code on the branch (PIP-021/R10).
  */
 export function implementerStages(type: TicketType, history: readonly HistoryEntry[]): readonly HistoryEntry[] {
-  const { inside } = mergeStages(history);
-  return history.filter((h, i) => h.role === 'implementer' && !inside[i] && h.result !== 'reopened' && (!isBuildRecord(type, history, i) || (h.result === 'done' && h.lane !== 'full')));
+  const { seen } = mergeStages(history);
+  return history.filter((h, i) => seen[i]?.role === 'implementer' && h.result !== 'reopened' && (!isBuildRecord(type, history, i) || (h.result === 'done' && h.lane !== 'full')));
 }
 
 export const implementerRan = (type: TicketType, history: readonly HistoryEntry[]): boolean => implementerStages(type, history).length > 0;
@@ -157,25 +172,29 @@ export function testerDocuments(type: TicketType, recorded: readonly HistoryEntr
 
 type Staged = Pick<TicketFrontmatter, 'type' | 'history'>;
 
+/** A review that asked for work: its place in the history, and its findings. */
+type ReviewAt = { readonly at: number; readonly findings: NonNullable<HistoryEntry['findings']> };
+
 /** The reviewer's "changes" that is the last done stage among those `counts` keeps, merge stages and builds that gave up their lane aside. */
-function lastChanges({ type, history }: Staged, counts: (role: Role) => boolean): HistoryEntry | undefined {
-  const { inside } = mergeStages(history);
-  const last = history.findLast((h, i) => h.result === 'done' && !inside[i] && counts(h.role) && !(h.lane === 'full' && isBuildRecord(type, history, i)));
-  return last?.role === 'reviewer' && last.verdict === 'changes' ? last : undefined;
+function lastChanges({ type, history }: Staged, counts: (role: Role) => boolean): ReviewAt | undefined {
+  const { seen } = mergeStages(history);
+  const at = seen.findLastIndex((h, i) => h?.result === 'done' && counts(h.role) && !(h.lane === 'full' && isBuildRecord(type, history, i)));
+  const last = seen[at];
+  return last?.role === 'reviewer' && last.verdict === 'changes' ? { at, findings: last.findings ?? [] } : undefined;
 }
 
 /** The review no done implementer stage has answered yet, whatever stages ran since (PIP-061/R2, PIP-008/R14). */
-export const unansweredReview = (ticket: Staged): HistoryEntry | undefined => lastChanges(ticket, (role) => role === 'implementer' || role === 'reviewer');
+export const unansweredReview = (ticket: Staged): ReviewAt | undefined => lastChanges(ticket, (role) => role === 'implementer' || role === 'reviewer');
 
 /** The review the ticket's next implementer stage answers when it is a fix stage (PIP-001/R3). */
-export const fixReview = (ticket: Staged): HistoryEntry | undefined =>
+export const fixReview = (ticket: Staged): ReviewAt | undefined =>
   isMergeStage(ticket, 'implementer') ? undefined : lastChanges(ticket, (role) => role !== 'tester');
 
 /** The units whose text the ticket's fix stage may change: what its spec findings cite; empty while the spec is closed to it (PIP-061/R1). */
 export function fixableSpec(ticket: Staged): readonly string[] {
   if (ticket.type !== 'proposal') return [];
   const documents = testerDocuments(ticket.type, ticket.history);
-  const findings = fixReview(ticket)?.findings?.filter((f) => f.spec === true || f.cites.some((id) => documents.includes(id))) ?? [];
+  const findings = fixReview(ticket)?.findings.filter((f) => f.spec === true || f.cites.some((id) => documents.includes(id))) ?? [];
   return [...new Set(findings.flatMap((f) => f.cites))];
 }
 
@@ -267,9 +286,9 @@ export function ordinaryStage(type: TicketType, history: readonly HistoryEntry[]
 
 function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: readonly Question[], lane?: Lane, recorded?: string): Next {
   const pipeline = pipelineOf(type, lane, history, recorded);
-  const { inside } = mergeStages(history);
-  const at = inside.lastIndexOf(false);
-  const last = history[at];
+  const { seen } = mergeStages(history);
+  const at = seen.findLastIndex((h) => h !== null);
+  const last = seen[at];
   if (!last) return { stage: pipeline[0] ?? 'implementer' };
   // A build stage that gave up its lane, done or blocked, is followed by the tester (PIP-021/R10).
   if (last.lane === 'full' && isBuildRecord(type, history, at)) return { stage: 'tester' };
@@ -289,6 +308,8 @@ function routeOf(type: TicketType, history: readonly HistoryEntry[], questions: 
   }
   if (last.role === 'reviewer') {
     if (last.verdict !== 'changes') return { done: true };
+    // The docs lane has no implementer, so the open findings of an approved merge go to the spec-writer (PIP-060/R5).
+    if (history[at]?.verdict === 'approve' && laneOf(type, lane, history) === 'docs') return { stage: 'spec-writer' };
     return roundLimit(history, questions, 'reviewer') ?? { stage: 'implementer' };
   }
   // After a review round the fix goes straight back to review.

@@ -3,15 +3,16 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { stageSubject } from '../core/advance';
+import type { KeptMerge } from '../core/brief';
 import type { Ticket } from '../core/model';
 import { openMerge } from '../core/pipeline';
 import type { HistoryEntry } from '../core/schemas';
 import { eventPath } from '../core/ticket-events';
-import { catFiles, changedPaths, git, gitWithInput, projectRelative, resolveCommit } from './git';
-import { unmergedPaths } from './git-operation';
-import { stageExcludes } from './stash';
+import { catFiles, changedPaths, git, gitWithInput, mergeBase, projectRelative, resolveCommit } from './git';
+import { quoteRecovery, unmergedPaths } from './git-operation';
+import { addedPaths, findStash, mergeStashName, stageExcludes, trackedPaths } from './stash';
 import { snapshotTree } from './test-run-store';
-import { loadSetupPaths } from './ticket-state';
+import { keptMergeTip, loadSetupPaths } from './ticket-state';
 
 const list = (stdout: string): string[] => stdout.split('\0').filter(Boolean);
 
@@ -118,6 +119,42 @@ export function setMergeAside(root: string, ticketsRel: string, ticket: Ticket, 
   if (present.length === 0) return null;
   const restored = gitWithInput(top, ['--literal-pathspecs', 'restore', `--source=${work.tree}`, '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], present.join('\0') + '\0');
   return restored.code === 0 ? null : `git could not keep the merge stage's files, which are in tree ${work.tree}: ${restored.stderr.trim()}`;
+}
+
+/**
+ * PIP-060/R3: the files of the stash an earlier blocked merge stage left, each with a command that puts it back as that stage left
+ * it. The command only shows the kept version when a side has changed the file since, or when Git cannot tell. Null without a stash.
+ */
+export function keptMerge(root: string, id: string, base: string): KeptMerge | null {
+  const name = mergeStashName(id);
+  const stash = findStash(root, name);
+  if (stash === null) return null;
+  const top = topOf(root);
+  const before = `${stash}^1`;
+  const was = keptMergeTip(root, id, stash);
+  const now = mergingTip(root) ?? mergeBase(root, base, 'HEAD');
+  const between = (from: string, to: string) => git(top, ['diff', '--name-only', '--no-renames', '-z', from, to]);
+  const sides = was === null || now === null ? [] : [between(before, 'HEAD'), between(was, now)];
+  const since = sides.length > 0 && sides.every(({ code }) => code === 0) ? sides.flatMap(({ stdout }) => list(stdout)) : null;
+  const added = addedPaths(root, stash);
+  const tracked = trackedPaths(root, stash).filter((path) => !added.includes(path));
+  const held = new Set(list(git(top, ['ls-tree', '-r', '-z', '--name-only', stash]).stdout));
+  const [own, untracked] = [stash, resolveCommit(root, `${stash}^3`) ?? stash];
+  const run = `git -C ${quoteRecovery(top)}`;
+  // A file that became a folder, or the other way round, counts as changed too.
+  const meets = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  const files = [...tracked, ...added].sort().map((path) => {
+    const changed = since === null ? null : since.some((other) => meets(other, path));
+    const source = added.includes(path) ? untracked : own;
+    const removed = source === own && !held.has(path);
+    const literal = `-- ${quoteRecovery(path)}`;
+    const command = changed === false
+      ? removed ? `rm -f -- ${quoteRecovery(join(top, path))}` : `${run} --literal-pathspecs restore --source=${source} --worktree ${literal}`
+      : removed ? `${run} --literal-pathspecs diff --no-renames --no-ext-diff --no-textconv --no-color ${resolveCommit(root, before) ?? before} ${stash} ${literal}`
+        : `${run} cat-file blob ${quoteRecovery(`${source}:${path}`)}`;
+    return { path, removed, changed, command };
+  });
+  return { name, files };
 }
 
 /** One committed step of a resolution: `tip` against `from`, the automatic merge or the commit before it. */
