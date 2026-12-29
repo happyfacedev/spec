@@ -2,7 +2,8 @@
 id: PROP-349
 type: proposal
 title: A git call that never ends does not hold up a commit for ever
-status: open
+status: absorbed
+absorbed_into: PROP-351
 stage: null
 touches: []
 violates: []
