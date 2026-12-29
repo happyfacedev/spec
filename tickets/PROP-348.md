@@ -2,7 +2,7 @@
 id: PROP-348
 type: proposal
 title: A brief holds the screens the ticket needs, and never drops the ticket's own rules to make room
-status: open
+status: done
 stage: null
 touches: [PIP-012]
 violates: []
